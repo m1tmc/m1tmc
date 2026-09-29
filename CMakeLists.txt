@@ -46,6 +46,7 @@ add_executable(
     src/protocol/play/PlayPacketName.cpp
     src/protocol/play/PlayPacketLogging.cpp
     src/protocol/play/PlayPacketObserver.cpp
+    src/protocol/play/PlayPacketConsoleLogger.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})

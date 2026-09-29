@@ -17,7 +17,7 @@
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketObserver.hpp"
-#include "protocol/play/PlayPacketLogging.hpp"
+#include "protocol/play/PlayPacketConsoleLogger.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -828,28 +828,8 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
-    PlayPacketObservation observation =
-        make_play_packet_observation(move(*packet), direction);
-
-    if (!should_log_play_packet(
-            observation.identifier,
-            observation.direction,
-            play_log_mode)) {
-        return;
-    }
-
-    osyncstream output(cout);
-    output << direction_name << " PLAY packet\n";
-
-    if (observation.name) {
-        output << "  Name:    " << *observation.name << '\n';
-    } else {
-        output << "  Name:    unknown\n";
-    }
-
-    output
-        << "  ID:      " << observation.identifier << '\n'
-        << "  Payload: " << observation.payload.size() << " bytes\n";
+    const PlayPacketObservation observation = make_play_packet_observation(move(*packet), direction);
+    log_play_packet_observation(observation, play_log_mode);
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
