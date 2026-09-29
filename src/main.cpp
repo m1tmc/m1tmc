@@ -97,18 +97,25 @@ int main(int argument_count, char* argument_values[]) {
     }
 
     error_code listen_address_error;
-    error_code target_address_error;
-
     const auto listen_address = make_address(argument_values[3], listen_address_error);
-    const auto target_address = make_address(argument_values[5], target_address_error);
 
-    if (listen_address_error || target_address_error) {
-        cerr << "Listen and target addresses must be valid IP addresses.\n";
+    if (listen_address_error) {
+        cerr << "Listen address must be a valid IP address.\n";
         return 1;
     }
 
     try {
         io_context input_output_context;
+        tcp::resolver target_resolver(input_output_context);
+        error_code target_resolution_error;
+        const auto resolved_targets = target_resolver.resolve(argument_values[5], argument_values[6], target_resolution_error);
+
+        if (target_resolution_error || resolved_targets.empty()) {
+            cerr << "Could not resolve target host " << argument_values[5] << ':' << *target_port << ".\n";
+            return 1;
+        }
+
+        const tcp::endpoint target_endpoint = resolved_targets.begin()->endpoint();
         shared_ptr<const MinecraftSession> minecraft_session;
 
         if (requires_minecraft_authentication(*proxy_mode)) {
@@ -130,7 +137,7 @@ int main(int argument_count, char* argument_values[]) {
             minecraft_session = make_shared<const MinecraftSession>(move(*authentication_result));
         }
 
-        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), tcp::endpoint(target_address, *target_port), *proxy_mode, move(minecraft_session));
+        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), target_endpoint, *proxy_mode, move(minecraft_session));
         proxy_server.start();
         input_output_context.run();
     } catch (const exception& exception) {
