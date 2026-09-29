@@ -1,0 +1,37 @@
+#pragma once
+
+#include "crypto/CryptoError.hpp"
+#include "crypto/MinecraftSharedSecret.hpp"
+
+#include <cstddef>
+#include <expected>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace m1tmc {
+
+class AesCfb8Cipher {
+public:
+    static std::expected<AesCfb8Cipher, CryptoError> create_encryptor(const MinecraftSharedSecret& shared_secret);
+    static std::expected<AesCfb8Cipher, CryptoError> create_decryptor(const MinecraftSharedSecret& shared_secret);
+
+    AesCfb8Cipher(AesCfb8Cipher&&) noexcept;
+    AesCfb8Cipher& operator=(AesCfb8Cipher&&) noexcept;
+    ~AesCfb8Cipher();
+
+    AesCfb8Cipher(const AesCfb8Cipher&) = delete;
+    AesCfb8Cipher& operator=(const AesCfb8Cipher&) = delete;
+
+    std::expected<std::vector<std::byte>, CryptoError> process(std::span<const std::byte> input_data);
+
+private:
+    struct Implementation;
+
+    explicit AesCfb8Cipher(std::unique_ptr<Implementation> implementation);
+    static std::expected<AesCfb8Cipher, CryptoError> create(const MinecraftSharedSecret& shared_secret, bool encrypt);
+
+    std::unique_ptr<Implementation> implementation;
+};
+
+}
