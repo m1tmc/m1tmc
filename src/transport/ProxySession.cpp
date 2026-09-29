@@ -15,6 +15,7 @@
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/play/PlayPacketDecoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -64,6 +65,14 @@ string_view get_handshake_intent_name(HandshakeIntent intent) {
     }
 
     return "Transfer";
+}
+
+string_view get_packet_direction_name(PacketDirection direction) {
+    if (direction == PacketDirection::ClientToServer) {
+        return "Client -> server";
+    }
+
+    return "Server -> client";
 }
 
 }
@@ -402,7 +411,7 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
 
         if (!compression_threshold) {
             if (protocol_state == ProtocolState::Play) {
-                inspect_play_frame(wire_frame, "Server -> client");
+                inspect_play_frame(wire_frame, PacketDirection::ServerToClient);
             }
 
             continue;
@@ -419,7 +428,7 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
         MinecraftFrame decoded_packet_frame{move(*packet_data)};
 
         if (protocol_state == ProtocolState::Play) {
-            inspect_play_frame(decoded_packet_frame, "Server -> client");
+            inspect_play_frame(decoded_packet_frame, PacketDirection::ServerToClient);
 
             if (connection_closed) {
                 return;
@@ -466,7 +475,7 @@ void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
     }
 
     if (protocol_state == ProtocolState::Play) {
-        inspect_play_frame(frame, "Client -> server");
+        inspect_play_frame(frame, PacketDirection::ClientToServer);
     }
 }
 
@@ -773,19 +782,32 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
     osyncstream(cout) << "Client -> server FINISH CONFIGURATION\n" << "Protocol state: Configuration -> Play\n";
 }
 
-void ProxySession::inspect_play_frame(const MinecraftFrame& frame, string_view direction) {
+void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction) {
+    const string_view direction_name = get_packet_direction_name(direction);
+
     const auto packet = decode_minecraft_packet(frame.packet_data);
 
     if (!packet) {
-        osyncstream(cout) << direction << " Play packet could not be decoded.\n";
+        osyncstream(cout) << direction_name << " Play packet could not be decoded.\n";
         close_connection();
         return;
     }
 
-    osyncstream(cout)
-        << direction << " PLAY packet\n"
-        << "  ID:      " << packet->identifier << '\n'
-        << "  Payload: " << packet->payload.size() << " bytes\n";
+    const auto keep_alive = decode_keep_alive_packet(frame.packet_data, direction);
+
+    if (keep_alive) {
+        osyncstream(cout) << direction_name << " KEEP ALIVE\n" << "  ID: " << keep_alive->identifier << '\n';
+
+        return;
+    }
+
+    if (keep_alive.error() != PlayPacketDecodeError::UnexpectedPacketIdentifier) {
+        osyncstream(cout) << direction_name << " Keep Alive packet was malformed.\n";
+        close_connection();
+        return;
+    }
+
+    osyncstream(cout) << direction_name << " PLAY packet\n" << "  ID:      " << packet->identifier << '\n' << "  Payload: " << packet->payload.size() << " bytes\n";
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {

@@ -6,6 +6,7 @@
 #include "crypto/AesCfb8Cipher.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/UpstreamTarget.hpp"
+#include "protocol/PacketDirection.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -17,7 +18,6 @@
 #include <span>
 #include <optional>
 #include <vector>
-#include <string_view>
 
 namespace m1tmc {
 
@@ -56,7 +56,7 @@ private:
     void forward_encrypted_client_data_to_server(std::vector<std::byte> encrypted_data);
     void process_initial_client_handshake_data(std::span<const std::byte> received_data);
     void forward_transformed_client_data_to_server(std::vector<std::byte> transformed_data);
-    void inspect_play_frame(const MinecraftFrame& frame, std::string_view direction);
+    void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;
