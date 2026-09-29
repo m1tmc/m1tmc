@@ -1,6 +1,9 @@
 #include "transport/ProxySession.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
+#include "codec/MinecraftFrameEncoder.hpp"
+#include "protocol/status/StatusPacketEncoder.hpp"
+#include "protocol/status/StatusResponseModifier.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -10,6 +13,9 @@
 #include <syncstream>
 #include <utility>
 #include <string_view>
+#include <memory>
+#include <optional>
+#include <vector>
 
 namespace m1tmc {
 
@@ -24,8 +30,14 @@ using std::osyncstream;
 using std::size_t;
 using std::span;
 using std::string_view;
+using std::make_shared;
+using std::nullopt;
+using std::optional;
+using std::vector;
 
 namespace {
+
+constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
 
 string_view get_handshake_intent_name(HandshakeIntent intent) {
     if (intent == HandshakeIntent::Status) {
@@ -102,13 +114,15 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
         return;
     }
 
-    inspect_server_data(span(server_receive_buffer.data(), received_byte_count));
+    const span<const std::byte> received_data(server_receive_buffer.data(), received_byte_count);
 
-    auto current_session = shared_from_this();
+    if (protocol_state == ProtocolState::Status) {
+        process_server_status_data(received_data);
+        return;
+    }
 
-    async_write(client_socket, buffer(server_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
-        current_session->handle_client_write(write_error, transferred_byte_count);
-    });
+    inspect_server_data(received_data);
+    forward_server_receive_buffer_to_client(received_byte_count);
 }
 
 void ProxySession::handle_server_write(const error_code& error, size_t transferred_byte_count) {
@@ -169,7 +183,6 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
 
     for (const MinecraftFrame& frame : *decoded_frames) {
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
-        inspect_server_frame(frame);
     }
 }
 
@@ -197,12 +210,6 @@ void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
 
     if (protocol_state == ProtocolState::Status) {
         inspect_client_status_frame(frame);
-    }
-}
-
-void ProxySession::inspect_server_frame(const MinecraftFrame& frame) {
-    if (protocol_state == ProtocolState::Status) {
-        inspect_server_status_frame(frame);
     }
 }
 
@@ -263,39 +270,115 @@ void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
         << "  Payload: " << ping_result->payload << '\n';
 }
 
-void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
+void ProxySession::forward_server_receive_buffer_to_client(size_t received_byte_count) {
+    auto current_session = shared_from_this();
+
+    async_write(client_socket, buffer(server_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
+        current_session->handle_client_write(write_error, transferred_byte_count);
+    });
+}
+
+void ProxySession::forward_transformed_server_data_to_client(vector<std::byte> transformed_data) {
+    auto current_session = shared_from_this();
+    auto owned_transformed_data = make_shared<vector<std::byte>>(move(transformed_data));
+
+    async_write(client_socket, buffer(*owned_transformed_data), [current_session, owned_transformed_data](const error_code& write_error, size_t transferred_byte_count) {
+        current_session->handle_client_write(write_error, transferred_byte_count);
+    });
+}
+
+void ProxySession::process_server_status_data(span<const std::byte> received_data) {
+    const auto decoded_frames = server_frame_decoder.consume(received_data);
+
+    if (!decoded_frames) {
+        osyncstream(cout) << "Server -> client Status frame stream could not be decoded.\n";
+        close_connection();
+        return;
+    }
+
+    if (decoded_frames->empty()) {
+        read_from_server();
+        return;
+    }
+
+    vector<std::byte> transformed_data;
+
+    for (const MinecraftFrame& frame : *decoded_frames) {
+        osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+
+        auto transformed_packet_data = process_server_status_frame(frame);
+
+        if (!transformed_packet_data) {
+            close_connection();
+            return;
+        }
+
+        const auto encoded_frame = encode_minecraft_frame(*transformed_packet_data);
+
+        if (!encoded_frame) {
+            osyncstream(cout) << "Server -> client Status frame could not be encoded.\n";
+            close_connection();
+            return;
+        }
+
+        transformed_data.insert(transformed_data.end(), encoded_frame->begin(), encoded_frame->end());
+    }
+
+    forward_transformed_server_data_to_client(move(transformed_data));
+}
+
+optional<vector<std::byte>> ProxySession::process_server_status_frame(const MinecraftFrame& frame) {
     const auto packet_type_result = decode_status_packet_type(frame.packet_data);
 
     if (!packet_type_result) {
         osyncstream(cout) << "Server -> client Status packet could not be decoded.\n";
-        return;
+        return nullopt;
     }
 
-    if (*packet_type_result == StatusPacketType::StatusInformation) {
-        const auto status_response_result = decode_status_response_packet(frame.packet_data);
+    if (*packet_type_result == StatusPacketType::Ping) {
+        const auto pong_result = decode_status_ping_packet(frame.packet_data);
 
-        if (!status_response_result) {
-            osyncstream(cout) << "Server -> client Status Response was malformed.\n";
-            return;
+        if (!pong_result) {
+            osyncstream(cout) << "Server -> client Status Pong was malformed.\n";
+            return nullopt;
         }
 
         osyncstream(cout)
-            << "Server -> client STATUS RESPONSE\n"
-            << "  JSON: " << status_response_result->response_json << '\n';
+            << "Server -> client STATUS PONG\n"
+            << "  Payload: " << pong_result->payload << '\n';
 
-        return;
+        return frame.packet_data;
     }
 
-    const auto pong_result = decode_status_ping_packet(frame.packet_data);
+    const auto status_response_result = decode_status_response_packet(frame.packet_data);
 
-    if (!pong_result) {
-        osyncstream(cout) << "Server -> client Status Pong was malformed.\n";
-        return;
+    if (!status_response_result) {
+        osyncstream(cout) << "Server -> client Status Response was malformed.\n";
+        return nullopt;
     }
 
     osyncstream(cout)
-        << "Server -> client STATUS PONG\n"
-        << "  Payload: " << pong_result->payload << '\n';
+        << "Server -> client STATUS RESPONSE\n"
+        << "  Original JSON: " << status_response_result->response_json << '\n';
+
+    const auto modified_status_response = replace_status_response_description(*status_response_result, STATUS_DESCRIPTION_OVERRIDE);
+
+    if (!modified_status_response) {
+        osyncstream(cout) << "Server -> client Status Response could not be modified.\n";
+        return nullopt;
+    }
+
+    const auto encoded_status_response = encode_status_response_packet(*modified_status_response);
+
+    if (!encoded_status_response) {
+        osyncstream(cout) << "Modified Status Response could not be encoded.\n";
+        return nullopt;
+    }
+
+    osyncstream(cout)
+        << "  Modified JSON: " << modified_status_response->response_json << '\n';
+
+    return *encoded_status_response;
 }
 
 }

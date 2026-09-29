@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <optional>
+#include <vector>
 
 namespace m1tmc {
 
@@ -31,13 +33,15 @@ private:
     void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
     void inspect_client_data(std::span<const std::byte> received_data);
     void inspect_server_data(std::span<const std::byte> received_data);
-    void inspect_server_frame(const MinecraftFrame& frame);
     void inspect_client_status_frame(const MinecraftFrame& frame);
-    void inspect_server_status_frame(const MinecraftFrame& frame);
     void close_connection();
     void disable_frame_inspection();
     void inspect_client_frame(const MinecraftFrame& frame);
     void inspect_handshake_frame(const MinecraftFrame& frame);
+    void process_server_status_data(std::span<const std::byte> received_data);
+    void forward_server_receive_buffer_to_client(std::size_t received_byte_count);
+    void forward_transformed_server_data_to_client(std::vector<std::byte> transformed_data);
+    std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;

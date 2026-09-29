@@ -4,6 +4,7 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace m1tmc {
 
@@ -17,6 +18,8 @@ using std::span;
 using std::to_integer;
 using std::uint32_t;
 using std::unexpected;
+using std::uint8_t;
+using std::vector;
 
 namespace {
 
@@ -49,6 +52,24 @@ expected<optional<DecodedVarInt>, VarIntError> decode_varint(span<const byte> en
     }
 
     return nullopt;
+}
+
+vector<byte> encode_varint(int32_t value) {
+    uint32_t remaining_value = static_cast<uint32_t>(value);
+    vector<byte> encoded_data;
+
+    do {
+        uint8_t current_byte = static_cast<uint8_t>(remaining_value & VARINT_DATA_MASK);
+        remaining_value >>= 7;
+
+        if (remaining_value != 0) {
+            current_byte = static_cast<uint8_t>(current_byte | VARINT_CONTINUATION_MASK);
+        }
+
+        encoded_data.push_back(static_cast<byte>(current_byte));
+    } while (remaining_value != 0);
+
+    return encoded_data;
 }
 
 }

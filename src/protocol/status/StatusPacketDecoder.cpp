@@ -1,4 +1,5 @@
 #include "protocol/status/StatusPacketDecoder.hpp"
+#include "protocol/status/StatusProtocolConstants.hpp"
 
 #include "codec/PacketReader.hpp"
 
@@ -22,7 +23,6 @@ namespace {
 
 constexpr int32_t STATUS_INFORMATION_PACKET_IDENTIFIER = 0x00;
 constexpr int32_t STATUS_PING_PACKET_IDENTIFIER = 0x01;
-constexpr size_t MAXIMUM_STATUS_RESPONSE_BYTE_COUNT = 131'068;
 
 }
 

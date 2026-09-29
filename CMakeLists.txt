@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_path(BOOST_INCLUDE_DIRECTORY boost/asio.hpp REQUIRED)
 find_package(Threads REQUIRED)
+find_package(nlohmann_json REQUIRED)
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -18,12 +19,15 @@ add_executable(
     src/codec/VarInt.cpp
     src/codec/PacketReader.cpp
     src/codec/MinecraftFrameDecoder.cpp
+    src/codec/MinecraftFrameEncoder.cpp
     src/protocol/HandshakePacketDecoder.cpp
     src/protocol/status/StatusPacketDecoder.cpp
+    src/protocol/status/StatusPacketEncoder.cpp
+    src/protocol/status/StatusResponseModifier.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
-target_link_libraries(m1tmc PRIVATE Threads::Threads)
+target_link_libraries(m1tmc PRIVATE Threads::Threads nlohmann_json::nlohmann_json)
 
 if(MSVC)
     target_compile_options(m1tmc PRIVATE /W4 /permissive-)
@@ -44,6 +48,7 @@ if(BUILD_TESTING)
         tests/CodecTests.cpp
         src/codec/VarInt.cpp
         src/codec/MinecraftFrameDecoder.cpp
+        src/codec/MinecraftFrameEncoder.cpp
     )
     target_include_directories(m1tmc_codec_tests PRIVATE src)
 
@@ -105,4 +110,27 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME status_tests COMMAND m1tmc_status_tests)
+
+    add_executable(
+        m1tmc_status_modifier_tests
+        tests/StatusResponseModifierTests.cpp
+        src/protocol/status/StatusResponseModifier.cpp
+
+    )
+    
+    target_include_directories(m1tmc_status_modifier_tests PRIVATE src)
+    target_link_libraries(m1tmc_status_modifier_tests PRIVATE nlohmann_json::nlohmann_json)
+
+    if(MSVC)
+        target_compile_options(m1tmc_status_modifier_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_status_modifier_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_status_modifier_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_status_modifier_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME status_modifier_tests COMMAND m1tmc_status_modifier_tests)
 endif()
