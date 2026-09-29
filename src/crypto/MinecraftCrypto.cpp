@@ -144,23 +144,13 @@ expected<vector<byte>, CryptoError> encrypt_with_minecraft_server_public_key(spa
 
     std::size_t encrypted_byte_count = 0;
 
-    if (EVP_PKEY_encrypt(
-            encryption_context.get(),
-            nullptr,
-            &encrypted_byte_count,
-            reinterpret_cast<const unsigned char*>(plaintext.data()),
-            plaintext.size()) <= 0) {
+    if (EVP_PKEY_encrypt(encryption_context.get(), nullptr, &encrypted_byte_count, reinterpret_cast<const unsigned char*>(plaintext.data()), plaintext.size()) <= 0) {
         return unexpected(CryptoError::RsaEncryptionFailed);
     }
 
     vector<byte> encrypted_data(encrypted_byte_count);
 
-    if (EVP_PKEY_encrypt(
-            encryption_context.get(),
-            reinterpret_cast<unsigned char*>(encrypted_data.data()),
-            &encrypted_byte_count,
-            reinterpret_cast<const unsigned char*>(plaintext.data()),
-            plaintext.size()) <= 0) {
+    if (EVP_PKEY_encrypt(encryption_context.get(), reinterpret_cast<unsigned char*>(encrypted_data.data()), &encrypted_byte_count, reinterpret_cast<const unsigned char*>(plaintext.data()), plaintext.size()) <= 0) {
         return unexpected(CryptoError::RsaEncryptionFailed);
     }
 
@@ -168,11 +158,7 @@ expected<vector<byte>, CryptoError> encrypt_with_minecraft_server_public_key(spa
     return encrypted_data;
 }
 
-expected<string, CryptoError> compute_minecraft_server_hash(
-    string_view server_identifier,
-    const MinecraftSharedSecret& shared_secret,
-    span<const byte> public_key_der
-) {
+expected<string, CryptoError> compute_minecraft_server_hash(string_view server_identifier, const MinecraftSharedSecret& shared_secret, span<const byte> public_key_der) {
     DigestContextPointer digest_context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
 
     if (!digest_context) {
@@ -183,8 +169,7 @@ expected<string, CryptoError> compute_minecraft_server_hash(
         return unexpected(CryptoError::DigestFailed);
     }
 
-    if (!server_identifier.empty() &&
-        EVP_DigestUpdate(digest_context.get(), server_identifier.data(), server_identifier.size()) != 1) {
+    if (!server_identifier.empty() && EVP_DigestUpdate(digest_context.get(), server_identifier.data(), server_identifier.size()) != 1) {
         return unexpected(CryptoError::DigestFailed);
     }
 
@@ -192,16 +177,14 @@ expected<string, CryptoError> compute_minecraft_server_hash(
         return unexpected(CryptoError::DigestFailed);
     }
 
-    if (!public_key_der.empty() &&
-        EVP_DigestUpdate(digest_context.get(), public_key_der.data(), public_key_der.size()) != 1) {
+    if (!public_key_der.empty() && EVP_DigestUpdate(digest_context.get(), public_key_der.data(), public_key_der.size()) != 1) {
         return unexpected(CryptoError::DigestFailed);
     }
 
     array<unsigned char, SHA1_DIGEST_BYTE_COUNT> digest{};
     unsigned int digest_byte_count = 0;
 
-    if (EVP_DigestFinal_ex(digest_context.get(), digest.data(), &digest_byte_count) != 1 ||
-        digest_byte_count != SHA1_DIGEST_BYTE_COUNT) {
+    if (EVP_DigestFinal_ex(digest_context.get(), digest.data(), &digest_byte_count) != 1 || digest_byte_count != SHA1_DIGEST_BYTE_COUNT) {
         return unexpected(CryptoError::DigestFailed);
     }
 

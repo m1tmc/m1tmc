@@ -33,6 +33,7 @@ add_executable(
     src/protocol/login/LoginPacketEncoder.cpp
     src/session/UpstreamLoginEncryption.cpp
     src/auth/MinecraftSessionJoin.cpp
+    src/auth/MinecraftAuthenticator.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})

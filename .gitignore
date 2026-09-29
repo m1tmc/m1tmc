@@ -1,5 +1,6 @@
 build/
 cmake-build-*/
+build-sanitized/
 
 .vscode/
 .idea/
@@ -15,3 +16,5 @@ compile_commands.json
 *.exe
 
 .DS_Store
+
+.env

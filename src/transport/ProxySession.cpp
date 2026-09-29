@@ -6,6 +6,8 @@
 #include "interception/StatusPacketInterceptor.hpp"
 #include "protocol/login/LoginPacketEncoder.hpp"
 #include "session/UpstreamLoginEncryption.hpp"
+#include "auth/MinecraftSessionJoin.hpp"
+#include "crypto/AesCfb8Cipher.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -55,9 +57,7 @@ string_view get_handshake_intent_name(HandshakeIntent intent) {
 
 }
 
-ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context)
-    : client_socket(move(client_socket)), server_socket(input_output_context) {
-}
+ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), minecraft_session(move(minecraft_session)) {}
 
 void ProxySession::connect_to_server(const tcp::endpoint& target_endpoint) {
     auto current_session = shared_from_this();
@@ -101,7 +101,32 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         return;
     }
 
-    inspect_client_data(span(client_receive_buffer.data(), received_byte_count));
+    const span<const std::byte> received_data(client_receive_buffer.data(), received_byte_count);
+
+    if (upstream_encryption_enabled) {
+        if (!upstream_encryptor) {
+            osyncstream(cout) << "Upstream encryption is enabled without an encryptor.\n";
+            close_connection();
+            return;
+        }
+
+        auto encrypted_data = upstream_encryptor->process(received_data);
+
+        if (!encrypted_data) {
+            osyncstream(cout) << "Client -> server encryption failed.\n";
+            close_connection();
+            return;
+        }
+
+        forward_encrypted_client_data_to_server(move(*encrypted_data));
+        return;
+    }
+
+    inspect_client_data(received_data);
+
+    if (connection_closed) {
+        return;
+    }
 
     auto current_session = shared_from_this();
 
@@ -120,6 +145,30 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
 
     if (protocol_state == ProtocolState::Status) {
         process_server_status_data(received_data);
+        return;
+    }
+
+    if (upstream_encryption_enabled) {
+        if (!upstream_decryptor) {
+            osyncstream(cout) << "Upstream encryption is enabled without a decryptor.\n";
+            close_connection();
+            return;
+        }
+
+        auto decrypted_data = upstream_decryptor->process(received_data);
+
+        if (!decrypted_data) {
+            osyncstream(cout) << "Server -> client decryption failed.\n";
+            close_connection();
+            return;
+        }
+
+        forward_transformed_server_data_to_client(move(*decrypted_data));
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Login) {
+        process_server_login_data(received_data);
         return;
     }
 
@@ -151,12 +200,6 @@ void ProxySession::disable_frame_inspection() {
     client_frame_inspection_enabled = false;
     server_frame_inspection_enabled = false;
     osyncstream(cout) << "Minecraft frame inspection stopped because the byte stream no longer matched unencrypted Minecraft framing.\n";
-}
-
-void ProxySession::disable_frame_inspection_for_encryption() {
-    client_frame_inspection_enabled = false;
-    server_frame_inspection_enabled = false;
-    osyncstream(cout) << "Login encryption enabled. Plaintext frame inspection stopped.\n";
 }
 
 void ProxySession::inspect_client_data(span<const std::byte> received_data) {
@@ -207,10 +250,6 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
         const MinecraftFrame& frame = **decoded_frame;
 
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
-
-        if (protocol_state == ProtocolState::Login) {
-            inspect_server_login_frame(frame);
-        }
     }
 }
 
@@ -437,7 +476,23 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
             osyncstream(cout) << "Client -> server Login Start was malformed.\n";
             return;
         }
+        
+        if (!minecraft_session) {
+            osyncstream(cout) << "No authenticated Minecraft session is available.\n";
+            close_connection();
+            return;
+        }
 
+        if (login_start->username != minecraft_session->profile_name) {
+            osyncstream(cout)
+                << "Local client profile does not match the authenticated m1tmc profile.\n"
+                << "  Client:        " << login_start->username << '\n'
+                << "  Authenticated: " << minecraft_session->profile_name << '\n';
+
+            close_connection();
+            return;
+        }
+        
         osyncstream(cout)
             << "Client -> server LOGIN START\n"
             << "  Username: " << login_start->username << '\n'
@@ -447,42 +502,88 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     }
 
     if (*packet_identifier == 0x01) {
-        const auto encryption_response = decode_encryption_response_packet(frame.packet_data);
-
-        if (!encryption_response) {
-            osyncstream(cout) << "Client -> server Encryption Response was malformed.\n";
-            return;
-        }
-
-        osyncstream(cout)
-            << "Client -> server ENCRYPTION RESPONSE\n"
-            << "  Encrypted shared secret: " << encryption_response->encrypted_shared_secret.size() << " bytes\n"
-            << "  Encrypted verify token:  " << encryption_response->encrypted_verify_token.size() << " bytes\n";
-
-        disable_frame_inspection_for_encryption();
+        osyncstream(cout) << "Unexpected Encryption Response from local client.\n";
+        close_connection();
         return;
     }
 
     osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
 }
 
-void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
-    const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
+void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
+    auto current_session = shared_from_this();
+    auto owned_encrypted_data = make_shared<vector<std::byte>>(move(encrypted_data));
 
-    if (!packet_identifier) {
-        osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
+    async_write(server_socket, buffer(*owned_encrypted_data), [current_session, owned_encrypted_data](const error_code& write_error, size_t transferred_byte_count) {
+        current_session->handle_server_write(write_error, transferred_byte_count);
+    });
+}
+
+void ProxySession::process_server_login_data(span<const std::byte> received_data) {
+    server_frame_decoder.append(received_data);
+
+    vector<std::byte> forwarded_data;
+
+    while (true) {
+        const auto decoded_frame = server_frame_decoder.next_frame();
+
+        if (!decoded_frame) {
+            osyncstream(cout) << "Server -> client Login frame stream could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        if (!decoded_frame->has_value()) {
+            break;
+        }
+
+        const MinecraftFrame& frame = **decoded_frame;
+        const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
+
+        if (!packet_identifier) {
+            osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+
+        if (*packet_identifier == 0x01) {
+            if (!forwarded_data.empty()) {
+                osyncstream(cout) << "Encryption Request followed other unforwarded Login packets.\n";
+                close_connection();
+                return;
+            }
+
+            handle_server_encryption_request(frame);
+            return;
+        }
+
+        const auto encoded_frame = encode_minecraft_frame(frame.packet_data);
+
+        if (!encoded_frame) {
+            osyncstream(cout) << "Server -> client Login frame could not be encoded.\n";
+            close_connection();
+            return;
+        }
+
+        forwarded_data.insert(forwarded_data.end(), encoded_frame->begin(), encoded_frame->end());
+    }
+
+    if (forwarded_data.empty()) {
+        read_from_server();
         return;
     }
 
-    if (*packet_identifier != 0x01) {
-        osyncstream(cout) << "Server -> client Login packet: id=" << *packet_identifier << '\n';
-        return;
-    }
+    forward_transformed_server_data_to_client(move(forwarded_data));
+}
 
+void ProxySession::handle_server_encryption_request(const MinecraftFrame& frame) {
     const auto encryption_request = decode_encryption_request_packet(frame.packet_data);
 
     if (!encryption_request) {
         osyncstream(cout) << "Server -> client Encryption Request was malformed.\n";
+        close_connection();
         return;
     }
 
@@ -497,25 +598,78 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
 
     if (!upstream_encryption) {
         osyncstream(cout) << "Upstream Login encryption could not be prepared.\n";
+        close_connection();
         return;
+    }
+
+    if (encryption_request->should_authenticate) {
+        const auto join_result = join_minecraft_session(*minecraft_session, upstream_encryption->server_hash);
+
+        if (!join_result) {
+            osyncstream(cout) << "Minecraft session authorization failed.\n";
+            close_connection();
+            return;
+        }
+
+        osyncstream(cout) << "Minecraft session authorization succeeded.\n";
     }
 
     const auto encoded_encryption_response = encode_encryption_response_packet(upstream_encryption->encryption_response);
 
     if (!encoded_encryption_response) {
         osyncstream(cout) << "Prepared upstream Encryption Response could not be encoded.\n";
+        close_connection();
         return;
     }
 
+    const auto encoded_frame = encode_minecraft_frame(*encoded_encryption_response);
+
+    if (!encoded_frame) {
+        osyncstream(cout) << "Prepared upstream Encryption Response frame could not be encoded.\n";
+        close_connection();
+        return;
+    }
+
+    auto encryptor = AesCfb8Cipher::create_encryptor(upstream_encryption->shared_secret);
+    auto decryptor = AesCfb8Cipher::create_decryptor(upstream_encryption->shared_secret);
+
+    if (!encryptor || !decryptor) {
+        osyncstream(cout) << "Upstream AES-128-CFB8 initialization failed.\n";
+        close_connection();
+        return;
+    }
+
+    upstream_encryptor.emplace(move(*encryptor));
+    upstream_decryptor.emplace(move(*decryptor));
+
     osyncstream(cout)
-        << "Prepared upstream online-mode encryption:\n"
+        << "Prepared authenticated upstream encryption:\n"
         << "  Server hash:             " << upstream_encryption->server_hash << '\n'
-        << "  Shared secret:           " << upstream_encryption->shared_secret.size() << " bytes\n"
         << "  Encrypted shared secret: " << upstream_encryption->encryption_response.encrypted_shared_secret.size() << " bytes\n"
         << "  Encrypted verify token:  " << upstream_encryption->encryption_response.encrypted_verify_token.size() << " bytes\n"
         << "  Encryption Response:     " << encoded_encryption_response->size() << " packet bytes\n";
 
-    prepared_upstream_login_encryption = move(*upstream_encryption);
+    send_upstream_encryption_response(*encoded_frame);
+}
+
+void ProxySession::send_upstream_encryption_response(vector<std::byte> encoded_frame) {
+    auto current_session = shared_from_this();
+    auto owned_encoded_frame = make_shared<vector<std::byte>>(move(encoded_frame));
+
+    async_write(server_socket, buffer(*owned_encoded_frame), [current_session, owned_encoded_frame](const error_code& write_error, size_t) {
+        if (write_error) {
+            current_session->close_connection();
+            return;
+        }
+
+        current_session->upstream_encryption_enabled = true;
+
+        osyncstream(cout)
+            << "Upstream ENCRYPTION RESPONSE sent.\n"
+            << "Upstream AES-128-CFB8 encryption enabled.\n";
+
+        current_session->read_from_server();
+    });
 }
 
 }

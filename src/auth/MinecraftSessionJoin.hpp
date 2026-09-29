@@ -8,9 +8,6 @@
 
 namespace m1tmc {
 
-std::expected<void, SessionJoinError> join_minecraft_session(
-    const MinecraftSession& session,
-    std::string_view server_hash
-);
+std::expected<void, SessionJoinError> join_minecraft_session(const MinecraftSession& session, std::string_view server_hash);
 
 }

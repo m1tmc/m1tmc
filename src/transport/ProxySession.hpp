@@ -2,7 +2,8 @@
 
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "protocol/ProtocolState.hpp"
-#include "session/PreparedUpstreamLoginEncryption.hpp"
+#include "auth/MinecraftSession.hpp"
+#include "crypto/AesCfb8Cipher.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -19,7 +20,7 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
-    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context);
+    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, std::shared_ptr<const MinecraftSession> minecraft_session);
     void connect_to_server(const boost::asio::ip::tcp::endpoint& target_endpoint);
 
 private:
@@ -43,8 +44,10 @@ private:
     void forward_server_receive_buffer_to_client(std::size_t received_byte_count);
     void forward_transformed_server_data_to_client(std::vector<std::byte> transformed_data);
     void inspect_client_login_frame(const MinecraftFrame& frame);
-    void inspect_server_login_frame(const MinecraftFrame& frame);
-    void disable_frame_inspection_for_encryption();
+    void process_server_login_data(std::span<const std::byte> received_data);
+    void handle_server_encryption_request(const MinecraftFrame& frame);
+    void send_upstream_encryption_response(std::vector<std::byte> encoded_frame);
+    void forward_encrypted_client_data_to_server(std::vector<std::byte> encrypted_data);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;
@@ -59,7 +62,10 @@ private:
     bool client_frame_inspection_enabled = true;
     bool server_frame_inspection_enabled = true;
     bool connection_closed = false;
-    std::optional<PreparedUpstreamLoginEncryption> prepared_upstream_login_encryption;
+    std::shared_ptr<const MinecraftSession> minecraft_session;
+    std::optional<AesCfb8Cipher> upstream_encryptor;
+    std::optional<AesCfb8Cipher> upstream_decryptor;
+    bool upstream_encryption_enabled = false;
 };
 
 }

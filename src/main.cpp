@@ -1,4 +1,6 @@
 #include "transport/ProxyServer.hpp"
+#include "auth/MinecraftSession.hpp"
+#include "auth/MinecraftAuthenticator.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -11,6 +13,9 @@
 #include <iostream>
 #include <optional>
 #include <string_view>
+#include <memory>
+#include <cstdlib>
+#include <utility>
 
 namespace {
 
@@ -27,6 +32,12 @@ using std::nullopt;
 using std::optional;
 using std::string_view;
 using std::uint16_t;
+using m1tmc::MinecraftSession;
+using std::make_shared;
+using m1tmc::authenticate_minecraft_account;
+using m1tmc::get_minecraft_authentication_error_message;
+using std::move;
+using std::cout;
 
 constexpr int EXPECTED_ARGUMENT_COUNT = 5;
 
@@ -71,7 +82,24 @@ int main(int argument_count, char* argument_values[]) {
     try {
         io_context input_output_context;
 
-        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), tcp::endpoint(target_address, *target_port));
+        const char* microsoft_client_identifier = std::getenv("M1TMC_MICROSOFT_CLIENT_ID");
+
+        if (microsoft_client_identifier == nullptr || *microsoft_client_identifier == '\0') {
+            cerr << "M1TMC_MICROSOFT_CLIENT_ID is not set.\n";
+            return 1;
+        }
+
+        auto minecraft_session = authenticate_minecraft_account(microsoft_client_identifier);
+
+        if (!minecraft_session) {
+            cerr << "Minecraft authentication failed: " << get_minecraft_authentication_error_message(minecraft_session.error()) << '\n';
+            return 1;
+        }
+
+        cout << "Authenticated as " << minecraft_session->profile_name << ".\n";
+
+        auto shared_minecraft_session = make_shared<const MinecraftSession>(move(*minecraft_session));
+        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), tcp::endpoint(target_address, *target_port), move(shared_minecraft_session));
         proxy_server.start();
 
         input_output_context.run();
