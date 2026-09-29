@@ -55,6 +55,7 @@ namespace {
 constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
 constexpr int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
 constexpr int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
+constexpr int32_t SET_COMPRESSION_PACKET_IDENTIFIER = 0x03;
 constexpr int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
 
 string_view get_handshake_intent_name(HandshakeIntent intent) {
@@ -354,7 +355,8 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
         const auto decoded_frame = client_frame_decoder.next_frame();
 
         if (!decoded_frame) {
-            disable_frame_inspection();
+            osyncstream(cout) << "Client -> server Minecraft frame stream could not be decoded.\n";
+            handle_inspection_failure();
             return;
         }
 
@@ -377,15 +379,15 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
         const auto packet_data = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
         if (!packet_data) {
             osyncstream(cout) << "Client -> server compressed Minecraft packet could not be decoded.\n";
-            close_connection();
+            handle_inspection_failure();
             return;
         }
 
         MinecraftFrame decoded_packet_frame{move(*packet_data)};
         inspect_client_frame(decoded_packet_frame);
 
-        if (connection_closed) {
-           return;
+        if (connection_closed || !client_frame_inspection_enabled) {
+            return;
         }
     }
 }
@@ -401,7 +403,8 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
         const auto decoded_frame = server_frame_decoder.next_frame();
 
         if (!decoded_frame) {
-            disable_frame_inspection();
+            osyncstream(cout) << "Server -> client Minecraft frame stream could not be decoded.\n";
+            handle_inspection_failure();
             return;
         }
 
@@ -410,34 +413,39 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
         }
 
         const MinecraftFrame& wire_frame = **decoded_frame;
+
         if (protocol_state != ProtocolState::Play) {
-            osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+            osyncstream(cout)
+                << "Server -> client Minecraft frame: length="
+                << wire_frame.packet_data.size()
+                << " bytes.\n";
         }
 
         if (!compression_threshold) {
-            if (protocol_state == ProtocolState::Play) {
-                inspect_play_frame(wire_frame, PacketDirection::ServerToClient);
+            inspect_server_frame(wire_frame);
+
+            if (connection_closed || !server_frame_inspection_enabled) {
+                return;
             }
 
             continue;
         }
 
-        auto packet_data = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
+        auto packet_data =
+            decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
 
         if (!packet_data) {
-            osyncstream(cout) << "Server -> client compressed Minecraft packet could not be decoded.\n";
-            close_connection();
+            osyncstream(cout)
+                << "Server -> client compressed Minecraft packet could not be decoded.\n";
+            handle_inspection_failure();
             return;
         }
 
         MinecraftFrame decoded_packet_frame{move(*packet_data)};
+        inspect_server_frame(decoded_packet_frame);
 
-        if (protocol_state == ProtocolState::Play) {
-            inspect_play_frame(decoded_packet_frame, PacketDirection::ServerToClient);
-
-            if (connection_closed) {
-                return;
-            }
+        if (connection_closed || !server_frame_inspection_enabled) {
+            return;
         }
     }
 }
@@ -518,6 +526,15 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         << "  Server address:    " << handshake_packet.server_address << '\n'
         << "  Server port:       " << handshake_packet.server_port << '\n'
         << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
+
+    if (proxy_mode == ProxyMode::Relay && !is_supported_interception_protocol(handshake_packet.protocol_version)) {
+        client_frame_inspection_enabled = false;
+        server_frame_inspection_enabled = false;
+
+        osyncstream(cout)
+            << "Relay mode: protocol " << handshake_packet.protocol_version
+            << " is not supported for packet inspection; continuing as raw relay.\n";
+    }
 }
 
 void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
@@ -738,13 +755,13 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     if (*packet_identifier == LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER) {
         if (!login_success_received) {
             osyncstream(cout) << "Client sent Login Acknowledged before Login Success.\n";
-            close_connection();
+            handle_inspection_failure();
             return;
         }
 
         if (frame.packet_data.size() != 1) {
             osyncstream(cout) << "Client -> server Login Acknowledged was malformed.\n";
-            close_connection();
+            handle_inspection_failure();
             return;
         }
         protocol_state = ProtocolState::Configuration;
@@ -760,7 +777,7 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
 
     if (!packet_identifier) {
         osyncstream(cout) << "Client -> server Configuration packet identifier could not be decoded.\n";
-        close_connection();
+        handle_inspection_failure();
         return;
     }
 
@@ -772,13 +789,13 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
 
     if (!finish_configuration) {
         osyncstream(cout) << "Client -> server Finish Configuration was malformed.\n";
-        close_connection();
+        handle_inspection_failure();
         return;
     }
 
     if (!finish_configuration_received) {
         osyncstream(cout) << "Client sent Finish Configuration before the server requested it.\n";
-        close_connection();
+        handle_inspection_failure();
         return;
     }
 
@@ -794,7 +811,7 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
 
     if (!packet) {
         osyncstream(cout) << direction_name << " Play packet could not be decoded.\n";
-        close_connection();
+        handle_inspection_failure();
         return;
     }
 
@@ -808,7 +825,7 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
 
     if (keep_alive.error() != PlayPacketDecodeError::UnexpectedPacketIdentifier) {
         osyncstream(cout) << direction_name << " Keep Alive packet was malformed.\n";
-        close_connection();
+        handle_inspection_failure();
         return;
     }
 
@@ -1151,6 +1168,97 @@ void ProxySession::send_upstream_encryption_response(vector<std::byte> encoded_f
 
         current_session->read_from_server();
     });
+}
+
+void ProxySession::handle_inspection_failure() {
+    if (is_inspection_failure_fatal(proxy_mode)) {
+        close_connection();
+        return;
+    }
+
+    disable_frame_inspection();
+}
+
+void ProxySession::inspect_server_frame(const MinecraftFrame& frame) {
+    if (protocol_state == ProtocolState::Login) {
+        inspect_server_login_frame(frame);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Configuration) {
+        inspect_server_configuration_frame(frame);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Play) {
+        inspect_play_frame(frame, PacketDirection::ServerToClient);
+    }
+}
+
+void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
+    const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
+
+    if (!packet_identifier) {
+        osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
+        handle_inspection_failure();
+        return;
+    }
+
+    if (*packet_identifier == SET_COMPRESSION_PACKET_IDENTIFIER) {
+        const auto set_compression = decode_set_compression_packet(frame.packet_data);
+
+        if (!set_compression) {
+            osyncstream(cout) << "Server -> client Set Compression was malformed.\n";
+            handle_inspection_failure();
+            return;
+        }
+
+        if (set_compression->threshold < 0) {
+            compression_threshold.reset();
+            osyncstream(cout) << "Server -> client SET COMPRESSION: disabled\n";
+        } else {
+            compression_threshold = set_compression->threshold;
+            osyncstream(cout) << "Server -> client SET COMPRESSION\n  Threshold: " << *compression_threshold << " bytes\n";
+        }
+
+        return;
+    }
+
+    if (*packet_identifier == LOGIN_SUCCESS_PACKET_IDENTIFIER) {
+        login_success_received = true;
+        osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
+    }
+}
+
+void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& frame) {
+    const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
+
+    if (!packet_identifier) {
+        osyncstream(cout) << "Server -> client Configuration packet identifier could not be decoded.\n";
+        handle_inspection_failure();
+        return;
+    }
+
+    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
+        return;
+    }
+
+    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data);
+
+    if (!finish_configuration) {
+        osyncstream(cout) << "Server -> client Finish Configuration was malformed.\n";
+        handle_inspection_failure();
+        return;
+    }
+
+    if (finish_configuration_received) {
+        osyncstream(cout) << "Server sent Finish Configuration more than once.\n";
+        handle_inspection_failure();
+        return;
+    }
+
+    finish_configuration_received = true;
+    osyncstream(cout) << "Server -> client FINISH CONFIGURATION\n";
 }
 
 }

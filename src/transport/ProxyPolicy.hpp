@@ -19,4 +19,8 @@ constexpr bool supports_protocol_for_mode(ProxyMode proxy_mode, std::int32_t pro
     return is_supported_interception_protocol(protocol_version);
 }
 
+constexpr bool is_inspection_failure_fatal(ProxyMode proxy_mode) {
+    return proxy_mode != ProxyMode::Relay;
+}
+
 }

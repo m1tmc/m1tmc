@@ -43,6 +43,7 @@ private:
     void inspect_client_status_frame(const MinecraftFrame& frame);
     void close_connection();
     void disable_frame_inspection();
+    void handle_inspection_failure();
     void inspect_client_frame(const MinecraftFrame& frame);
     void inspect_handshake_frame(const MinecraftFrame& frame);
     void process_server_status_data(std::span<const std::byte> received_data);
@@ -58,6 +59,9 @@ private:
     void process_initial_client_handshake_data(std::span<const std::byte> received_data);
     void forward_transformed_client_data_to_server(std::vector<std::byte> transformed_data);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
+    void inspect_server_frame(const MinecraftFrame& frame);
+    void inspect_server_login_frame(const MinecraftFrame& frame);
+    void inspect_server_configuration_frame(const MinecraftFrame& frame);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;
