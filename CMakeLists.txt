@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.20)
+project(m1tmc LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_path(BOOST_INCLUDE_DIRECTORY boost/asio.hpp REQUIRED)
+find_package(Threads REQUIRED)
+
+option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+add_executable(m1tmc src/main.cpp src/transport/ProxyServer.cpp src/transport/ProxySession.cpp)
+target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
+target_link_libraries(m1tmc PRIVATE Threads::Threads)
+
+if(MSVC)
+    target_compile_options(m1tmc PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(m1tmc PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(m1tmc PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(m1tmc PRIVATE -fsanitize=address,undefined)
+endif()

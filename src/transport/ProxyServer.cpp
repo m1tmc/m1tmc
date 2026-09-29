@@ -1,0 +1,55 @@
+#include "transport/ProxyServer.hpp"
+
+#include "transport/ProxySession.hpp"
+
+#include <iostream>
+#include <memory>
+#include <syncstream>
+#include <utility>
+
+namespace m1tmc {
+
+using boost::asio::io_context;
+using boost::asio::ip::tcp;
+using boost::system::error_code;
+using std::cout;
+using std::make_shared;
+using std::move;
+using std::osyncstream;
+
+ProxyServer::ProxyServer(io_context& input_output_context, const tcp::endpoint& listen_endpoint, const tcp::endpoint& target_endpoint)
+    : input_output_context(input_output_context), acceptor(input_output_context, listen_endpoint), target_endpoint(target_endpoint) {
+}
+
+void ProxyServer::start() {
+    osyncstream(cout) << "Listening on " << acceptor.local_endpoint().address().to_string() << ':' << acceptor.local_endpoint().port() << '\n';
+    osyncstream(cout) << "Forwarding to " << target_endpoint.address().to_string() << ':' << target_endpoint.port() << '\n';
+
+    accept_client();
+}
+
+void ProxyServer::accept_client() {
+    auto client_socket = make_shared<tcp::socket>(input_output_context);
+
+    acceptor.async_accept(*client_socket, [this, client_socket](const error_code& error) {
+        if (error) {
+            osyncstream(cout) << "Client accept failed: " << error.message() << '\n';
+            accept_client();
+            return;
+        }
+
+        error_code endpoint_error;
+        const auto client_endpoint = client_socket->remote_endpoint(endpoint_error);
+
+        if (!endpoint_error) {
+            osyncstream(cout) << "Client connected from " << client_endpoint.address().to_string() << ':' << client_endpoint.port() << '\n';
+        }
+
+        auto current_session = make_shared<ProxySession>(move(*client_socket), input_output_context);
+        current_session->connect_to_server(target_endpoint);
+
+        accept_client();
+    });
+}
+
+}
