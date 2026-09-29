@@ -15,7 +15,6 @@ using std::byte;
 using std::expected;
 using std::int32_t;
 using std::move;
-using std::size_t;
 using std::span;
 using std::unexpected;
 

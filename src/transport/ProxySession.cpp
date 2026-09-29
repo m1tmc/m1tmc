@@ -2,8 +2,7 @@
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
-#include "protocol/status/StatusPacketEncoder.hpp"
-#include "protocol/status/StatusResponseModifier.hpp"
+#include "interception/StatusPacketInterceptor.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -361,24 +360,24 @@ optional<vector<std::byte>> ProxySession::process_server_status_frame(const Mine
         << "Server -> client STATUS RESPONSE\n"
         << "  Original JSON: " << status_response_result->response_json << '\n';
 
-    const auto modified_status_response = replace_status_response_description(*status_response_result, STATUS_DESCRIPTION_OVERRIDE);
+    const auto interception_result = intercept_server_status_packet(frame.packet_data, STATUS_DESCRIPTION_OVERRIDE);
 
-    if (!modified_status_response) {
-        osyncstream(cout) << "Server -> client Status Response could not be modified.\n";
+    if (!interception_result) {
+        osyncstream(cout) << "Server -> client Status Response interception failed.\n";
         return nullopt;
     }
 
-    const auto encoded_status_response = encode_status_response_packet(*modified_status_response);
-
-    if (!encoded_status_response) {
-        osyncstream(cout) << "Modified Status Response could not be encoded.\n";
-        return nullopt;
+    if (!interception_result->has_value()) {
+        return frame.packet_data;
     }
 
-    osyncstream(cout)
-        << "  Modified JSON: " << modified_status_response->response_json << '\n';
+    const auto modified_status_response = decode_status_response_packet(**interception_result);
 
-    return *encoded_status_response;
+    if (modified_status_response) {
+        osyncstream(cout) << "  Modified JSON: " << modified_status_response->response_json << '\n';
+    }
+
+    return **interception_result;
 }
 
 }

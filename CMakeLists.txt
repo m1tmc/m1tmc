@@ -24,6 +24,7 @@ add_executable(
     src/protocol/status/StatusPacketDecoder.cpp
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
+    src/interception/StatusPacketInterceptor.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -133,4 +134,31 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME status_modifier_tests COMMAND m1tmc_status_modifier_tests)
+
+    add_executable(
+        m1tmc_status_interceptor_tests
+        tests/StatusPacketInterceptorTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/status/StatusPacketDecoder.cpp
+        src/protocol/status/StatusPacketEncoder.cpp
+        src/protocol/status/StatusResponseModifier.cpp
+        src/interception/StatusPacketInterceptor.cpp
+    )
+
+    target_include_directories(m1tmc_status_interceptor_tests PRIVATE src)
+    target_link_libraries(m1tmc_status_interceptor_tests PRIVATE nlohmann_json::nlohmann_json)
+
+    if(MSVC)
+        target_compile_options(m1tmc_status_interceptor_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_status_interceptor_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_status_interceptor_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_status_interceptor_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME status_interceptor_tests COMMAND m1tmc_status_interceptor_tests)
 endif()
