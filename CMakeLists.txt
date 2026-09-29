@@ -15,7 +15,9 @@ add_executable(m1tmc
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
     src/codec/VarInt.cpp
+    src/codec/PacketReader.cpp
     src/codec/MinecraftFrameDecoder.cpp
+    src/protocol/HandshakePacketDecoder.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -35,7 +37,12 @@ endif()
 include(CTest)
 
 if(BUILD_TESTING)
-    add_executable(m1tmc_codec_tests tests/CodecTests.cpp src/codec/VarInt.cpp src/codec/MinecraftFrameDecoder.cpp)
+    add_executable(
+        m1tmc_codec_tests
+        tests/CodecTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/MinecraftFrameDecoder.cpp
+    )
     target_include_directories(m1tmc_codec_tests PRIVATE src)
 
     if(MSVC)
@@ -50,4 +57,27 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME codec_tests COMMAND m1tmc_codec_tests)
+
+    add_executable(
+        m1tmc_handshake_tests
+        tests/HandshakePacketDecoderTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/HandshakePacketDecoder.cpp
+    )
+
+    target_include_directories(m1tmc_handshake_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_handshake_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_handshake_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_handshake_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_handshake_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+add_test(NAME handshake_tests COMMAND m1tmc_handshake_tests)
 endif()

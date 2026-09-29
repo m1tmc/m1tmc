@@ -1,4 +1,5 @@
 #include "transport/ProxySession.hpp"
+#include "protocol/HandshakePacketDecoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -7,6 +8,7 @@
 #include <span>
 #include <syncstream>
 #include <utility>
+#include <string_view>
 
 namespace m1tmc {
 
@@ -20,6 +22,23 @@ using std::move;
 using std::osyncstream;
 using std::size_t;
 using std::span;
+using std::string_view;
+
+namespace {
+
+string_view get_handshake_intent_name(HandshakeIntent intent) {
+    if (intent == HandshakeIntent::Status) {
+        return "Status";
+    }
+
+    if (intent == HandshakeIntent::Login) {
+        return "Login";
+    }
+
+    return "Transfer";
+}
+
+}
 
 ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context)
     : client_socket(move(client_socket)), server_socket(input_output_context) {
@@ -131,6 +150,7 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
 
     for (const MinecraftFrame& frame : *decoded_frames) {
         osyncstream(cout) << "Client -> server Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+        inspect_client_frame(frame);
     }
 }
 
@@ -165,6 +185,37 @@ void ProxySession::close_connection() {
     server_socket.close(ignored_error);
 
     osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
+}
+
+void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
+    if (protocol_state == ProtocolState::Handshake) {
+        inspect_handshake_frame(frame);
+    }
+}
+
+void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
+    const auto handshake_result = decode_handshake_packet(frame.packet_data);
+
+    if (!handshake_result) {
+        osyncstream(cout) << "Handshake inspection failed because the packet was malformed or unsupported.\n";
+        disable_frame_inspection();
+        return;
+    }
+
+    const HandshakePacket& handshake_packet = *handshake_result;
+
+    if (handshake_packet.intent == HandshakeIntent::Status) {
+        protocol_state = ProtocolState::Status;
+    } else {
+        protocol_state = ProtocolState::Login;
+    }
+
+    osyncstream(cout)
+        << "Handshake:\n"
+        << "  Protocol version: " << handshake_packet.protocol_version << '\n'
+        << "  Server address:    " << handshake_packet.server_address << '\n'
+        << "  Server port:       " << handshake_packet.server_port << '\n'
+        << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
 }
 
 }
