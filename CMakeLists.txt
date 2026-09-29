@@ -29,15 +29,17 @@ add_executable(
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
     src/protocol/login/LoginPacketDecoder.cpp
+    src/protocol/login/LoginPacketEncoder.cpp
+    src/protocol/MinecraftPacketDecoder.cpp
     src/protocol/configuration/ConfigurationPacketDecoder.cpp
     src/interception/StatusPacketInterceptor.cpp
     src/crypto/MinecraftCrypto.cpp
     src/crypto/AesCfb8Cipher.cpp
-    src/protocol/login/LoginPacketEncoder.cpp
     src/session/UpstreamLoginEncryption.cpp
     src/auth/MinecraftSessionJoin.cpp
     src/auth/MinecraftAuthenticator.cpp
     src/codec/MinecraftCompression.cpp
+    src/protocol/play/PlayPacketDecoder.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -332,4 +334,49 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME configuration_tests COMMAND m1tmc_configuration_tests)
+
+    add_executable(
+        m1tmc_packet_tests
+        tests/MinecraftPacketDecoderTests.cpp
+        src/codec/VarInt.cpp
+        src/protocol/MinecraftPacketDecoder.cpp
+    )
+
+    target_include_directories(m1tmc_packet_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_packet_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_packet_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_packet_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_packet_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME packet_tests COMMAND m1tmc_packet_tests)
+
+    add_executable(
+        m1tmc_play_tests
+        tests/PlayPacketDecoderTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/play/PlayPacketDecoder.cpp
+    )
+
+    target_include_directories(m1tmc_play_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_tests COMMAND m1tmc_play_tests)
 endif()

@@ -14,6 +14,7 @@
 #include "codec/VarInt.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -281,6 +282,12 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
             return;
         }
 
+        inspect_server_data(*decrypted_data);
+
+        if (connection_closed) {
+            return;
+        }
+
         forward_transformed_server_data_to_client(move(*decrypted_data));
         return;
     }
@@ -348,6 +355,9 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
         osyncstream(cout) << "Client -> server Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
         if (!compression_threshold) {
             inspect_client_frame(wire_frame);
+            if (connection_closed) {
+                return;
+            }
             continue;
         }
 
@@ -360,6 +370,10 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
 
         MinecraftFrame decoded_packet_frame{move(*packet_data)};
         inspect_client_frame(decoded_packet_frame);
+
+        if (connection_closed) {
+           return;
+        }
     }
 }
 
@@ -382,9 +396,35 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
             return;
         }
 
-        const MinecraftFrame& frame = **decoded_frame;
+        const MinecraftFrame& wire_frame = **decoded_frame;
 
-        osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+        osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+
+        if (!compression_threshold) {
+            if (protocol_state == ProtocolState::Play) {
+                inspect_play_frame(wire_frame, "Server -> client");
+            }
+
+            continue;
+        }
+
+        auto packet_data = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
+
+        if (!packet_data) {
+            osyncstream(cout) << "Server -> client compressed Minecraft packet could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        MinecraftFrame decoded_packet_frame{move(*packet_data)};
+
+        if (protocol_state == ProtocolState::Play) {
+            inspect_play_frame(decoded_packet_frame, "Server -> client");
+
+            if (connection_closed) {
+                return;
+            }
+        }
     }
 }
 
@@ -422,6 +462,11 @@ void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
 
     if (protocol_state == ProtocolState::Configuration) {
         inspect_client_configuration_frame(frame);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Play) {
+        inspect_play_frame(frame, "Client -> server");
     }
 }
 
@@ -726,6 +771,21 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
     protocol_state = ProtocolState::Play;
 
     osyncstream(cout) << "Client -> server FINISH CONFIGURATION\n" << "Protocol state: Configuration -> Play\n";
+}
+
+void ProxySession::inspect_play_frame(const MinecraftFrame& frame, string_view direction) {
+    const auto packet = decode_minecraft_packet(frame.packet_data);
+
+    if (!packet) {
+        osyncstream(cout) << direction << " Play packet could not be decoded.\n";
+        close_connection();
+        return;
+    }
+
+    osyncstream(cout)
+        << direction << " PLAY packet\n"
+        << "  ID:      " << packet->identifier << '\n'
+        << "  Payload: " << packet->payload.size() << " bytes\n";
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
