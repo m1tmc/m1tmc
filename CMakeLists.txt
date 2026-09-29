@@ -29,6 +29,8 @@ add_executable(
     src/interception/StatusPacketInterceptor.cpp
     src/crypto/MinecraftCrypto.cpp
     src/crypto/AesCfb8Cipher.cpp
+    src/protocol/login/LoginPacketEncoder.cpp
+    src/session/UpstreamLoginEncryption.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -211,4 +213,31 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME crypto_tests COMMAND m1tmc_crypto_tests)
+
+    add_executable(
+        m1tmc_upstream_login_encryption_tests
+        tests/UpstreamLoginEncryptionTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/crypto/MinecraftCrypto.cpp
+        src/protocol/login/LoginPacketDecoder.cpp
+        src/protocol/login/LoginPacketEncoder.cpp
+        src/session/UpstreamLoginEncryption.cpp
+    )
+
+    target_include_directories(m1tmc_upstream_login_encryption_tests PRIVATE src)
+    target_link_libraries(m1tmc_upstream_login_encryption_tests PRIVATE OpenSSL::Crypto)
+
+    if(MSVC)
+        target_compile_options(m1tmc_upstream_login_encryption_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_upstream_login_encryption_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_upstream_login_encryption_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_upstream_login_encryption_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME upstream_login_encryption_tests COMMAND m1tmc_upstream_login_encryption_tests)
 endif()

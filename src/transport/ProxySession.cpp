@@ -4,6 +4,8 @@
 #include "protocol/login/LoginPacketDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "interception/StatusPacketInterceptor.hpp"
+#include "protocol/login/LoginPacketEncoder.hpp"
+#include "session/UpstreamLoginEncryption.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -490,5 +492,30 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
         << "  Public key:          " << encryption_request->public_key.size() << " bytes\n"
         << "  Verify token:        " << encryption_request->verify_token.size() << " bytes\n"
         << "  Should authenticate: " << (encryption_request->should_authenticate ? "yes" : "no") << '\n';
+
+    auto upstream_encryption = prepare_upstream_login_encryption(*encryption_request);
+
+    if (!upstream_encryption) {
+        osyncstream(cout) << "Upstream Login encryption could not be prepared.\n";
+        return;
+    }
+
+    const auto encoded_encryption_response = encode_encryption_response_packet(upstream_encryption->encryption_response);
+
+    if (!encoded_encryption_response) {
+        osyncstream(cout) << "Prepared upstream Encryption Response could not be encoded.\n";
+        return;
+    }
+
+    osyncstream(cout)
+        << "Prepared upstream online-mode encryption:\n"
+        << "  Server hash:             " << upstream_encryption->server_hash << '\n'
+        << "  Shared secret:           " << upstream_encryption->shared_secret.size() << " bytes\n"
+        << "  Encrypted shared secret: " << upstream_encryption->encryption_response.encrypted_shared_secret.size() << " bytes\n"
+        << "  Encrypted verify token:  " << upstream_encryption->encryption_response.encrypted_verify_token.size() << " bytes\n"
+        << "  Encryption Response:     " << encoded_encryption_response->size() << " packet bytes\n";
+
+    prepared_upstream_login_encryption = move(*upstream_encryption);
 }
+
 }

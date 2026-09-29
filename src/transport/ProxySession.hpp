@@ -2,6 +2,7 @@
 
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "protocol/ProtocolState.hpp"
+#include "session/PreparedUpstreamLoginEncryption.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -58,6 +59,7 @@ private:
     bool client_frame_inspection_enabled = true;
     bool server_frame_inspection_enabled = true;
     bool connection_closed = false;
+    std::optional<PreparedUpstreamLoginEncryption> prepared_upstream_login_encryption;
 };
 
 }
