@@ -48,6 +48,8 @@ private:
     void forward_transformed_server_data_to_client(std::vector<std::byte> transformed_data);
     void inspect_client_login_frame(const MinecraftFrame& frame);
     void process_server_login_data(std::span<const std::byte> received_data);
+    void inspect_client_configuration_frame(const MinecraftFrame& frame);
+    void process_server_configuration_data(std::span<const std::byte> received_data);
     void handle_server_encryption_request(const MinecraftFrame& frame);
     void send_upstream_encryption_response(std::vector<std::byte> encoded_frame);
     void forward_encrypted_client_data_to_server(std::vector<std::byte> encrypted_data);
@@ -67,6 +69,7 @@ private:
     std::optional<std::int32_t> client_protocol_version;
     std::optional<std::int32_t> compression_threshold;
     bool login_success_received = false;
+    bool finish_configuration_received = false;
     std::uint64_t client_to_server_byte_count = 0;
     std::uint64_t server_to_client_byte_count = 0;
     bool client_frame_inspection_enabled = true;

@@ -13,6 +13,7 @@
 #include "transport/ProxyPolicy.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
+#include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -48,8 +49,9 @@ using std::int32_t;
 namespace {
 
 constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
-constexpr std::int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
-constexpr std::int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
+constexpr int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
+constexpr int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
+constexpr int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
 
 string_view get_handshake_intent_name(HandshakeIntent intent) {
     if (intent == HandshakeIntent::Status) {
@@ -274,12 +276,22 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
             return;
         }
 
+        if (protocol_state == ProtocolState::Configuration) {
+            process_server_configuration_data(*decrypted_data);
+            return;
+        }
+
         forward_transformed_server_data_to_client(move(*decrypted_data));
         return;
     }
 
     if (protocol_state == ProtocolState::Login) {
         process_server_login_data(received_data);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Configuration) {
+        process_server_configuration_data(received_data);
         return;
     }
 
@@ -405,6 +417,11 @@ void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
 
     if (protocol_state == ProtocolState::Login) {
         inspect_client_login_frame(frame);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Configuration) {
+        inspect_client_configuration_frame(frame);
     }
 }
 
@@ -679,6 +696,38 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
 }
 
+void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& frame) {
+    const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
+
+    if (!packet_identifier) {
+        osyncstream(cout) << "Client -> server Configuration packet identifier could not be decoded.\n";
+        close_connection();
+        return;
+    }
+
+    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
+        return;
+    }
+
+    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data);
+
+    if (!finish_configuration) {
+        osyncstream(cout) << "Client -> server Finish Configuration was malformed.\n";
+        close_connection();
+        return;
+    }
+
+    if (!finish_configuration_received) {
+        osyncstream(cout) << "Client sent Finish Configuration before the server requested it.\n";
+        close_connection();
+        return;
+    }
+
+    protocol_state = ProtocolState::Play;
+
+    osyncstream(cout) << "Client -> server FINISH CONFIGURATION\n" << "Protocol state: Configuration -> Play\n";
+}
+
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
     auto current_session = shared_from_this();
     auto owned_encrypted_data = make_shared<vector<std::byte>>(move(encrypted_data));
@@ -796,6 +845,92 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
         const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
         if (!encoded_frame) {
             osyncstream(cout) << "Server -> client Login frame could not be encoded.\n";
+            close_connection();
+            return;
+        }
+
+        forwarded_data.insert(forwarded_data.end(), encoded_frame->begin(), encoded_frame->end());
+    }
+
+    if (forwarded_data.empty()) {
+        read_from_server();
+        return;
+    }
+
+    forward_transformed_server_data_to_client(move(forwarded_data));
+}
+
+void ProxySession::process_server_configuration_data(span<const std::byte> received_data) {
+    server_frame_decoder.append(received_data);
+
+    vector<std::byte> forwarded_data;
+
+    while (true) {
+        const auto decoded_frame = server_frame_decoder.next_frame();
+
+        if (!decoded_frame) {
+            osyncstream(cout) << "Server -> client Configuration frame stream could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        if (!decoded_frame->has_value()) {
+            break;
+        }
+
+        const MinecraftFrame& wire_frame = **decoded_frame;
+
+        vector<std::byte> decoded_packet_data;
+
+        if (compression_threshold) {
+            auto decompressed_packet = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
+
+            if (!decompressed_packet) {
+                osyncstream(cout) << "Server -> client compressed Configuration packet could not be decoded.\n";
+                close_connection();
+                return;
+            }
+
+            decoded_packet_data = move(*decompressed_packet);
+        } else {
+            decoded_packet_data = wire_frame.packet_data;
+        }
+
+        const MinecraftFrame decoded_packet_frame{move(decoded_packet_data)};
+        const auto packet_identifier = decode_configuration_packet_identifier(decoded_packet_frame.packet_data);
+
+        if (!packet_identifier) {
+            osyncstream(cout) << "Server -> client Configuration packet identifier could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+
+        if (*packet_identifier == FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
+            const auto finish_configuration = decode_finish_configuration_packet(decoded_packet_frame.packet_data);
+
+            if (!finish_configuration) {
+                osyncstream(cout) << "Server -> client Finish Configuration was malformed.\n";
+                close_connection();
+                return;
+            }
+
+            if (finish_configuration_received) {
+                osyncstream(cout) << "Server sent Finish Configuration more than once.\n";
+                close_connection();
+                return;
+            }
+
+            finish_configuration_received = true;
+
+            osyncstream(cout) << "Server -> client FINISH CONFIGURATION\n";
+        }
+
+        const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
+
+        if (!encoded_frame) {
+            osyncstream(cout) << "Server -> client Configuration frame could not be encoded.\n";
             close_connection();
             return;
         }

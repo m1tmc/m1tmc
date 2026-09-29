@@ -6,7 +6,8 @@ enum class ProtocolState {
     Handshake,
     Status,
     Login,
-    Configuration
+    Configuration,
+    Play
 };
 
 }
