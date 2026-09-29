@@ -10,6 +10,8 @@
 #include "crypto/AesCfb8Cipher.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "transport/ProxyPolicy.hpp"
+#include "codec/VarInt.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -59,12 +61,12 @@ string_view get_handshake_intent_name(HandshakeIntent intent) {
 
 }
 
-ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), proxy_mode(proxy_mode), minecraft_session(move(minecraft_session)) {}
+ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), upstream_target(move(upstream_target)), proxy_mode(proxy_mode), minecraft_session(move(minecraft_session)) {}
 
-void ProxySession::connect_to_server(const tcp::endpoint& target_endpoint) {
+void ProxySession::connect_to_server() {
     auto current_session = shared_from_this();
 
-    server_socket.async_connect(target_endpoint, [current_session](const error_code& error) {
+    server_socket.async_connect(upstream_target.endpoint, [current_session](const error_code& error) {
         if (error) {
             osyncstream(cout) << "Server connection failed: " << error.message() << '\n';
             current_session->close_connection();
@@ -104,6 +106,10 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
     }
 
     const span<const std::byte> received_data(client_receive_buffer.data(), received_byte_count);
+    if (protocol_state == ProtocolState::Handshake) {
+        process_initial_client_handshake_data(received_data);
+        return;
+    }
 
     if (upstream_encryption_enabled) {
         if (!upstream_encryptor) {
@@ -135,6 +141,94 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
     async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
         current_session->handle_server_write(write_error, transferred_byte_count);
     });
+}
+
+void ProxySession::process_initial_client_handshake_data(span<const std::byte> received_data) {
+    initial_client_data_buffer.insert(initial_client_data_buffer.end(), received_data.begin(), received_data.end());
+
+    const auto packet_length_result = decode_varint(initial_client_data_buffer);
+
+    if (!packet_length_result) {
+        osyncstream(cout) << "Initial Minecraft Handshake has a malformed packet length.\n";
+        close_connection();
+        return;
+    }
+
+    if (!packet_length_result->has_value()) {
+        read_from_client();
+        return;
+    }
+
+    const auto packet_length = **packet_length_result;
+    if (packet_length.value <= 0 || static_cast<size_t>(packet_length.value) > MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE) {
+        osyncstream(cout) << "Initial Minecraft Handshake packet length is invalid.\n";
+        close_connection();
+        return;
+    }
+
+    const size_t packet_data_size = static_cast<size_t>(packet_length.value);
+    const size_t complete_frame_size = packet_length.encoded_byte_count + packet_data_size;
+    if (initial_client_data_buffer.size() < complete_frame_size) {
+        read_from_client();
+        return;
+    }
+
+    const span<const std::byte> packet_data(initial_client_data_buffer.data() + packet_length.encoded_byte_count, packet_data_size);
+    const auto handshake_result = decode_handshake_packet(packet_data);
+    if (!handshake_result) {
+        osyncstream(cout) << "Initial Minecraft Handshake could not be decoded.\n";
+        close_connection();
+        return;
+    }
+
+    MinecraftFrame handshake_frame{vector<std::byte>(packet_data.begin(), packet_data.end())};
+
+    osyncstream(cout) << "Client -> server Minecraft frame: length=" << handshake_frame.packet_data.size() << " bytes.\n";
+    inspect_handshake_frame(handshake_frame);
+    if (connection_closed) {
+        return;
+    }
+
+    HandshakePacket rewritten_handshake = *handshake_result;
+    rewritten_handshake.server_address = upstream_target.host;
+    rewritten_handshake.server_port = upstream_target.port;
+
+    const auto rewritten_packet = encode_handshake_packet(rewritten_handshake);
+    if (!rewritten_packet) {
+        osyncstream(cout) << "Rewritten Minecraft Handshake could not be encoded.\n";
+        close_connection();
+        return;
+    }
+
+    const auto rewritten_frame = encode_minecraft_frame(*rewritten_packet);
+    if (!rewritten_frame) {
+        osyncstream(cout) << "Rewritten Minecraft Handshake frame could not be encoded.\n";
+        close_connection();
+        return;
+    }
+
+    vector<std::byte> transformed_data = *rewritten_frame;
+
+    const size_t trailing_byte_count = initial_client_data_buffer.size() - complete_frame_size;
+
+    if (trailing_byte_count != 0) {
+        const span<const std::byte> trailing_data(initial_client_data_buffer.data() + complete_frame_size, trailing_byte_count);
+
+        inspect_client_data(trailing_data);
+        if (connection_closed) {
+            return;
+        }
+
+        transformed_data.insert(transformed_data.end(), trailing_data.begin(), trailing_data.end());
+    }
+
+    osyncstream(cout)
+        << "Rewritten upstream Handshake:\n"
+        << "  Server address: " << rewritten_handshake.server_address << '\n'
+        << "  Server port:    " << rewritten_handshake.server_port << '\n';
+
+    initial_client_data_buffer.clear();
+    forward_transformed_client_data_to_server(move(transformed_data));
 }
 
 void ProxySession::handle_server_read(const error_code& error, size_t received_byte_count) {
@@ -375,6 +469,15 @@ void ProxySession::forward_transformed_server_data_to_client(vector<std::byte> t
 
     async_write(client_socket, buffer(*owned_transformed_data), [current_session, owned_transformed_data](const error_code& write_error, size_t transferred_byte_count) {
         current_session->handle_client_write(write_error, transferred_byte_count);
+    });
+}
+
+void ProxySession::forward_transformed_client_data_to_server(vector<std::byte> transformed_data) {
+    auto current_session = shared_from_this();
+    auto owned_transformed_data = make_shared<vector<std::byte>>(move(transformed_data));
+
+    async_write(server_socket, buffer(*owned_transformed_data), [current_session, owned_transformed_data](const error_code& write_error, size_t transferred_byte_count) {
+        current_session->handle_server_write(write_error, transferred_byte_count);
     });
 }
 

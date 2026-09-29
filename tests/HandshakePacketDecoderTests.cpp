@@ -1,4 +1,5 @@
 #include "protocol/HandshakePacketDecoder.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
 
 #include <array>
 #include <cstddef>
@@ -8,7 +9,9 @@
 namespace {
 
 using m1tmc::HandshakeIntent;
+using m1tmc::HandshakePacket;
 using m1tmc::decode_handshake_packet;
+using m1tmc::encode_handshake_packet;
 using std::array;
 using std::byte;
 using std::runtime_error;
@@ -54,10 +57,25 @@ void test_invalid_handshake_intent() {
     require(!result.has_value(), "Unknown handshake intent should be rejected.");
 }
 
+void test_handshake_round_trip() {
+    const HandshakePacket original_packet{772, "server", 25565, HandshakeIntent::Login};
+    
+    const auto encoded_packet = encode_handshake_packet(original_packet);
+    require(encoded_packet.has_value(), "Valid handshake should encode.");
+
+    const auto decoded_packet = decode_handshake_packet(*encoded_packet);
+    require(decoded_packet.has_value(), "Encoded handshake should decode.");
+    require(decoded_packet->protocol_version == original_packet.protocol_version, "Protocol version should survive round trip.");
+    require(decoded_packet->server_address == original_packet.server_address, "Server address should survive round trip.");
+    require(decoded_packet->server_port == original_packet.server_port, "Server port should survive round trip.");
+    require(decoded_packet->intent == original_packet.intent, "Handshake intent should survive round trip.");
+}
+
 }
 
 int main() {
     test_status_handshake();
     test_invalid_handshake_intent();
+    test_handshake_round_trip();
     return 0;
 }

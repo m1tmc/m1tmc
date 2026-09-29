@@ -5,6 +5,7 @@
 #include "auth/MinecraftSession.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 #include "transport/ProxyMode.hpp"
+#include "transport/UpstreamTarget.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -21,12 +22,13 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
-    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session);
-    void connect_to_server(const boost::asio::ip::tcp::endpoint& target_endpoint);
+    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session);
+    void connect_to_server();
 
 private:
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
-
+    static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
+    
     void start_relay();
     void read_from_client();
     void read_from_server();
@@ -49,10 +51,13 @@ private:
     void handle_server_encryption_request(const MinecraftFrame& frame);
     void send_upstream_encryption_response(std::vector<std::byte> encoded_frame);
     void forward_encrypted_client_data_to_server(std::vector<std::byte> encrypted_data);
+    void process_initial_client_handshake_data(std::span<const std::byte> received_data);
+    void forward_transformed_client_data_to_server(std::vector<std::byte> transformed_data);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;
+    UpstreamTarget upstream_target;
     std::array<std::byte, RELAY_BUFFER_SIZE> client_receive_buffer{};
     std::array<std::byte, RELAY_BUFFER_SIZE> server_receive_buffer{};
     MinecraftFrameDecoder client_frame_decoder;
@@ -69,6 +74,7 @@ private:
     std::optional<AesCfb8Cipher> upstream_encryptor;
     std::optional<AesCfb8Cipher> upstream_decryptor;
     bool upstream_encryption_enabled = false;
+    std::vector<std::byte> initial_client_data_buffer;
 };
 
 }

@@ -23,6 +23,7 @@ add_executable(
     src/codec/MinecraftFrameDecoder.cpp
     src/codec/MinecraftFrameEncoder.cpp
     src/protocol/HandshakePacketDecoder.cpp
+    src/protocol/HandshakePacketEncoder.cpp
     src/protocol/status/StatusPacketDecoder.cpp
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
@@ -88,6 +89,7 @@ if(BUILD_TESTING)
         src/codec/VarInt.cpp
         src/codec/PacketReader.cpp
         src/protocol/HandshakePacketDecoder.cpp
+        src/protocol/HandshakePacketEncoder.cpp
     )
 
     target_include_directories(m1tmc_handshake_tests PRIVATE src)

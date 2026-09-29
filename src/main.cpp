@@ -3,6 +3,7 @@
 #include "transport/ProxyMode.hpp"
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxyPolicy.hpp"
+#include "transport/UpstreamTarget.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -43,6 +44,7 @@ using std::shared_ptr;
 using std::string_view;
 using std::uint16_t;
 using m1tmc::requires_minecraft_authentication;
+using m1tmc::UpstreamTarget;
 
 constexpr int EXPECTED_ARGUMENT_COUNT = 7;
 
@@ -116,6 +118,8 @@ int main(int argument_count, char* argument_values[]) {
         }
 
         const tcp::endpoint target_endpoint = resolved_targets.begin()->endpoint();
+        const UpstreamTarget upstream_target{argument_values[5], *target_port, target_endpoint};
+        
         shared_ptr<const MinecraftSession> minecraft_session;
 
         if (requires_minecraft_authentication(*proxy_mode)) {
@@ -137,7 +141,7 @@ int main(int argument_count, char* argument_values[]) {
             minecraft_session = make_shared<const MinecraftSession>(move(*authentication_result));
         }
 
-        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), target_endpoint, *proxy_mode, move(minecraft_session));
+        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, move(minecraft_session));
         proxy_server.start();
         input_output_context.run();
     } catch (const exception& exception) {
