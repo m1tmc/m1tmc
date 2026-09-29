@@ -16,6 +16,7 @@
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -807,7 +808,17 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
-    osyncstream(cout) << direction_name << " PLAY packet\n" << "  ID:      " << packet->identifier << '\n' << "  Payload: " << packet->payload.size() << " bytes\n";
+    const auto packet_name = get_play_packet_name(packet->identifier, direction);
+    osyncstream output(cout);
+    output << direction_name << " PLAY packet\n";
+
+    if (packet_name) {
+        output << "  Name:    " << *packet_name << '\n';
+    } else {
+        output << "  Name:    unknown\n";
+    }
+
+    output << "  ID:      " << packet->identifier << '\n' << "  Payload: " << packet->payload.size() << " bytes\n";
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
