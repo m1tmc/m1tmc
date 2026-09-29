@@ -16,7 +16,7 @@
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
-#include "protocol/play/PlayPacketName.hpp"
+#include "protocol/play/PlayPacketObserver.hpp"
 #include "protocol/play/PlayPacketLogging.hpp"
 
 #include <boost/asio/buffer.hpp>
@@ -807,7 +807,7 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
 void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction) {
     const string_view direction_name = get_packet_direction_name(direction);
 
-    const auto packet = decode_minecraft_packet(frame.packet_data);
+    auto packet = decode_minecraft_packet(frame.packet_data);
 
     if (!packet) {
         osyncstream(cout) << direction_name << " Play packet could not be decoded.\n";
@@ -819,7 +819,6 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
 
     if (keep_alive) {
         osyncstream(cout) << direction_name << " KEEP ALIVE\n" << "  ID: " << keep_alive->identifier << '\n';
-
         return;
     }
 
@@ -829,21 +828,28 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
-    if (!should_log_play_packet(packet->identifier, direction, play_log_mode)) {
+    PlayPacketObservation observation =
+        make_play_packet_observation(move(*packet), direction);
+
+    if (!should_log_play_packet(
+            observation.identifier,
+            observation.direction,
+            play_log_mode)) {
         return;
     }
 
-    const auto packet_name = get_play_packet_name(packet->identifier, direction);
     osyncstream output(cout);
     output << direction_name << " PLAY packet\n";
 
-    if (packet_name) {
-        output << "  Name:    " << *packet_name << '\n';
+    if (observation.name) {
+        output << "  Name:    " << *observation.name << '\n';
     } else {
         output << "  Name:    unknown\n";
     }
 
-    output << "  ID:      " << packet->identifier << '\n' << "  Payload: " << packet->payload.size() << " bytes\n";
+    output
+        << "  ID:      " << observation.identifier << '\n'
+        << "  Payload: " << observation.payload.size() << " bytes\n";
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
