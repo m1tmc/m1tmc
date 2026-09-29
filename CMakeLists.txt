@@ -9,6 +9,7 @@ find_path(BOOST_INCLUDE_DIRECTORY boost/asio.hpp REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(CURL REQUIRED)
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -31,10 +32,18 @@ add_executable(
     src/crypto/AesCfb8Cipher.cpp
     src/protocol/login/LoginPacketEncoder.cpp
     src/session/UpstreamLoginEncryption.cpp
+    src/auth/MinecraftSessionJoin.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
-target_link_libraries(m1tmc PRIVATE Threads::Threads nlohmann_json::nlohmann_json OpenSSL::Crypto)
+target_link_libraries(
+    m1tmc
+    PRIVATE
+    Threads::Threads
+    nlohmann_json::nlohmann_json 
+    OpenSSL::Crypto
+    CURL::libcurl
+  )
 
 if(MSVC)
     target_compile_options(m1tmc PRIVATE /W4 /permissive-)
@@ -240,4 +249,26 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME upstream_login_encryption_tests COMMAND m1tmc_upstream_login_encryption_tests)
+
+    add_executable(
+        m1tmc_session_join_tests
+        tests/MinecraftSessionJoinTests.cpp
+        src/auth/MinecraftSessionJoin.cpp
+    )
+
+    target_include_directories(m1tmc_session_join_tests PRIVATE src)
+    target_link_libraries(m1tmc_session_join_tests PRIVATE nlohmann_json::nlohmann_json CURL::libcurl)
+
+    if(MSVC)
+        target_compile_options(m1tmc_session_join_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_session_join_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_session_join_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_session_join_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME session_join_tests COMMAND m1tmc_session_join_tests)
 endif()
