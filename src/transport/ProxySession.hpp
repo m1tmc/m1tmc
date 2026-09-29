@@ -1,5 +1,7 @@
 #pragma once
 
+#include "codec/MinecraftFrameDecoder.hpp"
+
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
@@ -7,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <system_error>
+#include <span>
 
 namespace m1tmc {
 
@@ -26,14 +28,21 @@ private:
     void handle_server_read(const boost::system::error_code& error, std::size_t received_byte_count);
     void handle_server_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
     void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
+    void inspect_client_data(std::span<const std::byte> received_data);
+    void inspect_server_data(std::span<const std::byte> received_data);
     void close_connection();
+    void disable_frame_inspection();
 
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;
     std::array<std::byte, RELAY_BUFFER_SIZE> client_receive_buffer{};
     std::array<std::byte, RELAY_BUFFER_SIZE> server_receive_buffer{};
+    MinecraftFrameDecoder client_frame_decoder;
+    MinecraftFrameDecoder server_frame_decoder;
     std::uint64_t client_to_server_byte_count = 0;
     std::uint64_t server_to_client_byte_count = 0;
+    bool client_frame_inspection_enabled = true;
+    bool server_frame_inspection_enabled = true;
     bool connection_closed = false;
 };
 

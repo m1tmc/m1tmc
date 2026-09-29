@@ -4,6 +4,7 @@
 #include <boost/asio/write.hpp>
 
 #include <iostream>
+#include <span>
 #include <syncstream>
 #include <utility>
 
@@ -18,6 +19,7 @@ using std::cout;
 using std::move;
 using std::osyncstream;
 using std::size_t;
+using std::span;
 
 ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context)
     : client_socket(move(client_socket)), server_socket(input_output_context) {
@@ -65,6 +67,8 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         return;
     }
 
+    inspect_client_data(span(client_receive_buffer.data(), received_byte_count));
+
     auto current_session = shared_from_this();
 
     async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
@@ -77,6 +81,8 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
         close_connection();
         return;
     }
+
+    inspect_server_data(span(server_receive_buffer.data(), received_byte_count));
 
     auto current_session = shared_from_this();
 
@@ -103,6 +109,46 @@ void ProxySession::handle_client_write(const error_code& error, size_t transferr
 
     server_to_client_byte_count += transferred_byte_count;
     read_from_server();
+}
+
+void ProxySession::disable_frame_inspection() {
+    client_frame_inspection_enabled = false;
+    server_frame_inspection_enabled = false;
+    osyncstream(cout) << "Minecraft frame inspection stopped because the byte stream no longer matched unencrypted Minecraft framing.\n";
+}
+
+void ProxySession::inspect_client_data(span<const std::byte> received_data) {
+    if (!client_frame_inspection_enabled) {
+        return;
+    }
+
+    const auto decoded_frames = client_frame_decoder.consume(received_data);
+
+    if (!decoded_frames) {
+        disable_frame_inspection();
+        return;
+    }
+
+    for (const MinecraftFrame& frame : *decoded_frames) {
+        osyncstream(cout) << "Client -> server Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+    }
+}
+
+void ProxySession::inspect_server_data(span<const std::byte> received_data) {
+    if (!server_frame_inspection_enabled) {
+        return;
+    }
+
+    const auto decoded_frames = server_frame_decoder.consume(received_data);
+
+    if (!decoded_frames) {
+        disable_frame_inspection();
+        return;
+    }
+
+    for (const MinecraftFrame& frame : *decoded_frames) {
+        osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+    }
 }
 
 void ProxySession::close_connection() {
