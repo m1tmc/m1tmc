@@ -10,6 +10,7 @@ find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(CURL REQUIRED)
+find_package(ZLIB REQUIRED)
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -28,6 +29,7 @@ add_executable(
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
     src/protocol/login/LoginPacketDecoder.cpp
+    src/protocol/configuration/ConfigurationPacketDecoder.cpp
     src/interception/StatusPacketInterceptor.cpp
     src/crypto/MinecraftCrypto.cpp
     src/crypto/AesCfb8Cipher.cpp
@@ -35,6 +37,7 @@ add_executable(
     src/session/UpstreamLoginEncryption.cpp
     src/auth/MinecraftSessionJoin.cpp
     src/auth/MinecraftAuthenticator.cpp
+    src/codec/MinecraftCompression.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -45,6 +48,7 @@ target_link_libraries(
     nlohmann_json::nlohmann_json 
     OpenSSL::Crypto
     CURL::libcurl
+    ZLIB::ZLIB
   )
 
 if(MSVC)
@@ -282,4 +286,50 @@ if(BUILD_TESTING)
     target_include_directories(m1tmc_proxy_policy_tests PRIVATE src)
 
     add_test(NAME proxy_policy_tests COMMAND m1tmc_proxy_policy_tests)
+
+    add_executable(
+        m1tmc_compression_tests
+        tests/MinecraftCompressionTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/MinecraftCompression.cpp
+    )
+
+    target_include_directories(m1tmc_compression_tests PRIVATE src)
+    target_link_libraries(m1tmc_compression_tests PRIVATE ZLIB::ZLIB)
+
+    if(MSVC)
+        target_compile_options(m1tmc_compression_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_compression_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_compression_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_compression_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME compression_tests COMMAND m1tmc_compression_tests)
+
+    add_executable(
+        m1tmc_configuration_tests
+        tests/ConfigurationPacketDecoderTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/configuration/ConfigurationPacketDecoder.cpp
+    )
+
+    target_include_directories(m1tmc_configuration_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_configuration_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_configuration_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_configuration_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_configuration_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME configuration_tests COMMAND m1tmc_configuration_tests)
 endif()

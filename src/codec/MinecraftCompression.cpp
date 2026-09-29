@@ -1,0 +1,164 @@
+#include "codec/MinecraftCompression.hpp"
+
+#include "codec/VarInt.hpp"
+
+#include <zlib.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace m1tmc {
+
+using std::byte;
+using std::expected;
+using std::int32_t;
+using std::size_t;
+using std::span;
+using std::unexpected;
+using std::vector;
+
+namespace {
+
+constexpr size_t MAXIMUM_UNCOMPRESSED_PACKET_SIZE = 8 * 1024 * 1024;
+
+expected<vector<byte>, MinecraftCompressionError> compress_packet(span<const byte> packet_data) {
+    const uLong source_size = static_cast<uLong>(packet_data.size());
+    uLongf compressed_size = compressBound(source_size);
+
+    vector<byte> compressed_data(static_cast<size_t>(compressed_size));
+
+    const int compression_result = compress2(
+        reinterpret_cast<Bytef*>(compressed_data.data()),
+        &compressed_size,
+        reinterpret_cast<const Bytef*>(packet_data.data()),
+        source_size,
+        Z_DEFAULT_COMPRESSION
+    );
+
+    if (compression_result != Z_OK) {
+        return unexpected(MinecraftCompressionError::CompressionFailed);
+    }
+
+    compressed_data.resize(static_cast<size_t>(compressed_size));
+    return compressed_data;
+}
+
+expected<vector<byte>, MinecraftCompressionError> decompress_packet(span<const byte> compressed_data, size_t expected_uncompressed_size) {
+    vector<byte> uncompressed_data(expected_uncompressed_size);
+
+    z_stream stream{};
+    stream.next_in = reinterpret_cast<Bytef*>(const_cast<byte*>(compressed_data.data()));
+    stream.avail_in = static_cast<uInt>(compressed_data.size());
+    stream.next_out = reinterpret_cast<Bytef*>(uncompressed_data.data());
+    stream.avail_out = static_cast<uInt>(uncompressed_data.size());
+
+    if (inflateInit(&stream) != Z_OK) {
+        return unexpected(MinecraftCompressionError::DecompressionFailed);
+    }
+
+    const int inflate_result = inflate(&stream, Z_FINISH);
+
+    const bool valid_result =
+        inflate_result == Z_STREAM_END &&
+        stream.total_out == expected_uncompressed_size &&
+        stream.avail_in == 0;
+
+    inflateEnd(&stream);
+
+    if (!valid_result) {
+        return unexpected(MinecraftCompressionError::DecompressionFailed);
+    }
+
+    return uncompressed_data;
+}
+
+}
+
+expected<vector<byte>, MinecraftCompressionError> decode_compressed_packet(span<const byte> compressed_packet_data, int32_t compression_threshold) {
+    if (compression_threshold < 0) {
+        return unexpected(MinecraftCompressionError::InvalidCompressionThreshold);
+    }
+
+    const auto data_length_result = decode_varint(compressed_packet_data);
+
+    if (!data_length_result) {
+        return unexpected(MinecraftCompressionError::MalformedDataLength);
+    }
+
+    if (!data_length_result->has_value()) {
+        return unexpected(MinecraftCompressionError::IncompleteDataLength);
+    }
+
+    const DecodedVarInt data_length = **data_length_result;
+
+    if (data_length.value < 0) {
+        return unexpected(MinecraftCompressionError::InvalidDataLength);
+    }
+
+    const span<const byte> data = compressed_packet_data.subspan(data_length.encoded_byte_count);
+
+    if (data_length.value == 0) {
+        if (data.size() >= static_cast<size_t>(compression_threshold)) {
+            return unexpected(MinecraftCompressionError::UncompressedPacketAtOrAboveThreshold);
+        }
+
+        return vector<byte>(data.begin(), data.end());
+    }
+
+    const size_t uncompressed_size = static_cast<size_t>(data_length.value);
+
+    if (uncompressed_size > MAXIMUM_UNCOMPRESSED_PACKET_SIZE) {
+        return unexpected(MinecraftCompressionError::PacketTooLarge);
+    }
+
+    if (uncompressed_size < static_cast<size_t>(compression_threshold)) {
+        return unexpected(MinecraftCompressionError::CompressedPacketBelowThreshold);
+    }
+
+    if (data.empty()) {
+        return unexpected(MinecraftCompressionError::DecompressionFailed);
+    }
+
+    return decompress_packet(data, uncompressed_size);
+}
+
+expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<const byte> packet_data, int32_t compression_threshold) {
+    if (compression_threshold < 0) {
+        return unexpected(MinecraftCompressionError::InvalidCompressionThreshold);
+    }
+
+    if (packet_data.size() > MAXIMUM_UNCOMPRESSED_PACKET_SIZE) {
+        return unexpected(MinecraftCompressionError::PacketTooLarge);
+    }
+
+    vector<byte> encoded_data;
+
+    if (packet_data.size() < static_cast<size_t>(compression_threshold)) {
+        const vector<byte> encoded_data_length = encode_varint(0);
+
+        encoded_data.reserve(encoded_data_length.size() + packet_data.size());
+        encoded_data.insert(encoded_data.end(), encoded_data_length.begin(), encoded_data_length.end());
+        encoded_data.insert(encoded_data.end(), packet_data.begin(), packet_data.end());
+
+        return encoded_data;
+    }
+
+    const auto compressed_data = compress_packet(packet_data);
+
+    if (!compressed_data) {
+        return unexpected(compressed_data.error());
+    }
+
+    const vector<byte> encoded_data_length = encode_varint(static_cast<int32_t>(packet_data.size()));
+
+    encoded_data.reserve(encoded_data_length.size() + compressed_data->size());
+    encoded_data.insert(encoded_data.end(), encoded_data_length.begin(), encoded_data_length.end());
+    encoded_data.insert(encoded_data.end(), compressed_data->begin(), compressed_data->end());
+
+    return encoded_data;
+}
+
+}

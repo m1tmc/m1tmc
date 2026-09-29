@@ -3,6 +3,7 @@
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "protocol/login/LoginPacketDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
+#include "codec/MinecraftCompression.hpp"
 #include "interception/StatusPacketInterceptor.hpp"
 #include "protocol/login/LoginPacketEncoder.hpp"
 #include "session/UpstreamLoginEncryption.hpp"
@@ -42,10 +43,13 @@ using std::make_shared;
 using std::nullopt;
 using std::optional;
 using std::vector;
+using std::int32_t;
 
 namespace {
 
 constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
+constexpr std::int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
+constexpr std::int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
 
 string_view get_handshake_intent_name(HandshakeIntent intent) {
     if (intent == HandshakeIntent::Status) {
@@ -111,6 +115,12 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         return;
     }
 
+    inspect_client_data(received_data);
+
+    if (connection_closed) {
+        return;
+    }
+
     if (upstream_encryption_enabled) {
         if (!upstream_encryptor) {
             osyncstream(cout) << "Upstream encryption is enabled without an encryptor.\n";
@@ -127,12 +137,6 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         }
 
         forward_encrypted_client_data_to_server(move(*encrypted_data));
-        return;
-    }
-
-    inspect_client_data(received_data);
-
-    if (connection_closed) {
         return;
     }
 
@@ -265,6 +269,11 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
             return;
         }
 
+        if (protocol_state == ProtocolState::Login) {
+            process_server_login_data(*decrypted_data);
+            return;
+        }
+
         forward_transformed_server_data_to_client(move(*decrypted_data));
         return;
     }
@@ -323,10 +332,22 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
             return;
         }
 
-        const MinecraftFrame& frame = **decoded_frame;
+        const MinecraftFrame& wire_frame = **decoded_frame;
+        osyncstream(cout) << "Client -> server Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+        if (!compression_threshold) {
+            inspect_client_frame(wire_frame);
+            continue;
+        }
 
-        osyncstream(cout) << "Client -> server Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
-        inspect_client_frame(frame);
+        const auto packet_data = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
+        if (!packet_data) {
+            osyncstream(cout) << "Client -> server compressed Minecraft packet could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        MinecraftFrame decoded_packet_frame{move(*packet_data)};
+        inspect_client_frame(decoded_packet_frame);
     }
 }
 
@@ -638,6 +659,23 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
         return;
     }
 
+    if (*packet_identifier == LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER) {
+        if (!login_success_received) {
+            osyncstream(cout) << "Client sent Login Acknowledged before Login Success.\n";
+            close_connection();
+            return;
+        }
+
+        if (frame.packet_data.size() != 1) {
+            osyncstream(cout) << "Client -> server Login Acknowledged was malformed.\n";
+            close_connection();
+            return;
+        }
+        protocol_state = ProtocolState::Configuration;
+        osyncstream(cout) << "Client -> server LOGIN ACKNOWLEDGED\n" << "Protocol state: Login -> Configuration\n";
+        return;
+    }
+
     osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
 }
 
@@ -668,8 +706,25 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
             break;
         }
 
-        const MinecraftFrame& frame = **decoded_frame;
-        const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
+        const MinecraftFrame& wire_frame = **decoded_frame;
+        vector<std::byte> decoded_packet_data;
+
+        if (compression_threshold) {
+            auto decompressed_packet = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
+
+            if (!decompressed_packet) {
+                osyncstream(cout) << "Server -> client compressed Login packet could not be decoded.\n";
+                close_connection();
+                return;
+            }
+
+            decoded_packet_data = move(*decompressed_packet);
+        } else {
+            decoded_packet_data = wire_frame.packet_data;
+        }
+
+        const MinecraftFrame decoded_packet_frame{move(decoded_packet_data)};
+        const auto packet_identifier = decode_login_packet_identifier(decoded_packet_frame.packet_data);
 
         if (!packet_identifier) {
             osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
@@ -677,7 +732,7 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
             return;
         }
 
-        osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+        osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
 
         if (*packet_identifier == 0x01) {
             if (proxy_mode == ProxyMode::OfflineIntercept) {
@@ -698,12 +753,47 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
                 return;
             }
 
-            handle_server_encryption_request(frame);
+            handle_server_encryption_request(decoded_packet_frame);
             return;
         }
+        if (*packet_identifier == 0x03) {
+            if (compression_threshold) {
+                osyncstream(cout) << "Server sent Set Compression more than once.\n";
+                close_connection();
+                return;
+            }
 
-        const auto encoded_frame = encode_minecraft_frame(frame.packet_data);
+            const auto set_compression = decode_set_compression_packet(decoded_packet_frame.packet_data);
+            if (!set_compression) {
+                osyncstream(cout) << "Server -> client Set Compression was malformed.\n";
+                close_connection();
+                return;
+            }
 
+            const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
+            if (!encoded_frame) {
+                osyncstream(cout) << "Server -> client Set Compression frame could not be encoded.\n";
+                close_connection();
+                return;
+            }
+
+            forwarded_data.insert(forwarded_data.end(), encoded_frame->begin(), encoded_frame->end());
+            if (set_compression->threshold < 0) {
+                compression_threshold.reset();
+                osyncstream(cout) << "Server -> client SET COMPRESSION: disabled\n";
+            } else {
+                compression_threshold = set_compression->threshold;
+                osyncstream(cout) << "Server -> client SET COMPRESSION\n  Threshold: " << *compression_threshold << " bytes\n";
+            }
+            continue;
+        }
+
+        if (*packet_identifier == LOGIN_SUCCESS_PACKET_IDENTIFIER) {
+            login_success_received = true;
+            osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
+        }
+
+        const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
         if (!encoded_frame) {
             osyncstream(cout) << "Server -> client Login frame could not be encoded.\n";
             close_connection();

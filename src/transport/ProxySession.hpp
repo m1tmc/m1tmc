@@ -65,6 +65,8 @@ private:
     ProxyMode proxy_mode;
     ProtocolState protocol_state = ProtocolState::Handshake;
     std::optional<std::int32_t> client_protocol_version;
+    std::optional<std::int32_t> compression_threshold;
+    bool login_success_received = false;
     std::uint64_t client_to_server_byte_count = 0;
     std::uint64_t server_to_client_byte_count = 0;
     bool client_frame_inspection_enabled = true;

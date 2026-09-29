@@ -12,6 +12,7 @@ namespace {
 using m1tmc::decode_encryption_request_packet;
 using m1tmc::decode_encryption_response_packet;
 using m1tmc::decode_login_start_packet;
+using m1tmc::decode_set_compression_packet;
 using m1tmc::encode_varint;
 using std::byte;
 using std::runtime_error;
@@ -83,11 +84,50 @@ void test_encryption_response() {
     require(result->encrypted_verify_token.size() == 2, "Encrypted verify token should decode.");
 }
 
+void test_set_compression() {
+    vector<byte> packet_data{byte{0x03}};
+
+    const vector<byte> encoded_threshold = encode_varint(256);
+    packet_data.insert(packet_data.end(), encoded_threshold.begin(), encoded_threshold.end());
+
+    const auto result = decode_set_compression_packet(packet_data);
+
+    require(result.has_value(), "Valid Set Compression should decode.");
+    require(result->threshold == 256, "Set Compression threshold should decode correctly.");
+}
+
+void test_set_compression_rejects_trailing_data() {
+    vector<byte> packet_data{byte{0x03}};
+
+    const vector<byte> encoded_threshold = encode_varint(256);
+    packet_data.insert(packet_data.end(), encoded_threshold.begin(), encoded_threshold.end());
+    packet_data.push_back(byte{0x00});
+
+    const auto result = decode_set_compression_packet(packet_data);
+
+    require(!result.has_value(), "Set Compression with trailing data should be rejected.");
+}
+
+void test_set_compression_preserves_negative_threshold() {
+    vector<byte> packet_data{byte{0x03}};
+
+    const vector<byte> encoded_threshold = encode_varint(-1);
+    packet_data.insert(packet_data.end(), encoded_threshold.begin(), encoded_threshold.end());
+
+    const auto result = decode_set_compression_packet(packet_data);
+
+    require(result.has_value(), "Negative Set Compression threshold should decode as a wire value.");
+    require(result->threshold == -1, "Negative Set Compression threshold should be preserved.");
+}
+
 }
 
 int main() {
     test_login_start();
     test_encryption_request();
     test_encryption_response();
+    test_set_compression();
+    test_set_compression_rejects_trailing_data();
+    test_set_compression_preserves_negative_threshold();
     return 0;
 }

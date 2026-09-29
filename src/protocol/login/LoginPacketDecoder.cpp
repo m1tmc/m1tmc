@@ -26,7 +26,7 @@ namespace {
 
 constexpr int32_t LOGIN_START_PACKET_IDENTIFIER = 0x00;
 constexpr int32_t ENCRYPTION_PACKET_IDENTIFIER = 0x01;
-
+constexpr int32_t SET_COMPRESSION_PACKET_IDENTIFIER = 0x03;
 constexpr size_t PLAYER_UUID_BYTE_COUNT = 16;
 constexpr size_t MAXIMUM_USERNAME_BYTE_COUNT = 64;
 constexpr size_t MAXIMUM_SERVER_IDENTIFIER_BYTE_COUNT = 80;
@@ -131,6 +131,32 @@ expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_res
     }
 
     return EncryptionResponsePacket{move(*encrypted_shared_secret), move(*encrypted_verify_token)};
+}
+
+expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_packet(span<const byte> packet_data) {
+    PacketReader packet_reader(packet_data);
+
+    const auto packet_identifier = packet_reader.read_varint();
+
+    if (!packet_identifier) {
+        return unexpected(LoginPacketDecodeError::InvalidPacketData);
+    }
+
+    if (*packet_identifier != SET_COMPRESSION_PACKET_IDENTIFIER) {
+        return unexpected(LoginPacketDecodeError::UnexpectedPacketIdentifier);
+    }
+
+    const auto threshold = packet_reader.read_varint();
+
+    if (!threshold) {
+        return unexpected(LoginPacketDecodeError::InvalidPacketData);
+    }
+
+    if (packet_reader.has_remaining_data()) {
+        return unexpected(LoginPacketDecodeError::TrailingPacketData);
+    }
+
+    return SetCompressionPacket{*threshold};
 }
 
 }

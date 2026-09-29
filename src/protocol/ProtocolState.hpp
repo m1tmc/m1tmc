@@ -5,7 +5,8 @@ namespace m1tmc {
 enum class ProtocolState {
     Handshake,
     Status,
-    Login
+    Login,
+    Configuration
 };
 
 }
