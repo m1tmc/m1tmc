@@ -41,6 +41,9 @@ private:
     void process_server_status_data(std::span<const std::byte> received_data);
     void forward_server_receive_buffer_to_client(std::size_t received_byte_count);
     void forward_transformed_server_data_to_client(std::vector<std::byte> transformed_data);
+    void inspect_client_login_frame(const MinecraftFrame& frame);
+    void inspect_server_login_frame(const MinecraftFrame& frame);
+    void disable_frame_inspection_for_encryption();
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;

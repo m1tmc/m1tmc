@@ -6,7 +6,10 @@ enum class PacketReaderError {
     UnexpectedEndOfData,
     MalformedVarInt,
     NegativeStringLength,
-    StringTooLong
+    StringTooLong,
+    NegativeByteArrayLength,
+    ByteArrayTooLong,
+    InvalidBoolean
 };
 
 }

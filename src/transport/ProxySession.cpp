@@ -1,6 +1,7 @@
 #include "transport/ProxySession.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
+#include "protocol/login/LoginPacketDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "interception/StatusPacketInterceptor.hpp"
 
@@ -150,19 +151,33 @@ void ProxySession::disable_frame_inspection() {
     osyncstream(cout) << "Minecraft frame inspection stopped because the byte stream no longer matched unencrypted Minecraft framing.\n";
 }
 
+void ProxySession::disable_frame_inspection_for_encryption() {
+    client_frame_inspection_enabled = false;
+    server_frame_inspection_enabled = false;
+    osyncstream(cout) << "Login encryption enabled. Plaintext frame inspection stopped.\n";
+}
+
 void ProxySession::inspect_client_data(span<const std::byte> received_data) {
     if (!client_frame_inspection_enabled) {
         return;
     }
 
-    const auto decoded_frames = client_frame_decoder.consume(received_data);
+    client_frame_decoder.append(received_data);
 
-    if (!decoded_frames) {
-        disable_frame_inspection();
-        return;
-    }
+    while (client_frame_inspection_enabled) {
+        const auto decoded_frame = client_frame_decoder.next_frame();
 
-    for (const MinecraftFrame& frame : *decoded_frames) {
+        if (!decoded_frame) {
+            disable_frame_inspection();
+            return;
+        }
+
+        if (!decoded_frame->has_value()) {
+            return;
+        }
+
+        const MinecraftFrame& frame = **decoded_frame;
+
         osyncstream(cout) << "Client -> server Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
         inspect_client_frame(frame);
     }
@@ -173,15 +188,27 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
         return;
     }
 
-    const auto decoded_frames = server_frame_decoder.consume(received_data);
+    server_frame_decoder.append(received_data);
 
-    if (!decoded_frames) {
-        disable_frame_inspection();
-        return;
-    }
+    while (server_frame_inspection_enabled) {
+        const auto decoded_frame = server_frame_decoder.next_frame();
 
-    for (const MinecraftFrame& frame : *decoded_frames) {
+        if (!decoded_frame) {
+            disable_frame_inspection();
+            return;
+        }
+
+        if (!decoded_frame->has_value()) {
+            return;
+        }
+
+        const MinecraftFrame& frame = **decoded_frame;
+
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+
+        if (protocol_state == ProtocolState::Login) {
+            inspect_server_login_frame(frame);
+        }
     }
 }
 
@@ -209,6 +236,11 @@ void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
 
     if (protocol_state == ProtocolState::Status) {
         inspect_client_status_frame(frame);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Login) {
+        inspect_client_login_frame(frame);
     }
 }
 
@@ -287,22 +319,25 @@ void ProxySession::forward_transformed_server_data_to_client(vector<std::byte> t
 }
 
 void ProxySession::process_server_status_data(span<const std::byte> received_data) {
-    const auto decoded_frames = server_frame_decoder.consume(received_data);
-
-    if (!decoded_frames) {
-        osyncstream(cout) << "Server -> client Status frame stream could not be decoded.\n";
-        close_connection();
-        return;
-    }
-
-    if (decoded_frames->empty()) {
-        read_from_server();
-        return;
-    }
+    server_frame_decoder.append(received_data);
 
     vector<std::byte> transformed_data;
 
-    for (const MinecraftFrame& frame : *decoded_frames) {
+    while (true) {
+        const auto decoded_frame = server_frame_decoder.next_frame();
+
+        if (!decoded_frame) {
+            osyncstream(cout) << "Server -> client Status frame stream could not be decoded.\n";
+            close_connection();
+            return;
+        }
+
+        if (!decoded_frame->has_value()) {
+            break;
+        }
+
+        const MinecraftFrame& frame = **decoded_frame;
+
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
 
         auto transformed_packet_data = process_server_status_frame(frame);
@@ -321,6 +356,11 @@ void ProxySession::process_server_status_data(span<const std::byte> received_dat
         }
 
         transformed_data.insert(transformed_data.end(), encoded_frame->begin(), encoded_frame->end());
+    }
+
+    if (transformed_data.empty()) {
+        read_from_server();
+        return;
     }
 
     forward_transformed_server_data_to_client(move(transformed_data));
@@ -380,4 +420,75 @@ optional<vector<std::byte>> ProxySession::process_server_status_frame(const Mine
     return **interception_result;
 }
 
+void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
+    const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
+
+    if (!packet_identifier) {
+        osyncstream(cout) << "Client -> server Login packet identifier could not be decoded.\n";
+        return;
+    }
+
+    if (*packet_identifier == 0x00) {
+        const auto login_start = decode_login_start_packet(frame.packet_data);
+
+        if (!login_start) {
+            osyncstream(cout) << "Client -> server Login Start was malformed.\n";
+            return;
+        }
+
+        osyncstream(cout)
+            << "Client -> server LOGIN START\n"
+            << "  Username: " << login_start->username << '\n'
+            << "  UUID:     16 bytes\n";
+
+        return;
+    }
+
+    if (*packet_identifier == 0x01) {
+        const auto encryption_response = decode_encryption_response_packet(frame.packet_data);
+
+        if (!encryption_response) {
+            osyncstream(cout) << "Client -> server Encryption Response was malformed.\n";
+            return;
+        }
+
+        osyncstream(cout)
+            << "Client -> server ENCRYPTION RESPONSE\n"
+            << "  Encrypted shared secret: " << encryption_response->encrypted_shared_secret.size() << " bytes\n"
+            << "  Encrypted verify token:  " << encryption_response->encrypted_verify_token.size() << " bytes\n";
+
+        disable_frame_inspection_for_encryption();
+        return;
+    }
+
+    osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
+}
+
+void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
+    const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
+
+    if (!packet_identifier) {
+        osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
+        return;
+    }
+
+    if (*packet_identifier != 0x01) {
+        osyncstream(cout) << "Server -> client Login packet: id=" << *packet_identifier << '\n';
+        return;
+    }
+
+    const auto encryption_request = decode_encryption_request_packet(frame.packet_data);
+
+    if (!encryption_request) {
+        osyncstream(cout) << "Server -> client Encryption Request was malformed.\n";
+        return;
+    }
+
+    osyncstream(cout)
+        << "Server -> client ENCRYPTION REQUEST\n"
+        << "  Server ID:           \"" << encryption_request->server_identifier << "\"\n"
+        << "  Public key:          " << encryption_request->public_key.size() << " bytes\n"
+        << "  Verify token:        " << encryption_request->verify_token.size() << " bytes\n"
+        << "  Should authenticate: " << (encryption_request->should_authenticate ? "yes" : "no") << '\n';
+}
 }

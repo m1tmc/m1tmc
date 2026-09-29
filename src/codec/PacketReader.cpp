@@ -22,6 +22,7 @@ using std::unexpected;
 using std::bit_cast;
 using std::int64_t;
 using std::uint64_t;
+using std::vector;
 
 PacketReader::PacketReader(std::span<const byte> packet_data) : packet_data(packet_data) {
 }
@@ -101,6 +102,56 @@ expected<int64_t, PacketReaderError> PacketReader::read_signed_64_bit_integer() 
 
 bool PacketReader::has_remaining_data() const {
     return current_position < packet_data.size();
+}
+
+expected<vector<byte>, PacketReaderError> PacketReader::read_bytes(size_t byte_count) {
+    if (packet_data.size() - current_position < byte_count) {
+        return unexpected(PacketReaderError::UnexpectedEndOfData);
+    }
+
+    const auto bytes = packet_data.subspan(current_position, byte_count);
+    current_position += byte_count;
+
+    return vector<byte>(bytes.begin(), bytes.end());
+}
+
+expected<vector<byte>, PacketReaderError> PacketReader::read_byte_array(size_t maximum_byte_count) {
+    const auto length_result = read_varint();
+
+    if (!length_result) {
+        return unexpected(length_result.error());
+    }
+
+    if (*length_result < 0) {
+        return unexpected(PacketReaderError::NegativeByteArrayLength);
+    }
+
+    const size_t byte_count = static_cast<size_t>(*length_result);
+
+    if (byte_count > maximum_byte_count) {
+        return unexpected(PacketReaderError::ByteArrayTooLong);
+    }
+
+    return read_bytes(byte_count);
+}
+
+expected<bool, PacketReaderError> PacketReader::read_boolean() {
+    if (packet_data.size() - current_position < 1) {
+        return unexpected(PacketReaderError::UnexpectedEndOfData);
+    }
+
+    const uint8_t encoded_value = to_integer<uint8_t>(packet_data[current_position]);
+    ++current_position;
+
+    if (encoded_value == 0) {
+        return false;
+    }
+
+    if (encoded_value == 1) {
+        return true;
+    }
+
+    return unexpected(PacketReaderError::InvalidBoolean);
 }
 
 }

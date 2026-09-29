@@ -7,6 +7,7 @@
 #include <expected>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace m1tmc {
 
@@ -18,6 +19,9 @@ public:
     std::expected<std::string, PacketReaderError> read_string(std::size_t maximum_byte_count);
     std::expected<std::uint16_t, PacketReaderError> read_unsigned_short();
     std::expected<std::int64_t, PacketReaderError> read_signed_64_bit_integer();
+    std::expected<std::vector<std::byte>, PacketReaderError> read_bytes(std::size_t byte_count);
+    std::expected<std::vector<std::byte>, PacketReaderError> read_byte_array(std::size_t maximum_byte_count);
+    std::expected<bool, PacketReaderError> read_boolean();
     bool has_remaining_data() const;
 
 private:

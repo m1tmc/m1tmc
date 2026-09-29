@@ -24,6 +24,7 @@ add_executable(
     src/protocol/status/StatusPacketDecoder.cpp
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
+    src/protocol/login/LoginPacketDecoder.cpp
     src/interception/StatusPacketInterceptor.cpp
 )
 
@@ -161,4 +162,27 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME status_interceptor_tests COMMAND m1tmc_status_interceptor_tests)
+
+    add_executable(
+        m1tmc_login_tests
+        tests/LoginPacketDecoderTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/login/LoginPacketDecoder.cpp
+    )
+
+    target_include_directories(m1tmc_login_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_login_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_login_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_login_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_login_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME login_tests COMMAND m1tmc_login_tests)
 endif()
