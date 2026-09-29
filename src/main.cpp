@@ -4,6 +4,7 @@
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxyPolicy.hpp"
 #include "transport/UpstreamTarget.hpp"
+#include "transport/PlayLogMode.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -45,8 +46,10 @@ using std::string_view;
 using std::uint16_t;
 using m1tmc::requires_minecraft_authentication;
 using m1tmc::UpstreamTarget;
+using m1tmc::PlayLogMode;
 
-constexpr int EXPECTED_ARGUMENT_COUNT = 7;
+constexpr int ARGUMENT_COUNT_WITH_DEFAULT_PLAY_LOG = 7;
+constexpr int ARGUMENT_COUNT_WITH_PLAY_LOG = 9;
 
 optional<uint16_t> parse_port(string_view port_text) {
     unsigned int parsed_port = 0;
@@ -75,11 +78,31 @@ optional<ProxyMode> parse_proxy_mode(string_view mode_text) {
     return nullopt;
 }
 
+optional<PlayLogMode> parse_play_log_mode(string_view mode_text) {
+    if (mode_text == "all") {
+        return PlayLogMode::All;
+    }
+
+    if (mode_text == "important") {
+        return PlayLogMode::Important;
+    }
+
+    if (mode_text == "none") {
+        return PlayLogMode::None;
+    }
+
+    return nullopt;
+}
+
 }
 
 int main(int argument_count, char* argument_values[]) {
-    if (argument_count != EXPECTED_ARGUMENT_COUNT || string_view(argument_values[1]) != "--mode") {
-        cerr << "Usage: m1tmc --mode <relay|offline-intercept|online-intercept> <listen-address> <listen-port> <target-address> <target-port>\n";
+    const bool has_play_log_option = argument_count == ARGUMENT_COUNT_WITH_PLAY_LOG;
+
+    if ((argument_count != ARGUMENT_COUNT_WITH_DEFAULT_PLAY_LOG &&
+         argument_count != ARGUMENT_COUNT_WITH_PLAY_LOG) ||
+        string_view(argument_values[1]) != "--mode") {
+        cerr << "Usage: m1tmc --mode <relay|offline-intercept|online-intercept> " << "[--play-log <all|important|none>] " << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
 
@@ -90,8 +113,33 @@ int main(int argument_count, char* argument_values[]) {
         return 1;
     }
 
-    const auto listen_port = parse_port(argument_values[4]);
-    const auto target_port = parse_port(argument_values[6]);
+    PlayLogMode play_log_mode = PlayLogMode::All;
+    int endpoint_argument_index = 3;
+
+    if (has_play_log_option) {
+        if (string_view(argument_values[3]) != "--play-log") {
+            cerr << "Expected --play-log before the endpoint arguments.\n";
+            return 1;
+        }
+
+        const auto parsed_play_log_mode = parse_play_log_mode(argument_values[4]);
+
+        if (!parsed_play_log_mode) {
+            cerr << "Play log mode must be all, important or none.\n";
+            return 1;
+        }
+
+        play_log_mode = *parsed_play_log_mode;
+        endpoint_argument_index = 5;
+    }
+
+    const char* listen_address_text = argument_values[endpoint_argument_index];
+    const char* listen_port_text = argument_values[endpoint_argument_index + 1];
+    const char* target_address_text = argument_values[endpoint_argument_index + 2];
+    const char* target_port_text = argument_values[endpoint_argument_index + 3];
+
+    const auto listen_port = parse_port(listen_port_text);
+    const auto target_port = parse_port(target_port_text);
 
     if (!listen_port || !target_port) {
         cerr << "Ports must be integers between 1 and 65535.\n";
@@ -99,7 +147,7 @@ int main(int argument_count, char* argument_values[]) {
     }
 
     error_code listen_address_error;
-    const auto listen_address = make_address(argument_values[3], listen_address_error);
+    const auto listen_address = make_address(listen_address_text, listen_address_error);
 
     if (listen_address_error) {
         cerr << "Listen address must be a valid IP address.\n";
@@ -110,15 +158,15 @@ int main(int argument_count, char* argument_values[]) {
         io_context input_output_context;
         tcp::resolver target_resolver(input_output_context);
         error_code target_resolution_error;
-        const auto resolved_targets = target_resolver.resolve(argument_values[5], argument_values[6], target_resolution_error);
+        const auto resolved_targets = target_resolver.resolve(target_address_text, target_port_text, target_resolution_error);
 
         if (target_resolution_error || resolved_targets.empty()) {
-            cerr << "Could not resolve target host " << argument_values[5] << ':' << *target_port << ".\n";
+            cerr << "Could not resolve target host " << target_address_text << ':' << *target_port << ".\n";
             return 1;
         }
 
         const tcp::endpoint target_endpoint = resolved_targets.begin()->endpoint();
-        const UpstreamTarget upstream_target{argument_values[5], *target_port, target_endpoint};
+        const UpstreamTarget upstream_target{target_address_text, *target_port, target_endpoint};
         
         shared_ptr<const MinecraftSession> minecraft_session;
 
@@ -141,7 +189,7 @@ int main(int argument_count, char* argument_values[]) {
             minecraft_session = make_shared<const MinecraftSession>(move(*authentication_result));
         }
 
-        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, move(minecraft_session));
+        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, play_log_mode, move(minecraft_session));
         proxy_server.start();
         input_output_context.run();
     } catch (const exception& exception) {

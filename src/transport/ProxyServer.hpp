@@ -6,6 +6,7 @@
 #include "auth/MinecraftSession.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/UpstreamTarget.hpp"
+#include "transport/PlayLogMode.hpp"
 
 #include <memory>
 
@@ -13,7 +14,7 @@ namespace m1tmc {
 
 class ProxyServer {
 public:
-    ProxyServer(boost::asio::io_context& input_output_context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget upstream_target, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session);
+    ProxyServer(boost::asio::io_context& input_output_context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session);
     void start();
 
 private:
@@ -23,6 +24,7 @@ private:
     boost::asio::ip::tcp::acceptor acceptor;
     UpstreamTarget upstream_target;
     ProxyMode proxy_mode;
+    PlayLogMode play_log_mode;
     std::shared_ptr<const MinecraftSession> minecraft_session;
 };
 

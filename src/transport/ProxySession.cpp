@@ -17,6 +17,7 @@
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
+#include "protocol/play/PlayPacketLogging.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -78,7 +79,7 @@ string_view get_packet_direction_name(PacketDirection direction) {
 
 }
 
-ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), upstream_target(move(upstream_target)), proxy_mode(proxy_mode), minecraft_session(move(minecraft_session)) {}
+ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), upstream_target(move(upstream_target)), proxy_mode(proxy_mode), play_log_mode(play_log_mode), minecraft_session(move(minecraft_session)) {}
 
 void ProxySession::connect_to_server() {
     auto current_session = shared_from_this();
@@ -362,7 +363,9 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
         }
 
         const MinecraftFrame& wire_frame = **decoded_frame;
-        osyncstream(cout) << "Client -> server Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+        if (protocol_state != ProtocolState::Play) {
+            osyncstream(cout) << "Client -> server Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+        }
         if (!compression_threshold) {
             inspect_client_frame(wire_frame);
             if (connection_closed) {
@@ -407,8 +410,9 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
         }
 
         const MinecraftFrame& wire_frame = **decoded_frame;
-
-        osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+        if (protocol_state != ProtocolState::Play) {
+            osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+        }
 
         if (!compression_threshold) {
             if (protocol_state == ProtocolState::Play) {
@@ -805,6 +809,10 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
     if (keep_alive.error() != PlayPacketDecodeError::UnexpectedPacketIdentifier) {
         osyncstream(cout) << direction_name << " Keep Alive packet was malformed.\n";
         close_connection();
+        return;
+    }
+
+    if (!should_log_play_packet(packet->identifier, direction, play_log_mode)) {
         return;
     }
 
