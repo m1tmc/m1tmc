@@ -40,6 +40,7 @@ add_executable(
     src/auth/MinecraftAuthenticator.cpp
     src/codec/MinecraftCompression.cpp
     src/protocol/play/PlayPacketDecoder.cpp
+    src/protocol/play/PlayPacketName.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -379,4 +380,25 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME play_tests COMMAND m1tmc_play_tests)
+
+    add_executable(
+        m1tmc_play_packet_name_tests
+        tests/PlayPacketNameTests.cpp
+        src/protocol/play/PlayPacketName.cpp
+    )
+
+    target_include_directories(m1tmc_play_packet_name_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_packet_name_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_packet_name_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_packet_name_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_packet_name_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_packet_name_tests COMMAND m1tmc_play_packet_name_tests)
 endif()
