@@ -4,6 +4,7 @@
 #include "protocol/ProtocolState.hpp"
 #include "auth/MinecraftSession.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
+#include "transport/ProxyMode.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -20,7 +21,7 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
-    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, std::shared_ptr<const MinecraftSession> minecraft_session);
+    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session);
     void connect_to_server(const boost::asio::ip::tcp::endpoint& target_endpoint);
 
 private:
@@ -56,7 +57,9 @@ private:
     std::array<std::byte, RELAY_BUFFER_SIZE> server_receive_buffer{};
     MinecraftFrameDecoder client_frame_decoder;
     MinecraftFrameDecoder server_frame_decoder;
+    ProxyMode proxy_mode;
     ProtocolState protocol_state = ProtocolState::Handshake;
+    std::optional<std::int32_t> client_protocol_version;
     std::uint64_t client_to_server_byte_count = 0;
     std::uint64_t server_to_client_byte_count = 0;
     bool client_frame_inspection_enabled = true;

@@ -8,6 +8,8 @@
 #include "session/UpstreamLoginEncryption.hpp"
 #include "auth/MinecraftSessionJoin.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "transport/ProxyPolicy.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -57,7 +59,7 @@ string_view get_handshake_intent_name(HandshakeIntent intent) {
 
 }
 
-ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), minecraft_session(move(minecraft_session)) {}
+ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), proxy_mode(proxy_mode), minecraft_session(move(minecraft_session)) {}
 
 void ProxySession::connect_to_server(const tcp::endpoint& target_endpoint) {
     auto current_session = shared_from_this();
@@ -142,6 +144,12 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
     }
 
     const span<const std::byte> received_data(server_receive_buffer.data(), received_byte_count);
+
+    if (proxy_mode == ProxyMode::Relay) {
+        inspect_server_data(received_data);
+        forward_server_receive_buffer_to_client(received_byte_count);
+        return;
+    }
 
     if (protocol_state == ProtocolState::Status) {
         process_server_status_data(received_data);
@@ -295,6 +303,17 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     }
 
     const HandshakePacket& handshake_packet = *handshake_result;
+
+    client_protocol_version = handshake_packet.protocol_version;
+
+    if (!supports_protocol_for_mode(proxy_mode, handshake_packet.protocol_version)) {
+        osyncstream(cout)
+            << "Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
+            << "  Supported protocol: " << MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 << '\n';
+
+        close_connection();
+        return;
+    }
 
     if (handshake_packet.intent == HandshakeIntent::Status) {
         protocol_state = ProtocolState::Status;
@@ -476,21 +495,23 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
             osyncstream(cout) << "Client -> server Login Start was malformed.\n";
             return;
         }
-        
-        if (!minecraft_session) {
-            osyncstream(cout) << "No authenticated Minecraft session is available.\n";
-            close_connection();
-            return;
-        }
 
-        if (login_start->username != minecraft_session->profile_name) {
-            osyncstream(cout)
-                << "Local client profile does not match the authenticated m1tmc profile.\n"
-                << "  Client:        " << login_start->username << '\n'
-                << "  Authenticated: " << minecraft_session->profile_name << '\n';
+        if (proxy_mode == ProxyMode::OnlineIntercept) {
+            if (!minecraft_session) {
+                osyncstream(cout) << "Online interception has no authenticated Minecraft session.\n";
+                close_connection();
+                return;
+            }
 
-            close_connection();
-            return;
+            if (login_start->username != minecraft_session->profile_name) {
+                osyncstream(cout)
+                    << "Local client profile does not match the authenticated m1tmc profile.\n"
+                    << "  Client:        " << login_start->username << '\n'
+                    << "  Authenticated: " << minecraft_session->profile_name << '\n';
+
+                close_connection();
+                return;
+            }
         }
         
         osyncstream(cout)
@@ -502,7 +523,14 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     }
 
     if (*packet_identifier == 0x01) {
-        osyncstream(cout) << "Unexpected Encryption Response from local client.\n";
+        if (proxy_mode == ProxyMode::Relay) {
+            client_frame_inspection_enabled = false;
+            server_frame_inspection_enabled = false;
+            osyncstream(cout) << "Relay mode: client Encryption Response observed; subsequent encrypted traffic will be relayed without packet inspection.\n";
+            return;
+        }
+
+        osyncstream(cout) << "Unexpected Encryption Response from local client while interception is enabled.\n";
         close_connection();
         return;
     }
@@ -549,6 +577,18 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
 
         if (*packet_identifier == 0x01) {
+            if (proxy_mode == ProxyMode::OfflineIntercept) {
+                osyncstream(cout) << "Offline interception cannot continue because the server requested online-mode encryption.\n";
+                close_connection();
+                return;
+            }
+
+            if (proxy_mode != ProxyMode::OnlineIntercept) {
+                osyncstream(cout) << "Unexpected Login encryption handling state.\n";
+                close_connection();
+                return;
+            }
+
             if (!forwarded_data.empty()) {
                 osyncstream(cout) << "Encryption Request followed other unforwarded Login packets.\n";
                 close_connection();
@@ -602,7 +642,19 @@ void ProxySession::handle_server_encryption_request(const MinecraftFrame& frame)
         return;
     }
 
+    if (proxy_mode != ProxyMode::OnlineIntercept) {
+        osyncstream(cout) << "Upstream encryption takeover requested outside online interception mode.\n";
+        close_connection();
+        return;
+    }
+
     if (encryption_request->should_authenticate) {
+        if (!minecraft_session) {
+            osyncstream(cout) << "Online interception requires an authenticated Minecraft session.\n";
+            close_connection();
+            return;
+        }
+
         const auto join_result = join_minecraft_session(*minecraft_session, upstream_encryption->server_hash);
 
         if (!join_result) {

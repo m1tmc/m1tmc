@@ -4,6 +4,7 @@
 #include <boost/asio/ip/tcp.hpp>
 
 #include "auth/MinecraftSession.hpp"
+#include "transport/ProxyMode.hpp"
 
 #include <memory>
 
@@ -11,7 +12,7 @@ namespace m1tmc {
 
 class ProxyServer {
 public:
-    ProxyServer(boost::asio::io_context& input_output_context, const boost::asio::ip::tcp::endpoint& listen_endpoint, const boost::asio::ip::tcp::endpoint& target_endpoint, std::shared_ptr<const MinecraftSession> minecraft_session);
+    ProxyServer(boost::asio::io_context& input_output_context, const boost::asio::ip::tcp::endpoint& listen_endpoint, const boost::asio::ip::tcp::endpoint& target_endpoint, ProxyMode proxy_mode, std::shared_ptr<const MinecraftSession> minecraft_session);
     void start();
 
 private:
@@ -20,7 +21,7 @@ private:
     boost::asio::io_context& input_output_context;
     boost::asio::ip::tcp::acceptor acceptor;
     boost::asio::ip::tcp::endpoint target_endpoint;
-
+    ProxyMode proxy_mode;
     std::shared_ptr<const MinecraftSession> minecraft_session;
 };
 

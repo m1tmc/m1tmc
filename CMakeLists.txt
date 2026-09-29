@@ -272,4 +272,12 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME session_join_tests COMMAND m1tmc_session_join_tests)
+
+    add_executable(m1tmc_proxy_policy_tests
+        tests/ProxyPolicyTests.cpp
+    )
+
+    target_include_directories(m1tmc_proxy_policy_tests PRIVATE src)
+
+    add_test(NAME proxy_policy_tests COMMAND m1tmc_proxy_policy_tests)
 endif()
