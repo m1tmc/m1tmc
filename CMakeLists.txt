@@ -10,7 +10,8 @@ find_package(Threads REQUIRED)
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-add_executable(m1tmc
+add_executable(
+    m1tmc
     src/main.cpp
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
@@ -18,6 +19,7 @@ add_executable(m1tmc
     src/codec/PacketReader.cpp
     src/codec/MinecraftFrameDecoder.cpp
     src/protocol/HandshakePacketDecoder.cpp
+    src/protocol/status/StatusPacketDecoder.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -79,5 +81,28 @@ if(BUILD_TESTING)
         target_link_options(m1tmc_handshake_tests PRIVATE -fsanitize=address,undefined)
     endif()
 
-add_test(NAME handshake_tests COMMAND m1tmc_handshake_tests)
+    add_test(NAME handshake_tests COMMAND m1tmc_handshake_tests)
+
+    add_executable(
+        m1tmc_status_tests 
+        tests/StatusPacketDecoderTests.cpp 
+        src/codec/VarInt.cpp 
+        src/codec/PacketReader.cpp 
+        src/protocol/status/StatusPacketDecoder.cpp
+    )
+    
+    target_include_directories(m1tmc_status_tests PRIVATE src)
+
+    if(MSVC)
+        target_compile_options(m1tmc_status_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_status_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_status_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_status_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME status_tests COMMAND m1tmc_status_tests)
 endif()

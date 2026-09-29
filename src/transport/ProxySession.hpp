@@ -31,6 +31,9 @@ private:
     void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
     void inspect_client_data(std::span<const std::byte> received_data);
     void inspect_server_data(std::span<const std::byte> received_data);
+    void inspect_server_frame(const MinecraftFrame& frame);
+    void inspect_client_status_frame(const MinecraftFrame& frame);
+    void inspect_server_status_frame(const MinecraftFrame& frame);
     void close_connection();
     void disable_frame_inspection();
     void inspect_client_frame(const MinecraftFrame& frame);

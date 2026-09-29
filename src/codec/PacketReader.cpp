@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <string>
+#include <bit>
 
 namespace m1tmc {
 
@@ -18,6 +19,9 @@ using std::to_integer;
 using std::uint16_t;
 using std::uint8_t;
 using std::unexpected;
+using std::bit_cast;
+using std::int64_t;
+using std::uint64_t;
 
 PacketReader::PacketReader(std::span<const byte> packet_data) : packet_data(packet_data) {
 }
@@ -77,6 +81,22 @@ expected<uint16_t, PacketReaderError> PacketReader::read_unsigned_short() {
     current_position += 2;
 
     return static_cast<uint16_t>((most_significant_byte << 8) | least_significant_byte);
+}
+
+expected<int64_t, PacketReaderError> PacketReader::read_signed_64_bit_integer() {
+    if (packet_data.size() - current_position < 8) {
+        return unexpected(PacketReaderError::UnexpectedEndOfData);
+    }
+
+    uint64_t encoded_value = 0;
+
+    for (size_t byte_offset = 0; byte_offset < 8; ++byte_offset) {
+        encoded_value = (encoded_value << 8) | to_integer<uint8_t>(packet_data[current_position + byte_offset]);
+    }
+
+    current_position += 8;
+
+    return bit_cast<int64_t>(encoded_value);
 }
 
 bool PacketReader::has_remaining_data() const {

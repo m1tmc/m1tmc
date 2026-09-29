@@ -1,5 +1,6 @@
 #include "transport/ProxySession.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
+#include "protocol/status/StatusPacketDecoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -168,6 +169,7 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
 
     for (const MinecraftFrame& frame : *decoded_frames) {
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
+        inspect_server_frame(frame);
     }
 }
 
@@ -190,6 +192,17 @@ void ProxySession::close_connection() {
 void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
     if (protocol_state == ProtocolState::Handshake) {
         inspect_handshake_frame(frame);
+        return;
+    }
+
+    if (protocol_state == ProtocolState::Status) {
+        inspect_client_status_frame(frame);
+    }
+}
+
+void ProxySession::inspect_server_frame(const MinecraftFrame& frame) {
+    if (protocol_state == ProtocolState::Status) {
+        inspect_server_status_frame(frame);
     }
 }
 
@@ -216,6 +229,73 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         << "  Server address:    " << handshake_packet.server_address << '\n'
         << "  Server port:       " << handshake_packet.server_port << '\n'
         << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
+}
+
+void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
+    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
+
+    if (!packet_type_result) {
+        osyncstream(cout) << "Client -> server Status packet could not be decoded.\n";
+        return;
+    }
+
+    if (*packet_type_result == StatusPacketType::StatusInformation) {
+        const auto status_request_result = decode_status_request_packet(frame.packet_data);
+
+        if (!status_request_result) {
+            osyncstream(cout) << "Client -> server Status Request was malformed.\n";
+            return;
+        }
+
+        osyncstream(cout) << "Client -> server STATUS REQUEST\n";
+        return;
+    }
+
+    const auto ping_result = decode_status_ping_packet(frame.packet_data);
+
+    if (!ping_result) {
+        osyncstream(cout) << "Client -> server Status Ping was malformed.\n";
+        return;
+    }
+
+    osyncstream(cout)
+        << "Client -> server STATUS PING\n"
+        << "  Payload: " << ping_result->payload << '\n';
+}
+
+void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
+    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
+
+    if (!packet_type_result) {
+        osyncstream(cout) << "Server -> client Status packet could not be decoded.\n";
+        return;
+    }
+
+    if (*packet_type_result == StatusPacketType::StatusInformation) {
+        const auto status_response_result = decode_status_response_packet(frame.packet_data);
+
+        if (!status_response_result) {
+            osyncstream(cout) << "Server -> client Status Response was malformed.\n";
+            return;
+        }
+
+        osyncstream(cout)
+            << "Server -> client STATUS RESPONSE\n"
+            << "  JSON: " << status_response_result->response_json << '\n';
+
+        return;
+    }
+
+    const auto pong_result = decode_status_ping_packet(frame.packet_data);
+
+    if (!pong_result) {
+        osyncstream(cout) << "Server -> client Status Pong was malformed.\n";
+        return;
+    }
+
+    osyncstream(cout)
+        << "Server -> client STATUS PONG\n"
+        << "  Payload: " << pong_result->payload << '\n';
 }
 
 }

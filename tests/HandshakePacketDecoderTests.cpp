@@ -23,7 +23,7 @@ void require(bool condition, const string& failure_message) {
 void test_status_handshake() {
     const array packet_data{
         byte{0x00},
-        byte{0x84}, byte{0x06}
+        byte{0x84}, byte{0x06},
         byte{0x09},
         byte{'l'}, byte{'o'}, byte{'c'}, byte{'a'}, byte{'l'}, byte{'h'}, byte{'o'}, byte{'s'}, byte{'t'},
         byte{0x63}, byte{0xDD},
@@ -42,7 +42,7 @@ void test_status_handshake() {
 void test_invalid_handshake_intent() {
     const array packet_data{
         byte{0x00},
-        byte{0x84}, byte{0x06}
+        byte{0x84}, byte{0x06},
         byte{0x09},
         byte{'l'}, byte{'o'}, byte{'c'}, byte{'a'}, byte{'l'}, byte{'h'}, byte{'o'}, byte{'s'}, byte{'t'},
         byte{0x63}, byte{0xDD},
