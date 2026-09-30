@@ -976,8 +976,9 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
-    const auto typed_packet = decode_typed_play_packet(*packet, direction);
-    const PlayPacketObservation observation = make_play_packet_observation(move(*packet), direction);
+    const PacketContext context{client_protocol_version.value_or(-1), protocol_state, direction};
+    const auto typed_packet = decode_typed_play_packet(*packet, context);
+    const PlayPacketObservation observation = make_play_packet_observation(move(*packet), context);
 
     if (play_packet_capture_writer) {
         const auto capture_result = play_packet_capture_writer->write(observation);
@@ -1552,7 +1553,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transform_result = transform_play_packet(*packet, PacketDirection::ClientToServer, play_packet_transform_config);
+            const auto transform_result = transform_play_packet(*packet, PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ClientToServer}, play_packet_transform_config);
 
             if (!transform_result) {
                 osyncstream(cout) << "Client -> server Play packet transformation failed.\n";
@@ -1688,7 +1689,7 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transform_result = transform_play_packet(*packet, PacketDirection::ServerToClient, play_packet_transform_config);
+            const auto transform_result = transform_play_packet(*packet, PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ServerToClient}, play_packet_transform_config);
 
             if (!transform_result) {
                 osyncstream(cout) << "Server -> client Play packet transformation failed.\n";

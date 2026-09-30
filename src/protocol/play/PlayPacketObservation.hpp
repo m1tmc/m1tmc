@@ -1,6 +1,6 @@
 #pragma once
 
-#include "protocol/PacketDirection.hpp"
+#include "protocol/PacketContext.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +11,7 @@
 namespace m1tmc {
 
 struct PlayPacketObservation {
-    PacketDirection direction;
+    PacketContext context;
     std::int32_t identifier;
     std::optional<std::string_view> name;
     std::vector<std::byte> payload;

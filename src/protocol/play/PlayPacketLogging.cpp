@@ -34,11 +34,7 @@ bool is_noisy_play_packet(string_view packet_name) {
 
 }
 
-bool should_log_play_packet(
-    int32_t packet_identifier,
-    PacketDirection direction,
-    PlayLogMode log_mode
-) {
+bool should_log_play_packet(int32_t packet_identifier, const PacketContext& context, PlayLogMode log_mode) {
     if (log_mode == PlayLogMode::All) {
         return true;
     }
@@ -47,7 +43,7 @@ bool should_log_play_packet(
         return false;
     }
 
-    const auto packet_name = get_play_packet_name(packet_identifier, direction);
+    const auto packet_name = get_play_packet_name(packet_identifier, context);
 
     if (!packet_name) {
         return true;

@@ -44,6 +44,7 @@ add_executable(
     src/protocol/play/PlayPacketDecoder.cpp
     src/protocol/MinecraftPacketEncoder.cpp
     src/protocol/play/PlayPacketTransformer.cpp
+    src/protocol/play/PlayPacketEncoder.cpp
     src/protocol/play/PlayPacketObserver.cpp
     src/protocol/play/PlayPacketConsoleLogger.cpp
     src/capture/PlayPacketCaptureSerializer.cpp
@@ -57,7 +58,7 @@ target_link_libraries(
     m1tmc
     PRIVATE
     Threads::Threads
-    nlohmann_json::nlohmann_json 
+    nlohmann_json::nlohmann_json
     OpenSSL::Crypto
     CURL::libcurl
     ZLIB::ZLIB
@@ -124,13 +125,13 @@ if(BUILD_TESTING)
     add_test(NAME handshake_tests COMMAND m1tmc_handshake_tests)
 
     add_executable(
-        m1tmc_status_tests 
-        tests/StatusPacketDecoderTests.cpp 
-        src/codec/VarInt.cpp 
-        src/codec/PacketReader.cpp 
+        m1tmc_status_tests
+        tests/StatusPacketDecoderTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
         src/protocol/status/StatusPacketDecoder.cpp
     )
-    
+
     target_include_directories(m1tmc_status_tests PRIVATE src)
 
     if(MSVC)
@@ -152,7 +153,7 @@ if(BUILD_TESTING)
         src/protocol/status/StatusResponseModifier.cpp
 
     )
-    
+
     target_include_directories(m1tmc_status_modifier_tests PRIVATE src)
     target_link_libraries(m1tmc_status_modifier_tests PRIVATE nlohmann_json::nlohmann_json)
 
@@ -375,6 +376,7 @@ if(BUILD_TESTING)
         src/codec/PacketReader.cpp
         src/protocol/play/PlayPacketDecoder.cpp
         src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketEncoder.cpp
     )
 
     target_include_directories(m1tmc_play_tests PRIVATE src)
@@ -391,6 +393,37 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME play_tests COMMAND m1tmc_play_tests)
+
+    add_executable(
+        m1tmc_play_packet_codec_tests
+        tests/PlayPacketCodecTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/play/PlayPacketDecoder.cpp
+        src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketEncoder.cpp
+        src/protocol/play/PlayPacketName.cpp
+        src/protocol/play/PlayPacketObserver.cpp
+        src/protocol/play/PlayPacketTransformApplier.cpp
+        src/protocol/MinecraftPacketEncoder.cpp
+        src/codec/MinecraftCompression.cpp
+    )
+
+    target_include_directories(m1tmc_play_packet_codec_tests PRIVATE src)
+    target_link_libraries(m1tmc_play_packet_codec_tests PRIVATE ZLIB::ZLIB)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_packet_codec_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_packet_codec_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_packet_codec_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_packet_codec_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_packet_codec_tests COMMAND m1tmc_play_packet_codec_tests)
 
     add_executable(
         m1tmc_play_packet_transform_applier_tests

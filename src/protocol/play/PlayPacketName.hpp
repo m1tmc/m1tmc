@@ -1,6 +1,6 @@
 #pragma once
 
-#include "protocol/PacketDirection.hpp"
+#include "protocol/PacketContext.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -8,9 +8,6 @@
 
 namespace m1tmc {
 
-std::optional<std::string_view> get_play_packet_name(
-    std::int32_t packet_identifier,
-    PacketDirection direction
-);
+std::optional<std::string_view> get_play_packet_name(std::int32_t packet_identifier, const PacketContext& context);
 
 }

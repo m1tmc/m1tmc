@@ -1,6 +1,6 @@
 #include "protocol/play/PlayPacketDecoder.hpp"
-
 #include "codec/PacketReader.hpp"
+#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <cstdint>
 #include <expected>
@@ -13,23 +13,28 @@ using std::int32_t;
 using std::optional;
 using std::unexpected;
 
+using v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
+using v772::SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
+using v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER;
+using v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
+using v772::supports_play_context;
+
 namespace {
 
-constexpr int32_t CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = 0x26;
-constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = 0x1B;
-constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = 0x0A;
-constexpr int32_t SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER = 0x34;
-
-int32_t get_keep_alive_packet_identifier(PacketDirection direction) {
-    return direction == PacketDirection::ServerToClient
+int32_t get_keep_alive_packet_identifier(const PacketContext& context) {
+    return context.direction == PacketDirection::ServerToClient
         ? CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER
         : SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
 }
 
 }
 
-expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(const MinecraftPacket& packet, PacketDirection direction) {
-    if (packet.identifier != get_keep_alive_packet_identifier(direction)) {
+expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(const MinecraftPacket& packet, const PacketContext& context) {
+    if (!supports_play_context(context)) {
+        return unexpected(PlayPacketDecodeError::UnsupportedPacketContext);
+    }
+
+    if (packet.identifier != get_keep_alive_packet_identifier(context)) {
         return unexpected(PlayPacketDecodeError::UnexpectedPacketIdentifier);
     }
 
@@ -47,8 +52,12 @@ expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(const 
     return KeepAlivePacket{*keep_alive_identifier};
 }
 
-expected<HeldItemSlotPacket, PlayPacketDecodeError> decode_held_item_slot_packet(const MinecraftPacket& packet, PacketDirection direction) {
-    if (direction != PacketDirection::ClientToServer || packet.identifier != SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
+expected<HeldItemSlotPacket, PlayPacketDecodeError> decode_held_item_slot_packet(const MinecraftPacket& packet, const PacketContext& context) {
+    if (!supports_play_context(context)) {
+        return unexpected(PlayPacketDecodeError::UnsupportedPacketContext);
+    }
+
+    if (context.direction != PacketDirection::ClientToServer || packet.identifier != SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
         return unexpected(PlayPacketDecodeError::UnexpectedPacketIdentifier);
     }
 
@@ -66,9 +75,13 @@ expected<HeldItemSlotPacket, PlayPacketDecodeError> decode_held_item_slot_packet
     return HeldItemSlotPacket{*slot};
 }
 
-expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_packet(const MinecraftPacket& packet, PacketDirection direction) {
-    if (direction == PacketDirection::ClientToServer && packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
-        const auto held_item_slot = decode_held_item_slot_packet(packet, direction);
+expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_packet(const MinecraftPacket& packet, const PacketContext& context) {
+    if (!supports_play_context(context)) {
+        return optional<TypedPlayPacket>{};
+    }
+
+    if (context.direction == PacketDirection::ClientToServer && packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
+        const auto held_item_slot = decode_held_item_slot_packet(packet, context);
 
         if (!held_item_slot) {
             return unexpected(held_item_slot.error());
@@ -77,8 +90,8 @@ expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_pac
         return optional<TypedPlayPacket>{TypedPlayPacket{*held_item_slot}};
     }
 
-    if (direction == PacketDirection::ServerToClient && packet.identifier == CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
-        const auto difficulty = decode_difficulty_packet(packet, direction);
+    if (context.direction == PacketDirection::ServerToClient && packet.identifier == CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
+        const auto difficulty = decode_difficulty_packet(packet, context);
 
         if (!difficulty) {
             return unexpected(difficulty.error());
@@ -89,8 +102,8 @@ expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_pac
         };
     }
 
-    if (packet.identifier == get_keep_alive_packet_identifier(direction)) {
-        const auto keep_alive = decode_keep_alive_packet(packet, direction);
+    if (packet.identifier == get_keep_alive_packet_identifier(context)) {
+        const auto keep_alive = decode_keep_alive_packet(packet, context);
 
         if (!keep_alive) {
             return unexpected(keep_alive.error());
@@ -104,8 +117,12 @@ expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_pac
     return optional<TypedPlayPacket>{};
 }
 
-expected<DifficultyPacket, PlayPacketDecodeError> decode_difficulty_packet(const MinecraftPacket& packet, PacketDirection direction) {
-    if (direction != PacketDirection::ServerToClient || packet.identifier != CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
+expected<DifficultyPacket, PlayPacketDecodeError> decode_difficulty_packet(const MinecraftPacket& packet, const PacketContext& context) {
+    if (!supports_play_context(context)) {
+        return unexpected(PlayPacketDecodeError::UnsupportedPacketContext);
+    }
+
+    if (context.direction != PacketDirection::ServerToClient || packet.identifier != CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
         return unexpected(PlayPacketDecodeError::UnexpectedPacketIdentifier);
     }
 

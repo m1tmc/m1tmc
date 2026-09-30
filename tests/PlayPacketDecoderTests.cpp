@@ -17,6 +17,11 @@ using m1tmc::decode_typed_play_packet;
 using m1tmc::KeepAlivePacket;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
+using m1tmc::PacketContext;
+using m1tmc::ProtocolState;
+
+constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
 using m1tmc::PlayPacketDecodeError;
 using m1tmc::decode_difficulty_packet;
 using m1tmc::Difficulty;
@@ -56,7 +61,7 @@ MinecraftPacket make_keep_alive_packet(std::int32_t identifier, std::int64_t kee
 
 void test_clientbound_keep_alive() {
     const MinecraftPacket packet = make_keep_alive_packet(0x26, 123456789);
-    const auto result = decode_keep_alive_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_keep_alive_packet(packet, CLIENTBOUND);
 
     require(result.has_value(), "Valid clientbound Keep Alive should decode.");
     require(result->identifier == 123456789, "Clientbound Keep Alive identifier should decode correctly.");
@@ -64,7 +69,7 @@ void test_clientbound_keep_alive() {
 
 void test_serverbound_keep_alive() {
     const MinecraftPacket packet = make_keep_alive_packet(0x1B, -123456789);
-    const auto result = decode_keep_alive_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_keep_alive_packet(packet, SERVERBOUND);
 
     require(result.has_value(), "Valid serverbound Keep Alive should decode.");
     require(result->identifier == -123456789, "Serverbound Keep Alive identifier should decode correctly.");
@@ -72,7 +77,7 @@ void test_serverbound_keep_alive() {
 
 void test_keep_alive_rejects_wrong_direction() {
     const MinecraftPacket packet = make_keep_alive_packet(0x26, 123);
-    const auto result = decode_keep_alive_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_keep_alive_packet(packet, SERVERBOUND);
 
     require(!result.has_value(), "Keep Alive with the wrong directional packet identifier should be rejected.");
     require(result.error() == PlayPacketDecodeError::UnexpectedPacketIdentifier, "Wrong-direction Keep Alive should report UnexpectedPacketIdentifier.");
@@ -82,7 +87,7 @@ void test_keep_alive_rejects_trailing_data() {
     MinecraftPacket packet = make_keep_alive_packet(0x26, 123);
     packet.payload.push_back(byte{0x00});
 
-    const auto result = decode_keep_alive_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_keep_alive_packet(packet, CLIENTBOUND);
 
     require(!result.has_value(), "Keep Alive with trailing data should be rejected.");
     require(result.error() == PlayPacketDecodeError::TrailingPacketData, "Trailing Keep Alive data should report TrailingPacketData.");
@@ -90,7 +95,7 @@ void test_keep_alive_rejects_trailing_data() {
 
 void test_typed_decoder_recognizes_keep_alive() {
     const MinecraftPacket packet = make_keep_alive_packet(0x26, 456);
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_typed_play_packet(packet, CLIENTBOUND);
 
     require(result.has_value(), "Typed Play decoding should succeed for a valid Keep Alive.");
     require(result->has_value(), "Keep Alive should produce a typed packet.");
@@ -100,7 +105,7 @@ void test_typed_decoder_recognizes_keep_alive() {
 
 void test_typed_decoder_ignores_unhandled_packet() {
     const MinecraftPacket packet{0x2B, {}};
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_typed_play_packet(packet, CLIENTBOUND);
 
     require(result.has_value(), "Unhandled Play packet should not be a decoding error.");
     require(!result->has_value(), "Unhandled Play packet should not produce a typed packet.");
@@ -108,7 +113,7 @@ void test_typed_decoder_ignores_unhandled_packet() {
 
 void test_typed_decoder_ignores_keep_alive_identifier_in_wrong_direction() {
     const MinecraftPacket packet = make_keep_alive_packet(0x26, 123);
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_typed_play_packet(packet, SERVERBOUND);
 
     require(result.has_value(), "Packet that is not typed in this direction should not fail decoding.");
     require(!result->has_value(), "Packet identifier should only be treated as Keep Alive in its correct direction.");
@@ -116,7 +121,7 @@ void test_typed_decoder_ignores_keep_alive_identifier_in_wrong_direction() {
 
 void test_typed_decoder_rejects_malformed_keep_alive() {
     const MinecraftPacket packet{0x26, {byte{0x00}}};
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_typed_play_packet(packet, CLIENTBOUND);
 
     require(!result.has_value(), "Malformed recognized typed packet should fail decoding.");
     require(result.error() == PlayPacketDecodeError::InvalidPacketData, "Malformed Keep Alive should report InvalidPacketData.");
@@ -124,7 +129,7 @@ void test_typed_decoder_rejects_malformed_keep_alive() {
 
 void test_clientbound_difficulty() {
     const MinecraftPacket packet{0x0A, {byte{0x02}, byte{0x01}}};
-    const auto result = decode_difficulty_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_difficulty_packet(packet, CLIENTBOUND);
 
     require(result.has_value(), "Valid Difficulty packet should decode.");
     require(result->difficulty == Difficulty::Normal, "Difficulty should decode as Normal.");
@@ -133,7 +138,7 @@ void test_clientbound_difficulty() {
 
 void test_typed_decoder_recognizes_difficulty() {
     const MinecraftPacket packet{0x0A, {byte{0x03}, byte{0x00}}};
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_typed_play_packet(packet, CLIENTBOUND);
 
     require(result.has_value(), "Typed Difficulty decoding should succeed.");
     require(result->has_value(), "Difficulty should produce a typed packet.");
@@ -147,14 +152,14 @@ void test_typed_decoder_recognizes_difficulty() {
 
 void test_difficulty_rejects_invalid_value() {
     const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
-    const auto result = decode_difficulty_packet(packet, PacketDirection::ServerToClient);
+    const auto result = decode_difficulty_packet(packet, CLIENTBOUND);
 
     require(!result.has_value(), "Unknown Difficulty value should be rejected.");
 }
 
 void test_difficulty_is_clientbound_only() {
     const MinecraftPacket packet{0x0A, {byte{0x02}, byte{0x00}}};
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_typed_play_packet(packet, SERVERBOUND);
 
     require(result.has_value(), "Wrong-direction packet should remain unhandled.");
     require(!result->has_value(), "Difficulty should only be typed clientbound.");
@@ -163,7 +168,7 @@ void test_difficulty_is_clientbound_only() {
 void test_transformer_rewrites_difficulty_to_hard() {
     const MinecraftPacket packet{0x0A, {byte{0x01}, byte{0x01}}};
     const PlayPacketTransformConfig config{Difficulty::Hard, std::nullopt};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
+    const auto result = transform_play_packet(packet, CLIENTBOUND, config);
     require(result.has_value(), "Difficulty transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Modify, "Non-Hard Difficulty should be modified.");
     require(result->packet.has_value(), "Modified Difficulty should contain a replacement packet.");
@@ -174,7 +179,7 @@ void test_transformer_rewrites_difficulty_to_hard() {
 void test_transformer_leaves_hard_difficulty_unchanged() {
     const MinecraftPacket packet{0x0A, {byte{0x03}, byte{0x00}}};
     const PlayPacketTransformConfig config{Difficulty::Hard, std::nullopt};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
+    const auto result = transform_play_packet(packet, CLIENTBOUND, config);
     require(result.has_value(), "Hard Difficulty transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Pass, "Already-Hard Difficulty should pass unchanged.");
     require(!result->packet.has_value(), "Pass result should not contain a replacement packet.");
@@ -183,7 +188,7 @@ void test_transformer_leaves_hard_difficulty_unchanged() {
 void test_transformer_ignores_other_packets() {
     const MinecraftPacket packet{0x26, vector<byte>(8, byte{0x00})};
     const PlayPacketTransformConfig config{};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
+    const auto result = transform_play_packet(packet, CLIENTBOUND, config);
     require(result.has_value(), "Unhandled packet transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Pass, "Unhandled packets should pass unchanged.");
 }
@@ -191,28 +196,28 @@ void test_transformer_ignores_other_packets() {
 void test_transformer_rejects_malformed_difficulty() {
     const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
     const PlayPacketTransformConfig config{Difficulty::Hard, std::nullopt};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
+    const auto result = transform_play_packet(packet, CLIENTBOUND, config);
     require(!result.has_value(), "Malformed Difficulty should fail when Difficulty transformation is enabled.");
 }
 
 void test_transformer_ignores_client_to_server_same_identifier() {
     const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
     const PlayPacketTransformConfig config{};
-    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer, config);
+    const auto result = transform_play_packet(packet, SERVERBOUND, config);
     require(result.has_value(), "Serverbound packet should not fail transformation because its ID matches clientbound Difficulty.");
     require(result->action == PlayPacketTransformAction::Pass, "Clientbound Difficulty transformation must not apply to serverbound packet 0x0A.");
 }
 
 void test_serverbound_held_item_slot() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x05}}};
-    const auto result = decode_held_item_slot_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_held_item_slot_packet(packet, SERVERBOUND);
     require(result.has_value(), "Valid Held Item Slot should decode.");
     require(result->slot == 5, "Held Item Slot should preserve the selected hotbar slot.");
 }
 
 void test_typed_decoder_recognizes_held_item_slot() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x07}}};
-    const auto result = decode_typed_play_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_typed_play_packet(packet, SERVERBOUND);
     require(result.has_value(), "Typed Held Item Slot decoding should succeed.");
     require(result->has_value(), "Held Item Slot should produce a typed packet.");
     require(holds_alternative<HeldItemSlotPacket>(**result), "Typed packet should contain HeldItemSlotPacket.");
@@ -221,13 +226,13 @@ void test_typed_decoder_recognizes_held_item_slot() {
 
 void test_held_item_slot_rejects_invalid_slot() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x09}}};
-    const auto result = decode_held_item_slot_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_held_item_slot_packet(packet, SERVERBOUND);
     require(!result.has_value(), "Held Item Slot above slot 8 should be rejected.");
 }
 
 void test_held_item_slot_rejects_trailing_data() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x03}, byte{0x00}}};
-    const auto result = decode_held_item_slot_packet(packet, PacketDirection::ClientToServer);
+    const auto result = decode_held_item_slot_packet(packet, SERVERBOUND);
     require(!result.has_value(), "Held Item Slot with trailing data should be rejected.");
     require(result.error() == PlayPacketDecodeError::TrailingPacketData, "Trailing Held Item Slot data should report TrailingPacketData.");
 }
@@ -235,7 +240,7 @@ void test_held_item_slot_rejects_trailing_data() {
 void test_transformer_rewrites_held_item_slot_to_zero() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x05}}};
     const PlayPacketTransformConfig config{std::nullopt, 0};
-    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer, config);
+    const auto result = transform_play_packet(packet, SERVERBOUND, config);
     require(result.has_value(), "Held Item Slot transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Modify, "Non-zero slot should be modified.");
     require(result->packet.has_value(), "Modified Held Item Slot should contain a replacement packet.");
@@ -245,7 +250,7 @@ void test_transformer_rewrites_held_item_slot_to_zero() {
 void test_transformer_leaves_slot_zero_unchanged() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x00}}};
     const PlayPacketTransformConfig config{std::nullopt, 0};
-    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer, config);
+    const auto result = transform_play_packet(packet, SERVERBOUND, config);
     require(result.has_value(), "Slot zero transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Pass, "Already-forced slot should pass unchanged.");
     require(!result->packet.has_value(), "Pass result should not contain a replacement packet.");
@@ -256,8 +261,8 @@ void test_transformer_does_nothing_without_configuration() {
     const MinecraftPacket held_item_slot_packet{0x34, {byte{0x00}, byte{0x05}}};
     const PlayPacketTransformConfig config{};
 
-    const auto difficulty_result = transform_play_packet(difficulty_packet, PacketDirection::ServerToClient, config);
-    const auto slot_result = transform_play_packet(held_item_slot_packet, PacketDirection::ClientToServer, config);
+    const auto difficulty_result = transform_play_packet(difficulty_packet, CLIENTBOUND, config);
+    const auto slot_result = transform_play_packet(held_item_slot_packet, SERVERBOUND, config);
 
     require(difficulty_result.has_value(), "Unconfigured Difficulty transformation should succeed.");
     require(difficulty_result->action == PlayPacketTransformAction::Pass, "Difficulty should pass when no rule is configured.");

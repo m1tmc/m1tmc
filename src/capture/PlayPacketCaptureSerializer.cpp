@@ -26,7 +26,7 @@ string_view get_capture_direction_name(PacketDirection direction) {
 string serialize_play_packet_observation_json(const PlayPacketObservation& observation) {
     ordered_json record;
 
-    record["direction"] = get_capture_direction_name(observation.direction);
+    record["direction"] = get_capture_direction_name(observation.context.direction);
     record["id"] = observation.identifier;
 
     if (observation.name) {

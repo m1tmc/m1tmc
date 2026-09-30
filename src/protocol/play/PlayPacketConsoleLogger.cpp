@@ -1,5 +1,4 @@
 #include "protocol/play/PlayPacketConsoleLogger.hpp"
-
 #include "protocol/play/PlayPacketLogging.hpp"
 
 #include <algorithm>
@@ -62,12 +61,12 @@ string encode_hex_preview(span<const byte> data) {
 }
 
 void log_play_packet_observation(const PlayPacketObservation& observation, PlayLogMode log_mode) {
-    if (!should_log_play_packet(observation.identifier, observation.direction, log_mode)) {
+    if (!should_log_play_packet(observation.identifier, observation.context, log_mode)) {
         return;
     }
 
     osyncstream output(cout);
-    output << get_direction_name(observation.direction) << " PLAY packet\n";
+    output << get_direction_name(observation.context.direction) << " PLAY packet\n";
 
     if (observation.name) {
         output << "  Name:    " << *observation.name << '\n';

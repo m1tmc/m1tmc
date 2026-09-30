@@ -11,6 +11,11 @@ namespace {
 
 using m1tmc::create_play_packet_capture_writer;
 using m1tmc::PacketDirection;
+using m1tmc::PacketContext;
+using m1tmc::ProtocolState;
+
+constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
 using m1tmc::PlayPacketCaptureError;
 using m1tmc::PlayPacketObservation;
 using std::byte;
@@ -31,8 +36,8 @@ void test_writer_writes_json_lines() {
     std::filesystem::remove(capture_path);
     auto writer = create_play_packet_capture_writer(capture_path);
     require(writer.has_value(), "Capture writer should open a writable file.");
-    const PlayPacketObservation first_observation{PacketDirection::ServerToClient, 0x2B, "login", vector<byte>{byte{0x01}}};
-    const PlayPacketObservation second_observation{PacketDirection::ClientToServer, 0x1F, "look", vector<byte>{byte{0x02}, byte{0x03}}};
+    const PlayPacketObservation first_observation{CLIENTBOUND, 0x2B, "login", vector<byte>{byte{0x01}}};
+    const PlayPacketObservation second_observation{SERVERBOUND, 0x1F, "look", vector<byte>{byte{0x02}, byte{0x03}}};
     require((*writer)->write(first_observation).has_value(), "First capture record should be written.");
     require((*writer)->write(second_observation).has_value(), "Second capture record should be written.");
 

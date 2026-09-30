@@ -11,6 +11,11 @@ namespace {
 using m1tmc::make_play_packet_observation;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
+using m1tmc::PacketContext;
+using m1tmc::ProtocolState;
+
+constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
 using std::byte;
 using std::move;
 using std::runtime_error;
@@ -24,72 +29,26 @@ void require(bool condition, const string& failure_message) {
 }
 
 void test_known_clientbound_packet() {
-    MinecraftPacket packet{
-        0x2B,
-        vector<byte>{byte{0x01}, byte{0x02}}
-    };
+    MinecraftPacket packet{0x2B, vector<byte>{byte{0x01}, byte{0x02}}};
 
-    const auto observation =
-        make_play_packet_observation(move(packet), PacketDirection::ServerToClient);
-
-    require(
-        observation.direction == PacketDirection::ServerToClient,
-        "Observation should preserve packet direction."
-    );
-
-    require(
-        observation.identifier == 0x2B,
-        "Observation should preserve packet identifier."
-    );
-
-    require(
-        observation.name && *observation.name == "login",
-        "Known packet identifier should resolve its name."
-    );
-
-    require(
-        observation.payload == vector<byte>{byte{0x01}, byte{0x02}},
-        "Observation should preserve packet payload."
-    );
+    const auto observation = make_play_packet_observation(move(packet), CLIENTBOUND);
+    require(observation.context.direction == PacketDirection::ServerToClient, "Observation should preserve packet direction.");
+    require(observation.identifier == 0x2B, "Observation should preserve packet identifier.");
+    require(observation.name && *observation.name == "login", "Known packet identifier should resolve its name.");
+    require(observation.payload == vector<byte>{byte{0x01}, byte{0x02}}, "Observation should preserve packet payload.");
 }
 
 void test_packet_name_depends_on_direction() {
-    const auto clientbound = make_play_packet_observation(
-        MinecraftPacket{0x1F, {}},
-        PacketDirection::ServerToClient
-    );
-
-    const auto serverbound = make_play_packet_observation(
-        MinecraftPacket{0x1F, {}},
-        PacketDirection::ClientToServer
-    );
-
-    require(
-        clientbound.name && *clientbound.name == "sync_entity_position",
-        "Clientbound packet name should use the clientbound registry."
-    );
-
-    require(
-        serverbound.name && *serverbound.name == "look",
-        "Serverbound packet name should use the serverbound registry."
-    );
+    const auto clientbound = make_play_packet_observation(MinecraftPacket{0x1F, {}}, CLIENTBOUND);
+    const auto serverbound = make_play_packet_observation(MinecraftPacket{0x1F, {}}, SERVERBOUND);
+    require(clientbound.name && *clientbound.name == "sync_entity_position", "Clientbound packet name should use the clientbound registry.");
+    require(serverbound.name && *serverbound.name == "look", "Serverbound packet name should use the serverbound registry.");
 }
 
 void test_unknown_packet() {
-    const auto observation = make_play_packet_observation(
-        MinecraftPacket{0x7FFFFFFF, {byte{0x42}}},
-        PacketDirection::ServerToClient
-    );
-
-    require(
-        !observation.name,
-        "Unknown packet identifier should not have a packet name."
-    );
-
-    require(
-        observation.payload == vector<byte>{byte{0x42}},
-        "Unknown packet payload should still be preserved."
-    );
+    const auto observation = make_play_packet_observation(MinecraftPacket{0x7FFFFFFF, {byte{0x42}}}, CLIENTBOUND);
+    require(!observation.name, "Unknown packet identifier should not have a packet name.");
+    require(observation.payload == vector<byte>{byte{0x42}}, "Unknown packet payload should still be preserved.");
 }
 
 }
