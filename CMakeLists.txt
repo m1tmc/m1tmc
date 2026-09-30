@@ -49,6 +49,7 @@ add_executable(
     src/capture/PlayPacketCaptureSerializer.cpp
     src/capture/PlayPacketCaptureWriter.cpp
     src/agent/AgentKeyReceiver.cpp
+    src/protocol/play/PlayPacketTransformApplier.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -390,6 +391,31 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME play_tests COMMAND m1tmc_play_tests)
+
+    add_executable(
+        m1tmc_play_packet_transform_applier_tests
+        tests/PlayPacketTransformApplierTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/MinecraftCompression.cpp
+        src/protocol/MinecraftPacketEncoder.cpp
+        src/protocol/play/PlayPacketTransformApplier.cpp
+    )
+
+    target_include_directories(m1tmc_play_packet_transform_applier_tests PRIVATE src)
+    target_link_libraries(m1tmc_play_packet_transform_applier_tests PRIVATE ZLIB::ZLIB)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_packet_transform_applier_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_packet_transform_applier_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_packet_transform_applier_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_packet_transform_applier_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_packet_transform_applier_tests COMMAND m1tmc_play_packet_transform_applier_tests)
 
     add_executable(
         m1tmc_play_packet_name_tests

@@ -19,7 +19,7 @@
 #include "protocol/play/PlayPacketObserver.hpp"
 #include "protocol/play/PlayPacketConsoleLogger.hpp"
 #include "protocol/play/PlayPacketTransformer.hpp"
-#include "protocol/MinecraftPacketEncoder.hpp"
+#include "protocol/play/PlayPacketTransformApplier.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -1558,40 +1558,22 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
-            if (transform_result->action == PlayPacketTransformAction::Drop) {
+            auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *transform_result, frame_compression_threshold);
+
+            if (!applied_transform) {
+                osyncstream(cout) << "Client -> server Play packet transformation could not be applied.\n";
+                close_connection();
+                return nullopt;
+            }
+
+            if (!applied_transform->has_value()) {
                 osyncstream(cout) << "Client -> server Play packet dropped.\n";
                 continue;
             }
 
+            transformed_wire_packet_data = move(**applied_transform);
+
             if (transform_result->action == PlayPacketTransformAction::Modify) {
-                if (!transform_result->packet) {
-                    osyncstream(cout) << "Client -> server Play packet transformation produced no modified packet.\n";
-                    close_connection();
-                    return nullopt;
-                }
-
-                const auto encoded_packet = encode_minecraft_packet(*transform_result->packet);
-
-                if (!encoded_packet) {
-                    osyncstream(cout) << "Transformed client Play packet could not be encoded.\n";
-                    close_connection();
-                    return nullopt;
-                }
-
-                if (frame_compression_threshold) {
-                    auto compressed_packet = encode_compressed_packet(*encoded_packet, *frame_compression_threshold);
-
-                    if (!compressed_packet) {
-                        osyncstream(cout) << "Transformed client Play packet could not be compressed.\n";
-                        close_connection();
-                        return nullopt;
-                    }
-
-                    transformed_wire_packet_data = move(*compressed_packet);
-                } else {
-                    transformed_wire_packet_data = move(*encoded_packet);
-                }
-
                 osyncstream(cout) << "Client -> server HELD ITEM SLOT transformed to slot 0.\n";
             }
         }
@@ -1712,40 +1694,22 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
-            if (transform_result->action == PlayPacketTransformAction::Drop) {
+            auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *transform_result, frame_compression_threshold);
+
+            if (!applied_transform) {
+                osyncstream(cout) << "Server -> client Play packet transformation could not be applied.\n";
+                close_connection();
+                return nullopt;
+            }
+
+            if (!applied_transform->has_value()) {
                 osyncstream(cout) << "Server -> client Play packet dropped.\n";
                 continue;
             }
 
+            transformed_wire_packet_data = move(**applied_transform);
+
             if (transform_result->action == PlayPacketTransformAction::Modify) {
-                if (!transform_result->packet) {
-                    osyncstream(cout) << "Server -> client Play packet transformation produced no modified packet.\n";
-                    close_connection();
-                    return nullopt;
-                }
-
-                const auto encoded_packet = encode_minecraft_packet(*transform_result->packet);
-
-                if (!encoded_packet) {
-                    osyncstream(cout) << "Transformed Play packet could not be encoded.\n";
-                    close_connection();
-                    return nullopt;
-                }
-
-                if (frame_compression_threshold) {
-                    auto compressed_packet = encode_compressed_packet(*encoded_packet, *frame_compression_threshold);
-
-                    if (!compressed_packet) {
-                        osyncstream(cout) << "Transformed Play packet could not be compressed.\n";
-                        close_connection();
-                        return nullopt;
-                    }
-
-                    transformed_wire_packet_data = move(*compressed_packet);
-                } else {
-                    transformed_wire_packet_data = move(*encoded_packet);
-                }
-
                 osyncstream(cout) << "Server -> client DIFFICULTY transformed to Hard.\n";
             }
         }
