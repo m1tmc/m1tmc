@@ -6,6 +6,7 @@
 #include "protocol/play/PlayPacketDecodeError.hpp"
 #include "protocol/play/TypedPlayPacket.hpp"
 #include "protocol/play/DifficultyPacket.hpp"
+#include "protocol/play/HeldItemSlotPacket.hpp"
 
 #include <expected>
 #include <optional>
@@ -16,4 +17,5 @@ std::expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(c
 std::expected<std::optional<TypedPlayPacket>, PlayPacketDecodeError>
 decode_typed_play_packet(const MinecraftPacket& packet, PacketDirection direction);
 std::expected<DifficultyPacket, PlayPacketDecodeError> decode_difficulty_packet(const MinecraftPacket& packet, PacketDirection direction);
+std::expected<HeldItemSlotPacket, PlayPacketDecodeError> decode_held_item_slot_packet(const MinecraftPacket& packet, PacketDirection direction);
 }

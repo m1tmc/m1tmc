@@ -18,6 +18,7 @@ namespace {
 constexpr int32_t CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = 0x26;
 constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = 0x1B;
 constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = 0x0A;
+constexpr int32_t SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER = 0x34;
 
 int32_t get_keep_alive_packet_identifier(PacketDirection direction) {
     return direction == PacketDirection::ServerToClient
@@ -46,8 +47,36 @@ expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(const 
     return KeepAlivePacket{*keep_alive_identifier};
 }
 
-expected<optional<TypedPlayPacket>, PlayPacketDecodeError>
-decode_typed_play_packet(const MinecraftPacket& packet, PacketDirection direction) {
+expected<HeldItemSlotPacket, PlayPacketDecodeError> decode_held_item_slot_packet(const MinecraftPacket& packet, PacketDirection direction) {
+    if (direction != PacketDirection::ClientToServer || packet.identifier != SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
+        return unexpected(PlayPacketDecodeError::UnexpectedPacketIdentifier);
+    }
+
+    PacketReader packet_reader(packet.payload);
+    const auto slot = packet_reader.read_unsigned_short();
+
+    if (!slot || *slot > 8) {
+        return unexpected(PlayPacketDecodeError::InvalidPacketData);
+    }
+
+    if (packet_reader.has_remaining_data()) {
+        return unexpected(PlayPacketDecodeError::TrailingPacketData);
+    }
+
+    return HeldItemSlotPacket{*slot};
+}
+
+expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_packet(const MinecraftPacket& packet, PacketDirection direction) {
+    if (direction == PacketDirection::ClientToServer && packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
+        const auto held_item_slot = decode_held_item_slot_packet(packet, direction);
+
+        if (!held_item_slot) {
+            return unexpected(held_item_slot.error());
+        }
+
+        return optional<TypedPlayPacket>{TypedPlayPacket{*held_item_slot}};
+    }
+
     if (direction == PacketDirection::ServerToClient && packet.identifier == CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
         const auto difficulty = decode_difficulty_packet(packet, direction);
 

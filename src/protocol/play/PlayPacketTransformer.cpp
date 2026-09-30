@@ -24,11 +24,31 @@ using std::vector;
 namespace {
 
 constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = 0x0A;
+constexpr int32_t SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER = 0x34;
+constexpr std::uint16_t FORCED_HELD_ITEM_SLOT = 0;
 
 }
 
-expected<optional<MinecraftPacket>, PlayPacketDecodeError>
-transform_play_packet(const MinecraftPacket& packet, PacketDirection direction) {
+expected<optional<MinecraftPacket>, PlayPacketDecodeError> transform_play_packet(const MinecraftPacket& packet, PacketDirection direction) {
+    if (direction == PacketDirection::ClientToServer && packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
+        const auto held_item_slot = decode_held_item_slot_packet(packet, direction);
+
+        if (!held_item_slot) {
+            return unexpected(held_item_slot.error());
+        }
+
+        if (held_item_slot->slot == FORCED_HELD_ITEM_SLOT) {
+            return optional<MinecraftPacket>{};
+        }
+
+        vector<byte> transformed_payload{
+            byte{static_cast<unsigned char>((FORCED_HELD_ITEM_SLOT >> 8) & 0xFF)},
+            byte{static_cast<unsigned char>(FORCED_HELD_ITEM_SLOT & 0xFF)}
+        };
+
+        return optional<MinecraftPacket>{MinecraftPacket{packet.identifier, move(transformed_payload)}};
+    }
+
     if (direction != PacketDirection::ServerToClient || packet.identifier != CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
         return optional<MinecraftPacket>{};
     }
@@ -46,8 +66,7 @@ transform_play_packet(const MinecraftPacket& packet, PacketDirection direction) 
     vector<byte> transformed_payload = encode_varint(static_cast<int32_t>(Difficulty::Hard));
     transformed_payload.push_back(byte{static_cast<unsigned char>(difficulty->locked ? 1 : 0)});
 
-    return optional<MinecraftPacket>{MinecraftPacket{packet.identifier, move(transformed_payload)}
-    };
+    return optional<MinecraftPacket>{MinecraftPacket{packet.identifier, move(transformed_payload)}};
 }
 
 }

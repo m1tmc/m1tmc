@@ -21,6 +21,8 @@ using m1tmc::decode_difficulty_packet;
 using m1tmc::Difficulty;
 using m1tmc::DifficultyPacket;
 using m1tmc::transform_play_packet;
+using m1tmc::decode_held_item_slot_packet;
+using m1tmc::HeldItemSlotPacket;
 using std::byte;
 using std::get;
 using std::holds_alternative;
@@ -190,6 +192,51 @@ void test_transformer_ignores_client_to_server_same_identifier() {
     require(!result->has_value(), "Clientbound Difficulty transformation must not apply to serverbound packet 0x0A.");
 }
 
+void test_serverbound_held_item_slot() {
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x05}}};
+    const auto result = decode_held_item_slot_packet(packet, PacketDirection::ClientToServer);
+    require(result.has_value(), "Valid Held Item Slot should decode.");
+    require(result->slot == 5, "Held Item Slot should preserve the selected hotbar slot.");
+}
+
+void test_typed_decoder_recognizes_held_item_slot() {
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x07}}};
+    const auto result = decode_typed_play_packet(packet, PacketDirection::ClientToServer);
+    require(result.has_value(), "Typed Held Item Slot decoding should succeed.");
+    require(result->has_value(), "Held Item Slot should produce a typed packet.");
+    require(holds_alternative<HeldItemSlotPacket>(**result), "Typed packet should contain HeldItemSlotPacket.");
+    require(get<HeldItemSlotPacket>(**result).slot == 7, "Typed Held Item Slot should preserve its slot.");
+}
+
+void test_held_item_slot_rejects_invalid_slot() {
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x09}}};
+    const auto result = decode_held_item_slot_packet(packet, PacketDirection::ClientToServer);
+    require(!result.has_value(), "Held Item Slot above slot 8 should be rejected.");
+}
+
+void test_held_item_slot_rejects_trailing_data() {
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x03}, byte{0x00}}};
+    const auto result = decode_held_item_slot_packet(packet, PacketDirection::ClientToServer);
+    require(!result.has_value(), "Held Item Slot with trailing data should be rejected.");
+    require(result.error() == PlayPacketDecodeError::TrailingPacketData, "Trailing Held Item Slot data should report TrailingPacketData.");
+}
+
+void test_transformer_rewrites_held_item_slot_to_zero() {
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x06}}};
+    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
+    require(result.has_value(), "Held Item Slot transformation should succeed.");
+    require(result->has_value(), "Nonzero Held Item Slot should be transformed.");
+    require((**result).identifier == 0x34, "Held Item Slot transformation should preserve its packet identifier.");
+    require((**result).payload == vector<byte>{byte{0x00}, byte{0x00}}, "Held Item Slot should be transformed to slot 0.");
+}
+
+void test_transformer_leaves_slot_zero_unchanged() {
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x00}}};
+    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
+    require(result.has_value(), "Slot zero transformation should succeed.");
+    require(!result->has_value(), "Slot zero should remain unchanged.");
+}
+
 }
 
 int main() {
@@ -205,10 +252,16 @@ int main() {
     test_typed_decoder_recognizes_difficulty();
     test_difficulty_rejects_invalid_value();
     test_difficulty_is_clientbound_only();
+    test_serverbound_held_item_slot();
+    test_typed_decoder_recognizes_held_item_slot();
+    test_held_item_slot_rejects_invalid_slot();
+    test_held_item_slot_rejects_trailing_data();
     test_transformer_rewrites_difficulty_to_hard();
     test_transformer_leaves_hard_difficulty_unchanged();
     test_transformer_ignores_other_packets();
     test_transformer_rejects_malformed_difficulty();
     test_transformer_ignores_client_to_server_same_identifier();
+    test_transformer_rewrites_held_item_slot_to_zero();
+    test_transformer_leaves_slot_zero_unchanged();
     return 0;
 }

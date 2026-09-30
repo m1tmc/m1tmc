@@ -1581,7 +1581,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                     transformed_wire_packet_data = move(*encoded_packet);
                 }
 
-                osyncstream(cout) << "Client -> server Play packet transformed.\n";
+                osyncstream(cout) << "Client -> server HELD ITEM SLOT transformed to slot 0.\n";
             }
         }
 
