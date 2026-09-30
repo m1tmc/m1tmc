@@ -80,7 +80,7 @@ string_view get_packet_direction_name(PacketDirection direction) {
 
 }
 
-ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session) : client_socket(move(client_socket)), server_socket(input_output_context), upstream_target(move(upstream_target)), proxy_mode(proxy_mode), play_log_mode(play_log_mode), minecraft_session(move(minecraft_session)) {}
+ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session, std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer) : client_socket(move(client_socket)), server_socket(input_output_context), upstream_target(move(upstream_target)), proxy_mode(proxy_mode), play_log_mode(play_log_mode), minecraft_session(move(minecraft_session)), play_packet_capture_writer(move(play_packet_capture_writer)) {}
 
 void ProxySession::connect_to_server() {
     auto current_session = shared_from_this();
@@ -815,6 +815,17 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
+    const PlayPacketObservation observation = make_play_packet_observation(move(*packet), direction);
+
+    if (play_packet_capture_writer) {
+        const auto capture_result = play_packet_capture_writer->write(observation);
+
+        if (!capture_result) {
+            osyncstream(cout) << "Play packet capture failed; capture has been disabled for this session.\n";
+            play_packet_capture_writer.reset();
+        }
+    }
+
     const auto keep_alive = decode_keep_alive_packet(frame.packet_data, direction);
 
     if (keep_alive) {
@@ -828,7 +839,6 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
-    const PlayPacketObservation observation = make_play_packet_observation(move(*packet), direction);
     log_play_packet_observation(observation, play_log_mode);
 }
 

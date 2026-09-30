@@ -5,6 +5,7 @@
 #include "transport/ProxyPolicy.hpp"
 #include "transport/UpstreamTarget.hpp"
 #include "transport/PlayLogMode.hpp"
+#include "capture/PlayPacketCaptureWriter.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -20,6 +21,7 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <filesystem>
 
 namespace {
 
@@ -47,9 +49,9 @@ using std::uint16_t;
 using m1tmc::requires_minecraft_authentication;
 using m1tmc::UpstreamTarget;
 using m1tmc::PlayLogMode;
-
-constexpr int ARGUMENT_COUNT_WITH_DEFAULT_PLAY_LOG = 7;
-constexpr int ARGUMENT_COUNT_WITH_PLAY_LOG = 9;
+using m1tmc::create_play_packet_capture_writer;
+using m1tmc::PlayPacketCaptureWriter;
+using std::filesystem::path;
 
 optional<uint16_t> parse_port(string_view port_text) {
     unsigned int parsed_port = 0;
@@ -97,12 +99,10 @@ optional<PlayLogMode> parse_play_log_mode(string_view mode_text) {
 }
 
 int main(int argument_count, char* argument_values[]) {
-    const bool has_play_log_option = argument_count == ARGUMENT_COUNT_WITH_PLAY_LOG;
-
-    if ((argument_count != ARGUMENT_COUNT_WITH_DEFAULT_PLAY_LOG &&
-         argument_count != ARGUMENT_COUNT_WITH_PLAY_LOG) ||
-        string_view(argument_values[1]) != "--mode") {
-        cerr << "Usage: m1tmc --mode <relay|offline-intercept|online-intercept> " << "[--play-log <all|important|none>] " << "<listen-address> <listen-port> <target-address> <target-port>\n";
+    if (argument_count < 7 || string_view(argument_values[1]) != "--mode") {
+        cerr << "Usage: m1tmc --mode <relay|offline-intercept|online-intercept> "
+             << "[--play-log <all|important|none>] [--capture <path>] "
+            << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
 
@@ -114,23 +114,37 @@ int main(int argument_count, char* argument_values[]) {
     }
 
     PlayLogMode play_log_mode = PlayLogMode::All;
-    int endpoint_argument_index = 3;
+    optional<path> capture_path;
 
-    if (has_play_log_option) {
-        if (string_view(argument_values[3]) != "--play-log") {
-            cerr << "Expected --play-log before the endpoint arguments.\n";
+    const int endpoint_argument_index = argument_count - 4;
+    int option_argument_index = 3;
+
+    while (option_argument_index < endpoint_argument_index) {
+        if (option_argument_index + 1 >= endpoint_argument_index) {
+            cerr << "Proxy option is missing its value.\n";
             return 1;
         }
 
-        const auto parsed_play_log_mode = parse_play_log_mode(argument_values[4]);
+        const string_view option = argument_values[option_argument_index];
+        const string_view value = argument_values[option_argument_index + 1];
 
-        if (!parsed_play_log_mode) {
-            cerr << "Play log mode must be all, important or none.\n";
+        if (option == "--play-log") {
+            const auto parsed_play_log_mode = parse_play_log_mode(value);
+
+            if (!parsed_play_log_mode) {
+                cerr << "Play log mode must be all, important or none.\n";
+                return 1;
+            }
+
+            play_log_mode = *parsed_play_log_mode;
+        } else if (option == "--capture") {
+            capture_path = path(value);
+        } else {
+            cerr << "Unknown option: " << option << '\n';
             return 1;
         }
 
-        play_log_mode = *parsed_play_log_mode;
-        endpoint_argument_index = 5;
+        option_argument_index += 2;
     }
 
     const char* listen_address_text = argument_values[endpoint_argument_index];
@@ -188,8 +202,21 @@ int main(int argument_count, char* argument_values[]) {
             cout << "Authenticated as " << authentication_result->profile_name << ".\n";
             minecraft_session = make_shared<const MinecraftSession>(move(*authentication_result));
         }
+        shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer;
 
-        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, play_log_mode, move(minecraft_session));
+        if (capture_path) {
+            auto capture_writer_result = create_play_packet_capture_writer(*capture_path);
+
+            if (!capture_writer_result) {
+                cerr << "Could not open Play packet capture file: " << capture_path->string() << '\n';
+                return 1;
+            }
+
+            play_packet_capture_writer = move(*capture_writer_result);
+            cout << "Capturing Play packets to " << capture_path->string() << ".\n";
+        }
+
+        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, play_log_mode, move(minecraft_session), move(play_packet_capture_writer));
         proxy_server.start();
         input_output_context.run();
     } catch (const exception& exception) {

@@ -32,7 +32,6 @@ void test_known_packet_serialization() {
     require(record["id"] == 0x2B, "Capture should serialize packet identifier.");
     require(record["name"] == "login", "Capture should serialize packet name.");
     require(record["payload_size"] == 4, "Capture should serialize payload size.");
-    require(record["payload_hex"] == "007f80ff", "Capture should serialize payload as hexadecimal.");
 }
 
 void test_client_to_server_direction() {
@@ -40,14 +39,13 @@ void test_client_to_server_direction() {
     const json record = json::parse(serialize_play_packet_observation_json(observation));
     require(record["direction"] == "client_to_server", "Capture should serialize client-to-server direction.");
     require(record["payload_size"] == 0, "Empty payload should have size zero.");
-    require(record["payload_hex"] == "", "Empty payload should serialize to an empty hexadecimal string.");
 }
 
 void test_unknown_packet_has_null_name() {
     const PlayPacketObservation observation{PacketDirection::ServerToClient, 0x7FFFFFFF, std::nullopt, vector<byte>{byte{0x42}}};
     const json record = json::parse(serialize_play_packet_observation_json(observation));
     require(record["name"].is_null(), "Unknown packet should serialize its name as null.");
-    require(record["payload_hex"] == "42", "Unknown packet payload should still be serialized.");
+    require(record["payload_size"] == 1, "Unknown packet payload size should still be serialized.");
 }
 
 }

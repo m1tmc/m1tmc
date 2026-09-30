@@ -2,6 +2,10 @@
 
 #include "protocol/play/PlayPacketLogging.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <span>
+#include <string>
 #include <iostream>
 #include <string_view>
 #include <syncstream>
@@ -11,8 +15,16 @@ namespace m1tmc {
 using std::cout;
 using std::osyncstream;
 using std::string_view;
+using std::byte;
+using std::min;
+using std::span;
+using std::string;
+using std::to_integer;
 
 namespace {
+
+constexpr char HEX_DIGITS[] = "0123456789abcdef";
+constexpr size_t HEX_PREVIEW_BYTE_COUNT = 32;
 
 string_view get_direction_name(PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
@@ -22,21 +34,37 @@ string_view get_direction_name(PacketDirection direction) {
     return "Server -> client";
 }
 
+string encode_hex_preview(span<const byte> data) {
+    const size_t byte_count = min(data.size(), HEX_PREVIEW_BYTE_COUNT);
+
+    string encoded;
+    encoded.reserve(byte_count * 3);
+
+    for (size_t index = 0; index < byte_count; ++index) {
+        if (index != 0) {
+            encoded.push_back(' ');
+        }
+
+        const unsigned int value = to_integer<unsigned int>(data[index]);
+        encoded.push_back(HEX_DIGITS[(value >> 4) & 0x0F]);
+        encoded.push_back(HEX_DIGITS[value & 0x0F]);
+    }
+
+    if (data.size() > byte_count) {
+        encoded += " ...";
+    }
+
+    return encoded;
 }
 
-void log_play_packet_observation(
-    const PlayPacketObservation& observation,
-    PlayLogMode log_mode
-) {
-    if (!should_log_play_packet(
-            observation.identifier,
-            observation.direction,
-            log_mode)) {
+}
+
+void log_play_packet_observation(const PlayPacketObservation& observation, PlayLogMode log_mode) {
+    if (!should_log_play_packet(observation.identifier, observation.direction, log_mode)) {
         return;
     }
 
     osyncstream output(cout);
-
     output << get_direction_name(observation.direction) << " PLAY packet\n";
 
     if (observation.name) {
@@ -45,9 +73,12 @@ void log_play_packet_observation(
         output << "  Name:    unknown\n";
     }
 
-    output
-        << "  ID:      " << observation.identifier << '\n'
-        << "  Payload: " << observation.payload.size() << " bytes\n";
+    output << "  ID:      " << observation.identifier << '\n'
+           << "  Payload: " << observation.payload.size() << " bytes\n";
+
+    if (!observation.payload.empty()) {
+        output << "  Hex:     " << encode_hex_preview(observation.payload) << '\n';
+    }
 }
 
 }
