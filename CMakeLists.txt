@@ -47,6 +47,7 @@ add_executable(
     src/protocol/play/PlayPacketLogging.cpp
     src/protocol/play/PlayPacketObserver.cpp
     src/protocol/play/PlayPacketConsoleLogger.cpp
+    src/capture/PlayPacketCaptureSerializer.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -451,4 +452,24 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME play_packet_observer_tests COMMAND m1tmc_play_packet_observer_tests)
+    add_executable(
+        m1tmc_play_packet_capture_serializer_tests
+        tests/PlayPacketCaptureSerializerTests.cpp
+        src/capture/PlayPacketCaptureSerializer.cpp
+    )
+    target_include_directories(m1tmc_play_packet_capture_serializer_tests PRIVATE src)
+    target_link_libraries(m1tmc_play_packet_capture_serializer_tests PRIVATE nlohmann_json::nlohmann_json)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_packet_capture_serializer_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_packet_capture_serializer_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_packet_capture_serializer_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_packet_capture_serializer_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_packet_capture_serializer_tests COMMAND m1tmc_play_packet_capture_serializer_tests)
 endif()
