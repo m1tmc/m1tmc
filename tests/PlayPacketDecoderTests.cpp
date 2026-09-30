@@ -183,6 +183,13 @@ void test_transformer_rejects_malformed_difficulty() {
     require(!result.has_value(), "Malformed Difficulty should fail transformation.");
 }
 
+void test_transformer_ignores_client_to_server_same_identifier() {
+    const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
+    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
+    require(result.has_value(), "Serverbound packet should not fail transformation because its ID matches clientbound Difficulty.");
+    require(!result->has_value(), "Clientbound Difficulty transformation must not apply to serverbound packet 0x0A.");
+}
+
 }
 
 int main() {
@@ -202,5 +209,6 @@ int main() {
     test_transformer_leaves_hard_difficulty_unchanged();
     test_transformer_ignores_other_packets();
     test_transformer_rejects_malformed_difficulty();
+    test_transformer_ignores_client_to_server_same_identifier();
     return 0;
 }
