@@ -39,12 +39,9 @@ add_executable(
     src/auth/MinecraftSessionJoin.cpp
     src/auth/MinecraftAuthenticator.cpp
     src/codec/MinecraftCompression.cpp
-    src/protocol/play/PlayPacketDecoder.cpp
     src/protocol/play/PlayPacketName.cpp
     src/protocol/play/PlayPacketLogging.cpp
     src/protocol/play/PlayPacketDecoder.cpp
-    src/protocol/play/PlayPacketName.cpp
-    src/protocol/play/PlayPacketLogging.cpp
     src/protocol/play/PlayPacketObserver.cpp
     src/protocol/play/PlayPacketConsoleLogger.cpp
     src/capture/PlayPacketCaptureSerializer.cpp

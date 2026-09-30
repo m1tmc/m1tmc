@@ -53,6 +53,7 @@ using std::int32_t;
 namespace {
 
 constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
+constexpr int32_t LOGIN_ENCRYPTION_PACKET_IDENTIFIER = 0x01;
 constexpr int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
 constexpr int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
 constexpr int32_t SET_COMPRESSION_PACKET_IDENTIFIER = 0x03;
@@ -739,11 +740,31 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
         return;
     }
 
-    if (*packet_identifier == 0x01) {
+    if (*packet_identifier == LOGIN_ENCRYPTION_PACKET_IDENTIFIER) {
         if (proxy_mode == ProxyMode::Relay) {
+            const auto encryption_response = decode_encryption_response_packet(frame.packet_data);
+
+            if (!encryption_response) {
+                osyncstream(cout) << "Client -> server Encryption Response was malformed.\n";
+                handle_inspection_failure();
+                return;
+            }
+
+            if (!relay_encryption_request_received) {
+                osyncstream(cout) << "Client sent Encryption Response before the server requested encryption.\n";
+                handle_inspection_failure();
+                return;
+            }
+
             client_frame_inspection_enabled = false;
             server_frame_inspection_enabled = false;
-            osyncstream(cout) << "Relay mode: client Encryption Response observed; subsequent encrypted traffic will be relayed without packet inspection.\n";
+
+            osyncstream(cout)
+                << "Client -> server ENCRYPTION RESPONSE\n"
+                << "  Encrypted shared secret: " << encryption_response->encrypted_shared_secret.size() << " bytes\n"
+                << "  Encrypted verify token:  " << encryption_response->encrypted_verify_token.size() << " bytes\n"
+                << "Relay mode: encryption begins after this packet; subsequent traffic will be relayed without packet inspection.\n";
+
             return;
         }
 
@@ -1197,6 +1218,33 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
     if (!packet_identifier) {
         osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
         handle_inspection_failure();
+        return;
+    }
+
+    if (*packet_identifier == LOGIN_ENCRYPTION_PACKET_IDENTIFIER) {
+        const auto encryption_request = decode_encryption_request_packet(frame.packet_data);
+
+        if (!encryption_request) {
+            osyncstream(cout) << "Server -> client Encryption Request was malformed.\n";
+            handle_inspection_failure();
+            return;
+        }
+
+        if (relay_encryption_request_received) {
+            osyncstream(cout) << "Server sent Encryption Request more than once.\n";
+            handle_inspection_failure();
+            return;
+        }
+
+        relay_encryption_request_received = true;
+
+        osyncstream(cout)
+            << "Server -> client ENCRYPTION REQUEST\n"
+            << "  Server ID:           \"" << encryption_request->server_identifier << "\"\n"
+            << "  Public key:          " << encryption_request->public_key.size() << " bytes\n"
+            << "  Verify token:        " << encryption_request->verify_token.size() << " bytes\n"
+            << "  Should authenticate: " << (encryption_request->should_authenticate ? "yes" : "no") << '\n';
+
         return;
     }
 
