@@ -77,6 +77,7 @@ private:
     ProtocolState protocol_state = ProtocolState::Handshake;
     std::optional<std::int32_t> client_protocol_version;
     std::optional<std::int32_t> compression_threshold;
+    bool set_compression_received = false;
     bool relay_encryption_request_received = false;
     bool login_success_received = false;
     bool finish_configuration_received = false;

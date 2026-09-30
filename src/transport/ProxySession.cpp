@@ -342,7 +342,7 @@ void ProxySession::handle_client_write(const error_code& error, size_t transferr
 void ProxySession::disable_frame_inspection() {
     client_frame_inspection_enabled = false;
     server_frame_inspection_enabled = false;
-    osyncstream(cout) << "Minecraft frame inspection stopped because the byte stream no longer matched unencrypted Minecraft framing.\n";
+    osyncstream(cout) << "Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
 }
 
 void ProxySession::inspect_client_data(span<const std::byte> received_data) {
@@ -918,7 +918,7 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
 
         osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
 
-        if (*packet_identifier == 0x01) {
+        if (*packet_identifier == LOGIN_ENCRYPTION_PACKET_IDENTIFIER) {
             if (proxy_mode == ProxyMode::OfflineIntercept) {
                 osyncstream(cout) << "Offline interception cannot continue because the server requested online-mode encryption.\n";
                 close_connection();
@@ -940,8 +940,8 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
             handle_server_encryption_request(decoded_packet_frame);
             return;
         }
-        if (*packet_identifier == 0x03) {
-            if (compression_threshold) {
+        if (*packet_identifier == SET_COMPRESSION_PACKET_IDENTIFIER) {
+            if (set_compression_received) {
                 osyncstream(cout) << "Server sent Set Compression more than once.\n";
                 close_connection();
                 return;
@@ -953,6 +953,7 @@ void ProxySession::process_server_login_data(span<const std::byte> received_data
                 close_connection();
                 return;
             }
+            set_compression_received = true;
 
             const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
             if (!encoded_frame) {
@@ -1249,6 +1250,11 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
     }
 
     if (*packet_identifier == SET_COMPRESSION_PACKET_IDENTIFIER) {
+        if (set_compression_received) {
+            osyncstream(cout) << "Server sent Set Compression more than once.\n";
+            handle_inspection_failure();
+            return;
+        }
         const auto set_compression = decode_set_compression_packet(frame.packet_data);
 
         if (!set_compression) {
@@ -1256,6 +1262,7 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
             handle_inspection_failure();
             return;
         }
+        set_compression_received = true;
 
         if (set_compression->threshold < 0) {
             compression_threshold.reset();
