@@ -89,6 +89,7 @@ ProxySession::ProxySession(
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
     PlayLogMode play_log_mode,
+    PlayPacketTransformConfig play_packet_transform_config,
     std::shared_ptr<const MinecraftSession> minecraft_session,
     std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer,
     std::shared_ptr<AgentKeyStore> agent_key_store
@@ -97,6 +98,7 @@ ProxySession::ProxySession(
       upstream_target(move(upstream_target)),
       proxy_mode(proxy_mode),
       play_log_mode(play_log_mode),
+      play_packet_transform_config(move(play_packet_transform_config)),
       minecraft_session(move(minecraft_session)),
       play_packet_capture_writer(move(play_packet_capture_writer)),
       agent_key_store(move(agent_key_store)) {}
@@ -1550,7 +1552,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transform_result = transform_play_packet(*packet, PacketDirection::ClientToServer);
+            const auto transform_result = transform_play_packet(*packet, PacketDirection::ClientToServer, play_packet_transform_config);
 
             if (!transform_result) {
                 osyncstream(cout) << "Client -> server Play packet transformation failed.\n";
@@ -1574,7 +1576,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
             transformed_wire_packet_data = move(**applied_transform);
 
             if (transform_result->action == PlayPacketTransformAction::Modify) {
-                osyncstream(cout) << "Client -> server HELD ITEM SLOT transformed to slot 0.\n";
+                osyncstream(cout) << "Client -> server Play packet transformed.\n";
             }
         }
 
@@ -1686,7 +1688,7 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transform_result = transform_play_packet(*packet, PacketDirection::ServerToClient);
+            const auto transform_result = transform_play_packet(*packet, PacketDirection::ServerToClient, play_packet_transform_config);
 
             if (!transform_result) {
                 osyncstream(cout) << "Server -> client Play packet transformation failed.\n";
@@ -1710,7 +1712,7 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
             transformed_wire_packet_data = move(**applied_transform);
 
             if (transform_result->action == PlayPacketTransformAction::Modify) {
-                osyncstream(cout) << "Server -> client DIFFICULTY transformed to Hard.\n";
+                osyncstream(cout) << "Server -> client Play packet transformed.\n";
             }
         }
 

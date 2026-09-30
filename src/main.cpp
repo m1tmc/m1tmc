@@ -8,6 +8,8 @@
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 #include "agent/AgentKeyStore.hpp"
+#include "protocol/play/PlayPacketTransformConfig.hpp"
+#include "protocol/play/DifficultyPacket.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -55,6 +57,8 @@ using m1tmc::UpstreamTarget;
 using m1tmc::PlayLogMode;
 using m1tmc::create_play_packet_capture_writer;
 using m1tmc::PlayPacketCaptureWriter;
+using m1tmc::Difficulty;
+using m1tmc::PlayPacketTransformConfig;
 using std::filesystem::path;
 using std::make_unique;
 using std::unique_ptr;
@@ -106,6 +110,37 @@ optional<PlayLogMode> parse_play_log_mode(string_view mode_text) {
     return nullopt;
 }
 
+optional<Difficulty> parse_difficulty(string_view difficulty_text) {
+    if (difficulty_text == "peaceful") {
+        return Difficulty::Peaceful;
+    }
+
+    if (difficulty_text == "easy") {
+        return Difficulty::Easy;
+    }
+
+    if (difficulty_text == "normal") {
+        return Difficulty::Normal;
+    }
+
+    if (difficulty_text == "hard") {
+        return Difficulty::Hard;
+    }
+
+    return nullopt;
+}
+
+optional<uint16_t> parse_held_item_slot(string_view slot_text) {
+    unsigned int parsed_slot = 0;
+    const auto parse_result = from_chars(slot_text.data(), slot_text.data() + slot_text.size(), parsed_slot);
+
+    if (parse_result.ec != errc{} || parse_result.ptr != slot_text.data() + slot_text.size() || parsed_slot > 8) {
+        return nullopt;
+    }
+
+    return static_cast<uint16_t>(parsed_slot);
+}
+
 }
 
 int main(int argument_count, char* argument_values[]) {
@@ -115,6 +150,8 @@ int main(int argument_count, char* argument_values[]) {
              << "[--play-log <all|important|none>] "
              << "[--capture <path>] "
              << "[--agent-socket <path>] "
+             << "[--force-difficulty <peaceful|easy|normal|hard>] "
+             << "[--force-held-slot <0-8>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
@@ -128,6 +165,7 @@ int main(int argument_count, char* argument_values[]) {
     }
 
     PlayLogMode play_log_mode = PlayLogMode::All;
+    PlayPacketTransformConfig play_packet_transform_config;
     optional<path> capture_path;
     optional<path> agent_socket_path;
 
@@ -156,6 +194,24 @@ int main(int argument_count, char* argument_values[]) {
             capture_path = path(value);
         } else if (option == "--agent-socket") {
             agent_socket_path = path(value);
+        } else if (option == "--force-difficulty") {
+            const auto difficulty = parse_difficulty(value);
+
+            if (!difficulty) {
+                cerr << "Forced difficulty must be peaceful, easy, normal or hard.\n";
+                return 1;
+            }
+
+            play_packet_transform_config.forced_difficulty = *difficulty;
+        } else if (option == "--force-held-slot") {
+            const auto slot = parse_held_item_slot(value);
+
+            if (!slot) {
+                cerr << "Forced held item slot must be an integer between 0 and 8.\n";
+                return 1;
+            }
+
+            play_packet_transform_config.forced_held_item_slot = *slot;
         } else {
             cerr << "Unknown option: " << option << '\n';
             return 1;
@@ -255,14 +311,15 @@ int main(int argument_count, char* argument_values[]) {
         }
 
         ProxyServer proxy_server(
-            input_output_context,
-            tcp::endpoint(listen_address, *listen_port),
-            upstream_target,
-            *proxy_mode,
-            play_log_mode,
-            move(minecraft_session),
-            move(play_packet_capture_writer),
-            move(agent_key_store)
+          input_output_context,
+          tcp::endpoint(listen_address, *listen_port),
+          upstream_target,
+          *proxy_mode,
+          play_log_mode,
+          play_packet_transform_config,
+          move(minecraft_session),
+          move(play_packet_capture_writer),
+          move(agent_key_store)
         );
         proxy_server.start();
         input_output_context.run();

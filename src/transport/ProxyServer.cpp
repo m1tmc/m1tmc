@@ -1,5 +1,4 @@
 #include "transport/ProxyServer.hpp"
-
 #include "transport/ProxySession.hpp"
 
 #include <iostream>
@@ -23,6 +22,7 @@ ProxyServer::ProxyServer(
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
     PlayLogMode play_log_mode,
+    PlayPacketTransformConfig play_packet_transform_config,
     std::shared_ptr<const MinecraftSession> minecraft_session,
     std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer,
     std::shared_ptr<AgentKeyStore> agent_key_store
@@ -31,6 +31,7 @@ ProxyServer::ProxyServer(
       upstream_target(move(upstream_target)),
       proxy_mode(proxy_mode),
       play_log_mode(play_log_mode),
+      play_packet_transform_config(move(play_packet_transform_config)),
       minecraft_session(move(minecraft_session)),
       play_packet_capture_writer(move(play_packet_capture_writer)),
       agent_key_store(move(agent_key_store)) {}
@@ -59,7 +60,17 @@ void ProxyServer::accept_client() {
             osyncstream(cout) << "Client connected from " << client_endpoint.address().to_string() << ':' << client_endpoint.port() << '\n';
         }
 
-        auto current_session = make_shared<ProxySession>(move(*client_socket), input_output_context, upstream_target, proxy_mode, play_log_mode, minecraft_session, play_packet_capture_writer, agent_key_store);
+        auto current_session = make_shared<ProxySession>(
+            move(*client_socket),
+            input_output_context,
+            upstream_target,
+            proxy_mode,
+            play_log_mode,
+            play_packet_transform_config,
+            minecraft_session,
+            play_packet_capture_writer,
+            agent_key_store
+        );
         current_session->connect_to_server();
 
         accept_client();

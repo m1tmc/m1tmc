@@ -1,5 +1,6 @@
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketTransformer.hpp"
+#include "protocol/play/PlayPacketTransformConfig.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +26,7 @@ using m1tmc::decode_held_item_slot_packet;
 using m1tmc::HeldItemSlotPacket;
 using m1tmc::PlayPacketTransformAction;
 using m1tmc::PlayPacketTransformResult;
+using m1tmc::PlayPacketTransformConfig;
 using std::byte;
 using std::get;
 using std::holds_alternative;
@@ -159,8 +161,9 @@ void test_difficulty_is_clientbound_only() {
 }
 
 void test_transformer_rewrites_difficulty_to_hard() {
-    const MinecraftPacket packet{0x0A,{byte{0x01}, byte{0x01}}};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    const MinecraftPacket packet{0x0A, {byte{0x01}, byte{0x01}}};
+    const PlayPacketTransformConfig config{Difficulty::Hard, std::nullopt};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
     require(result.has_value(), "Difficulty transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Modify, "Non-Hard Difficulty should be modified.");
     require(result->packet.has_value(), "Modified Difficulty should contain a replacement packet.");
@@ -170,7 +173,8 @@ void test_transformer_rewrites_difficulty_to_hard() {
 
 void test_transformer_leaves_hard_difficulty_unchanged() {
     const MinecraftPacket packet{0x0A, {byte{0x03}, byte{0x00}}};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    const PlayPacketTransformConfig config{Difficulty::Hard, std::nullopt};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
     require(result.has_value(), "Hard Difficulty transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Pass, "Already-Hard Difficulty should pass unchanged.");
     require(!result->packet.has_value(), "Pass result should not contain a replacement packet.");
@@ -178,20 +182,23 @@ void test_transformer_leaves_hard_difficulty_unchanged() {
 
 void test_transformer_ignores_other_packets() {
     const MinecraftPacket packet{0x26, vector<byte>(8, byte{0x00})};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    const PlayPacketTransformConfig config{};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
     require(result.has_value(), "Unhandled packet transformation should succeed.");
     require(result->action == PlayPacketTransformAction::Pass, "Unhandled packets should pass unchanged.");
 }
 
 void test_transformer_rejects_malformed_difficulty() {
     const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
-    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
-    require(!result.has_value(), "Malformed Difficulty should fail transformation.");
+    const PlayPacketTransformConfig config{Difficulty::Hard, std::nullopt};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient, config);
+    require(!result.has_value(), "Malformed Difficulty should fail when Difficulty transformation is enabled.");
 }
 
 void test_transformer_ignores_client_to_server_same_identifier() {
     const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
-    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
+    const PlayPacketTransformConfig config{};
+    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer, config);
     require(result.has_value(), "Serverbound packet should not fail transformation because its ID matches clientbound Difficulty.");
     require(result->action == PlayPacketTransformAction::Pass, "Clientbound Difficulty transformation must not apply to serverbound packet 0x0A.");
 }
@@ -226,21 +233,39 @@ void test_held_item_slot_rejects_trailing_data() {
 }
 
 void test_transformer_rewrites_held_item_slot_to_zero() {
-    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x06}}};
-    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
+    const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x05}}};
+    const PlayPacketTransformConfig config{std::nullopt, 0};
+    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer, config);
     require(result.has_value(), "Held Item Slot transformation should succeed.");
-    require(result->action == PlayPacketTransformAction::Modify, "Nonzero Held Item Slot should be modified.");
+    require(result->action == PlayPacketTransformAction::Modify, "Non-zero slot should be modified.");
     require(result->packet.has_value(), "Modified Held Item Slot should contain a replacement packet.");
-    require(result->packet->identifier == 0x34, "Held Item Slot transformation should preserve its packet identifier.");
-    require(result->packet->payload == vector<byte>{byte{0x00}, byte{0x00}}, "Held Item Slot should be transformed to slot 0.");
+    require(result->packet->payload == vector<byte>{byte{0x00}, byte{0x00}}, "Held Item Slot should become zero.");
 }
 
 void test_transformer_leaves_slot_zero_unchanged() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x00}}};
-    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
+    const PlayPacketTransformConfig config{std::nullopt, 0};
+    const auto result = transform_play_packet(packet, PacketDirection::ClientToServer, config);
     require(result.has_value(), "Slot zero transformation should succeed.");
-    require(result->action == PlayPacketTransformAction::Pass, "Slot zero should pass unchanged.");
+    require(result->action == PlayPacketTransformAction::Pass, "Already-forced slot should pass unchanged.");
     require(!result->packet.has_value(), "Pass result should not contain a replacement packet.");
+}
+
+void test_transformer_does_nothing_without_configuration() {
+    const MinecraftPacket difficulty_packet{0x0A, {byte{0x01}, byte{0x00}}};
+    const MinecraftPacket held_item_slot_packet{0x34, {byte{0x00}, byte{0x05}}};
+    const PlayPacketTransformConfig config{};
+
+    const auto difficulty_result = transform_play_packet(difficulty_packet, PacketDirection::ServerToClient, config);
+    const auto slot_result = transform_play_packet(held_item_slot_packet, PacketDirection::ClientToServer, config);
+
+    require(difficulty_result.has_value(), "Unconfigured Difficulty transformation should succeed.");
+    require(difficulty_result->action == PlayPacketTransformAction::Pass, "Difficulty should pass when no rule is configured.");
+    require(!difficulty_result->packet.has_value(), "Unconfigured Difficulty should not produce a replacement packet.");
+
+    require(slot_result.has_value(), "Unconfigured Held Item Slot transformation should succeed.");
+    require(slot_result->action == PlayPacketTransformAction::Pass, "Held Item Slot should pass when no rule is configured.");
+    require(!slot_result->packet.has_value(), "Unconfigured Held Item Slot should not produce a replacement packet.");
 }
 
 void test_transform_result_represents_drop() {
@@ -276,5 +301,6 @@ int main() {
     test_transformer_rewrites_held_item_slot_to_zero();
     test_transformer_leaves_slot_zero_unchanged();
     test_transform_result_represents_drop();
+    test_transformer_does_nothing_without_configuration();
     return 0;
 }

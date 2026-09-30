@@ -10,7 +10,7 @@
 #include "transport/PlayLogMode.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "agent/AgentKeyStore.hpp"
-
+#include "protocol/play/PlayPacketTransformConfig.hpp"
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
@@ -26,7 +26,17 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
-    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session, std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer, std::shared_ptr<AgentKeyStore> agent_key_store);
+    ProxySession(
+    boost::asio::ip::tcp::socket client_socket,
+    boost::asio::io_context& input_output_context,
+    UpstreamTarget upstream_target,
+    ProxyMode proxy_mode,
+    PlayLogMode play_log_mode,
+    PlayPacketTransformConfig play_packet_transform_config,
+    std::shared_ptr<const MinecraftSession> minecraft_session,
+    std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer,
+    std::shared_ptr<AgentKeyStore> agent_key_store
+);
     void connect_to_server();
 
 private:
@@ -80,6 +90,7 @@ private:
     MinecraftFrameDecoder server_frame_decoder;
     ProxyMode proxy_mode;
     PlayLogMode play_log_mode;
+    PlayPacketTransformConfig play_packet_transform_config;
     ProtocolState protocol_state = ProtocolState::Handshake;
     std::optional<std::int32_t> client_protocol_version;
     std::optional<std::int32_t> compression_threshold;
