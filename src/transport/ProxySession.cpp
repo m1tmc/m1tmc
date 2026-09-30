@@ -148,18 +148,13 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
     }
 
     if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
-        inspect_agent_client_encrypted_data(received_data);
+        auto transformed_data = process_agent_client_encrypted_data(received_data);
 
-        if (connection_closed) {
+        if (!transformed_data) {
             return;
         }
 
-        auto current_session = shared_from_this();
-
-        async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
-                current_session->handle_server_write(write_error, transferred_byte_count);
-            }
-        );
+        forward_transformed_client_data_to_server(move(*transformed_data));
 
         return;
     }
@@ -175,12 +170,29 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         auto encrypted_trailing_data = client_frame_decoder.take_buffered_data();
 
         if (!encrypted_trailing_data.empty()) {
-            osyncstream(cout) << "Agent encryption boundary contained " << encrypted_trailing_data.size() << " trailing encrypted bytes.\n";
-            inspect_agent_client_encrypted_data(encrypted_trailing_data);
-
-            if (connection_closed) {
+            if (encrypted_trailing_data.size() > received_data.size()) {
+                osyncstream(cout) << "Agent encryption boundary is inconsistent.\n";
+                close_connection();
                 return;
             }
+
+            osyncstream(cout) << "Agent encryption boundary contained " << encrypted_trailing_data.size() << " trailing encrypted bytes.\n";
+
+            auto reencrypted_trailing_data = process_agent_client_encrypted_data(encrypted_trailing_data);
+
+            if (!reencrypted_trailing_data) {
+                return;
+            }
+
+            const auto plaintext_prefix = received_data.first(received_data.size() - encrypted_trailing_data.size());
+
+            vector<std::byte> transformed_data;
+            transformed_data.reserve(plaintext_prefix.size() + reencrypted_trailing_data->size());
+            transformed_data.insert(transformed_data.end(), plaintext_prefix.begin(), plaintext_prefix.end());
+            transformed_data.insert(transformed_data.end(), reencrypted_trailing_data->begin(), reencrypted_trailing_data->end());
+            forward_transformed_client_data_to_server(move(transformed_data));
+
+            return;
         }
     }
 
@@ -310,27 +322,14 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
     const span<const std::byte> received_data(server_receive_buffer.data(), received_byte_count);
 
     if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
-        if (!agent_server_decryptor) {
-            osyncstream(cout) << "Agent server decryption is enabled without a decryptor.\n";
-            close_connection();
+        auto transformed_data = process_agent_server_encrypted_data(received_data);
+
+        if (!transformed_data) {
             return;
         }
 
-        auto decrypted_data = agent_server_decryptor->process(received_data);
+        forward_transformed_server_data_to_client(move(*transformed_data));
 
-        if (!decrypted_data) {
-            osyncstream(cout) << "Server -> client agent decryption failed.\n";
-            close_connection();
-            return;
-        }
-
-        inspect_server_data(*decrypted_data);
-
-        if (connection_closed) {
-            return;
-        }
-
-        forward_server_receive_buffer_to_client(received_byte_count);
         return;
     }
 
@@ -876,20 +875,23 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
             }
 
             auto client_decryptor = AesCfb8Cipher::create_decryptor(*shared_secret);
+            auto server_encryptor = AesCfb8Cipher::create_encryptor(*shared_secret);
             auto server_decryptor = AesCfb8Cipher::create_decryptor(*shared_secret);
+            auto client_encryptor = AesCfb8Cipher::create_encryptor(*shared_secret);
 
-            if (!client_decryptor || !server_decryptor) {
-                osyncstream(cout) << "Agent AES-128-CFB8 decryptors could not be initialized.\n";
+            if (!client_decryptor || !server_encryptor || !server_decryptor || !client_encryptor) {
+                osyncstream(cout) << "Agent AES-128-CFB8 cipher initialization failed.\n";
                 close_connection();
                 return;
             }
 
             agent_client_decryptor.emplace(move(*client_decryptor));
+            agent_server_encryptor.emplace(move(*server_encryptor));
             agent_server_decryptor.emplace(move(*server_decryptor));
+            agent_client_encryptor.emplace(move(*client_encryptor));
+
             agent_encryption_enabled = true;
-
-            osyncstream(cout) << "Agent AES-128-CFB8 passive inspection enabled.\n";
-
+            osyncstream(cout) << "Agent AES-128-CFB8 transparent re-encryption enabled.\n";
             return;
         }
 
@@ -1479,11 +1481,12 @@ void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
         << "  JSON: " << status_response_result->response_json << '\n';
 }
 
-void ProxySession::inspect_agent_client_encrypted_data(span<const std::byte> encrypted_data) {
-    if (!agent_client_decryptor) {
-        osyncstream(cout) << "Agent client decryption is enabled without a decryptor.\n";
+optional<vector<std::byte>>
+ProxySession::process_agent_client_encrypted_data(span<const std::byte> encrypted_data) {
+    if (!agent_client_decryptor || !agent_server_encryptor) {
+        osyncstream(cout) << "Agent client encryption path is missing a cipher.\n";
         close_connection();
-        return;
+        return nullopt;
     }
 
     auto decrypted_data = agent_client_decryptor->process(encrypted_data);
@@ -1491,10 +1494,57 @@ void ProxySession::inspect_agent_client_encrypted_data(span<const std::byte> enc
     if (!decrypted_data) {
         osyncstream(cout) << "Client -> server agent decryption failed.\n";
         close_connection();
-        return;
+        return nullopt;
     }
 
     inspect_client_data(*decrypted_data);
+
+    if (connection_closed) {
+        return nullopt;
+    }
+
+    auto reencrypted_data = agent_server_encryptor->process(*decrypted_data);
+
+    if (!reencrypted_data) {
+        osyncstream(cout) << "Client -> server agent re-encryption failed.\n";
+        close_connection();
+        return nullopt;
+    }
+
+    return move(*reencrypted_data);
+}
+
+optional<vector<std::byte>>
+ProxySession::process_agent_server_encrypted_data(span<const std::byte> encrypted_data) {
+    if (!agent_server_decryptor || !agent_client_encryptor) {
+        osyncstream(cout) << "Agent server encryption path is missing a cipher.\n";
+        close_connection();
+        return nullopt;
+    }
+
+    auto decrypted_data = agent_server_decryptor->process(encrypted_data);
+
+    if (!decrypted_data) {
+        osyncstream(cout) << "Server -> client agent decryption failed.\n";
+        close_connection();
+        return nullopt;
+    }
+
+    inspect_server_data(*decrypted_data);
+
+    if (connection_closed) {
+        return nullopt;
+    }
+
+    auto reencrypted_data = agent_client_encryptor->process(*decrypted_data);
+
+    if (!reencrypted_data) {
+        osyncstream(cout) << "Server -> client agent re-encryption failed.\n";
+        close_connection();
+        return nullopt;
+    }
+
+    return move(*reencrypted_data);
 }
 
 }

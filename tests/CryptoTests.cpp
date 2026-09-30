@@ -186,6 +186,35 @@ void test_aes_cfb8_stream() {
     require(decrypted_data == plaintext, "AES decrypted stream should reproduce the original plaintext.");
 }
 
+void test_aes_cfb8_transparent_reencryption() {
+    const MinecraftSharedSecret shared_secret = create_fixed_shared_secret();
+
+    const vector<byte> plaintext = create_byte_vector("m1tmc transparent re-encryption stream test");
+    auto source_encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
+    require(source_encryptor.has_value(), "Source AES encryptor should initialize.");
+
+    const auto original_ciphertext = source_encryptor->process(plaintext);
+    require(original_ciphertext.has_value(), "Original stream should encrypt.");
+
+    auto proxy_decryptor = AesCfb8Cipher::create_decryptor(shared_secret);
+    auto proxy_encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
+    require(proxy_decryptor.has_value(), "Proxy AES decryptor should initialize.");
+    require(proxy_encryptor.has_value(), "Proxy AES encryptor should initialize.");
+
+    const auto decrypted_first = proxy_decryptor->process(span(*original_ciphertext).first(9));
+    const auto decrypted_second = proxy_decryptor->process(span(*original_ciphertext).subspan(9));
+    require(decrypted_first.has_value() && decrypted_second.has_value(), "Proxy should decrypt the complete stream.");
+
+    const auto reencrypted_first = proxy_encryptor->process(*decrypted_first);
+    const auto reencrypted_second = proxy_encryptor->process(*decrypted_second);
+    require(reencrypted_first.has_value() && reencrypted_second.has_value(), "Proxy should re-encrypt the complete stream.");
+
+    vector<byte> reencrypted_ciphertext;
+    reencrypted_ciphertext.insert(reencrypted_ciphertext.end(), reencrypted_first->begin(), reencrypted_first->end());
+    reencrypted_ciphertext.insert(reencrypted_ciphertext.end(), reencrypted_second->begin(), reencrypted_second->end());
+    require(reencrypted_ciphertext == *original_ciphertext, "Transparent AES-CFB8 re-encryption should reproduce " "the original ciphertext.");
+}
+
 }
 
 int main() {
@@ -193,5 +222,6 @@ int main() {
     test_server_hash();
     test_rsa_encryption();
     test_aes_cfb8_stream();
+    test_aes_cfb8_transparent_reencryption();
     return 0;
 }

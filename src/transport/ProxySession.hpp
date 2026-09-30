@@ -65,7 +65,9 @@ private:
     void inspect_server_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
     void inspect_server_configuration_frame(const MinecraftFrame& frame);
-    void inspect_agent_client_encrypted_data(std::span<const std::byte> encrypted_data);
+    std::optional<std::vector<std::byte>>
+    process_agent_client_encrypted_data(std::span<const std::byte> encrypted_data);
+    std::optional<std::vector<std::byte>> process_agent_server_encrypted_data(std::span<const std::byte> encrypted_data);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
     boost::asio::ip::tcp::socket client_socket;
@@ -97,7 +99,9 @@ private:
     std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer;
     std::shared_ptr<AgentKeyStore> agent_key_store;
     std::optional<AesCfb8Cipher> agent_client_decryptor;
+    std::optional<AesCfb8Cipher> agent_server_encryptor;
     std::optional<AesCfb8Cipher> agent_server_decryptor;
+    std::optional<AesCfb8Cipher> agent_client_encryptor;
     bool agent_encryption_enabled = false;
 };
 
