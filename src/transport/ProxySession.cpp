@@ -841,6 +841,7 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
+    const auto typed_packet = decode_typed_play_packet(*packet, direction);
     const PlayPacketObservation observation = make_play_packet_observation(move(*packet), direction);
 
     if (play_packet_capture_writer) {
@@ -852,16 +853,14 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         }
     }
 
-    const auto keep_alive = decode_keep_alive_packet(frame.packet_data, direction);
-
-    if (keep_alive) {
-        osyncstream(cout) << direction_name << " KEEP ALIVE\n" << "  ID: " << keep_alive->identifier << '\n';
+    if (!typed_packet) {
+        osyncstream(cout) << direction_name << " typed Play packet was malformed.\n";
+        handle_inspection_failure();
         return;
     }
 
-    if (keep_alive.error() != PlayPacketDecodeError::UnexpectedPacketIdentifier) {
-        osyncstream(cout) << direction_name << " Keep Alive packet was malformed.\n";
-        handle_inspection_failure();
+    if (typed_packet->has_value()) {
+        log_typed_play_packet(**typed_packet, direction);
         return;
     }
 

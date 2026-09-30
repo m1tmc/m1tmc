@@ -1,18 +1,18 @@
 #pragma once
 
+#include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketDirection.hpp"
 #include "protocol/play/KeepAlivePacket.hpp"
 #include "protocol/play/PlayPacketDecodeError.hpp"
+#include "protocol/play/TypedPlayPacket.hpp"
 
-#include <cstddef>
 #include <expected>
-#include <span>
+#include <optional>
 
 namespace m1tmc {
 
-std::expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(
-    std::span<const std::byte> packet_data,
-    PacketDirection direction
-);
+std::expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(const MinecraftPacket& packet, PacketDirection direction);
+std::expected<std::optional<TypedPlayPacket>, PlayPacketDecodeError>
+decode_typed_play_packet(const MinecraftPacket& packet, PacketDirection direction);
 
 }

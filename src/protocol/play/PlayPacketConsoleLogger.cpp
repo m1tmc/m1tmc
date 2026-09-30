@@ -9,6 +9,7 @@
 #include <iostream>
 #include <string_view>
 #include <syncstream>
+#include <variant>
 
 namespace m1tmc {
 
@@ -20,6 +21,7 @@ using std::min;
 using std::span;
 using std::string;
 using std::to_integer;
+using std::visit;
 
 namespace {
 
@@ -79,6 +81,17 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
     if (!observation.payload.empty()) {
         output << "  Hex:     " << encode_hex_preview(observation.payload) << '\n';
     }
+}
+
+void log_typed_play_packet(const TypedPlayPacket& packet, PacketDirection direction) {
+    visit(
+        [direction](const KeepAlivePacket& keep_alive) {
+            osyncstream(cout)
+                << get_direction_name(direction) << " KEEP ALIVE\n"
+                << "  ID: " << keep_alive.identifier << '\n';
+        },
+        packet
+    );
 }
 
 }
