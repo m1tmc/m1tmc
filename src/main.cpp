@@ -6,6 +6,7 @@
 #include "transport/UpstreamTarget.hpp"
 #include "transport/PlayLogMode.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
+#include "agent/AgentKeyReceiver.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -34,6 +35,7 @@ using m1tmc::get_minecraft_authentication_error_message;
 using m1tmc::MinecraftSession;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
+using m1tmc::AgentKeyReceiver;
 using std::cerr;
 using std::cout;
 using std::errc;
@@ -52,6 +54,8 @@ using m1tmc::PlayLogMode;
 using m1tmc::create_play_packet_capture_writer;
 using m1tmc::PlayPacketCaptureWriter;
 using std::filesystem::path;
+using std::make_unique;
+using std::unique_ptr;
 
 optional<uint16_t> parse_port(string_view port_text) {
     unsigned int parsed_port = 0;
@@ -101,8 +105,10 @@ optional<PlayLogMode> parse_play_log_mode(string_view mode_text) {
 int main(int argument_count, char* argument_values[]) {
     if (argument_count < 7 || string_view(argument_values[1]) != "--mode") {
         cerr << "Usage: m1tmc --mode <relay|offline-intercept|online-intercept> "
-             << "[--play-log <all|important|none>] [--capture <path>] "
-            << "<listen-address> <listen-port> <target-address> <target-port>\n";
+     << "[--play-log <all|important|none>] "
+     << "[--capture <path>] "
+     << "[--agent-socket <path>] "
+     << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
 
@@ -115,6 +121,7 @@ int main(int argument_count, char* argument_values[]) {
 
     PlayLogMode play_log_mode = PlayLogMode::All;
     optional<path> capture_path;
+    optional<path> agent_socket_path;
 
     const int endpoint_argument_index = argument_count - 4;
     int option_argument_index = 3;
@@ -139,6 +146,8 @@ int main(int argument_count, char* argument_values[]) {
             play_log_mode = *parsed_play_log_mode;
         } else if (option == "--capture") {
             capture_path = path(value);
+        } else if (option == "--agent-socket") {
+            agent_socket_path = path(value);
         } else {
             cerr << "Unknown option: " << option << '\n';
             return 1;
@@ -214,6 +223,16 @@ int main(int argument_count, char* argument_values[]) {
 
             play_packet_capture_writer = move(*capture_writer_result);
             cout << "Capturing Play packets to " << capture_path->string() << ".\n";
+        }
+        unique_ptr<AgentKeyReceiver> agent_key_receiver;
+
+        if (agent_socket_path) {
+            agent_key_receiver = make_unique<AgentKeyReceiver>(input_output_context, *agent_socket_path, [](uint64_t process_identifier, m1tmc::MinecraftSharedSecret) {
+                    cout << "Received Minecraft AES secret from JVM PID " << process_identifier << " (16 bytes).\n"; });
+            
+            agent_key_receiver->start();
+
+            cout << "Listening for Minecraft AES secret on " << agent_socket_path->string() << ".\n";
         }
 
         ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, play_log_mode, move(minecraft_session), move(play_packet_capture_writer));

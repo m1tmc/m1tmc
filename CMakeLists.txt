@@ -46,6 +46,7 @@ add_executable(
     src/protocol/play/PlayPacketConsoleLogger.cpp
     src/capture/PlayPacketCaptureSerializer.cpp
     src/capture/PlayPacketCaptureWriter.cpp
+    src/agent/AgentKeyReceiver.cpp
 )
 
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})

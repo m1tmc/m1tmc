@@ -4,6 +4,7 @@ build-sanitized/
 
 .vscode/
 .idea/
+.gradle/
 
 compile_commands.json
 
