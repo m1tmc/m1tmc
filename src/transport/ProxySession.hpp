@@ -9,6 +9,7 @@
 #include "protocol/PacketDirection.hpp"
 #include "transport/PlayLogMode.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
+#include "agent/AgentKeyStore.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -25,7 +26,7 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
-    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session, std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer);
+    ProxySession(boost::asio::ip::tcp::socket client_socket, boost::asio::io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session, std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer, std::shared_ptr<AgentKeyStore> agent_key_store);
     void connect_to_server();
 
 private:
@@ -93,6 +94,10 @@ private:
     bool upstream_encryption_enabled = false;
     std::vector<std::byte> initial_client_data_buffer;
     std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer;
+    std::shared_ptr<AgentKeyStore> agent_key_store;
+    std::optional<AesCfb8Cipher> agent_client_decryptor;
+    std::optional<AesCfb8Cipher> agent_server_decryptor;
+    bool agent_encryption_enabled = false;
 };
 
 }

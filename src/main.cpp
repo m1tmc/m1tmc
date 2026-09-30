@@ -7,6 +7,7 @@
 #include "transport/PlayLogMode.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "agent/AgentKeyReceiver.hpp"
+#include "agent/AgentKeyStore.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -36,6 +37,7 @@ using m1tmc::MinecraftSession;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
 using m1tmc::AgentKeyReceiver;
+using m1tmc::AgentKeyStore;
 using std::cerr;
 using std::cout;
 using std::errc;
@@ -81,6 +83,10 @@ optional<ProxyMode> parse_proxy_mode(string_view mode_text) {
         return ProxyMode::OnlineIntercept;
     }
 
+    if (mode_text == "agent-intercept") {
+        return ProxyMode::AgentIntercept;
+    }
+
     return nullopt;
 }
 
@@ -104,18 +110,20 @@ optional<PlayLogMode> parse_play_log_mode(string_view mode_text) {
 
 int main(int argument_count, char* argument_values[]) {
     if (argument_count < 7 || string_view(argument_values[1]) != "--mode") {
-        cerr << "Usage: m1tmc --mode <relay|offline-intercept|online-intercept> "
-     << "[--play-log <all|important|none>] "
-     << "[--capture <path>] "
-     << "[--agent-socket <path>] "
-     << "<listen-address> <listen-port> <target-address> <target-port>\n";
+        cerr << "Usage: m1tmc --mode "
+             << "<relay|offline-intercept|online-intercept|agent-intercept> "
+             << "[--play-log <all|important|none>] "
+             << "[--capture <path>] "
+             << "[--agent-socket <path>] "
+             << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
 
     const auto proxy_mode = parse_proxy_mode(argument_values[2]);
 
     if (!proxy_mode) {
-        cerr << "Mode must be relay, offline-intercept or online-intercept.\n";
+        cerr << "Mode must be relay, offline-intercept, "
+             << "online-intercept or agent-intercept.\n";
         return 1;
     }
 
@@ -154,6 +162,11 @@ int main(int argument_count, char* argument_values[]) {
         }
 
         option_argument_index += 2;
+    }
+
+    if (*proxy_mode == ProxyMode::AgentIntercept && !agent_socket_path) {
+        cerr << "Agent interception requires --agent-socket.\n";
+        return 1;
     }
 
     const char* listen_address_text = argument_values[endpoint_argument_index];
@@ -224,18 +237,33 @@ int main(int argument_count, char* argument_values[]) {
             play_packet_capture_writer = move(*capture_writer_result);
             cout << "Capturing Play packets to " << capture_path->string() << ".\n";
         }
+
+        shared_ptr<AgentKeyStore> agent_key_store;
         unique_ptr<AgentKeyReceiver> agent_key_receiver;
 
         if (agent_socket_path) {
-            agent_key_receiver = make_unique<AgentKeyReceiver>(input_output_context, *agent_socket_path, [](uint64_t process_identifier, m1tmc::MinecraftSharedSecret) {
-                    cout << "Received Minecraft AES secret from JVM PID " << process_identifier << " (16 bytes).\n"; });
-            
-            agent_key_receiver->start();
+            agent_key_store = make_shared<AgentKeyStore>();
 
+            agent_key_receiver = make_unique<AgentKeyReceiver>(input_output_context, *agent_socket_path, [agent_key_store](std::uint64_t process_identifier, m1tmc::MinecraftSharedSecret shared_secret) {
+                    agent_key_store->store(move(shared_secret));
+                    cout << "Received Minecraft AES secret from JVM PID " << process_identifier << " (16 bytes).\n";
+                }
+            );
+
+            agent_key_receiver->start();
             cout << "Listening for Minecraft AES secret on " << agent_socket_path->string() << ".\n";
         }
 
-        ProxyServer proxy_server(input_output_context, tcp::endpoint(listen_address, *listen_port), upstream_target, *proxy_mode, play_log_mode, move(minecraft_session), move(play_packet_capture_writer));
+        ProxyServer proxy_server(
+            input_output_context,
+            tcp::endpoint(listen_address, *listen_port),
+            upstream_target,
+            *proxy_mode,
+            play_log_mode,
+            move(minecraft_session),
+            move(play_packet_capture_writer),
+            move(agent_key_store)
+        );
         proxy_server.start();
         input_output_context.run();
     } catch (const exception& exception) {

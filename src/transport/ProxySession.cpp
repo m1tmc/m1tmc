@@ -81,7 +81,23 @@ string_view get_packet_direction_name(PacketDirection direction) {
 
 }
 
-ProxySession::ProxySession(tcp::socket client_socket, io_context& input_output_context, UpstreamTarget upstream_target, ProxyMode proxy_mode, PlayLogMode play_log_mode, std::shared_ptr<const MinecraftSession> minecraft_session, std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer) : client_socket(move(client_socket)), server_socket(input_output_context), upstream_target(move(upstream_target)), proxy_mode(proxy_mode), play_log_mode(play_log_mode), minecraft_session(move(minecraft_session)), play_packet_capture_writer(move(play_packet_capture_writer)) {}
+ProxySession::ProxySession(
+    tcp::socket client_socket,
+    io_context& input_output_context,
+    UpstreamTarget upstream_target,
+    ProxyMode proxy_mode,
+    PlayLogMode play_log_mode,
+    std::shared_ptr<const MinecraftSession> minecraft_session,
+    std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer,
+    std::shared_ptr<AgentKeyStore> agent_key_store
+) : client_socket(move(client_socket)),
+      server_socket(input_output_context),
+      upstream_target(move(upstream_target)),
+      proxy_mode(proxy_mode),
+      play_log_mode(play_log_mode),
+      minecraft_session(move(minecraft_session)),
+      play_packet_capture_writer(move(play_packet_capture_writer)),
+      agent_key_store(move(agent_key_store)) {}
 
 void ProxySession::connect_to_server() {
     auto current_session = shared_from_this();
@@ -128,6 +144,37 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
     const span<const std::byte> received_data(client_receive_buffer.data(), received_byte_count);
     if (protocol_state == ProtocolState::Handshake) {
         process_initial_client_handshake_data(received_data);
+        return;
+    }
+    if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
+        if (!agent_client_decryptor) {
+            osyncstream(cout) << "Agent client decryption is enabled without a decryptor.\n";
+            close_connection();
+            return;
+        }
+
+        auto decrypted_data = agent_client_decryptor->process(received_data);
+
+        if (!decrypted_data) {
+            osyncstream(cout) << "Client -> server agent decryption failed.\n";
+            close_connection();
+            return;
+        }
+
+        inspect_client_data(*decrypted_data);
+
+        if (connection_closed) {
+            return;
+        }
+
+        auto current_session = shared_from_this();
+
+        async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count),
+            [current_session](const error_code& write_error, size_t transferred_byte_count) {
+                current_session->handle_server_write(write_error, transferred_byte_count);
+            }
+        );
+
         return;
     }
 
@@ -259,7 +306,32 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
 
     const span<const std::byte> received_data(server_receive_buffer.data(), received_byte_count);
 
-    if (proxy_mode == ProxyMode::Relay) {
+    if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
+        if (!agent_server_decryptor) {
+            osyncstream(cout) << "Agent server decryption is enabled without a decryptor.\n";
+            close_connection();
+            return;
+        }
+
+        auto decrypted_data = agent_server_decryptor->process(received_data);
+
+        if (!decrypted_data) {
+            osyncstream(cout) << "Server -> client agent decryption failed.\n";
+            close_connection();
+            return;
+        }
+
+        inspect_server_data(*decrypted_data);
+
+        if (connection_closed) {
+            return;
+        }
+
+        forward_server_receive_buffer_to_client(received_byte_count);
+        return;
+    }
+
+    if (proxy_mode == ProxyMode::Relay || proxy_mode == ProxyMode::AgentIntercept) {
         inspect_server_data(received_data);
         forward_server_receive_buffer_to_client(received_byte_count);
         return;
@@ -746,7 +818,7 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     }
 
     if (*packet_identifier == LOGIN_ENCRYPTION_PACKET_IDENTIFIER) {
-        if (proxy_mode == ProxyMode::Relay) {
+        if (proxy_mode == ProxyMode::Relay || proxy_mode == ProxyMode::AgentIntercept) {
             const auto encryption_response = decode_encryption_response_packet(frame.packet_data);
 
             if (!encryption_response) {
@@ -761,14 +833,54 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
                 return;
             }
 
-            client_frame_inspection_enabled = false;
-            server_frame_inspection_enabled = false;
-
             osyncstream(cout)
                 << "Client -> server ENCRYPTION RESPONSE\n"
-                << "  Encrypted shared secret: " << encryption_response->encrypted_shared_secret.size() << " bytes\n"
-                << "  Encrypted verify token:  " << encryption_response->encrypted_verify_token.size() << " bytes\n"
-                << "Relay mode: encryption begins after this packet; subsequent traffic will be relayed without packet inspection.\n";
+                << "  Encrypted shared secret: "
+                << encryption_response->encrypted_shared_secret.size()
+                << " bytes\n"
+                << "  Encrypted verify token:  "
+                << encryption_response->encrypted_verify_token.size()
+                << " bytes\n";
+
+            if (proxy_mode == ProxyMode::Relay) {
+                client_frame_inspection_enabled = false;
+                server_frame_inspection_enabled = false;
+
+                osyncstream(cout)
+                    << "Relay mode: encryption begins after this packet; "
+                    << "subsequent traffic will be relayed without packet inspection.\n";
+
+                return;
+            }
+
+            if (!agent_key_store) {
+                osyncstream(cout) << "Agent interception has no AES key store.\n";
+                close_connection();
+                return;
+            }
+
+            auto shared_secret = agent_key_store->take();
+
+            if (!shared_secret) {
+                osyncstream(cout) << "Agent interception did not receive the Minecraft AES secret.\n";
+                close_connection();
+                return;
+            }
+
+            auto client_decryptor = AesCfb8Cipher::create_decryptor(*shared_secret);
+            auto server_decryptor = AesCfb8Cipher::create_decryptor(*shared_secret);
+
+            if (!client_decryptor || !server_decryptor) {
+                osyncstream(cout) << "Agent AES-128-CFB8 decryptors could not be initialized.\n";
+                close_connection();
+                return;
+            }
+
+            agent_client_decryptor.emplace(move(*client_decryptor));
+            agent_server_decryptor.emplace(move(*server_decryptor));
+            agent_encryption_enabled = true;
+
+            osyncstream(cout) << "Agent AES-128-CFB8 passive inspection enabled.\n";
 
             return;
         }
