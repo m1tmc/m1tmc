@@ -42,6 +42,8 @@ add_executable(
     src/protocol/play/PlayPacketName.cpp
     src/protocol/play/PlayPacketLogging.cpp
     src/protocol/play/PlayPacketDecoder.cpp
+    src/protocol/MinecraftPacketEncoder.cpp
+    src/protocol/play/PlayPacketTransformer.cpp
     src/protocol/play/PlayPacketObserver.cpp
     src/protocol/play/PlayPacketConsoleLogger.cpp
     src/capture/PlayPacketCaptureSerializer.cpp
@@ -347,6 +349,7 @@ if(BUILD_TESTING)
         tests/MinecraftPacketDecoderTests.cpp
         src/codec/VarInt.cpp
         src/protocol/MinecraftPacketDecoder.cpp
+        src/protocol/MinecraftPacketEncoder.cpp
     )
 
     target_include_directories(m1tmc_packet_tests PRIVATE src)
@@ -370,6 +373,7 @@ if(BUILD_TESTING)
         src/codec/VarInt.cpp
         src/codec/PacketReader.cpp
         src/protocol/play/PlayPacketDecoder.cpp
+        src/protocol/play/PlayPacketTransformer.cpp
     )
 
     target_include_directories(m1tmc_play_tests PRIVATE src)

@@ -18,6 +18,8 @@
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketObserver.hpp"
 #include "protocol/play/PlayPacketConsoleLogger.hpp"
+#include "protocol/play/PlayPacketTransformer.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -325,6 +327,11 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
         auto transformed_data = process_agent_server_encrypted_data(received_data);
 
         if (!transformed_data) {
+            return;
+        }
+
+        if (transformed_data->empty()) {
+            read_from_server();
             return;
         }
 
@@ -1515,6 +1522,118 @@ ProxySession::process_agent_client_encrypted_data(span<const std::byte> encrypte
 }
 
 optional<vector<std::byte>>
+ProxySession::process_agent_server_plaintext_data(span<const std::byte> plaintext_data) {
+    server_frame_decoder.append(plaintext_data);
+    vector<std::byte> transformed_stream;
+
+    while (true) {
+        const auto decoded_frame = server_frame_decoder.next_frame();
+
+        if (!decoded_frame) {
+            osyncstream(cout) << "Server -> client Minecraft frame stream could not be decoded.\n";
+            handle_inspection_failure();
+            return nullopt;
+        }
+
+        if (!decoded_frame->has_value()) {
+            break;
+        }
+
+        const MinecraftFrame& wire_frame = **decoded_frame;
+        const optional<int32_t> frame_compression_threshold = compression_threshold;
+
+        const ProtocolState frame_protocol_state = protocol_state;
+        vector<std::byte> decoded_packet_data;
+
+        if (frame_compression_threshold) {
+            auto decompressed_packet = decode_compressed_packet(wire_frame.packet_data, *frame_compression_threshold);
+
+            if (!decompressed_packet) {
+                osyncstream(cout) << "Server -> client compressed Minecraft packet could not be decoded.\n";
+                handle_inspection_failure();
+                return nullopt;
+            }
+
+            decoded_packet_data = move(*decompressed_packet);
+        } else {
+            decoded_packet_data = wire_frame.packet_data;
+        }
+
+        if (frame_protocol_state != ProtocolState::Play) {
+            osyncstream(cout) << "Server -> client Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
+        }
+
+        MinecraftFrame decoded_packet_frame{
+            decoded_packet_data
+        };
+
+        inspect_server_frame(decoded_packet_frame);
+
+        if (connection_closed || !server_frame_inspection_enabled) {
+            return nullopt;
+        }
+
+        vector<std::byte> transformed_wire_packet_data = wire_frame.packet_data;
+
+        if (frame_protocol_state == ProtocolState::Play) {
+            const auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
+
+            if (!packet) {
+                osyncstream(cout) << "Server -> client Play packet could not be decoded for transformation.\n";
+                handle_inspection_failure();
+                return nullopt;
+            }
+
+            const auto transformed_packet = transform_play_packet(*packet, PacketDirection::ServerToClient);
+
+            if (!transformed_packet) {
+                osyncstream(cout) << "Server -> client Play packet transformation failed.\n";
+                handle_inspection_failure();
+                return nullopt;
+            }
+
+            if (transformed_packet->has_value()) {
+                const auto encoded_packet = encode_minecraft_packet(**transformed_packet);
+
+                if (!encoded_packet) {
+                    osyncstream(cout) << "Transformed Play packet could not be encoded.\n";
+                    close_connection();
+                    return nullopt;
+                }
+
+                if (frame_compression_threshold) {
+                    auto compressed_packet = encode_compressed_packet(*encoded_packet, *frame_compression_threshold);
+
+                    if (!compressed_packet) {
+                        osyncstream(cout) << "Transformed Play packet could not be compressed.\n";
+                        close_connection();
+                        return nullopt;
+                    }
+
+                    transformed_wire_packet_data = move(*compressed_packet);
+                } else {
+                    transformed_wire_packet_data = move(*encoded_packet);
+                }
+
+                osyncstream(cout) << "Server -> client DIFFICULTY transformed to Hard.\n";
+            }
+        }
+
+        const auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);
+
+        if (!encoded_frame) {
+            osyncstream(cout) << "Server -> client transformed Minecraft frame could not be encoded.\n";
+            close_connection();
+            return nullopt;
+        }
+
+        transformed_stream.insert(transformed_stream.end(), encoded_frame->begin(), encoded_frame->end());
+    }
+
+    return transformed_stream;
+}
+
+optional<vector<std::byte>>
 ProxySession::process_agent_server_encrypted_data(span<const std::byte> encrypted_data) {
     if (!agent_server_decryptor || !agent_client_encryptor) {
         osyncstream(cout) << "Agent server encryption path is missing a cipher.\n";
@@ -1530,13 +1649,13 @@ ProxySession::process_agent_server_encrypted_data(span<const std::byte> encrypte
         return nullopt;
     }
 
-    inspect_server_data(*decrypted_data);
+    auto transformed_plaintext = process_agent_server_plaintext_data(*decrypted_data);
 
-    if (connection_closed) {
+    if (!transformed_plaintext) {
         return nullopt;
     }
 
-    auto reencrypted_data = agent_client_encryptor->process(*decrypted_data);
+    auto reencrypted_data = agent_client_encryptor->process(*transformed_plaintext);
 
     if (!reencrypted_data) {
         osyncstream(cout) << "Server -> client agent re-encryption failed.\n";

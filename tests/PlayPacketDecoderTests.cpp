@@ -1,4 +1,5 @@
 #include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/play/PlayPacketTransformer.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@ using m1tmc::PlayPacketDecodeError;
 using m1tmc::decode_difficulty_packet;
 using m1tmc::Difficulty;
 using m1tmc::DifficultyPacket;
+using m1tmc::transform_play_packet;
 using std::byte;
 using std::get;
 using std::holds_alternative;
@@ -152,6 +154,35 @@ void test_difficulty_is_clientbound_only() {
     require(!result->has_value(), "Difficulty should only be typed clientbound.");
 }
 
+void test_transformer_rewrites_difficulty_to_hard() {
+    const MinecraftPacket packet{0x0A,{byte{0x01}, byte{0x01}}};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    require(result.has_value(), "Difficulty transformation should succeed.");
+    require(result->has_value(), "Non-Hard Difficulty should be transformed.");
+    require((**result).identifier == 0x0A, "Transformed Difficulty should preserve its packet identifier.");
+    require((**result).payload == vector<byte>{byte{0x03}, byte{0x01}}, "Difficulty should become Hard while preserving locked.");
+}
+
+void test_transformer_leaves_hard_difficulty_unchanged() {
+    const MinecraftPacket packet{0x0A, {byte{0x03}, byte{0x00}}};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    require(result.has_value(), "Hard Difficulty transformation should succeed.");
+    require(!result->has_value(), "Already-Hard Difficulty should remain unchanged.");
+}
+
+void test_transformer_ignores_other_packets() {
+    const MinecraftPacket packet{0x26, vector<byte>(8, byte{0x00})};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    require(result.has_value(), "Unhandled packet transformation should succeed.");
+    require(!result->has_value(), "Unhandled packets should remain unchanged.");
+}
+
+void test_transformer_rejects_malformed_difficulty() {
+    const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
+    const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
+    require(!result.has_value(), "Malformed Difficulty should fail transformation.");
+}
+
 }
 
 int main() {
@@ -167,5 +198,9 @@ int main() {
     test_typed_decoder_recognizes_difficulty();
     test_difficulty_rejects_invalid_value();
     test_difficulty_is_clientbound_only();
+    test_transformer_rewrites_difficulty_to_hard();
+    test_transformer_leaves_hard_difficulty_unchanged();
+    test_transformer_ignores_other_packets();
+    test_transformer_rejects_malformed_difficulty();
     return 0;
 }
