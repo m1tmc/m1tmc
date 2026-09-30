@@ -110,6 +110,22 @@ void test_frame_encoding() {
     require(*result == vector<byte>({byte{0x03}, byte{0x00}, byte{0x01}, byte{0x02}}), "Minecraft frame should contain its VarInt length prefix.");
 }
 
+void test_take_buffered_frame_data() {
+    MinecraftFrameDecoder frame_decoder;
+    const array received_data{byte{0x01}, byte{0x00}, byte{0xAA}, byte{0xBB}, byte{0xCC}};
+    frame_decoder.append(received_data);
+
+    const auto frame = frame_decoder.next_frame();
+    require(frame.has_value() && frame->has_value(), "First frame should decode before buffered data is taken.");
+    require((**frame).packet_data == vector<byte>{byte{0x00}}, "Decoded frame should contain only the first packet.");
+
+    const auto trailing_data = frame_decoder.take_buffered_data();
+    require(trailing_data == vector<byte>{byte{0xAA}, byte{0xBB}, byte{0xCC}}, "Taking buffered data should preserve all trailing bytes.");
+
+    const auto empty_result = frame_decoder.next_frame();
+    require(empty_result.has_value() && !empty_result->has_value(), "Decoder should be empty after buffered data is taken.");
+}
+
 }
 
 int main() {
@@ -121,5 +137,6 @@ int main() {
     test_coalesced_frames();
     test_varint_encoding();
     test_frame_encoding();
+    test_take_buffered_frame_data();
     return 0;
 }

@@ -15,6 +15,7 @@ class MinecraftFrameDecoder {
 public:
     void append(std::span<const std::byte> received_data);
     std::expected<std::optional<MinecraftFrame>, MinecraftFrameDecodeError> next_frame();
+    std::vector<std::byte> take_buffered_data();
 
 private:
     static constexpr std::size_t MAXIMUM_INSPECTED_FRAME_SIZE = 8 * 1024 * 1024;

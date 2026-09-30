@@ -68,4 +68,10 @@ expected<optional<MinecraftFrame>, MinecraftFrameDecodeError> MinecraftFrameDeco
     return optional<MinecraftFrame>{move(decoded_frame)};
 }
 
+vector<byte> MinecraftFrameDecoder::take_buffered_data() {
+    vector<byte> result = move(buffered_data);
+    buffered_data = {};
+    return result;
+}
+
 }

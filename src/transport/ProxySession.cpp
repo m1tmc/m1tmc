@@ -146,22 +146,9 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         process_initial_client_handshake_data(received_data);
         return;
     }
+
     if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
-        if (!agent_client_decryptor) {
-            osyncstream(cout) << "Agent client decryption is enabled without a decryptor.\n";
-            close_connection();
-            return;
-        }
-
-        auto decrypted_data = agent_client_decryptor->process(received_data);
-
-        if (!decrypted_data) {
-            osyncstream(cout) << "Client -> server agent decryption failed.\n";
-            close_connection();
-            return;
-        }
-
-        inspect_client_data(*decrypted_data);
+        inspect_agent_client_encrypted_data(received_data);
 
         if (connection_closed) {
             return;
@@ -169,8 +156,7 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
 
         auto current_session = shared_from_this();
 
-        async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count),
-            [current_session](const error_code& write_error, size_t transferred_byte_count) {
+        async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
                 current_session->handle_server_write(write_error, transferred_byte_count);
             }
         );
@@ -178,10 +164,24 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         return;
     }
 
+    const bool agent_encryption_was_enabled = agent_encryption_enabled;
     inspect_client_data(received_data);
 
     if (connection_closed) {
         return;
+    }
+
+    if (proxy_mode == ProxyMode::AgentIntercept && !agent_encryption_was_enabled && agent_encryption_enabled) {
+        auto encrypted_trailing_data = client_frame_decoder.take_buffered_data();
+
+        if (!encrypted_trailing_data.empty()) {
+            osyncstream(cout) << "Agent encryption boundary contained " << encrypted_trailing_data.size() << " trailing encrypted bytes.\n";
+            inspect_agent_client_encrypted_data(encrypted_trailing_data);
+
+            if (connection_closed) {
+                return;
+            }
+        }
     }
 
     if (upstream_encryption_enabled) {
@@ -199,15 +199,18 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
             return;
         }
 
-        forward_encrypted_client_data_to_server(move(*encrypted_data));
+        forward_encrypted_client_data_to_server(
+            move(*encrypted_data)
+        );
         return;
     }
 
     auto current_session = shared_from_this();
 
     async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
-        current_session->handle_server_write(write_error, transferred_byte_count);
-    });
+            current_session->handle_server_write(write_error, transferred_byte_count);
+        }
+    );
 }
 
 void ProxySession::process_initial_client_handshake_data(span<const std::byte> received_data) {
@@ -421,6 +424,7 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
     if (!client_frame_inspection_enabled) {
         return;
     }
+    const bool agent_encryption_was_enabled = agent_encryption_enabled;
 
     client_frame_decoder.append(received_data);
 
@@ -438,14 +442,18 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
         }
 
         const MinecraftFrame& wire_frame = **decoded_frame;
+
         if (protocol_state != ProtocolState::Play) {
             osyncstream(cout) << "Client -> server Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
         }
+
         if (!compression_threshold) {
             inspect_client_frame(wire_frame);
-            if (connection_closed) {
+
+            if (connection_closed || !client_frame_inspection_enabled || (!agent_encryption_was_enabled && agent_encryption_enabled)) {
                 return;
             }
+
             continue;
         }
 
@@ -459,7 +467,7 @@ void ProxySession::inspect_client_data(span<const std::byte> received_data) {
         MinecraftFrame decoded_packet_frame{move(*packet_data)};
         inspect_client_frame(decoded_packet_frame);
 
-        if (connection_closed || !client_frame_inspection_enabled) {
+        if (connection_closed || !client_frame_inspection_enabled || (!agent_encryption_was_enabled && agent_encryption_enabled)) {
             return;
         }
     }
@@ -1469,6 +1477,24 @@ void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
     osyncstream(cout)
         << "Server -> client STATUS RESPONSE\n"
         << "  JSON: " << status_response_result->response_json << '\n';
+}
+
+void ProxySession::inspect_agent_client_encrypted_data(span<const std::byte> encrypted_data) {
+    if (!agent_client_decryptor) {
+        osyncstream(cout) << "Agent client decryption is enabled without a decryptor.\n";
+        close_connection();
+        return;
+    }
+
+    auto decrypted_data = agent_client_decryptor->process(encrypted_data);
+
+    if (!decrypted_data) {
+        osyncstream(cout) << "Client -> server agent decryption failed.\n";
+        close_connection();
+        return;
+    }
+
+    inspect_client_data(*decrypted_data);
 }
 
 }
