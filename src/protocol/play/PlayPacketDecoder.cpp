@@ -17,6 +17,7 @@ namespace {
 
 constexpr int32_t CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = 0x26;
 constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = 0x1B;
+constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = 0x0A;
 
 int32_t get_keep_alive_packet_identifier(PacketDirection direction) {
     return direction == PacketDirection::ServerToClient
@@ -47,16 +48,71 @@ expected<KeepAlivePacket, PlayPacketDecodeError> decode_keep_alive_packet(const 
 
 expected<optional<TypedPlayPacket>, PlayPacketDecodeError>
 decode_typed_play_packet(const MinecraftPacket& packet, PacketDirection direction) {
-    if (packet.identifier != get_keep_alive_packet_identifier(direction)) {
-        return optional<TypedPlayPacket>{};
+    if (direction == PacketDirection::ServerToClient && packet.identifier == CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
+        const auto difficulty = decode_difficulty_packet(packet, direction);
+
+        if (!difficulty) {
+            return unexpected(difficulty.error());
+        }
+
+        return optional<TypedPlayPacket>{
+            TypedPlayPacket{*difficulty}
+        };
     }
 
-    const auto keep_alive = decode_keep_alive_packet(packet, direction);
-    if (!keep_alive) {
-        return unexpected(keep_alive.error());
+    if (packet.identifier == get_keep_alive_packet_identifier(direction)) {
+        const auto keep_alive = decode_keep_alive_packet(packet, direction);
+
+        if (!keep_alive) {
+            return unexpected(keep_alive.error());
+        }
+
+        return optional<TypedPlayPacket>{
+            TypedPlayPacket{*keep_alive}
+        };
     }
 
-    return optional<TypedPlayPacket>{TypedPlayPacket{*keep_alive}};
+    return optional<TypedPlayPacket>{};
+}
+
+expected<DifficultyPacket, PlayPacketDecodeError> decode_difficulty_packet(const MinecraftPacket& packet, PacketDirection direction) {
+    if (direction != PacketDirection::ServerToClient || packet.identifier != CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
+        return unexpected(PlayPacketDecodeError::UnexpectedPacketIdentifier);
+    }
+
+    PacketReader packet_reader(packet.payload);
+
+    const auto difficulty = packet_reader.read_varint();
+    const auto locked = packet_reader.read_boolean();
+
+    if (!difficulty || !locked) {
+        return unexpected(PlayPacketDecodeError::InvalidPacketData);
+    }
+
+    Difficulty decoded_difficulty;
+
+    switch (*difficulty) {
+        case 0:
+            decoded_difficulty = Difficulty::Peaceful;
+            break;
+        case 1:
+            decoded_difficulty = Difficulty::Easy;
+            break;
+        case 2:
+            decoded_difficulty = Difficulty::Normal;
+            break;
+        case 3:
+            decoded_difficulty = Difficulty::Hard;
+            break;
+        default:
+            return unexpected(PlayPacketDecodeError::InvalidPacketData);
+    }
+
+    if (packet_reader.has_remaining_data()) {
+        return unexpected(PlayPacketDecodeError::TrailingPacketData);
+    }
+
+    return DifficultyPacket{decoded_difficulty, *locked};
 }
 
 }

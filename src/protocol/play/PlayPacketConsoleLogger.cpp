@@ -10,7 +10,7 @@
 #include <string_view>
 #include <syncstream>
 #include <variant>
-
+#include <type_traits>
 namespace m1tmc {
 
 using std::cout;
@@ -85,10 +85,20 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
 
 void log_typed_play_packet(const TypedPlayPacket& packet, PacketDirection direction) {
     visit(
-        [direction](const KeepAlivePacket& keep_alive) {
-            osyncstream(cout)
-                << get_direction_name(direction) << " KEEP ALIVE\n"
-                << "  ID: " << keep_alive.identifier << '\n';
+        [direction](const auto& typed_packet) {
+            using Packet = std::decay_t<decltype(typed_packet)>;
+
+            osyncstream output(cout);
+            if constexpr (std::is_same_v<Packet, KeepAlivePacket>) {
+                output
+                    << get_direction_name(direction) << " KEEP ALIVE\n"
+                    << "  ID: " << typed_packet.identifier << '\n';
+            } else if constexpr (std::is_same_v<Packet, DifficultyPacket>) {
+                output
+                    << get_direction_name(direction) << " DIFFICULTY\n"
+                    << "  Difficulty: " << static_cast<std::int32_t>(typed_packet.difficulty) << '\n'
+                    << "  Locked:     " << (typed_packet.locked ? "yes" : "no") << '\n';
+            }
         },
         packet
     );

@@ -16,6 +16,9 @@ using m1tmc::KeepAlivePacket;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketDecodeError;
+using m1tmc::decode_difficulty_packet;
+using m1tmc::Difficulty;
+using m1tmc::DifficultyPacket;
 using std::byte;
 using std::get;
 using std::holds_alternative;
@@ -111,6 +114,44 @@ void test_typed_decoder_rejects_malformed_keep_alive() {
     require(result.error() == PlayPacketDecodeError::InvalidPacketData, "Malformed Keep Alive should report InvalidPacketData.");
 }
 
+void test_clientbound_difficulty() {
+    const MinecraftPacket packet{0x0A, {byte{0x02}, byte{0x01}}};
+    const auto result = decode_difficulty_packet(packet, PacketDirection::ServerToClient);
+
+    require(result.has_value(), "Valid Difficulty packet should decode.");
+    require(result->difficulty == Difficulty::Normal, "Difficulty should decode as Normal.");
+    require(result->locked, "Difficulty lock flag should decode.");
+}
+
+void test_typed_decoder_recognizes_difficulty() {
+    const MinecraftPacket packet{0x0A, {byte{0x03}, byte{0x00}}};
+    const auto result = decode_typed_play_packet(packet, PacketDirection::ServerToClient);
+
+    require(result.has_value(), "Typed Difficulty decoding should succeed.");
+    require(result->has_value(), "Difficulty should produce a typed packet.");
+    require(holds_alternative<DifficultyPacket>(**result), "Typed packet should contain DifficultyPacket.");
+
+    const auto& difficulty = get<DifficultyPacket>(**result);
+
+    require(difficulty.difficulty == Difficulty::Hard, "Difficulty should be Hard.");
+    require(!difficulty.locked, "Difficulty should not be locked.");
+}
+
+void test_difficulty_rejects_invalid_value() {
+    const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
+    const auto result = decode_difficulty_packet(packet, PacketDirection::ServerToClient);
+
+    require(!result.has_value(), "Unknown Difficulty value should be rejected.");
+}
+
+void test_difficulty_is_clientbound_only() {
+    const MinecraftPacket packet{0x0A, {byte{0x02}, byte{0x00}}};
+    const auto result = decode_typed_play_packet(packet, PacketDirection::ClientToServer);
+
+    require(result.has_value(), "Wrong-direction packet should remain unhandled.");
+    require(!result->has_value(), "Difficulty should only be typed clientbound.");
+}
+
 }
 
 int main() {
@@ -122,5 +163,9 @@ int main() {
     test_typed_decoder_ignores_unhandled_packet();
     test_typed_decoder_ignores_keep_alive_identifier_in_wrong_direction();
     test_typed_decoder_rejects_malformed_keep_alive();
+    test_clientbound_difficulty();
+    test_typed_decoder_recognizes_difficulty();
+    test_difficulty_rejects_invalid_value();
+    test_difficulty_is_clientbound_only();
     return 0;
 }
