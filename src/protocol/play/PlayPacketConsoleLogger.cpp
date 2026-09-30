@@ -82,6 +82,18 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
     }
 }
 
+void log_play_packet_transform(const PlayPacketTransformResult& result, PacketDirection direction) {
+    if (result.applied_rules.empty()) {
+        return;
+    }
+
+    osyncstream output(cout);
+    for (const auto& record : result.applied_rules) {
+        const string_view action = record.action == PlayPacketTransformAction::Drop ? "dropped" : "transformed";
+        output << get_direction_name(direction) << " Play packet " << action << " by " << record.rule_name << ".\n";
+    }
+}
+
 void log_typed_play_packet(const TypedPlayPacket& packet, PacketDirection direction) {
     visit(
         [direction](const auto& typed_packet) {

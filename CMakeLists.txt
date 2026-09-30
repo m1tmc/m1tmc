@@ -44,6 +44,9 @@ add_executable(
     src/protocol/play/PlayPacketDecoder.cpp
     src/protocol/MinecraftPacketEncoder.cpp
     src/protocol/play/PlayPacketTransformer.cpp
+    src/protocol/play/PlayPacketTransformPipeline.cpp
+    src/protocol/play/rules/ForceDifficultyRule.cpp
+    src/protocol/play/rules/ForceHeldItemSlotRule.cpp
     src/protocol/play/PlayPacketEncoder.cpp
     src/protocol/play/PlayPacketObserver.cpp
     src/protocol/play/PlayPacketConsoleLogger.cpp
@@ -376,6 +379,9 @@ if(BUILD_TESTING)
         src/codec/PacketReader.cpp
         src/protocol/play/PlayPacketDecoder.cpp
         src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketTransformPipeline.cpp
+        src/protocol/play/rules/ForceDifficultyRule.cpp
+        src/protocol/play/rules/ForceHeldItemSlotRule.cpp
         src/protocol/play/PlayPacketEncoder.cpp
     )
 
@@ -401,6 +407,9 @@ if(BUILD_TESTING)
         src/codec/PacketReader.cpp
         src/protocol/play/PlayPacketDecoder.cpp
         src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketTransformPipeline.cpp
+        src/protocol/play/rules/ForceDifficultyRule.cpp
+        src/protocol/play/rules/ForceHeldItemSlotRule.cpp
         src/protocol/play/PlayPacketEncoder.cpp
         src/protocol/play/PlayPacketName.cpp
         src/protocol/play/PlayPacketObserver.cpp
@@ -424,6 +433,38 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME play_packet_codec_tests COMMAND m1tmc_play_packet_codec_tests)
+
+    add_executable(
+        m1tmc_play_packet_transform_pipeline_tests
+        tests/PlayPacketTransformPipelineTests.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/play/PlayPacketDecoder.cpp
+        src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketTransformPipeline.cpp
+        src/protocol/play/rules/ForceDifficultyRule.cpp
+        src/protocol/play/rules/ForceHeldItemSlotRule.cpp
+        src/protocol/play/PlayPacketEncoder.cpp
+        src/protocol/play/PlayPacketTransformApplier.cpp
+        src/protocol/MinecraftPacketEncoder.cpp
+        src/codec/MinecraftCompression.cpp
+    )
+
+    target_include_directories(m1tmc_play_packet_transform_pipeline_tests PRIVATE src)
+    target_link_libraries(m1tmc_play_packet_transform_pipeline_tests PRIVATE ZLIB::ZLIB)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_packet_transform_pipeline_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_packet_transform_pipeline_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_packet_transform_pipeline_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_packet_transform_pipeline_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_packet_transform_pipeline_tests COMMAND m1tmc_play_packet_transform_pipeline_tests)
 
     add_executable(
         m1tmc_play_packet_transform_applier_tests

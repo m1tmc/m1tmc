@@ -1569,16 +1569,12 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
+            log_play_packet_transform(*transform_result, PacketDirection::ClientToServer);
             if (!applied_transform->has_value()) {
-                osyncstream(cout) << "Client -> server Play packet dropped.\n";
                 continue;
             }
 
             transformed_wire_packet_data = move(**applied_transform);
-
-            if (transform_result->action == PlayPacketTransformAction::Modify) {
-                osyncstream(cout) << "Client -> server Play packet transformed.\n";
-            }
         }
 
         const auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);
@@ -1705,16 +1701,12 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
+            log_play_packet_transform(*transform_result, PacketDirection::ServerToClient);
             if (!applied_transform->has_value()) {
-                osyncstream(cout) << "Server -> client Play packet dropped.\n";
                 continue;
             }
 
             transformed_wire_packet_data = move(**applied_transform);
-
-            if (transform_result->action == PlayPacketTransformAction::Modify) {
-                osyncstream(cout) << "Server -> client Play packet transformed.\n";
-            }
         }
 
         const auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);

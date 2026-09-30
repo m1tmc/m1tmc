@@ -4,7 +4,9 @@ namespace m1tmc {
 
 enum class PlayPacketTransformError {
     PacketDecodingFailed,
-    PacketEncodingFailed
+    PacketEncodingFailed,
+    InvalidRuleDefinition,
+    InvalidRuleResult
 };
 
 }
