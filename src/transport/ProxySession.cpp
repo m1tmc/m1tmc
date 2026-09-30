@@ -1550,16 +1550,27 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transformed_packet = transform_play_packet(*packet, PacketDirection::ClientToServer);
+            const auto transform_result = transform_play_packet(*packet, PacketDirection::ClientToServer);
 
-            if (!transformed_packet) {
+            if (!transform_result) {
                 osyncstream(cout) << "Client -> server Play packet transformation failed.\n";
                 handle_inspection_failure();
                 return nullopt;
             }
 
-            if (transformed_packet->has_value()) {
-                const auto encoded_packet = encode_minecraft_packet(**transformed_packet);
+            if (transform_result->action == PlayPacketTransformAction::Drop) {
+                osyncstream(cout) << "Client -> server Play packet dropped.\n";
+                continue;
+            }
+
+            if (transform_result->action == PlayPacketTransformAction::Modify) {
+                if (!transform_result->packet) {
+                    osyncstream(cout) << "Client -> server Play packet transformation produced no modified packet.\n";
+                    close_connection();
+                    return nullopt;
+                }
+
+                const auto encoded_packet = encode_minecraft_packet(*transform_result->packet);
 
                 if (!encoded_packet) {
                     osyncstream(cout) << "Transformed client Play packet could not be encoded.\n";
@@ -1693,16 +1704,27 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transformed_packet = transform_play_packet(*packet, PacketDirection::ServerToClient);
+            const auto transform_result = transform_play_packet(*packet, PacketDirection::ServerToClient);
 
-            if (!transformed_packet) {
+            if (!transform_result) {
                 osyncstream(cout) << "Server -> client Play packet transformation failed.\n";
                 handle_inspection_failure();
                 return nullopt;
             }
 
-            if (transformed_packet->has_value()) {
-                const auto encoded_packet = encode_minecraft_packet(**transformed_packet);
+            if (transform_result->action == PlayPacketTransformAction::Drop) {
+                osyncstream(cout) << "Server -> client Play packet dropped.\n";
+                continue;
+            }
+
+            if (transform_result->action == PlayPacketTransformAction::Modify) {
+                if (!transform_result->packet) {
+                    osyncstream(cout) << "Server -> client Play packet transformation produced no modified packet.\n";
+                    close_connection();
+                    return nullopt;
+                }
+
+                const auto encoded_packet = encode_minecraft_packet(*transform_result->packet);
 
                 if (!encoded_packet) {
                     osyncstream(cout) << "Transformed Play packet could not be encoded.\n";

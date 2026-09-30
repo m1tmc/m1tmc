@@ -23,6 +23,8 @@ using m1tmc::DifficultyPacket;
 using m1tmc::transform_play_packet;
 using m1tmc::decode_held_item_slot_packet;
 using m1tmc::HeldItemSlotPacket;
+using m1tmc::PlayPacketTransformAction;
+using m1tmc::PlayPacketTransformResult;
 using std::byte;
 using std::get;
 using std::holds_alternative;
@@ -160,23 +162,25 @@ void test_transformer_rewrites_difficulty_to_hard() {
     const MinecraftPacket packet{0x0A,{byte{0x01}, byte{0x01}}};
     const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
     require(result.has_value(), "Difficulty transformation should succeed.");
-    require(result->has_value(), "Non-Hard Difficulty should be transformed.");
-    require((**result).identifier == 0x0A, "Transformed Difficulty should preserve its packet identifier.");
-    require((**result).payload == vector<byte>{byte{0x03}, byte{0x01}}, "Difficulty should become Hard while preserving locked.");
+    require(result->action == PlayPacketTransformAction::Modify, "Non-Hard Difficulty should be modified.");
+    require(result->packet.has_value(), "Modified Difficulty should contain a replacement packet.");
+    require(result->packet->identifier == 0x0A, "Transformed Difficulty should preserve its packet identifier.");
+    require(result->packet->payload == vector<byte>{byte{0x03}, byte{0x01}}, "Difficulty should become Hard while preserving locked.");
 }
 
 void test_transformer_leaves_hard_difficulty_unchanged() {
     const MinecraftPacket packet{0x0A, {byte{0x03}, byte{0x00}}};
     const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
     require(result.has_value(), "Hard Difficulty transformation should succeed.");
-    require(!result->has_value(), "Already-Hard Difficulty should remain unchanged.");
+    require(result->action == PlayPacketTransformAction::Pass, "Already-Hard Difficulty should pass unchanged.");
+    require(!result->packet.has_value(), "Pass result should not contain a replacement packet.");
 }
 
 void test_transformer_ignores_other_packets() {
     const MinecraftPacket packet{0x26, vector<byte>(8, byte{0x00})};
     const auto result = transform_play_packet(packet, PacketDirection::ServerToClient);
     require(result.has_value(), "Unhandled packet transformation should succeed.");
-    require(!result->has_value(), "Unhandled packets should remain unchanged.");
+    require(result->action == PlayPacketTransformAction::Pass, "Unhandled packets should pass unchanged.");
 }
 
 void test_transformer_rejects_malformed_difficulty() {
@@ -189,7 +193,7 @@ void test_transformer_ignores_client_to_server_same_identifier() {
     const MinecraftPacket packet{0x0A, {byte{0x04}, byte{0x00}}};
     const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
     require(result.has_value(), "Serverbound packet should not fail transformation because its ID matches clientbound Difficulty.");
-    require(!result->has_value(), "Clientbound Difficulty transformation must not apply to serverbound packet 0x0A.");
+    require(result->action == PlayPacketTransformAction::Pass, "Clientbound Difficulty transformation must not apply to serverbound packet 0x0A.");
 }
 
 void test_serverbound_held_item_slot() {
@@ -225,16 +229,24 @@ void test_transformer_rewrites_held_item_slot_to_zero() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x06}}};
     const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
     require(result.has_value(), "Held Item Slot transformation should succeed.");
-    require(result->has_value(), "Nonzero Held Item Slot should be transformed.");
-    require((**result).identifier == 0x34, "Held Item Slot transformation should preserve its packet identifier.");
-    require((**result).payload == vector<byte>{byte{0x00}, byte{0x00}}, "Held Item Slot should be transformed to slot 0.");
+    require(result->action == PlayPacketTransformAction::Modify, "Nonzero Held Item Slot should be modified.");
+    require(result->packet.has_value(), "Modified Held Item Slot should contain a replacement packet.");
+    require(result->packet->identifier == 0x34, "Held Item Slot transformation should preserve its packet identifier.");
+    require(result->packet->payload == vector<byte>{byte{0x00}, byte{0x00}}, "Held Item Slot should be transformed to slot 0.");
 }
 
 void test_transformer_leaves_slot_zero_unchanged() {
     const MinecraftPacket packet{0x34, {byte{0x00}, byte{0x00}}};
     const auto result = transform_play_packet(packet, PacketDirection::ClientToServer);
     require(result.has_value(), "Slot zero transformation should succeed.");
-    require(!result->has_value(), "Slot zero should remain unchanged.");
+    require(result->action == PlayPacketTransformAction::Pass, "Slot zero should pass unchanged.");
+    require(!result->packet.has_value(), "Pass result should not contain a replacement packet.");
+}
+
+void test_transform_result_represents_drop() {
+    const PlayPacketTransformResult result = PlayPacketTransformResult::drop();
+    require(result.action == PlayPacketTransformAction::Drop, "Drop result should report Drop.");
+    require(!result.packet.has_value(), "Drop result should not contain a replacement packet.");
 }
 
 }
@@ -263,5 +275,6 @@ int main() {
     test_transformer_ignores_client_to_server_same_identifier();
     test_transformer_rewrites_held_item_slot_to_zero();
     test_transformer_leaves_slot_zero_unchanged();
+    test_transform_result_represents_drop();
     return 0;
 }
