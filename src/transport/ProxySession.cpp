@@ -498,7 +498,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
 
     if (!handshake_result) {
         osyncstream(cout) << "Handshake inspection failed because the packet was malformed or unsupported.\n";
-        disable_frame_inspection();
+        handle_inspection_failure();
         return;
     }
 
@@ -543,6 +543,7 @@ void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
 
     if (!packet_type_result) {
         osyncstream(cout) << "Client -> server Status packet could not be decoded.\n";
+        handle_inspection_failure();
         return;
     }
 
@@ -551,6 +552,7 @@ void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
 
         if (!status_request_result) {
             osyncstream(cout) << "Client -> server Status Request was malformed.\n";
+            handle_inspection_failure();
             return;
         }
 
@@ -562,6 +564,7 @@ void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
 
     if (!ping_result) {
         osyncstream(cout) << "Client -> server Status Ping was malformed.\n";
+        handle_inspection_failure();
         return;
     }
 
@@ -703,6 +706,7 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
 
     if (!packet_identifier) {
         osyncstream(cout) << "Client -> server Login packet identifier could not be decoded.\n";
+        handle_inspection_failure();
         return;
     }
 
@@ -711,6 +715,7 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
 
         if (!login_start) {
             osyncstream(cout) << "Client -> server Login Start was malformed.\n";
+            handle_inspection_failure();
             return;
         }
 
