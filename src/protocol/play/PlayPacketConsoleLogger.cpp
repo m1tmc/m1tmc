@@ -82,6 +82,26 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
     }
 }
 
+void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
+    const auto direction = event.original.context.direction;
+    if (event.decode_error) {
+        osyncstream(cout) << get_direction_name(direction) << " typed Play packet was malformed.\n";
+        return;
+    }
+    if (event.typed_packet) {
+        log_typed_play_packet(*event.typed_packet, direction);
+    } else {
+        log_play_packet_observation(event.original, log_mode);
+    }
+    if (event.transform_error) {
+        osyncstream(cout) << get_direction_name(direction) << " Play packet transformation failed.\n";
+    } else if (event.apply_error) {
+        osyncstream(cout) << get_direction_name(direction) << " Play packet transformation could not be applied.\n";
+    } else if (event.transform) {
+        log_play_packet_transform(*event.transform, direction);
+    }
+}
+
 void log_play_packet_transform(const PlayPacketTransformResult& result, PacketDirection direction) {
     if (result.applied_rules.empty()) {
         return;

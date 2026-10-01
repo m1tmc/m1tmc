@@ -6,8 +6,7 @@
 #include "auth/MinecraftSession.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/UpstreamTarget.hpp"
-#include "transport/PlayLogMode.hpp"
-#include "capture/PlayPacketCaptureWriter.hpp"
+#include "events/PlayPacketEventDispatcher.hpp"
 #include "agent/AgentKeyStore.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
@@ -22,10 +21,9 @@ public:
     const boost::asio::ip::tcp::endpoint& listen_endpoint,
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
-    PlayLogMode play_log_mode,
     PlayPacketTransformConfig play_packet_transform_config,
     std::shared_ptr<const MinecraftSession> minecraft_session,
-    std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer,
+    std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
     void start();
@@ -37,10 +35,9 @@ private:
     boost::asio::ip::tcp::acceptor acceptor;
     UpstreamTarget upstream_target;
     ProxyMode proxy_mode;
-    PlayLogMode play_log_mode;
     PlayPacketTransformConfig play_packet_transform_config;
     std::shared_ptr<const MinecraftSession> minecraft_session;
-    std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer;
+    std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher;
     std::shared_ptr<AgentKeyStore> agent_key_store;
 };
 

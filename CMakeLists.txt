@@ -17,6 +17,8 @@ option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSan
 add_executable(
     m1tmc
     src/main.cpp
+    src/events/PlayPacketEventSource.cpp
+    src/events/PlayPacketEventDispatcher.cpp
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
     src/codec/VarInt.cpp
@@ -556,9 +558,54 @@ if(BUILD_TESTING)
 
     add_test(NAME play_packet_observer_tests COMMAND m1tmc_play_packet_observer_tests)
     add_executable(
+        m1tmc_play_packet_event_tests
+        tests/PlayPacketEventTests.cpp
+        src/events/PlayPacketEventDispatcher.cpp
+        src/events/PlayPacketEventSource.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/play/PlayPacketName.cpp
+        src/protocol/play/PlayPacketObserver.cpp
+        src/protocol/play/PlayPacketDecoder.cpp
+        src/protocol/play/PlayPacketEncoder.cpp
+        src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketTransformPipeline.cpp
+        src/protocol/play/rules/ForceDifficultyRule.cpp
+        src/protocol/play/rules/ForceHeldItemSlotRule.cpp
+    )
+
+    target_include_directories(m1tmc_play_packet_event_tests PRIVATE src)
+    target_link_libraries(m1tmc_play_packet_event_tests PRIVATE Threads::Threads)
+
+    if(MSVC)
+        target_compile_options(m1tmc_play_packet_event_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_play_packet_event_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(m1tmc_play_packet_event_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_play_packet_event_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME play_packet_event_tests COMMAND m1tmc_play_packet_event_tests)
+    set_tests_properties(play_packet_event_tests PROPERTIES TIMEOUT 15)
+
+    add_executable(
         m1tmc_play_packet_capture_serializer_tests
         tests/PlayPacketCaptureSerializerTests.cpp
         src/capture/PlayPacketCaptureSerializer.cpp
+        src/events/PlayPacketEventSource.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/play/PlayPacketName.cpp
+        src/protocol/play/PlayPacketObserver.cpp
+        src/protocol/play/PlayPacketDecoder.cpp
+        src/protocol/play/PlayPacketEncoder.cpp
+        src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketTransformPipeline.cpp
+        src/protocol/play/rules/ForceDifficultyRule.cpp
+        src/protocol/play/rules/ForceHeldItemSlotRule.cpp
     )
     target_include_directories(m1tmc_play_packet_capture_serializer_tests PRIVATE src)
     target_link_libraries(m1tmc_play_packet_capture_serializer_tests PRIVATE nlohmann_json::nlohmann_json)
@@ -581,6 +628,17 @@ if(BUILD_TESTING)
         tests/PlayPacketCaptureWriterTests.cpp
         src/capture/PlayPacketCaptureWriter.cpp
         src/capture/PlayPacketCaptureSerializer.cpp
+        src/events/PlayPacketEventSource.cpp
+        src/codec/VarInt.cpp
+        src/codec/PacketReader.cpp
+        src/protocol/play/PlayPacketName.cpp
+        src/protocol/play/PlayPacketObserver.cpp
+        src/protocol/play/PlayPacketDecoder.cpp
+        src/protocol/play/PlayPacketEncoder.cpp
+        src/protocol/play/PlayPacketTransformer.cpp
+        src/protocol/play/PlayPacketTransformPipeline.cpp
+        src/protocol/play/rules/ForceDifficultyRule.cpp
+        src/protocol/play/rules/ForceHeldItemSlotRule.cpp
     )
 
     target_include_directories(m1tmc_play_packet_capture_writer_tests PRIVATE src)

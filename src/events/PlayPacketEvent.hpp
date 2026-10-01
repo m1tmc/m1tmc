@@ -1,0 +1,30 @@
+#pragma once
+
+#include "protocol/play/PlayPacketObservation.hpp"
+#include "protocol/play/TypedPlayPacket.hpp"
+#include "protocol/play/PlayPacketDecodeError.hpp"
+#include "protocol/play/PlayPacketTransformError.hpp"
+#include "protocol/play/PlayPacketTransformApplyError.hpp"
+#include "protocol/play/PlayPacketTransformResult.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace m1tmc {
+
+struct PlayPacketEvent {
+    std::string session_id;
+    std::uint64_t sequence = 0;
+    std::int64_t timestamp_unix_us = 0;
+    std::int64_t elapsed_us = 0;
+    std::uint64_t dropped_events_before = 0;
+    PlayPacketObservation original{};
+    std::optional<TypedPlayPacket> typed_packet;
+    std::optional<PlayPacketDecodeError> decode_error;
+    std::optional<PlayPacketTransformResult> transform;
+    std::optional<PlayPacketTransformError> transform_error;
+    std::optional<PlayPacketTransformApplyError> apply_error;
+};
+
+}

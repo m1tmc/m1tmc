@@ -1,43 +1,170 @@
 #include "capture/PlayPacketCaptureSerializer.hpp"
+#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
+#include <span>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <variant>
 
 namespace m1tmc {
 
 using nlohmann::ordered_json;
+using std::byte;
+using std::decay_t;
+using std::is_same_v;
+using std::int32_t;
+using std::optional;
+using std::span;
 using std::string;
 using std::string_view;
+using std::to_integer;
+using std::visit;
 
 namespace {
 
-string_view get_capture_direction_name(PacketDirection direction) {
-    if (direction == PacketDirection::ClientToServer) {
-        return "client_to_server";
+void append_hex_payload(string& encoded, span<const byte> payload) {
+    constexpr string_view digits = "0123456789abcdef";
+    const auto offset = encoded.size();
+    encoded.resize(offset + payload.size() * 2);
+    auto* destination = encoded.data() + offset;
+    for (const byte value : payload) {
+        const auto number = to_integer<unsigned int>(value);
+        *destination++ = digits[number >> 4];
+        *destination++ = digits[number & 0x0F];
     }
-
-    return "server_to_client";
 }
 
+string_view state_name(ProtocolState state) {
+    switch (state) {
+        case ProtocolState::Handshake: return "handshake";
+        case ProtocolState::Status: return "status";
+        case ProtocolState::Login: return "login";
+        case ProtocolState::Configuration: return "configuration";
+        case ProtocolState::Play: return "play";
+    }
+    return "unknown";
 }
 
-string serialize_play_packet_observation_json(const PlayPacketObservation& observation) {
+string_view action_name(PlayPacketTransformAction action) {
+    switch (action) {
+        case PlayPacketTransformAction::Pass: return "pass";
+        case PlayPacketTransformAction::Modify: return "modify";
+        case PlayPacketTransformAction::Drop: return "drop";
+    }
+    return "unknown";
+}
+
+string_view error_name(PlayPacketDecodeError error) {
+    switch (error) {
+        case PlayPacketDecodeError::UnsupportedPacketContext: return "unsupported_packet_context";
+        case PlayPacketDecodeError::InvalidPacketData: return "invalid_packet_data";
+        case PlayPacketDecodeError::UnexpectedPacketIdentifier: return "unexpected_packet_identifier";
+        case PlayPacketDecodeError::TrailingPacketData: return "trailing_packet_data";
+    }
+    return "unknown";
+}
+
+string_view error_name(PlayPacketTransformError error) {
+    switch (error) {
+        case PlayPacketTransformError::PacketDecodingFailed: return "packet_decoding_failed";
+        case PlayPacketTransformError::PacketEncodingFailed: return "packet_encoding_failed";
+        case PlayPacketTransformError::InvalidRuleDefinition: return "invalid_rule_definition";
+        case PlayPacketTransformError::InvalidRuleResult: return "invalid_rule_result";
+    }
+    return "unknown";
+}
+
+string_view error_name(PlayPacketTransformApplyError error) {
+    switch (error) {
+        case PlayPacketTransformApplyError::InvalidTransformResult: return "invalid_transform_result";
+        case PlayPacketTransformApplyError::PacketEncodingFailed: return "packet_encoding_failed";
+        case PlayPacketTransformApplyError::PacketCompressionFailed: return "packet_compression_failed";
+    }
+    return "unknown";
+}
+
+ordered_json typed_fields(const TypedPlayPacket& packet) {
+    return visit([](const auto& typed) -> ordered_json {
+        using Packet = decay_t<decltype(typed)>;
+        if constexpr (is_same_v<Packet, DifficultyPacket>) {
+            return {{"difficulty", typed.difficulty}, {"locked", typed.locked}};
+        } else if constexpr (is_same_v<Packet, HeldItemSlotPacket>) {
+            return {{"slot", typed.slot}};
+        } else {
+            return {{"keep_alive_id", typed.identifier}};
+        }
+    }, packet);
+}
+
+string packet_record(int32_t identifier, span<const byte> payload, const PacketContext& context, const optional<TypedPlayPacket>& typed) {
     ordered_json record;
+    record["id"] = identifier;
+    const auto name = get_play_packet_name(identifier, context);
+    record["name"] = name ? ordered_json(*name) : ordered_json(nullptr);
+    record["payload_size"] = payload.size();
+    record["decoded"] = typed ? typed_fields(*typed) : ordered_json(nullptr);
+    string encoded = record.dump();
+    encoded.pop_back();
+    encoded += ",\"payload_hex\":\"";
+    append_hex_payload(encoded, payload);
+    encoded += "\"}";
+    return encoded;
+}
 
-    record["direction"] = get_capture_direction_name(observation.context.direction);
-    record["id"] = observation.identifier;
+}
 
-    if (observation.name) {
-        record["name"] = *observation.name;
-    } else {
-        record["name"] = nullptr;
+string serialize_play_packet_event_json(const PlayPacketEvent& event) {
+    const auto& original = event.original;
+    ordered_json record;
+    record["schema_version"] = 2;
+    record["event"] = "play_packet_processed";
+    record["session_id"] = event.session_id;
+    record["sequence"] = event.sequence;
+    record["timestamp_unix_us"] = event.timestamp_unix_us;
+    record["elapsed_us"] = event.elapsed_us;
+    record["dropped_events_before"] = event.dropped_events_before;
+    record["protocol"] = original.context.protocol_version;
+    record["state"] = state_name(original.context.state);
+    record["direction"] = original.context.direction == PacketDirection::ClientToServer ? "client_to_server" : "server_to_client";
+    const string original_record = packet_record(original.identifier, original.payload, original.context, event.typed_packet);
+    record["processing_status"] = event.decode_error ? "decode_error" : event.transform_error ? "transform_error" : event.apply_error ? "apply_error" : "ok";
+    record["decode_error"] = event.decode_error ? ordered_json(error_name(*event.decode_error)) : ordered_json(nullptr);
+    record["transform_error"] = event.transform_error ? ordered_json(error_name(*event.transform_error)) : ordered_json(nullptr);
+    record["apply_error"] = event.apply_error ? ordered_json(error_name(*event.apply_error)) : ordered_json(nullptr);
+    record["transform"] = nullptr;
+    string result_record = "null";
+    if (event.transform) {
+        ordered_json rules = ordered_json::array();
+        for (const auto& rule : event.transform->applied_rules) {
+            rules.push_back({{"rule", rule.rule_name}, {"action", action_name(rule.action)}});
+        }
+        record["transform"] = {{"action", action_name(event.transform->action)}, {"rules", rules}};
+        if (!event.decode_error && !event.transform_error && !event.apply_error) {
+            if (event.transform->action == PlayPacketTransformAction::Pass) {
+                result_record = original_record;
+            } else if (event.transform->action == PlayPacketTransformAction::Modify && event.transform->packet) {
+                const auto& packet = *event.transform->packet;
+                const auto typed = decode_typed_play_packet(packet, original.context);
+                result_record = packet_record(packet.identifier, packet.payload, original.context, typed ? *typed : optional<TypedPlayPacket>{});
+            }
+        }
     }
-
-    record["payload_size"] = observation.payload.size();
-
-    return record.dump();
+    string encoded = record.dump();
+    encoded.pop_back();
+    encoded.reserve(encoded.size() + original_record.size() + result_record.size() + 32);
+    encoded += ",\"original\":";
+    encoded += original_record;
+    encoded += ",\"result\":";
+    encoded += result_record;
+    encoded += '}';
+    return encoded;
 }
 
 }

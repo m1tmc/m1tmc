@@ -17,7 +17,6 @@
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketObserver.hpp"
-#include "protocol/play/PlayPacketConsoleLogger.hpp"
 #include "protocol/play/PlayPacketTransformer.hpp"
 #include "protocol/play/PlayPacketTransformApplier.hpp"
 
@@ -88,19 +87,17 @@ ProxySession::ProxySession(
     io_context& input_output_context,
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
-    PlayLogMode play_log_mode,
     PlayPacketTransformConfig play_packet_transform_config,
     std::shared_ptr<const MinecraftSession> minecraft_session,
-    std::shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer,
+    std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 ) : client_socket(move(client_socket)),
       server_socket(input_output_context),
       upstream_target(move(upstream_target)),
       proxy_mode(proxy_mode),
-      play_log_mode(play_log_mode),
       play_packet_transform_config(move(play_packet_transform_config)),
       minecraft_session(move(minecraft_session)),
-      play_packet_capture_writer(move(play_packet_capture_writer)),
+      play_event_dispatcher(move(play_event_dispatcher)),
       agent_key_store(move(agent_key_store)) {}
 
 void ProxySession::connect_to_server() {
@@ -966,41 +963,19 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
 }
 
 void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction) {
-    const string_view direction_name = get_packet_direction_name(direction);
-
     auto packet = decode_minecraft_packet(frame.packet_data);
-
     if (!packet) {
-        osyncstream(cout) << direction_name << " Play packet could not be decoded.\n";
+        osyncstream(cout) << get_packet_direction_name(direction) << " Play packet could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
 
-    const PacketContext context{client_protocol_version.value_or(-1), protocol_state, direction};
-    const auto typed_packet = decode_typed_play_packet(*packet, context);
-    const PlayPacketObservation observation = make_play_packet_observation(move(*packet), context);
-
-    if (play_packet_capture_writer) {
-        const auto capture_result = play_packet_capture_writer->write(observation);
-
-        if (!capture_result) {
-            osyncstream(cout) << "Play packet capture failed; capture has been disabled for this session.\n";
-            play_packet_capture_writer.reset();
-        }
-    }
-
-    if (!typed_packet) {
-        osyncstream(cout) << direction_name << " typed Play packet was malformed.\n";
+    auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), protocol_state, direction}, play_packet_transform_config, false);
+    const bool failed = event.decode_error.has_value();
+    play_event_dispatcher->publish(move(event));
+    if (failed) {
         handle_inspection_failure();
-        return;
     }
-
-    if (typed_packet->has_value()) {
-        log_typed_play_packet(**typed_packet, direction);
-        return;
-    }
-
-    log_play_packet_observation(observation, play_log_mode);
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
@@ -1536,7 +1511,9 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
         }
 
         MinecraftFrame decoded_packet_frame{move(decoded_packet_data)};
-        inspect_client_frame(decoded_packet_frame);
+        if (frame_protocol_state != ProtocolState::Play) {
+            inspect_client_frame(decoded_packet_frame);
+        }
 
         if (connection_closed || !client_frame_inspection_enabled) {
             return nullopt;
@@ -1545,7 +1522,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
         vector<std::byte> transformed_wire_packet_data = wire_frame.packet_data;
 
         if (frame_protocol_state == ProtocolState::Play) {
-            const auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
+            auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
 
             if (!packet) {
                 osyncstream(cout) << "Client -> server Play packet could not be decoded for transformation.\n";
@@ -1553,23 +1530,22 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transform_result = transform_play_packet(*packet, PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ClientToServer}, play_packet_transform_config);
-
-            if (!transform_result) {
-                osyncstream(cout) << "Client -> server Play packet transformation failed.\n";
+            auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ClientToServer}, play_packet_transform_config, true);
+            if (event.decode_error || event.transform_error) {
+                play_event_dispatcher->publish(move(event));
                 handle_inspection_failure();
                 return nullopt;
             }
 
-            auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *transform_result, frame_compression_threshold);
-
+            auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *event.transform, frame_compression_threshold);
             if (!applied_transform) {
-                osyncstream(cout) << "Client -> server Play packet transformation could not be applied.\n";
+                event.apply_error = applied_transform.error();
+                play_event_dispatcher->publish(move(event));
                 close_connection();
                 return nullopt;
             }
 
-            log_play_packet_transform(*transform_result, PacketDirection::ClientToServer);
+            play_event_dispatcher->publish(move(event));
             if (!applied_transform->has_value()) {
                 continue;
             }
@@ -1668,7 +1644,9 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
             decoded_packet_data
         };
 
-        inspect_server_frame(decoded_packet_frame);
+        if (frame_protocol_state != ProtocolState::Play) {
+            inspect_server_frame(decoded_packet_frame);
+        }
 
         if (connection_closed || !server_frame_inspection_enabled) {
             return nullopt;
@@ -1677,7 +1655,7 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
         vector<std::byte> transformed_wire_packet_data = wire_frame.packet_data;
 
         if (frame_protocol_state == ProtocolState::Play) {
-            const auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
+            auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
 
             if (!packet) {
                 osyncstream(cout) << "Server -> client Play packet could not be decoded for transformation.\n";
@@ -1685,23 +1663,22 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
-            const auto transform_result = transform_play_packet(*packet, PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ServerToClient}, play_packet_transform_config);
-
-            if (!transform_result) {
-                osyncstream(cout) << "Server -> client Play packet transformation failed.\n";
+            auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ServerToClient}, play_packet_transform_config, true);
+            if (event.decode_error || event.transform_error) {
+                play_event_dispatcher->publish(move(event));
                 handle_inspection_failure();
                 return nullopt;
             }
 
-            auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *transform_result, frame_compression_threshold);
-
+            auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *event.transform, frame_compression_threshold);
             if (!applied_transform) {
-                osyncstream(cout) << "Server -> client Play packet transformation could not be applied.\n";
+                event.apply_error = applied_transform.error();
+                play_event_dispatcher->publish(move(event));
                 close_connection();
                 return nullopt;
             }
 
-            log_play_packet_transform(*transform_result, PacketDirection::ServerToClient);
+            play_event_dispatcher->publish(move(event));
             if (!applied_transform->has_value()) {
                 continue;
             }

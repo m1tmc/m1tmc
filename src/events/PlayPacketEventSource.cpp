@@ -1,0 +1,60 @@
+#include "events/PlayPacketEventSource.hpp"
+#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/play/PlayPacketObserver.hpp"
+#include "protocol/play/PlayPacketTransformer.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <utility>
+
+namespace m1tmc {
+
+using std::atomic;
+using std::chrono::duration_cast;
+using std::chrono::microseconds;
+using std::chrono::nanoseconds;
+using std::chrono::steady_clock;
+using std::chrono::system_clock;
+using std::move;
+using std::string;
+using std::to_string;
+using std::uint64_t;
+
+namespace {
+
+atomic<uint64_t> next_session_id{1};
+const string RUN_ID = to_string(duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count());
+
+}
+
+PlayPacketEventSource::PlayPacketEventSource() : session_id(RUN_ID + "-" + to_string(next_session_id.fetch_add(1))), started_at(steady_clock::now()) {}
+
+PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const PacketContext& context, const PlayPacketTransformConfig& config, bool transform_enabled) {
+    PlayPacketEvent event;
+    event.session_id = session_id;
+    event.sequence = next_sequence++;
+    event.timestamp_unix_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    event.elapsed_us = duration_cast<microseconds>(steady_clock::now() - started_at).count();
+    auto decoded = decode_typed_play_packet(packet, context);
+    if (!decoded) {
+        event.decode_error = decoded.error();
+    } else {
+        event.typed_packet = move(*decoded);
+        if (transform_enabled) {
+            auto transformed = transform_play_packet(packet, context, config);
+            if (transformed) {
+                event.transform = move(*transformed);
+            } else {
+                event.transform_error = transformed.error();
+            }
+        } else {
+            event.transform = PlayPacketTransformResult::pass();
+        }
+    }
+    event.original = make_play_packet_observation(move(packet), context);
+    return event;
+}
+
+}

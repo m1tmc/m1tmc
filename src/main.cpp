@@ -6,6 +6,9 @@
 #include "transport/UpstreamTarget.hpp"
 #include "transport/PlayLogMode.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
+#include "events/PlayPacketEventDispatcher.hpp"
+#include "protocol/play/PlayPacketConsoleLogger.hpp"
+#include <boost/asio/signal_set.hpp>
 #include "agent/AgentKeyReceiver.hpp"
 #include "agent/AgentKeyStore.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
@@ -17,6 +20,8 @@
 #include <boost/system/error_code.hpp>
 
 #include <charconv>
+#include <csignal>
+#include <syncstream>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -38,6 +43,11 @@ using m1tmc::get_minecraft_authentication_error_message;
 using m1tmc::MinecraftSession;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
+using m1tmc::PlayPacketEvent;
+using m1tmc::PlayPacketEventDispatcher;
+using m1tmc::log_play_packet_event;
+using boost::asio::signal_set;
+using std::osyncstream;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::AgentKeyStore;
 using std::cerr;
@@ -310,19 +320,43 @@ int main(int argument_count, char* argument_values[]) {
             cout << "Listening for Minecraft AES secret on " << agent_socket_path->string() << ".\n";
         }
 
+        auto play_event_dispatcher = make_shared<PlayPacketEventDispatcher>([play_log_mode, capture_writer = play_packet_capture_writer](const PlayPacketEvent& event) mutable {
+            if (event.dropped_events_before != 0) {
+                osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+            }
+            log_play_packet_event(event, play_log_mode);
+            if (capture_writer && !capture_writer->write(event)) {
+                osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
+                capture_writer.reset();
+            }
+        });
+
+        signal_set shutdown_signals(input_output_context, SIGINT, SIGTERM);
+        shutdown_signals.async_wait([&input_output_context](const error_code& error, int) {
+            if (!error) {
+                input_output_context.stop();
+            }
+        });
+
         ProxyServer proxy_server(
           input_output_context,
           tcp::endpoint(listen_address, *listen_port),
           upstream_target,
           *proxy_mode,
-          play_log_mode,
           play_packet_transform_config,
           move(minecraft_session),
-          move(play_packet_capture_writer),
+          play_event_dispatcher,
           move(agent_key_store)
         );
         proxy_server.start();
         input_output_context.run();
+        play_event_dispatcher->close();
+        if (play_packet_capture_writer && !play_packet_capture_writer->flush()) {
+            osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+        }
+        if (play_event_dispatcher->dropped_events() != 0 || play_event_dispatcher->sink_failures() != 0) {
+            osyncstream(cout) << "Event output summary: " << play_event_dispatcher->dropped_events() << " dropped, " << play_event_dispatcher->sink_failures() << " sink failures.\n";
+        }
     } catch (const exception& exception) {
         cerr << "m1tmc could not start: " << exception.what() << '\n';
         return 1;
