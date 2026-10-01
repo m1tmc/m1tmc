@@ -656,4 +656,21 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME play_packet_capture_writer_tests COMMAND m1tmc_play_packet_capture_writer_tests)
+    add_executable(m1tmc_agent_key_receiver_tests tests/AgentKeyReceiverTests.cpp src/agent/AgentKeyReceiver.cpp)
+    target_include_directories(m1tmc_agent_key_receiver_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
+    target_link_libraries(m1tmc_agent_key_receiver_tests PRIVATE Threads::Threads)
+
+    if(MSVC)
+        target_compile_options(m1tmc_agent_key_receiver_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_agent_key_receiver_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_agent_key_receiver_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_agent_key_receiver_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME agent_key_receiver_tests COMMAND m1tmc_agent_key_receiver_tests)
+    set_tests_properties(agent_key_receiver_tests PROPERTIES TIMEOUT 15)
 endif()
