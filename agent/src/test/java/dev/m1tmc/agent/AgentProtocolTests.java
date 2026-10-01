@@ -1,0 +1,176 @@
+package dev.m1tmc.agent;
+
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.asm.Advice;
+import net.bytebuddy.description.method.MethodDescription;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
+
+import javax.crypto.Cipher;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Method;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.Key;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+public final class AgentProtocolTests {
+    private AgentProtocolTests() {}
+
+    public static class EncryptionFixture {
+        public static byte[] encrypt(Key key, byte[] plaintext) throws Exception {
+            Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            return cipher.doFinal(plaintext);
+        }
+
+        public static byte[] a(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] method_15238(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] encryptUsingKey(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] decrypt(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] encrypt(byte[] plaintext) { return plaintext; }
+        public static byte[] generateSecretKey() { return new byte[16]; }
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private static Method instrumentedEncryption() throws Exception {
+        Class<?> instrumented = new ByteBuddy().redefine(EncryptionFixture.class).name("dev.m1tmc.agent.InstrumentedEncryptionFixture").visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods())).make().load(AgentProtocolTests.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER).getLoaded();
+        return instrumented.getMethod("encrypt", Key.class, byte[].class);
+    }
+
+    private static KeyPair keyPair() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        return generator.generateKeyPair();
+    }
+
+    private static void testMatcher() {
+        for (Method method : EncryptionFixture.class.getDeclaredMethods()) {
+            boolean expected = method.getParameterCount() == 2 && !method.getName().equals("decrypt");
+            require(M1tmcAgent.secretEncryptionMethods().matches(new MethodDescription.ForLoadedMethod(method)) == expected, "Encryption matcher selected the wrong method: " + method);
+        }
+    }
+
+    private static void testInstrumentationAndFailureIsolation(Method encrypt, KeyPair keys) throws Exception {
+        String previous = System.getProperty("m1tmc.agent.socket");
+        Path missingDirectory = Files.createTempDirectory("m1tmc-agent-missing-");
+        Path missingSocket = missingDirectory.resolve("missing.sock");
+        System.setProperty("m1tmc.agent.socket", missingSocket.toString());
+        PrintStream originalError = System.err;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (PrintStream capture = new PrintStream(output)) {
+            System.setErr(capture);
+            byte[] token = {1, 2, 3, 4};
+            encrypt.invoke(null, keys.getPublic(), token);
+            require(output.size() == 0, "Verify-token encryption must not publish a secret.");
+            byte[] secret = new byte[16];
+            Arrays.fill(secret, (byte) 0xA5);
+            byte[] result = (byte[]) encrypt.invoke(null, keys.getPublic(), secret);
+            Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
+            require(Arrays.equals(decrypt.doFinal(result), secret), "Agent failures must not alter the encrypted login bytes.");
+            require(output.toString().contains("Could not register login secret"), "An unavailable proxy must produce a local diagnostic.");
+        } finally {
+            System.setErr(originalError);
+            Files.delete(missingDirectory);
+            if (previous == null) {
+                System.clearProperty("m1tmc.agent.socket");
+            } else {
+                System.setProperty("m1tmc.agent.socket", previous);
+            }
+        }
+    }
+
+    private static void testWireProtocolAndAcknowledgement(Method encrypt, KeyPair keys, byte acknowledgement) throws Exception {
+        Path directory = Files.createTempDirectory("m1tmc-agent-protocol-");
+        Path socketPath = directory.resolve("agent.sock");
+        String previous = System.getProperty("m1tmc.agent.socket");
+        System.setProperty("m1tmc.agent.socket", socketPath.toString());
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CompletableFuture<byte[]> received = new CompletableFuture<>();
+        CompletableFuture<Void> releaseAcknowledgement = new CompletableFuture<>();
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(UnixDomainSocketAddress.of(socketPath));
+            Future<?> serverTask = executor.submit(() -> {
+                try (SocketChannel connection = server.accept()) {
+                    ByteBuffer message = ByteBuffer.allocate(60);
+                    while (message.hasRemaining()) {
+                        if (connection.read(message) < 0) {
+                            throw new AssertionError("Incomplete agent message");
+                        }
+                    }
+                    received.complete(message.array());
+                    releaseAcknowledgement.get(3, TimeUnit.SECONDS);
+                    if (acknowledgement < 0) {
+                        require(connection.read(ByteBuffer.allocate(1)) < 0, "Agent must close when acknowledgement times out.");
+                    } else {
+                        ByteBuffer reply = ByteBuffer.wrap(new byte[]{acknowledgement});
+                        while (reply.hasRemaining()) {
+                            connection.write(reply);
+                        }
+                    }
+                } catch (Exception exception) {
+                    received.completeExceptionally(exception);
+                    throw new RuntimeException(exception);
+                }
+            });
+            byte[] secret = new byte[16];
+            Arrays.fill(secret, (byte) 0x5A);
+            Future<byte[]> encrypted = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), secret));
+            byte[] message = received.get(3, TimeUnit.SECONDS);
+            require(!encrypted.isDone(), "Login must wait until the proxy acknowledges registration.");
+            releaseAcknowledgement.complete(null);
+            byte[] ciphertext = encrypted.get(3, TimeUnit.SECONDS);
+            serverTask.get(3, TimeUnit.SECONDS);
+            require(Arrays.equals(Arrays.copyOfRange(message, 0, 4), new byte[]{'M', '1', 'K', '2'}), "Agent protocol must be versioned.");
+            require(ByteBuffer.wrap(message).getLong(4) == ProcessHandle.current().pid(), "Agent PID must use big-endian encoding.");
+            require(Arrays.equals(Arrays.copyOfRange(message, 12, 44), MessageDigest.getInstance("SHA-256").digest(ciphertext)), "Fingerprint must identify the actual RSA ciphertext.");
+            require(Arrays.equals(Arrays.copyOfRange(message, 44, 60), secret), "Agent message must preserve the AES secret.");
+            Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
+            require(Arrays.equals(decrypt.doFinal(ciphertext), secret), "Acknowledgement outcome must not modify the Minecraft packet.");
+        } finally {
+            releaseAcknowledgement.complete(null);
+            executor.shutdownNow();
+            executor.awaitTermination(4, TimeUnit.SECONDS);
+            Files.deleteIfExists(socketPath);
+            Files.delete(directory);
+            if (previous == null) {
+                System.clearProperty("m1tmc.agent.socket");
+            } else {
+                System.setProperty("m1tmc.agent.socket", previous);
+            }
+        }
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        testMatcher();
+        Method encrypt = instrumentedEncryption();
+        KeyPair keys = keyPair();
+        testInstrumentationAndFailureIsolation(encrypt, keys);
+        if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte) 1);
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte) 0);
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte) -1);
+        }
+        System.out.println("Agent protocol tests passed.");
+    }
+}

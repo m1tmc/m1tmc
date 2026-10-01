@@ -3,6 +3,7 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/asio/read.hpp>
 
 #include <array>
 #include <chrono>
@@ -22,8 +23,10 @@ using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::local::stream_protocol;
 using boost::asio::write;
+using boost::asio::read;
 using boost::system::error_code;
 using m1tmc::AgentKeyReceiver;
+using m1tmc::AgentKey;
 using m1tmc::MinecraftSharedSecret;
 using std::array;
 using std::byte;
@@ -42,7 +45,7 @@ using std::to_string;
 using std::uint64_t;
 using std::vector;
 
-using Message = array<byte, 28>;
+using Message = array<byte, 60>;
 
 void require(bool condition, const string& message) {
     if (!condition) {
@@ -70,7 +73,7 @@ private:
 };
 
 Message message_for(uint64_t pid) {
-    Message message{byte{'M'}, byte{'1'}, byte{'K'}, byte{'1'}};
+    Message message{byte{'M'}, byte{'1'}, byte{'K'}, byte{'2'}};
     for (size_t index = 0; index < 8; ++index) {
         message[4 + index] = static_cast<byte>((pid >> ((7 - index) * 8)) & 0xFF);
     }
@@ -85,7 +88,7 @@ void pump(io_context& context, milliseconds duration = milliseconds(20)) {
     context.run_for(duration);
 }
 
-void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = 28) {
+void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = 60) {
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(socket_path.string()));
     write(client, buffer(message.data(), size));
@@ -96,7 +99,7 @@ void test_fragmented_message_and_repeated_start() {
     SocketDirectory directory;
     io_context context;
     vector<pair<uint64_t, MinecraftSharedSecret>> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](uint64_t pid, MinecraftSharedSecret key) { received.emplace_back(pid, key); });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.emplace_back(key.process_identifier, key.shared_secret); return true; });
     require((std::filesystem::status(directory.socket_path()).permissions() & perms::all) == (perms::owner_read | perms::owner_write), "Agent socket must be owner-only.");
     receiver.start();
     receiver.start();
@@ -110,8 +113,11 @@ void test_fragmented_message_and_repeated_start() {
     pump(context);
     require(received.size() == 1 && received.front().first == 0x0102030405060708, "Fragmented messages must decode the big-endian PID exactly once.");
     for (size_t index = 0; index < received.front().second.size(); ++index) {
-        require(received.front().second[index] == message[12 + index], "Received secret bytes must remain unchanged.");
+        require(received.front().second[index] == message[44 + index], "Received secret bytes must remain unchanged.");
     }
+    array<byte, 1> acknowledgement{};
+    read(client, buffer(acknowledgement));
+    require(acknowledgement[0] == byte{1}, "Accepted registrations must be acknowledged after the handler runs.");
     client.close();
     send_message(context, directory.socket_path(), message_for(42));
     pump(context);
@@ -127,14 +133,14 @@ void test_invalid_and_truncated_messages() {
     SocketDirectory directory;
     io_context context;
     vector<uint64_t> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](uint64_t pid, MinecraftSharedSecret) { received.push_back(pid); });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.push_back(key.process_identifier); return true; });
     receiver.start();
     auto invalid_magic = message_for(1);
-    invalid_magic[3] = byte{'2'};
+    invalid_magic[3] = byte{'1'};
     send_message(context, directory.socket_path(), invalid_magic);
     send_message(context, directory.socket_path(), message_for(0));
     send_message(context, directory.socket_path(), message_for(uint64_t{1} << 63));
-    send_message(context, directory.socket_path(), message_for(2), 27);
+    send_message(context, directory.socket_path(), message_for(2), 59);
     send_message(context, directory.socket_path(), message_for(3), 0);
     send_message(context, directory.socket_path(), message_for(99));
     pump(context);
@@ -146,7 +152,7 @@ void test_idle_and_partial_connections_expire() {
         SocketDirectory directory;
         io_context context;
         vector<uint64_t> received;
-        AgentKeyReceiver receiver(context, directory.socket_path(), [&](uint64_t pid, MinecraftSharedSecret) { received.push_back(pid); }, milliseconds(40), 1);
+        AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.push_back(key.process_identifier); return true; }, milliseconds(40), 1);
         receiver.start();
         stream_protocol::socket stalled(context);
         stalled.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -170,7 +176,7 @@ void test_connection_limit_waits_for_a_slot() {
     SocketDirectory directory;
     io_context context;
     vector<uint64_t> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](uint64_t pid, MinecraftSharedSecret) { received.push_back(pid); }, milliseconds(2000), 1);
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.push_back(key.process_identifier); return true; }, milliseconds(2000), 1);
     receiver.start();
     stream_protocol::socket first(context);
     first.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -187,7 +193,7 @@ void test_destroy_with_pending_operations_and_rebind() {
     SocketDirectory directory;
     io_context context;
     size_t callbacks = 0;
-    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](uint64_t, MinecraftSharedSecret) { ++callbacks; });
+    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) { ++callbacks; return true; });
     receiver->start();
     stream_protocol::socket partial(context);
     partial.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -196,7 +202,7 @@ void test_destroy_with_pending_operations_and_rebind() {
     pump(context);
     receiver.reset();
     require(!std::filesystem::exists(directory.socket_path()), "Destruction must release the socket path immediately.");
-    AgentKeyReceiver replacement(context, directory.socket_path(), [&](uint64_t, MinecraftSharedSecret) { ++callbacks; });
+    AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey) { ++callbacks; return true; });
     replacement.start();
     send_message(context, directory.socket_path(), message_for(2));
     pump(context);
@@ -204,11 +210,30 @@ void test_destroy_with_pending_operations_and_rebind() {
     require(std::filesystem::exists(directory.socket_path()), "Old callbacks must not remove a replacement receiver's socket.");
 }
 
+void test_rejected_registration_acknowledgement() {
+    SocketDirectory directory;
+    io_context context;
+    size_t callbacks = 0;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+        ++callbacks;
+        require(key.fingerprint.front() == byte{12} && key.fingerprint.back() == byte{43}, "Receiver must preserve the ciphertext fingerprint.");
+        return false;
+    });
+    receiver.start();
+    stream_protocol::socket client(context);
+    client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+    write(client, buffer(message_for(1)));
+    pump(context);
+    array<byte, 1> acknowledgement{};
+    read(client, buffer(acknowledgement));
+    require(callbacks == 1 && acknowledgement[0] == byte{0}, "Rejected registrations must not receive a success acknowledgement.");
+}
+
 void test_stop_with_ready_message() {
     SocketDirectory directory;
     io_context context;
     size_t callbacks = 0;
-    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](uint64_t, MinecraftSharedSecret) { ++callbacks; });
+    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) { ++callbacks; return true; });
     receiver->start();
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -222,7 +247,7 @@ void test_stop_with_ready_message() {
 void test_invalid_configuration_and_existing_path() {
     SocketDirectory directory;
     io_context context;
-    auto handler = [](uint64_t, MinecraftSharedSecret) {};
+    auto handler = [](AgentKey) { return true; };
     for (int invalid = 0; invalid < 3; ++invalid) {
         bool rejected = false;
         try {
@@ -263,5 +288,6 @@ int main() {
     test_connection_limit_waits_for_a_slot();
     test_destroy_with_pending_operations_and_rebind();
     test_stop_with_ready_message();
+    test_rejected_registration_acknowledgement();
     test_invalid_configuration_and_existing_path();
 }

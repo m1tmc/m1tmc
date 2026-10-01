@@ -876,18 +876,24 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
                 return;
             }
 
-            auto shared_secret = agent_key_store->take();
+            const auto fingerprint = fingerprint_agent_secret(encryption_response->encrypted_shared_secret);
+            if (!fingerprint) {
+                osyncstream(cout) << "Could not fingerprint the login's encrypted secret.\n";
+                close_connection();
+                return;
+            }
+            auto agent_key = agent_key_store->take(*fingerprint);
 
-            if (!shared_secret) {
-                osyncstream(cout) << "Agent interception did not receive the Minecraft AES secret.\n";
+            if (!agent_key) {
+                osyncstream(cout) << "No matching agent secret for this login. Check that the M1K2 Java agent is loaded and connected to this proxy.\n";
                 close_connection();
                 return;
             }
 
-            auto client_decryptor = AesCfb8Cipher::create_decryptor(*shared_secret);
-            auto server_encryptor = AesCfb8Cipher::create_encryptor(*shared_secret);
-            auto server_decryptor = AesCfb8Cipher::create_decryptor(*shared_secret);
-            auto client_encryptor = AesCfb8Cipher::create_encryptor(*shared_secret);
+            auto client_decryptor = AesCfb8Cipher::create_decryptor(agent_key->shared_secret);
+            auto server_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
+            auto server_decryptor = AesCfb8Cipher::create_decryptor(agent_key->shared_secret);
+            auto client_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
 
             if (!client_decryptor || !server_encryptor || !server_decryptor || !client_encryptor) {
                 osyncstream(cout) << "Agent AES-128-CFB8 cipher initialization failed.\n";
@@ -901,7 +907,7 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
             agent_client_encryptor.emplace(move(*client_encryptor));
 
             agent_encryption_enabled = true;
-            osyncstream(cout) << "Agent AES-128-CFB8 transparent re-encryption enabled.\n";
+            osyncstream(cout) << "Agent AES-128-CFB8 transparent re-encryption enabled for JVM PID " << agent_key->process_identifier << ".\n";
             return;
         }
 

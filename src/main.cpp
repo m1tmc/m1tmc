@@ -50,6 +50,7 @@ using boost::asio::signal_set;
 using std::osyncstream;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::AgentKeyStore;
+using m1tmc::AgentKey;
 using std::cerr;
 using std::cout;
 using std::errc;
@@ -310,11 +311,16 @@ int main(int argument_count, char* argument_values[]) {
         if (agent_socket_path) {
             agent_key_store = make_shared<AgentKeyStore>();
 
-            agent_key_receiver = make_unique<AgentKeyReceiver>(input_output_context, *agent_socket_path, [agent_key_store](std::uint64_t process_identifier, m1tmc::MinecraftSharedSecret shared_secret) {
-                    agent_key_store->store(move(shared_secret));
-                    cout << "Received Minecraft AES secret from JVM PID " << process_identifier << " (16 bytes).\n";
+            agent_key_receiver = make_unique<AgentKeyReceiver>(input_output_context, *agent_socket_path, [agent_key_store](AgentKey key) {
+                const auto process_identifier = key.process_identifier;
+                const bool accepted = agent_key_store->store(move(key));
+                if (accepted) {
+                    osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
+                } else {
+                    osyncstream(cout) << "Rejected duplicate or excess agent login secret from JVM PID " << process_identifier << ".\n";
                 }
-            );
+                return accepted;
+            });
 
             agent_key_receiver->start();
             cout << "Listening for Minecraft AES secret on " << agent_socket_path->string() << ".\n";

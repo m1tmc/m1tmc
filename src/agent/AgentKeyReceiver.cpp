@@ -4,6 +4,7 @@
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/read.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/write.hpp>
 
 #include <array>
 #include <limits>
@@ -16,6 +17,7 @@
 namespace m1tmc {
 
 using boost::asio::async_read;
+using boost::asio::async_write;
 using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::local::stream_protocol;
@@ -36,7 +38,6 @@ using std::move;
 using std::nullopt;
 using std::numeric_limits;
 using std::optional;
-using std::pair;
 using std::shared_ptr;
 using std::size_t;
 using std::to_integer;
@@ -45,11 +46,11 @@ using std::unordered_set;
 
 namespace {
 
-constexpr size_t AGENT_MESSAGE_BYTE_COUNT = 28;
-constexpr array<byte, 4> AGENT_MESSAGE_MAGIC{byte{'M'}, byte{'1'}, byte{'K'}, byte{'1'}};
+constexpr size_t AGENT_MESSAGE_BYTE_COUNT = 60;
+constexpr array<byte, 4> AGENT_MESSAGE_MAGIC{byte{'M'}, byte{'1'}, byte{'K'}, byte{'2'}};
 using AgentMessage = array<byte, AGENT_MESSAGE_BYTE_COUNT>;
 
-optional<pair<uint64_t, MinecraftSharedSecret>> decode_agent_message(const AgentMessage& message) {
+optional<AgentKey> decode_agent_message(const AgentMessage& message) {
     for (size_t index = 0; index < AGENT_MESSAGE_MAGIC.size(); ++index) {
         if (message[index] != AGENT_MESSAGE_MAGIC[index]) {
             return nullopt;
@@ -62,11 +63,14 @@ optional<pair<uint64_t, MinecraftSharedSecret>> decode_agent_message(const Agent
     if (process_identifier == 0 || process_identifier > static_cast<uint64_t>(numeric_limits<int64_t>::max())) {
         return nullopt;
     }
-    MinecraftSharedSecret shared_secret;
-    for (size_t index = 0; index < shared_secret.size(); ++index) {
-        shared_secret[index] = message[12 + index];
+    AgentKey key{process_identifier, {}, {}};
+    for (size_t index = 0; index < key.fingerprint.size(); ++index) {
+        key.fingerprint[index] = message[12 + index];
     }
-    return pair{process_identifier, shared_secret};
+    for (size_t index = 0; index < key.shared_secret.size(); ++index) {
+        key.shared_secret[index] = message[44 + index];
+    }
+    return key;
 }
 
 struct AgentConnection {
@@ -75,6 +79,7 @@ struct AgentConnection {
     stream_protocol::socket socket;
     steady_timer deadline;
     AgentMessage message{};
+    array<byte, 1> acknowledgement{};
     bool finished = false;
 };
 
@@ -168,11 +173,19 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
                 return;
             }
             const auto message = !error && bytes_read == AGENT_MESSAGE_BYTE_COUNT ? decode_agent_message(connection->message) : nullopt;
-            self->finish_connection(connection);
-            if (message) {
-                auto handler = self->key_handler;
-                handler(message->first, message->second);
+            if (!message) {
+                self->finish_connection(connection);
+                return;
             }
+            auto handler = self->key_handler;
+            const bool accepted = handler(*message);
+            if (self->stopping || connection->finished) {
+                return;
+            }
+            connection->acknowledgement[0] = accepted ? byte{1} : byte{0};
+            async_write(connection->socket, buffer(connection->acknowledgement), [self, connection](const error_code&, size_t) {
+                self->finish_connection(connection);
+            });
         });
     }
 

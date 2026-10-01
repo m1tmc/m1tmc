@@ -35,3 +35,15 @@ tasks.jar {
         }
     )
 }
+
+val agentProtocolTests = tasks.register<JavaExec>("agentProtocolTests") {
+    dependsOn(tasks.testClasses)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
+}
+
+tasks.test {
+    dependsOn(agentProtocolTests)
+    failOnNoDiscoveredTests.set(false)
+}

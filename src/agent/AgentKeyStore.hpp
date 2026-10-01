@@ -1,35 +1,38 @@
 #pragma once
 
-#include "crypto/MinecraftSharedSecret.hpp"
+#include "agent/AgentKey.hpp"
 
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
-#include <utility>
 
 namespace m1tmc {
 
 class AgentKeyStore {
 public:
-    void store(MinecraftSharedSecret shared_secret) {
-        std::lock_guard lock(store_mutex);
-        this->shared_secret = std::move(shared_secret);
-    }
+    using Clock = std::chrono::steady_clock;
+    using Now = std::function<Clock::time_point()>;
 
-    std::optional<MinecraftSharedSecret> take() {
-        std::lock_guard lock(store_mutex);
-
-        if (!shared_secret) {
-            return std::nullopt;
-        }
-
-        MinecraftSharedSecret result = std::move(*shared_secret);
-        shared_secret.reset();
-        return result;
-    }
+    explicit AgentKeyStore(std::chrono::milliseconds lifetime = std::chrono::seconds(10), std::size_t capacity = 64, Now now = Clock::now);
+    bool store(AgentKey key);
+    std::optional<AgentKey> take(const AgentKeyFingerprint& fingerprint);
 
 private:
+    struct Entry {
+        AgentKey key;
+        Clock::time_point expires_at;
+    };
+
+    void expire(Clock::time_point time);
+
     std::mutex store_mutex;
-    std::optional<MinecraftSharedSecret> shared_secret;
+    std::map<AgentKeyFingerprint, Entry> entries;
+    std::chrono::milliseconds lifetime;
+    std::size_t capacity;
+    Now now;
 };
 
 }

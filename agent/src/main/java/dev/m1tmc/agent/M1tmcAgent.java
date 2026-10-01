@@ -5,8 +5,12 @@ import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.matcher.ElementMatcher;
 
 import java.lang.instrument.Instrumentation;
+import java.security.Key;
+
+import net.bytebuddy.asm.Advice;
 
 import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.isStatic;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
@@ -21,13 +25,12 @@ public final class M1tmcAgent {
         install(instrumentation);
     }
 
+    static ElementMatcher.Junction<MethodDescription> secretEncryptionMethods() {
+        return named("encrypt").or(named("encryptUsingKey")).or(named("method_15238")).or(named("a")).and(isStatic()).and(takesArguments(Key.class, byte[].class)).and(returns(byte[].class));
+    }
+
     private static void install(Instrumentation instrumentation) {
-        ElementMatcher.Junction<MethodDescription> generateSecretKey =
-            named("generateSecretKey")
-                .or(named("method_15239"))
-                .or(named("a"))
-                .and(takesArguments(0))
-                .and(returns(javax.crypto.SecretKey.class));
+        ElementMatcher.Junction<MethodDescription> encryptSecretKey = secretEncryptionMethods();
 
         new AgentBuilder.Default()
             .disableClassFormatChanges()
@@ -38,13 +41,13 @@ public final class M1tmcAgent {
             )
             .transform((builder, typeDescription, classLoader, module, protectionDomain) ->
                 builder.visit(
-                    net.bytebuddy.asm.Advice
+                    Advice
                         .to(SecretKeyAdvice.class)
-                        .on(generateSecretKey)
+                        .on(encryptSecretKey)
                 )
             )
             .installOn(instrumentation);
 
-        System.err.println("[m1tmc-agent] Installed.");
+        System.err.println("[m1tmc-agent] Installed M1K2 login correlation.");
     }
 }

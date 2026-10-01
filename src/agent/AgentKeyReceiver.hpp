@@ -1,6 +1,6 @@
 #pragma once
 
-#include "crypto/MinecraftSharedSecret.hpp"
+#include "agent/AgentKey.hpp"
 
 #include <boost/asio/io_context.hpp>
 
@@ -15,7 +15,7 @@ namespace m1tmc {
 
 class AgentKeyReceiver {
 public:
-    using KeyHandler = std::function<void(std::uint64_t, MinecraftSharedSecret)>;
+    using KeyHandler = std::function<bool(AgentKey)>;
 
     AgentKeyReceiver(boost::asio::io_context& input_output_context, std::filesystem::path socket_path, KeyHandler key_handler, std::chrono::milliseconds read_timeout = std::chrono::milliseconds(2000), std::size_t maximum_connections = 16);
     ~AgentKeyReceiver();
