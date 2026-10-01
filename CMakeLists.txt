@@ -693,4 +693,23 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME agent_key_store_tests COMMAND m1tmc_agent_key_store_tests)
+
+    add_executable(m1tmc_agent_session_tests tests/AgentSessionTests.cpp src/agent/AgentKeyReceiver.cpp src/agent/AgentKey.cpp src/agent/AgentKeyStore.cpp src/crypto/AesCfb8Cipher.cpp)
+    target_include_directories(m1tmc_agent_session_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
+    target_link_libraries(m1tmc_agent_session_tests PRIVATE Threads::Threads OpenSSL::Crypto)
+    target_compile_definitions(m1tmc_agent_session_tests PRIVATE BOOST_ASIO_NO_DEPRECATED)
+
+    if(MSVC)
+        target_compile_options(m1tmc_agent_session_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_agent_session_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_agent_session_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_agent_session_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME agent_session_tests COMMAND m1tmc_agent_session_tests)
+    set_tests_properties(agent_session_tests PROPERTIES TIMEOUT 15)
 endif()

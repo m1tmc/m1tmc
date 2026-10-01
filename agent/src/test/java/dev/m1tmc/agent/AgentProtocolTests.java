@@ -8,6 +8,7 @@ import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import javax.crypto.Cipher;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
@@ -161,6 +162,94 @@ public final class AgentProtocolTests {
         }
     }
 
+    private static void testConcurrentRegistrations(Method encrypt, KeyPair keys) throws Exception {
+        Path directory = Files.createTempDirectory("m1tmc-agent-concurrent-");
+        Path socketPath = directory.resolve("agent.sock");
+        String previous = System.getProperty("m1tmc.agent.socket");
+        System.setProperty("m1tmc.agent.socket", socketPath.toString());
+        ExecutorService executor = Executors.newFixedThreadPool(3);
+        CompletableFuture<byte[][]> received = new CompletableFuture<>();
+        CompletableFuture<Void> releaseAcknowledgements = new CompletableFuture<>();
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(UnixDomainSocketAddress.of(socketPath));
+            Future<?> serverTask = executor.submit(() -> {
+                SocketChannel[] connections = new SocketChannel[2];
+                try {
+                    byte[][] messages = new byte[2][];
+                    for (int index = 0; index < connections.length; ++index) {
+                        connections[index] = server.accept();
+                        ByteBuffer message = ByteBuffer.allocate(60);
+                        while (message.hasRemaining()) {
+                            if (connections[index].read(message) < 0) {
+                                throw new AssertionError("Incomplete concurrent registration");
+                            }
+                        }
+                        messages[index] = message.array();
+                    }
+                    received.complete(messages);
+                    releaseAcknowledgements.get(3, TimeUnit.SECONDS);
+                    for (int index = connections.length - 1; index >= 0; --index) {
+                        ByteBuffer reply = ByteBuffer.wrap(new byte[]{1});
+                        while (reply.hasRemaining()) {
+                            connections[index].write(reply);
+                        }
+                    }
+                } catch (Exception exception) {
+                    received.completeExceptionally(exception);
+                    throw new RuntimeException(exception);
+                } finally {
+                    for (SocketChannel connection : connections) {
+                        if (connection != null) {
+                            try {
+                                connection.close();
+                            } catch (IOException exception) {
+                                throw new RuntimeException(exception);
+                            }
+                        }
+                    }
+                }
+            });
+            byte[] firstSecret = new byte[16];
+            byte[] secondSecret = new byte[16];
+            Arrays.fill(firstSecret, (byte) 0x11);
+            Arrays.fill(secondSecret, (byte) 0x22);
+            Future<byte[]> first = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), firstSecret));
+            Future<byte[]> second = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), secondSecret));
+            byte[][] messages = received.get(3, TimeUnit.SECONDS);
+            require(!first.isDone() && !second.isDone(), "Both logins must await their own acknowledgement.");
+            releaseAcknowledgements.complete(null);
+            byte[][] ciphertexts = {first.get(3, TimeUnit.SECONDS), second.get(3, TimeUnit.SECONDS)};
+            byte[][] secrets = {firstSecret, secondSecret};
+            serverTask.get(3, TimeUnit.SECONDS);
+            for (int index = 0; index < ciphertexts.length; ++index) {
+                byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertexts[index]);
+                int matches = 0;
+                for (byte[] message : messages) {
+                    require(ByteBuffer.wrap(message).getLong(4) == ProcessHandle.current().pid(), "Concurrent registrations must retain their shared JVM PID.");
+                    if (Arrays.equals(Arrays.copyOfRange(message, 12, 44), fingerprint)) {
+                        require(Arrays.equals(Arrays.copyOfRange(message, 44, 60), secrets[index]), "Concurrent logins must not exchange secrets.");
+                        ++matches;
+                    }
+                }
+                require(matches == 1, "Each ciphertext must identify exactly one registration.");
+                Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+                decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
+                require(Arrays.equals(decrypt.doFinal(ciphertexts[index]), secrets[index]), "Concurrent registration must preserve the outgoing ciphertext.");
+            }
+        } finally {
+            releaseAcknowledgements.complete(null);
+            executor.shutdownNow();
+            executor.awaitTermination(4, TimeUnit.SECONDS);
+            Files.deleteIfExists(socketPath);
+            Files.delete(directory);
+            if (previous == null) {
+                System.clearProperty("m1tmc.agent.socket");
+            } else {
+                System.setProperty("m1tmc.agent.socket", previous);
+            }
+        }
+    }
+
     public static void main(String[] arguments) throws Exception {
         testMatcher();
         Method encrypt = instrumentedEncryption();
@@ -170,6 +259,7 @@ public final class AgentProtocolTests {
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte) 1);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte) 0);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte) -1);
+            testConcurrentRegistrations(encrypt, keys);
         }
         System.out.println("Agent protocol tests passed.");
     }
