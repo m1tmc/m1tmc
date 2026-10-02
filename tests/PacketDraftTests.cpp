@@ -1,0 +1,137 @@
+#include "control/PacketDraftStore.hpp"
+#include "control/ConsoleCommand.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+
+#include <stdexcept>
+
+namespace {
+
+using m1tmc::ConsoleAction;
+using m1tmc::ConsoleCommand;
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::PacketDirection;
+using m1tmc::PacketDraftStore;
+using m1tmc::PacketHistory;
+using m1tmc::PacketHistoryEntry;
+using m1tmc::PlayPacketEvent;
+using m1tmc::ProtocolState;
+using m1tmc::parse_console_command;
+using m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
+using std::byte;
+using std::runtime_error;
+using std::string;
+using std::uint64_t;
+using std::vector;
+
+void require(bool condition, const string& message) {
+    if (!condition) {
+        throw runtime_error(message);
+    }
+}
+
+PacketHistoryEntry slot(uint64_t sequence) {
+    return {sequence, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}, false};
+}
+
+void test_draft_lifecycle() {
+    PacketDraftStore drafts;
+    auto source = slot(41);
+    const auto created = drafts.create(source);
+    require(created.has_value(), "A supported history packet should create a draft.");
+    source.packet.payload[1] = byte{8};
+    require(drafts.find(*created)->packet.payload[1] == byte{2}, "Draft must own its payload independently of the source.");
+    require(drafts.edit(*created, {byte{0}, byte{5}}).has_value(), "A valid edit should succeed.");
+    require(!drafts.edit(*created, {byte{0}, byte{9}}), "Invalid typed payload must be rejected.");
+    const auto edited = drafts.find(*created);
+    require(edited->packet.payload == vector<byte>{byte{0}, byte{5}}, "Rejected edit must preserve the previous payload.");
+    require(edited->source_sequence == 41 && edited->context.direction == PacketDirection::ClientToServer && edited->packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, "Editing must preserve origin, direction, context and ID.");
+    auto outgoing = *drafts.find(*created);
+    outgoing.packet.payload[1] = byte{0};
+    require(drafts.find(*created)->packet.payload[1] == byte{5}, "Outgoing packet ownership must not mutate or consume the stored draft.");
+    require(drafts.inspect(*created).find("0005") != string::npos, "Inspection must show the current edited payload.");
+    require(drafts.erase(*created) && !drafts.find(*created) && !drafts.erase(*created), "Deleted drafts must be unavailable.");
+    require(!drafts.edit(*created, {byte{0}, byte{1}}), "Deleted draft edits must fail.");
+    const auto next = drafts.create(slot(42));
+    require(next && *next > *created, "Deleted draft IDs must never be reused within a session.");
+    PacketDraftStore second_session;
+    const auto other = second_session.create(source);
+    require(other && second_session.find(*other)->packet.payload[1] == byte{8} && drafts.find(*next)->packet.payload[1] == byte{2}, "Session stores must isolate their payloads.");
+}
+
+void test_history_independence() {
+    PacketHistory history(1, 2);
+    PlayPacketEvent event;
+    event.sequence = 10;
+    event.original.context = slot(10).context;
+    event.original.identifier = SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
+    event.original.payload = {byte{0}, byte{3}};
+    history.record(event);
+    history.list(ConsoleCommand{ConsoleAction::History});
+    PacketDraftStore drafts;
+    const auto created = drafts.create(*history.find(10));
+    require(created.has_value(), "Selected history packet should create a draft.");
+    event.sequence = 11;
+    event.original.payload = {byte{0}, byte{7}};
+    history.record(event);
+    history.list(ConsoleCommand{ConsoleAction::History});
+    require(!history.find(10), "Refreshed history must release the original selection.");
+    const auto retained = drafts.find(*created);
+    require(retained && retained->source_sequence == 10 && retained->packet.payload[1] == byte{3}, "Draft must survive eviction and selection replacement.");
+    require(drafts.edit(*created, {byte{0}, byte{1}}).has_value(), "An independent draft should remain editable.");
+    require(history.find(11)->packet.payload[1] == byte{7}, "Draft editing must not modify recorded history.");
+}
+
+void test_limits_and_validation() {
+    PacketDraftStore drafts(2, 4);
+    const auto first = drafts.create(slot(1));
+    const auto second = drafts.create(slot(2));
+    require(first && second && !drafts.create(slot(3)), "Count limit must reject new drafts without eviction.");
+    require(drafts.find(*first) && drafts.find(*second), "Capacity rejection must preserve existing drafts.");
+    drafts.erase(*first);
+    require(drafts.create(slot(4)).has_value(), "Deletion must release count and byte capacity.");
+    PacketDraftStore bytes(4, 5);
+    auto opaque = slot(1);
+    opaque.packet.identifier = 0x7FFF;
+    const auto id = bytes.create(opaque);
+    require(id && bytes.create(slot(2)), "Initial drafts should fit within the byte budget.");
+    require(!bytes.edit(*id, vector<byte>(4)), "Growing an edit beyond the total byte budget must fail.");
+    require(bytes.find(*id)->packet.payload.size() == 2, "Rejected growth must preserve storage and payload.");
+    require(bytes.edit(*id, {}).has_value(), "An opaque packet may have an empty payload.");
+    require(bytes.create(slot(3)).has_value(), "Shrinking an edit must release byte capacity.");
+    opaque.packet.payload.resize(65537);
+    PacketDraftStore normal;
+    require(!normal.create(opaque), "Per-draft payload limit must reject oversized source packets.");
+    auto invalid = slot(9);
+    invalid.packet.payload[1] = byte{9};
+    require(!normal.create(invalid), "Malformed known history packets must not create sendable drafts.");
+    invalid = slot(9);
+    invalid.context.protocol_version = -1;
+    require(!normal.create(invalid), "Unsupported protocol contexts must be rejected.");
+    invalid = slot(9);
+    invalid.context.state = ProtocolState::Login;
+    require(!normal.create(invalid), "Drafts must require a Play context.");
+}
+
+void test_commands() {
+    const auto create = parse_console_command("draft 2 123");
+    require(create && create->action == ConsoleAction::DraftCreate && create->session == 2 && create->sequence == 123, "Draft creation must target a history sequence.");
+    const auto edit = parse_console_command("edit-draft 2 7 0008");
+    require(edit && edit->action == ConsoleAction::DraftEdit && edit->draft_id == 7 && edit->packet.payload == vector<byte>{byte{0}, byte{8}}, "Draft edit must preserve exact hex bytes.");
+    require(parse_console_command("edit-draft 2 7 -")->packet.payload.empty(), "Dash must represent an empty edit.");
+    for (const auto* text : {"drafts 2", "show-draft 2 7", "send-draft 2 7", "delete-draft 2 7"}) {
+        require(parse_console_command(text).has_value(), "Valid draft command should parse.");
+    }
+    for (const auto* text : {"draft", "draft 2", "draft 0 1", "draft 2 0", "draft 2 -1", "draft 2 18446744073709551616", "draft 2 1 extra", "drafts 2 extra", "show-draft 2", "send-draft 2 1 extra", "delete-draft 2 0", "edit-draft 2 1", "edit-draft 2 1 0", "edit-draft 2 1 gg", "edit-draft 2 1 +0", "edit-draft 2 1 0000 extra"}) {
+        require(!parse_console_command(text), string("Invalid command accepted: ") + text);
+    }
+}
+
+}
+
+int main() {
+    test_draft_lifecycle();
+    test_history_independence();
+    test_limits_and_validation();
+    test_commands();
+}

@@ -16,6 +16,11 @@ option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSan
 
 add_executable(
     m1tmc
+    src/control/PacketDraftStore.cpp
+    src/control/PacketHistory.cpp
+    src/control/ConsoleInput.cpp
+    src/control/ConsoleCommand.cpp
+    src/control/PacketInjection.cpp
     src/main.cpp
     src/events/PlayPacketEventSource.cpp
     src/events/PlayPacketEventDispatcher.cpp
@@ -712,4 +717,41 @@ if(BUILD_TESTING)
 
     add_test(NAME agent_session_tests COMMAND m1tmc_agent_session_tests)
     set_tests_properties(agent_session_tests PROPERTIES TIMEOUT 15)
+    add_executable(m1tmc_packet_injection_tests tests/PacketInjectionTests.cpp src/control/ConsoleCommand.cpp src/control/PacketInjection.cpp src/codec/VarInt.cpp src/codec/PacketReader.cpp src/codec/MinecraftFrameDecoder.cpp src/codec/MinecraftFrameEncoder.cpp src/codec/MinecraftCompression.cpp src/protocol/MinecraftPacketEncoder.cpp src/protocol/MinecraftPacketDecoder.cpp src/protocol/play/PlayPacketDecoder.cpp src/crypto/AesCfb8Cipher.cpp)
+    target_include_directories(m1tmc_packet_injection_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
+    target_link_libraries(m1tmc_packet_injection_tests PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads)
+    target_compile_definitions(m1tmc_packet_injection_tests PRIVATE BOOST_ASIO_NO_DEPRECATED)
+    if(MSVC)
+        target_compile_options(m1tmc_packet_injection_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_packet_injection_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_packet_injection_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_packet_injection_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME packet_injection_tests COMMAND m1tmc_packet_injection_tests)
+    add_executable(m1tmc_packet_history_tests tests/PacketHistoryTests.cpp src/control/PacketHistory.cpp src/control/ConsoleCommand.cpp)
+    target_include_directories(m1tmc_packet_history_tests PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(m1tmc_packet_history_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_packet_history_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_packet_history_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME packet_history_tests COMMAND m1tmc_packet_history_tests)
+    add_executable(m1tmc_packet_draft_tests tests/PacketDraftTests.cpp src/control/PacketDraftStore.cpp src/control/PacketHistory.cpp src/control/PacketInjection.cpp src/control/ConsoleCommand.cpp src/codec/VarInt.cpp src/codec/PacketReader.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp src/protocol/play/PlayPacketDecoder.cpp)
+    target_include_directories(m1tmc_packet_draft_tests PRIVATE src)
+    target_link_libraries(m1tmc_packet_draft_tests PRIVATE ZLIB::ZLIB)
+    if(MSVC)
+        target_compile_options(m1tmc_packet_draft_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_packet_draft_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_packet_draft_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_packet_draft_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME packet_draft_tests COMMAND m1tmc_packet_draft_tests)
 endif()

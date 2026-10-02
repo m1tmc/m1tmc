@@ -1,0 +1,27 @@
+#pragma once
+
+#include "protocol/MinecraftPacket.hpp"
+#include "protocol/PacketDirection.hpp"
+
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <string_view>
+
+namespace m1tmc {
+
+enum class ConsoleAction { Help, Sessions, Send, History, Inspect, Replay, DraftCreate, DraftList, DraftInspect, DraftEdit, DraftSend, DraftDelete };
+
+struct ConsoleCommand {
+    ConsoleAction action;
+    std::uint64_t session = 0;
+    PacketDirection direction = PacketDirection::ClientToServer;
+    MinecraftPacket packet{};
+    std::uint64_t sequence = 0;
+    bool filtered = false;
+    std::uint64_t draft_id = 0;
+};
+
+std::expected<ConsoleCommand, std::string> parse_console_command(std::string_view text);
+
+}

@@ -84,11 +84,15 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
 
 void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     const auto direction = event.original.context.direction;
+    if (event.injected) {
+        osyncstream(cout) << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
+        return;
+    }
     if (event.decode_error) {
         osyncstream(cout) << get_direction_name(direction) << " typed Play packet was malformed.\n";
         return;
     }
-    if (event.typed_packet) {
+    if (event.typed_packet && should_log_play_packet(event.original.identifier, event.original.context, log_mode)) {
         log_typed_play_packet(*event.typed_packet, direction);
     } else {
         log_play_packet_observation(event.original, log_mode);

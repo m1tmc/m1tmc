@@ -124,7 +124,16 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event) {
     const auto& original = event.original;
     ordered_json record;
     record["schema_version"] = 2;
-    record["event"] = "play_packet_processed";
+    record["event"] = event.injected ? "play_packet_injected" : "play_packet_processed";
+    if (event.injected) {
+        record["delivery_status"] = "queued";
+        if (event.draft_id) {
+            record["draft_id"] = *event.draft_id;
+        }
+        if (event.replay_of) {
+            record["replay_of"] = *event.replay_of;
+        }
+    }
     record["session_id"] = event.session_id;
     record["sequence"] = event.sequence;
     record["timestamp_unix_us"] = event.timestamp_unix_us;

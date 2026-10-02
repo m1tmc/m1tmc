@@ -1,0 +1,35 @@
+#pragma once
+
+#include "control/PacketHistory.hpp"
+
+#include <expected>
+#include <map>
+
+namespace m1tmc {
+
+struct PacketDraft {
+    std::uint64_t id;
+    std::uint64_t source_sequence;
+    PacketContext context;
+    MinecraftPacket packet;
+};
+
+class PacketDraftStore {
+public:
+    explicit PacketDraftStore(std::size_t maximum_drafts = 32, std::size_t maximum_bytes = 1024 * 1024);
+    std::expected<std::uint64_t, std::string> create(const PacketHistoryEntry& entry);
+    std::expected<void, std::string> edit(std::uint64_t id, const std::vector<std::byte>& payload);
+    std::optional<PacketDraft> find(std::uint64_t id) const;
+    bool erase(std::uint64_t id);
+    std::string list() const;
+    std::string inspect(std::uint64_t id) const;
+
+private:
+    std::map<std::uint64_t, PacketDraft> drafts;
+    std::size_t maximum_drafts;
+    std::size_t maximum_bytes;
+    std::size_t retained_bytes = 0;
+    std::uint64_t next_id = 1;
+};
+
+}

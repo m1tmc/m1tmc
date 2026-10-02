@@ -120,4 +120,11 @@ int main() {
     test_large_payload_and_escaped_metadata();
     test_modified_capture();
     test_drop_and_error_capture();
+    PlayPacketEventSource source;
+    auto injected = source.make_event(MinecraftPacket{0x0A, {byte{3}, byte{0}}}, CLIENTBOUND, {}, false);
+    injected.injected = true;
+    injected.replay_of = 42;
+    injected.draft_id = 7;
+    const json record = json::parse(serialize_play_packet_event_json(injected));
+    require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["result"]["payload_hex"] == "0300", "Injected packets must be distinguishable from received traffic.");
 }

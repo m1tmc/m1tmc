@@ -11,8 +11,14 @@
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
 #include <memory>
+#include <map>
+#include <string>
+#include <string_view>
+#include <cstdint>
 
 namespace m1tmc {
+
+class ProxySession;
 
 class ProxyServer {
 public:
@@ -27,9 +33,16 @@ public:
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
     void start();
+    void enable_history();
+    std::string execute_command(std::string_view command);
 
 private:
     void accept_client();
+    bool history_enabled = false;
+    void prune_sessions();
+
+    std::map<std::uint64_t, std::weak_ptr<ProxySession>> sessions;
+    std::uint64_t next_session = 1;
 
     boost::asio::io_context& input_output_context;
     boost::asio::ip::tcp::acceptor acceptor;

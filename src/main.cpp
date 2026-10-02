@@ -1,3 +1,4 @@
+#include "control/ConsoleInput.hpp"
 #include "auth/MinecraftAuthenticator.hpp"
 #include "auth/MinecraftSession.hpp"
 #include "transport/ProxyMode.hpp"
@@ -43,6 +44,9 @@ using m1tmc::get_minecraft_authentication_error_message;
 using m1tmc::MinecraftSession;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
+using m1tmc::ConsoleInput;
+using std::unique_ptr;
+using std::make_unique;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketEventDispatcher;
 using m1tmc::log_play_packet_event;
@@ -62,6 +66,7 @@ using std::nullopt;
 using std::optional;
 using std::shared_ptr;
 using std::string_view;
+using std::string;
 using std::uint16_t;
 using m1tmc::requires_minecraft_authentication;
 using m1tmc::UpstreamTarget;
@@ -162,7 +167,7 @@ int main(int argument_count, char* argument_values[]) {
              << "[--capture <path>] "
              << "[--agent-socket <path>] "
              << "[--force-difficulty <peaceful|easy|normal|hard>] "
-             << "[--force-held-slot <0-8>] "
+             << "[--force-held-slot <0-8>] [--console <on|off>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
@@ -179,6 +184,7 @@ int main(int argument_count, char* argument_values[]) {
     PlayPacketTransformConfig play_packet_transform_config;
     optional<path> capture_path;
     optional<path> agent_socket_path;
+    bool console_enabled = false;
 
     const int endpoint_argument_index = argument_count - 4;
     int option_argument_index = 3;
@@ -201,6 +207,12 @@ int main(int argument_count, char* argument_values[]) {
             }
 
             play_log_mode = *parsed_play_log_mode;
+        } else if (option == "--console") {
+            if (value != "on" && value != "off") {
+                cerr << "Console must be on or off.\n";
+                return 1;
+            }
+            console_enabled = value == "on";
         } else if (option == "--capture") {
             capture_path = path(value);
         } else if (option == "--agent-socket") {
@@ -233,6 +245,11 @@ int main(int argument_count, char* argument_values[]) {
 
     if (*proxy_mode == ProxyMode::AgentIntercept && !agent_socket_path) {
         cerr << "Agent interception requires --agent-socket.\n";
+        return 1;
+    }
+
+    if (console_enabled && *proxy_mode != ProxyMode::AgentIntercept) {
+        cerr << "Console injection requires agent-intercept mode.\n";
         return 1;
     }
 
@@ -355,6 +372,15 @@ int main(int argument_count, char* argument_values[]) {
           move(agent_key_store)
         );
         proxy_server.start();
+        unique_ptr<ConsoleInput> console;
+        if (console_enabled) {
+            proxy_server.enable_history();
+            console = make_unique<ConsoleInput>(input_output_context, [&proxy_server](const string& command) {
+                osyncstream(cout) << proxy_server.execute_command(command) << '\n';
+            });
+            console->start();
+            osyncstream(cout) << "Console enabled. Type help or sessions.\n";
+        }
         input_output_context.run();
         play_event_dispatcher->close();
         if (play_packet_capture_writer && !play_packet_capture_writer->flush()) {

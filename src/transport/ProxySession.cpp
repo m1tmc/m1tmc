@@ -1,4 +1,5 @@
 #include "transport/ProxySession.hpp"
+#include "control/PacketInjection.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "protocol/login/LoginPacketDecoder.hpp"
@@ -45,6 +46,7 @@ using std::osyncstream;
 using std::size_t;
 using std::span;
 using std::string_view;
+using std::to_string;
 using std::make_shared;
 using std::nullopt;
 using std::optional;
@@ -121,6 +123,9 @@ void ProxySession::start_relay() {
 }
 
 void ProxySession::read_from_client() {
+    if (connection_closed) {
+        return;
+    }
     auto current_session = shared_from_this();
 
     client_socket.async_read_some(buffer(client_receive_buffer), [current_session](const error_code& error, size_t received_byte_count) {
@@ -129,6 +134,9 @@ void ProxySession::read_from_client() {
 }
 
 void ProxySession::read_from_server() {
+    if (connection_closed) {
+        return;
+    }
     auto current_session = shared_from_this();
 
     server_socket.async_read_some(buffer(server_receive_buffer), [current_session](const error_code& error, size_t received_byte_count) {
@@ -222,12 +230,7 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
         return;
     }
 
-    auto current_session = shared_from_this();
-
-    async_write(server_socket, buffer(client_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
-            current_session->handle_server_write(write_error, transferred_byte_count);
-        }
-    );
+    forward_transformed_client_data_to_server(vector<std::byte>(client_receive_buffer.begin(), client_receive_buffer.begin() + received_byte_count));
 }
 
 void ProxySession::process_initial_client_handshake_data(span<const std::byte> received_data) {
@@ -546,6 +549,8 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    client_writes.clear();
+    server_writes.clear();
 
     error_code ignored_error;
     client_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
@@ -663,29 +668,171 @@ void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
 }
 
 void ProxySession::forward_server_receive_buffer_to_client(size_t received_byte_count) {
-    auto current_session = shared_from_this();
-
-    async_write(client_socket, buffer(server_receive_buffer.data(), received_byte_count), [current_session](const error_code& write_error, size_t transferred_byte_count) {
-        current_session->handle_client_write(write_error, transferred_byte_count);
-    });
+    forward_transformed_server_data_to_client(vector<std::byte>(server_receive_buffer.begin(), server_receive_buffer.begin() + received_byte_count));
 }
 
 void ProxySession::forward_transformed_server_data_to_client(vector<std::byte> transformed_data) {
-    auto current_session = shared_from_this();
-    auto owned_transformed_data = make_shared<vector<std::byte>>(move(transformed_data));
-
-    async_write(client_socket, buffer(*owned_transformed_data), [current_session, owned_transformed_data](const error_code& write_error, size_t transferred_byte_count) {
-        current_session->handle_client_write(write_error, transferred_byte_count);
-    });
+    queue_write(PacketDirection::ServerToClient, move(transformed_data), [this](const error_code& error, size_t count) { handle_client_write(error, count); });
 }
 
 void ProxySession::forward_transformed_client_data_to_server(vector<std::byte> transformed_data) {
-    auto current_session = shared_from_this();
-    auto owned_transformed_data = make_shared<vector<std::byte>>(move(transformed_data));
+    queue_write(PacketDirection::ClientToServer, move(transformed_data), [this](const error_code& error, size_t count) { handle_server_write(error, count); });
+}
 
-    async_write(server_socket, buffer(*owned_transformed_data), [current_session, owned_transformed_data](const error_code& write_error, size_t transferred_byte_count) {
-        current_session->handle_server_write(write_error, transferred_byte_count);
+void ProxySession::queue_write(PacketDirection direction, vector<std::byte> data, std::function<void(const error_code&, size_t)> completion) {
+    if (connection_closed) {
+        return;
+    }
+    auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    if (!queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{move(data), move(completion)}))) {
+        osyncstream(cout) << "Output queue is full; closing session.\n";
+        close_connection();
+        return;
+    }
+    start_write(direction);
+}
+
+void ProxySession::start_write(PacketDirection direction) {
+    if (connection_closed) {
+        return;
+    }
+    auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    auto write = queue.begin();
+    if (!write) {
+        return;
+    }
+    auto current_session = shared_from_this();
+    auto& socket = direction == PacketDirection::ClientToServer ? server_socket : client_socket;
+    async_write(socket, buffer(write->data), [current_session, direction, write](const error_code& error, size_t count) {
+        if (current_session->connection_closed) {
+            return;
+        }
+        auto& completed_queue = direction == PacketDirection::ClientToServer ? current_session->server_writes : current_session->client_writes;
+        completed_queue.complete();
+        if (error) {
+            current_session->close_connection();
+            return;
+        }
+        write->completion(error, count);
+        current_session->start_write(direction);
     });
+}
+
+void ProxySession::enable_history() {
+    packet_history.emplace();
+}
+
+void ProxySession::publish_event(PlayPacketEvent event) {
+    if (packet_history) {
+        packet_history->record(event);
+    }
+    if (play_event_dispatcher) {
+        play_event_dispatcher->publish(move(event));
+    }
+}
+
+std::string ProxySession::execute_packet_command(const ConsoleCommand& command) {
+    if (!packet_history) {
+        return "History is disabled.";
+    }
+    switch (command.action) {
+        case ConsoleAction::DraftCreate:
+        case ConsoleAction::DraftList:
+        case ConsoleAction::DraftInspect:
+        case ConsoleAction::DraftEdit:
+        case ConsoleAction::DraftSend:
+        case ConsoleAction::DraftDelete:
+            return execute_draft_command(command);
+        default:
+            break;
+    }
+    if (command.action == ConsoleAction::History) {
+        return packet_history->list(command);
+    }
+    if (command.action == ConsoleAction::Inspect) {
+        return packet_history->inspect(command.sequence);
+    }
+    const auto entry = packet_history->find(command.sequence);
+    if (!entry) {
+        return "Packet is not retained in this session.";
+    }
+    if (entry->context.protocol_version != client_protocol_version || entry->context.state != protocol_state) {
+        return "Packet context no longer matches the active session.";
+    }
+    return inject_packet(entry->packet, entry->context.direction, entry->sequence);
+}
+
+std::string ProxySession::execute_draft_command(const ConsoleCommand& command) {
+    if (command.action == ConsoleAction::DraftCreate) {
+        const auto source = packet_history->find(command.sequence);
+        if (!source) {
+            return "Packet is not retained in this session.";
+        }
+        const auto created = packet_drafts.create(*source);
+        return created ? "Created draft " + to_string(*created) + " from sequence " + to_string(command.sequence) + "." : created.error();
+    }
+    if (command.action == ConsoleAction::DraftList) {
+        return packet_drafts.list();
+    }
+    if (command.action == ConsoleAction::DraftInspect) {
+        return packet_drafts.inspect(command.draft_id);
+    }
+    if (command.action == ConsoleAction::DraftEdit) {
+        const auto edited = packet_drafts.edit(command.draft_id, command.packet.payload);
+        return edited ? "Draft updated. Nothing sent." : edited.error();
+    }
+    if (command.action == ConsoleAction::DraftDelete) {
+        return packet_drafts.erase(command.draft_id) ? "Draft deleted." : "Draft does not exist in this session.";
+    }
+    const auto draft = packet_drafts.find(command.draft_id);
+    if (!draft) {
+        return "Draft does not exist in this session.";
+    }
+    if (draft->context.protocol_version != client_protocol_version || draft->context.state != protocol_state) {
+        return "Draft context no longer matches the active session.";
+    }
+    return inject_packet(draft->packet, draft->context.direction, draft->source_sequence, draft->id);
+}
+
+bool ProxySession::is_closed() const {
+    return connection_closed;
+}
+
+bool ProxySession::can_inject() const {
+    return !connection_closed && proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled && protocol_state == ProtocolState::Play && client_protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+}
+
+std::string ProxySession::inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of, std::optional<std::uint64_t> draft_id) {
+    if (!can_inject()) {
+        return "Injection requires an active encrypted protocol-772 Play session.";
+    }
+    const PacketContext context{*client_protocol_version, protocol_state, direction};
+    auto frame = encode_injected_packet(packet, context, compression_threshold);
+    if (!frame) {
+        return frame.error();
+    }
+    auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    if (!queue.can_push(frame->size())) {
+        return "Injection rejected: output queue is full.";
+    }
+    auto& cipher = direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
+    auto encrypted = cipher->process(*frame);
+    if (!encrypted) {
+        close_connection();
+        return "Injection encryption failed; session closed.";
+    }
+    queue_write(direction, move(*encrypted), [this, direction](const error_code&, size_t count) {
+        auto& byte_count = direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
+        byte_count += count;
+    });
+    if (play_event_dispatcher) {
+        auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
+        event.injected = true;
+        event.replay_of = replay_of;
+        event.draft_id = draft_id;
+        publish_event(move(event));
+    }
+    return "Packet queued. This does not confirm acceptance by Minecraft.";
 }
 
 void ProxySession::process_server_status_data(span<const std::byte> received_data) {
@@ -978,19 +1125,14 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
 
     auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), protocol_state, direction}, play_packet_transform_config, false);
     const bool failed = event.decode_error.has_value();
-    play_event_dispatcher->publish(move(event));
+    publish_event(move(event));
     if (failed) {
         handle_inspection_failure();
     }
 }
 
 void ProxySession::forward_encrypted_client_data_to_server(vector<std::byte> encrypted_data) {
-    auto current_session = shared_from_this();
-    auto owned_encrypted_data = make_shared<vector<std::byte>>(move(encrypted_data));
-
-    async_write(server_socket, buffer(*owned_encrypted_data), [current_session, owned_encrypted_data](const error_code& write_error, size_t transferred_byte_count) {
-        current_session->handle_server_write(write_error, transferred_byte_count);
-    });
+    forward_transformed_client_data_to_server(move(encrypted_data));
 }
 
 void ProxySession::process_server_login_data(span<const std::byte> received_data) {
@@ -1290,22 +1432,19 @@ void ProxySession::handle_server_encryption_request(const MinecraftFrame& frame)
 }
 
 void ProxySession::send_upstream_encryption_response(vector<std::byte> encoded_frame) {
-    auto current_session = shared_from_this();
-    auto owned_encoded_frame = make_shared<vector<std::byte>>(move(encoded_frame));
-
-    async_write(server_socket, buffer(*owned_encoded_frame), [current_session, owned_encoded_frame](const error_code& write_error, size_t) {
+    queue_write(PacketDirection::ClientToServer, move(encoded_frame), [this](const error_code& write_error, size_t) {
         if (write_error) {
-            current_session->close_connection();
+            close_connection();
             return;
         }
 
-        current_session->upstream_encryption_enabled = true;
+        upstream_encryption_enabled = true;
 
         osyncstream(cout)
             << "Upstream ENCRYPTION RESPONSE sent.\n"
             << "Upstream AES-128-CFB8 encryption enabled.\n";
 
-        current_session->read_from_server();
+        read_from_server();
     });
 }
 
@@ -1538,7 +1677,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
 
             auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ClientToServer}, play_packet_transform_config, true);
             if (event.decode_error || event.transform_error) {
-                play_event_dispatcher->publish(move(event));
+                publish_event(move(event));
                 handle_inspection_failure();
                 return nullopt;
             }
@@ -1546,12 +1685,12 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
             auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *event.transform, frame_compression_threshold);
             if (!applied_transform) {
                 event.apply_error = applied_transform.error();
-                play_event_dispatcher->publish(move(event));
+                publish_event(move(event));
                 close_connection();
                 return nullopt;
             }
 
-            play_event_dispatcher->publish(move(event));
+            publish_event(move(event));
             if (!applied_transform->has_value()) {
                 continue;
             }
@@ -1671,7 +1810,7 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
 
             auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), frame_protocol_state, PacketDirection::ServerToClient}, play_packet_transform_config, true);
             if (event.decode_error || event.transform_error) {
-                play_event_dispatcher->publish(move(event));
+                publish_event(move(event));
                 handle_inspection_failure();
                 return nullopt;
             }
@@ -1679,12 +1818,12 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
             auto applied_transform = apply_play_packet_transform(wire_frame.packet_data, *event.transform, frame_compression_threshold);
             if (!applied_transform) {
                 event.apply_error = applied_transform.error();
-                play_event_dispatcher->publish(move(event));
+                publish_event(move(event));
                 close_connection();
                 return nullopt;
             }
 
-            play_event_dispatcher->publish(move(event));
+            publish_event(move(event));
             if (!applied_transform->has_value()) {
                 continue;
             }

@@ -5,6 +5,9 @@
 #include "auth/MinecraftSession.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 #include "transport/ProxyMode.hpp"
+#include "transport/PacketWriteQueue.hpp"
+#include "control/PacketHistory.hpp"
+#include "control/PacketDraftStore.hpp"
 #include "transport/UpstreamTarget.hpp"
 #include "protocol/PacketDirection.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
@@ -37,12 +40,23 @@ public:
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
     void connect_to_server();
+    bool is_closed() const;
+    bool can_inject() const;
+    std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
+    void enable_history();
+    std::string execute_packet_command(const ConsoleCommand& command);
 
 private:
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
     static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
     
     void start_relay();
+    void publish_event(PlayPacketEvent event);
+    std::optional<PacketHistory> packet_history;
+    PacketDraftStore packet_drafts;
+    std::string execute_draft_command(const ConsoleCommand& command);
+    void queue_write(PacketDirection direction, std::vector<std::byte> data, std::function<void(const boost::system::error_code&, std::size_t)> completion);
+    void start_write(PacketDirection direction);
     void read_from_client();
     void read_from_server();
     void handle_client_read(const boost::system::error_code& error, std::size_t received_byte_count);
@@ -101,6 +115,8 @@ private:
     bool client_frame_inspection_enabled = true;
     bool server_frame_inspection_enabled = true;
     bool connection_closed = false;
+    PacketWriteQueue client_writes;
+    PacketWriteQueue server_writes;
     std::shared_ptr<const MinecraftSession> minecraft_session;
     std::optional<AesCfb8Cipher> upstream_encryptor;
     std::optional<AesCfb8Cipher> upstream_decryptor;

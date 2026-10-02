@@ -1,5 +1,7 @@
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxySession.hpp"
+#include "control/ConsoleCommand.hpp"
+#include <sstream>
 
 #include <iostream>
 #include <memory>
@@ -33,6 +35,10 @@ ProxyServer::ProxyServer(
       minecraft_session(move(minecraft_session)),
       play_event_dispatcher(move(play_event_dispatcher)),
       agent_key_store(move(agent_key_store)) {}
+
+void ProxyServer::enable_history() {
+    history_enabled = true;
+}
 
 void ProxyServer::start() {
     osyncstream(cout) << "Listening on " << acceptor.local_endpoint().address().to_string() << ':' << acceptor.local_endpoint().port() << '\n';
@@ -68,10 +74,54 @@ void ProxyServer::accept_client() {
             play_event_dispatcher,
             agent_key_store
         );
+        prune_sessions();
+        const auto number = next_session++;
+        sessions.emplace(number, current_session);
+        osyncstream(cout) << "Session " << number << " opened.\n";
+        if (history_enabled) {
+            current_session->enable_history();
+        }
         current_session->connect_to_server();
 
         accept_client();
     });
+}
+
+void ProxyServer::prune_sessions() {
+    std::erase_if(sessions, [](const auto& entry) {
+        const auto session = entry.second.lock();
+        return !session || session->is_closed();
+    });
+}
+
+std::string ProxyServer::execute_command(std::string_view text) {
+    const auto command = parse_console_command(text);
+    if (!command) {
+        return command.error();
+    }
+    prune_sessions();
+    if (command->action == ConsoleAction::Help) {
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id>";
+    }
+    if (command->action == ConsoleAction::Sessions) {
+        std::ostringstream output;
+        for (const auto& [number, weak_session] : sessions) {
+            if (const auto session = weak_session.lock()) {
+                output << number << (session->can_inject() ? " ready: encrypted Play, protocol 772" : " not ready for injection") << '\n';
+            }
+        }
+        return sessions.empty() ? "No active sessions." : output.str();
+    }
+    const auto found = sessions.find(command->session);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock()) {
+            if (command->action != ConsoleAction::Send) {
+                return session->execute_packet_command(*command);
+            }
+            return session->inject_packet(command->packet, command->direction);
+        }
+    }
+    return "Session is no longer active or does not exist.";
 }
 
 }
