@@ -47,10 +47,22 @@ void ProxyServer::start() {
     accept_client();
 }
 
+void ProxyServer::stop() {
+    stopping = true;
+    error_code ignored;
+    acceptor.close(ignored);
+    for (const auto& [number, weak_session] : sessions) {
+        if (const auto session = weak_session.lock()) session->stop();
+    }
+    sessions.clear();
+}
+
 void ProxyServer::accept_client() {
+    if (stopping) return;
     auto client_socket = make_shared<tcp::socket>(input_output_context);
 
     acceptor.async_accept(*client_socket, [this, client_socket](const error_code& error) {
+        if (stopping) return;
         if (error) {
             osyncstream(cout) << "Client accept failed: " << error.message() << '\n';
             accept_client();
@@ -101,7 +113,7 @@ std::string ProxyServer::execute_command(std::string_view text) {
     }
     prune_sessions();
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id>";
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

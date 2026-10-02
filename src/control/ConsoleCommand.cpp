@@ -48,6 +48,8 @@ bool parse_positive_number(string_view text, uint64_t& number) {
 
 expected<ConsoleCommand, string> parse_draft_command(istringstream& input, const string& action) {
     ConsoleCommand command{ConsoleAction::DraftCreate};
+    if (action == "compare-draft") command.action = ConsoleAction::DraftCompare;
+    if (action == "reset-draft") command.action = ConsoleAction::DraftReset;
     if (action == "drafts") command.action = ConsoleAction::DraftList;
     if (action == "show-draft") command.action = ConsoleAction::DraftInspect;
     if (action == "edit-draft") command.action = ConsoleAction::DraftEdit;
@@ -103,7 +105,7 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
         }
         return ConsoleCommand{action == "help" ? ConsoleAction::Help : ConsoleAction::Sessions};
     }
-    if (action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft") {
+    if (action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
     }
     if (action == "history" || action == "inspect" || action == "replay") {

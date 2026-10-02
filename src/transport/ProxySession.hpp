@@ -40,6 +40,7 @@ public:
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
     void connect_to_server();
+    void stop();
     bool is_closed() const;
     bool can_inject() const;
     std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);

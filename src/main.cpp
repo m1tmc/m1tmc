@@ -382,6 +382,7 @@ int main(int argument_count, char* argument_values[]) {
             osyncstream(cout) << "Console enabled. Type help or sessions.\n";
         }
         input_output_context.run();
+        proxy_server.stop();
         play_event_dispatcher->close();
         if (play_packet_capture_writer && !play_packet_capture_writer->flush()) {
             osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";

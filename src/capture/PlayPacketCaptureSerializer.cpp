@@ -124,9 +124,10 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event) {
     const auto& original = event.original;
     ordered_json record;
     record["schema_version"] = 2;
-    record["event"] = event.injected ? "play_packet_injected" : "play_packet_processed";
+    record["event"] = event.delivery ? "play_packet_delivery" : event.injected ? "play_packet_injected" : "play_packet_processed";
     if (event.injected) {
         record["delivery_status"] = "queued";
+        record["send_sequence"] = event.sequence;
         if (event.draft_id) {
             record["draft_id"] = *event.draft_id;
         }
@@ -142,6 +143,13 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event) {
     record["protocol"] = original.context.protocol_version;
     record["state"] = state_name(original.context.state);
     record["direction"] = original.context.direction == PacketDirection::ClientToServer ? "client_to_server" : "server_to_client";
+    if (event.delivery) {
+        record["send_sequence"] = event.delivery->send_sequence;
+        record["delivery_status"] = event.delivery->written ? "written" : "failed";
+        record["packet_id"] = original.identifier;
+        record["error"] = event.delivery->written ? ordered_json(nullptr) : ordered_json(event.delivery->error);
+        return record.dump();
+    }
     const string original_record = packet_record(original.identifier, original.payload, original.context, event.typed_packet);
     record["processing_status"] = event.decode_error ? "decode_error" : event.transform_error ? "transform_error" : event.apply_error ? "apply_error" : "ok";
     record["decode_error"] = event.decode_error ? ordered_json(error_name(*event.decode_error)) : ordered_json(nullptr);

@@ -13,11 +13,18 @@
 
 namespace m1tmc {
 
+struct PlayPacketDelivery {
+    std::uint64_t send_sequence;
+    bool written;
+    std::string error;
+};
+
 struct PlayPacketEvent {
     std::string session_id;
     bool injected = false;
     std::optional<std::uint64_t> replay_of;
     std::optional<std::uint64_t> draft_id;
+    std::optional<PlayPacketDelivery> delivery;
     std::uint64_t sequence = 0;
     std::int64_t timestamp_unix_us = 0;
     std::int64_t elapsed_us = 0;

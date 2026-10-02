@@ -543,14 +543,18 @@ void ProxySession::inspect_server_data(span<const std::byte> received_data) {
     }
 }
 
+void ProxySession::stop() {
+    close_connection();
+}
+
 void ProxySession::close_connection() {
     if (connection_closed) {
         return;
     }
 
     connection_closed = true;
-    client_writes.clear();
-    server_writes.clear();
+    client_writes.cancel(boost::asio::error::operation_aborted);
+    server_writes.cancel(boost::asio::error::operation_aborted);
 
     error_code ignored_error;
     client_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
@@ -709,11 +713,11 @@ void ProxySession::start_write(PacketDirection direction) {
         }
         auto& completed_queue = direction == PacketDirection::ClientToServer ? current_session->server_writes : current_session->client_writes;
         completed_queue.complete();
+        write->completion(error, count);
         if (error) {
             current_session->close_connection();
             return;
         }
-        write->completion(error, count);
         current_session->start_write(direction);
     });
 }
@@ -723,7 +727,7 @@ void ProxySession::enable_history() {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
-    if (packet_history) {
+    if (packet_history && !event.delivery) {
         packet_history->record(event);
     }
     if (play_event_dispatcher) {
@@ -741,6 +745,8 @@ std::string ProxySession::execute_packet_command(const ConsoleCommand& command) 
         case ConsoleAction::DraftInspect:
         case ConsoleAction::DraftEdit:
         case ConsoleAction::DraftSend:
+        case ConsoleAction::DraftCompare:
+        case ConsoleAction::DraftReset:
         case ConsoleAction::DraftDelete:
             return execute_draft_command(command);
         default:
@@ -770,6 +776,13 @@ std::string ProxySession::execute_draft_command(const ConsoleCommand& command) {
         }
         const auto created = packet_drafts.create(*source);
         return created ? "Created draft " + to_string(*created) + " from sequence " + to_string(command.sequence) + "." : created.error();
+    }
+    if (command.action == ConsoleAction::DraftCompare) {
+        return packet_drafts.compare(command.draft_id);
+    }
+    if (command.action == ConsoleAction::DraftReset) {
+        const auto reset = packet_drafts.reset(command.draft_id);
+        return reset ? "Draft restored to its original payload. Nothing sent." : reset.error();
     }
     if (command.action == ConsoleAction::DraftList) {
         return packet_drafts.list();
@@ -821,18 +834,18 @@ std::string ProxySession::inject_packet(const MinecraftPacket& packet, PacketDir
         close_connection();
         return "Injection encryption failed; session closed.";
     }
-    queue_write(direction, move(*encrypted), [this, direction](const error_code&, size_t count) {
-        auto& byte_count = direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
+    auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
+    event.injected = true;
+    event.replay_of = replay_of;
+    event.draft_id = draft_id;
+    const auto send_sequence = event.sequence;
+    publish_event(move(event));
+    queue_write(direction, move(*encrypted), [this, context, identifier = packet.identifier, send_sequence](const error_code& error, size_t count) {
+        auto& byte_count = context.direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
         byte_count += count;
+        publish_event(play_event_source.make_delivery_event(send_sequence, context, identifier, !error, error ? error.message() : ""));
     });
-    if (play_event_dispatcher) {
-        auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
-        event.injected = true;
-        event.replay_of = replay_of;
-        event.draft_id = draft_id;
-        publish_event(move(event));
-    }
-    return "Packet queued. This does not confirm acceptance by Minecraft.";
+    return "Send " + to_string(send_sequence) + " queued. Minecraft acceptance is not confirmed.";
 }
 
 void ProxySession::process_server_status_data(span<const std::byte> received_data) {

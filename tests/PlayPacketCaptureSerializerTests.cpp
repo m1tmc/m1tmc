@@ -127,4 +127,12 @@ int main() {
     injected.draft_id = 7;
     const json record = json::parse(serialize_play_packet_event_json(injected));
     require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["result"]["payload_hex"] == "0300", "Injected packets must be distinguishable from received traffic.");
+    const auto written = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, true, "");
+    const json written_record = json::parse(serialize_play_packet_event_json(written));
+    require(written.sequence > injected.sequence && written.session_id == injected.session_id, "Delivery must have its own event sequence in the same session.");
+    require(written_record["event"] == "play_packet_delivery" && written_record["delivery_status"] == "written" && written_record["send_sequence"] == injected.sequence, "Successful writes must correlate with the original queued event.");
+    require(!written_record.contains("original") && !written_record.contains("result") && written_record["error"].is_null(), "Delivery metadata must not duplicate packet payloads or claim another packet was sent.");
+    const auto failed = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, false, "Connection closed");
+    const json failed_record = json::parse(serialize_play_packet_event_json(failed));
+    require(failed_record["delivery_status"] == "failed" && failed_record["error"] == "Connection closed", "Failed writes must record their error.");
 }

@@ -16,6 +16,7 @@ option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSan
 
 add_executable(
     m1tmc
+    src/control/PacketInspection.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHistory.cpp
     src/control/ConsoleInput.cpp
@@ -754,4 +755,6 @@ if(BUILD_TESTING)
         target_link_options(m1tmc_packet_draft_tests PRIVATE -fsanitize=address,undefined)
     endif()
     add_test(NAME packet_draft_tests COMMAND m1tmc_packet_draft_tests)
+    target_sources(m1tmc_packet_history_tests PRIVATE src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
+    target_sources(m1tmc_packet_draft_tests PRIVATE src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp)
 endif()

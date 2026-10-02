@@ -48,6 +48,16 @@ public:
         active = false;
     }
 
+    void cancel(const boost::system::error_code& error) {
+        std::deque<std::shared_ptr<PendingPacketWrite>> cancelled;
+        cancelled.swap(entries);
+        queued_bytes = 0;
+        active = false;
+        for (const auto& write : cancelled) {
+            if (write->completion) write->completion(error, 0);
+        }
+    }
+
     void clear() {
         entries.clear();
         queued_bytes = 0;

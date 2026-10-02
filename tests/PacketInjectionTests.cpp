@@ -1,6 +1,7 @@
 #include "control/ConsoleCommand.hpp"
 #include "control/PacketInjection.hpp"
 #include "transport/PacketWriteQueue.hpp"
+#include <boost/asio/error.hpp>
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
@@ -142,10 +143,28 @@ void test_continuous_cipher_order() {
     require(actual == expected, "Insertion between two packets must preserve cipher state and stream ordering.");
 }
 
+void test_cancelled_writes() {
+    PacketWriteQueue queue;
+    int failures = 0;
+    const auto callback = [&failures](const boost::system::error_code& error, std::size_t count) {
+        require(error == boost::asio::error::operation_aborted && count == 0, "Cancellation must report failure without claiming completed bytes.");
+        ++failures;
+    };
+    queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{1}}, callback}));
+    queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{2}}, callback}));
+    const auto active = queue.begin();
+    queue.cancel(boost::asio::error::operation_aborted);
+    queue.cancel(boost::asio::error::operation_aborted);
+    require(failures == 2 && !queue.begin(), "Closing a queue must fail both active and pending writes exactly once.");
+    require(active->data == vector<byte>{byte{1}}, "Cancellation must retain the active async-write buffer until its handler releases it.");
+    require(queue.can_push(64 * 1024 * 1024), "Cancellation must release queue capacity.");
+}
+
 }
 
 int main() {
     test_commands();
+    test_cancelled_writes();
     test_encoding();
     test_queue_lifecycle();
     test_continuous_cipher_order();

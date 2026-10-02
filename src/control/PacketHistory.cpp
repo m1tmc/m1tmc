@@ -1,3 +1,4 @@
+#include "control/PacketInspection.hpp"
 #include "control/PacketHistory.hpp"
 
 #include <algorithm>
@@ -50,7 +51,7 @@ string PacketHistory::list(const ConsoleCommand& command) {
             continue;
         }
         selection.push_back(*entry);
-        output << entry->sequence << ' ' << (entry->context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << " id=0x" << std::hex << entry->packet.identifier << std::dec << " bytes=" << entry->packet.payload.size() << (entry->injected ? " injected" : " received") << '\n';
+        output << entry->sequence << ' ' << (entry->context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << " id=0x" << std::hex << entry->packet.identifier << std::dec << " name=" << packet_name(entry->packet, entry->context) << " bytes=" << entry->packet.payload.size() << (entry->injected ? " injected" : " received") << '\n';
         ++shown;
     }
     if (shown == 0) {
@@ -66,15 +67,7 @@ string PacketHistory::inspect(uint64_t sequence) const {
     }
     ostringstream output;
     output << "Sequence " << sequence << ", original payload, " << (entry->context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << ", protocol " << entry->context.protocol_version << ", id=0x" << std::hex << entry->packet.identifier << std::dec << ", " << entry->packet.payload.size() << " bytes\n";
-    for (size_t index = 0; index < min(entry->packet.payload.size(), size_t{256}); ++index) {
-        output << std::hex << std::setfill('0') << std::setw(2) << std::to_integer<unsigned int>(entry->packet.payload[index]);
-    }
-    if (entry->packet.payload.empty()) {
-        output << '-';
-    }
-    if (entry->packet.payload.size() > 256) {
-        output << " ... (display limited to 256 bytes; full payload retained)";
-    }
+    output << describe_packet(entry->packet, entry->context);
     return output.str();
 }
 

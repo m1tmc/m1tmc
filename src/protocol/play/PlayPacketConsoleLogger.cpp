@@ -84,6 +84,13 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
 
 void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     const auto direction = event.original.context.direction;
+    if (event.delivery) {
+        osyncstream output(cout);
+        output << "Send " << event.delivery->send_sequence << (event.delivery->written ? " written to socket" : " failed") << ", session=" << event.session_id;
+        if (!event.delivery->written) output << ": " << event.delivery->error;
+        output << '\n';
+        return;
+    }
     if (event.injected) {
         osyncstream(cout) << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
         return;

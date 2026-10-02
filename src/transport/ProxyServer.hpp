@@ -33,12 +33,14 @@ public:
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
     void start();
+    void stop();
     void enable_history();
     std::string execute_command(std::string_view command);
 
 private:
     void accept_client();
     bool history_enabled = false;
+    bool stopping = false;
     void prune_sessions();
 
     std::map<std::uint64_t, std::weak_ptr<ProxySession>> sessions;

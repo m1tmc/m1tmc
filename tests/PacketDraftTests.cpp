@@ -1,4 +1,5 @@
 #include "control/PacketDraftStore.hpp"
+#include "control/PacketInspection.hpp"
 #include "control/ConsoleCommand.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -8,6 +9,9 @@
 namespace {
 
 using m1tmc::ConsoleAction;
+using m1tmc::describe_packet;
+using m1tmc::compare_packet_payloads;
+using m1tmc::packet_name;
 using m1tmc::ConsoleCommand;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::PacketDirection;
@@ -50,6 +54,9 @@ void test_draft_lifecycle() {
     outgoing.packet.payload[1] = byte{0};
     require(drafts.find(*created)->packet.payload[1] == byte{5}, "Outgoing packet ownership must not mutate or consume the stored draft.");
     require(drafts.inspect(*created).find("0005") != string::npos, "Inspection must show the current edited payload.");
+    require(drafts.compare(*created).find("offset 1: 02 -> 05") != string::npos, "Comparison must show the original byte and current edit.");
+    require(drafts.reset(*created).has_value() && drafts.find(*created)->packet.payload[1] == byte{2}, "Reset must restore the original captured payload.");
+    require(drafts.compare(*created).find("0 differing byte positions") != string::npos, "Reset comparison must show no differences.");
     require(drafts.erase(*created) && !drafts.find(*created) && !drafts.erase(*created), "Deleted drafts must be unavailable.");
     require(!drafts.edit(*created, {byte{0}, byte{1}}), "Deleted draft edits must fail.");
     const auto next = drafts.create(slot(42));
@@ -83,14 +90,14 @@ void test_history_independence() {
 }
 
 void test_limits_and_validation() {
-    PacketDraftStore drafts(2, 4);
+    PacketDraftStore drafts(2, 8);
     const auto first = drafts.create(slot(1));
     const auto second = drafts.create(slot(2));
     require(first && second && !drafts.create(slot(3)), "Count limit must reject new drafts without eviction.");
     require(drafts.find(*first) && drafts.find(*second), "Capacity rejection must preserve existing drafts.");
     drafts.erase(*first);
     require(drafts.create(slot(4)).has_value(), "Deletion must release count and byte capacity.");
-    PacketDraftStore bytes(4, 5);
+    PacketDraftStore bytes(4, 8);
     auto opaque = slot(1);
     opaque.packet.identifier = 0x7FFF;
     const auto id = bytes.create(opaque);
@@ -98,7 +105,10 @@ void test_limits_and_validation() {
     require(!bytes.edit(*id, vector<byte>(4)), "Growing an edit beyond the total byte budget must fail.");
     require(bytes.find(*id)->packet.payload.size() == 2, "Rejected growth must preserve storage and payload.");
     require(bytes.edit(*id, {}).has_value(), "An opaque packet may have an empty payload.");
-    require(bytes.create(slot(3)).has_value(), "Shrinking an edit must release byte capacity.");
+    require(!bytes.create(slot(3)), "Shrinking must retain enough reserved space for reset.");
+    require(bytes.reset(*id).has_value() && bytes.find(*id)->packet.payload.size() == 2, "Reset must succeed even when the reserved budget is full.");
+    require(bytes.erase(2) && bytes.create(slot(3)), "Deleting a draft must release both original and editable storage.");
+    require(!bytes.reset(999), "Reset of a missing draft must fail.");
     opaque.packet.payload.resize(65537);
     PacketDraftStore normal;
     require(!normal.create(opaque), "Per-draft payload limit must reject oversized source packets.");
@@ -119,12 +129,31 @@ void test_commands() {
     const auto edit = parse_console_command("edit-draft 2 7 0008");
     require(edit && edit->action == ConsoleAction::DraftEdit && edit->draft_id == 7 && edit->packet.payload == vector<byte>{byte{0}, byte{8}}, "Draft edit must preserve exact hex bytes.");
     require(parse_console_command("edit-draft 2 7 -")->packet.payload.empty(), "Dash must represent an empty edit.");
-    for (const auto* text : {"drafts 2", "show-draft 2 7", "send-draft 2 7", "delete-draft 2 7"}) {
+    for (const auto* text : {"drafts 2", "show-draft 2 7", "send-draft 2 7", "delete-draft 2 7", "compare-draft 2 7", "reset-draft 2 7"}) {
         require(parse_console_command(text).has_value(), "Valid draft command should parse.");
     }
-    for (const auto* text : {"draft", "draft 2", "draft 0 1", "draft 2 0", "draft 2 -1", "draft 2 18446744073709551616", "draft 2 1 extra", "drafts 2 extra", "show-draft 2", "send-draft 2 1 extra", "delete-draft 2 0", "edit-draft 2 1", "edit-draft 2 1 0", "edit-draft 2 1 gg", "edit-draft 2 1 +0", "edit-draft 2 1 0000 extra"}) {
+    for (const auto* text : {"compare-draft 2", "reset-draft 2 0", "reset-draft 2 1 extra", "draft", "draft 2", "draft 0 1", "draft 2 0", "draft 2 -1", "draft 2 18446744073709551616", "draft 2 1 extra", "drafts 2 extra", "show-draft 2", "send-draft 2 1 extra", "delete-draft 2 0", "edit-draft 2 1", "edit-draft 2 1 0", "edit-draft 2 1 gg", "edit-draft 2 1 +0", "edit-draft 2 1 0000 extra"}) {
         require(!parse_console_command(text), string("Invalid command accepted: ") + text);
     }
+}
+
+void test_inspection_and_comparison() {
+    const auto entry = slot(1);
+    require(packet_name(entry.packet, entry.context) != "unknown", "Known packets must resolve their names.");
+    require(describe_packet(entry.packet, entry.context).find("slot: 2") != string::npos, "Inspection must decode held slot fields.");
+    auto clientbound = entry.context;
+    clientbound.direction = PacketDirection::ServerToClient;
+    require(describe_packet({m1tmc::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{3}, byte{1}}}, clientbound).find("difficulty: 3, locked: true") != string::npos, "Inspection must decode difficulty and lock state.");
+    require(describe_packet({m1tmc::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER, vector<byte>(8)}, clientbound).find("keep_alive_id: 0") != string::npos, "Inspection must decode keep-alive IDs.");
+    require(describe_packet({entry.packet.identifier, {byte{0}}}, entry.context).find("malformed typed payload") != string::npos, "Malformed typed packets must retain a clear decode status.");
+    const auto opaque = describe_packet({0x7FFF, {}}, entry.context);
+    require(opaque.find("Name: unknown") != string::npos && opaque.find("Hex: -") != string::npos, "Unknown packets must remain inspectable.");
+    const vector<byte> original{byte{1}, byte{2}};
+    const vector<byte> longer{byte{1}, byte{4}, byte{3}};
+    require(compare_packet_payloads(original, longer).find("offset 2: -- -> 03") != string::npos, "Comparison must identify added bytes.");
+    require(compare_packet_payloads(longer, original).find("offset 2: 03 -> --") != string::npos, "Comparison must identify removed bytes.");
+    const auto large = compare_packet_payloads(vector<byte>(100, byte{1}), vector<byte>(100, byte{2}));
+    require(large.find("100 differing byte positions") != string::npos && large.find("offset 32:") == string::npos, "Diff output must be bounded while counting all differences.");
 }
 
 }
@@ -134,4 +163,5 @@ int main() {
     test_history_independence();
     test_limits_and_validation();
     test_commands();
+    test_inspection_and_comparison();
 }

@@ -12,6 +12,7 @@ struct PacketDraft {
     std::uint64_t source_sequence;
     PacketContext context;
     MinecraftPacket packet;
+    std::vector<std::byte> original_payload;
 };
 
 class PacketDraftStore {
@@ -21,6 +22,8 @@ public:
     std::expected<void, std::string> edit(std::uint64_t id, const std::vector<std::byte>& payload);
     std::optional<PacketDraft> find(std::uint64_t id) const;
     bool erase(std::uint64_t id);
+    std::expected<void, std::string> reset(std::uint64_t id);
+    std::string compare(std::uint64_t id) const;
     std::string list() const;
     std::string inspect(std::uint64_t id) const;
 

@@ -14,7 +14,10 @@ public:
     PlayPacketEventSource& operator=(const PlayPacketEventSource&) = delete;
     PlayPacketEvent make_event(MinecraftPacket packet, const PacketContext& context, const PlayPacketTransformConfig& config, bool transform_enabled);
 
+    PlayPacketEvent make_delivery_event(std::uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, std::string error);
+
 private:
+    PlayPacketEvent make_base_event();
     std::string session_id;
     std::uint64_t next_sequence = 1;
     std::chrono::steady_clock::time_point started_at;

@@ -32,11 +32,7 @@ const string RUN_ID = to_string(duration_cast<nanoseconds>(system_clock::now().t
 PlayPacketEventSource::PlayPacketEventSource() : session_id(RUN_ID + "-" + to_string(next_session_id.fetch_add(1))), started_at(steady_clock::now()) {}
 
 PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const PacketContext& context, const PlayPacketTransformConfig& config, bool transform_enabled) {
-    PlayPacketEvent event;
-    event.session_id = session_id;
-    event.sequence = next_sequence++;
-    event.timestamp_unix_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
-    event.elapsed_us = duration_cast<microseconds>(steady_clock::now() - started_at).count();
+    auto event = make_base_event();
     auto decoded = decode_typed_play_packet(packet, context);
     if (!decoded) {
         event.decode_error = decoded.error();
@@ -54,6 +50,23 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
         }
     }
     event.original = make_play_packet_observation(move(packet), context);
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_base_event() {
+    PlayPacketEvent event;
+    event.session_id = session_id;
+    event.sequence = next_sequence++;
+    event.timestamp_unix_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    event.elapsed_us = duration_cast<microseconds>(steady_clock::now() - started_at).count();
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, string error) {
+    auto event = make_base_event();
+    event.original.context = context;
+    event.original.identifier = identifier;
+    event.delivery = PlayPacketDelivery{send_sequence, written, move(error)};
     return event;
 }
 
