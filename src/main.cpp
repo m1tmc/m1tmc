@@ -73,6 +73,10 @@ using m1tmc::UpstreamTarget;
 using m1tmc::PlayLogMode;
 using m1tmc::create_play_packet_capture_writer;
 using m1tmc::PlayPacketCaptureWriter;
+using m1tmc::PlayPacketCaptureOptions;
+using m1tmc::PlayPacketCaptureError;
+using m1tmc::CapturePayloadMode;
+using m1tmc::apply_capture_option;
 using m1tmc::Difficulty;
 using m1tmc::PlayPacketTransformConfig;
 using std::filesystem::path;
@@ -168,6 +172,8 @@ int main(int argument_count, char* argument_values[]) {
              << "[--agent-socket <path>] "
              << "[--force-difficulty <peaceful|easy|normal|hard>] "
              << "[--force-held-slot <0-8>] [--console <on|off>] "
+             << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
+             << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n";
         return 1;
     }
@@ -183,6 +189,8 @@ int main(int argument_count, char* argument_values[]) {
     PlayLogMode play_log_mode = PlayLogMode::All;
     PlayPacketTransformConfig play_packet_transform_config;
     optional<path> capture_path;
+    PlayPacketCaptureOptions capture_options;
+    bool capture_options_set = false;
     optional<path> agent_socket_path;
     bool console_enabled = false;
 
@@ -215,6 +223,13 @@ int main(int argument_count, char* argument_values[]) {
             console_enabled = value == "on";
         } else if (option == "--capture") {
             capture_path = path(value);
+        } else if (option.starts_with("--capture-")) {
+            const auto parsed = apply_capture_option(capture_options, option, value);
+            if (!parsed) {
+                cerr << parsed.error() << '\n';
+                return 1;
+            }
+            capture_options_set = true;
         } else if (option == "--agent-socket") {
             agent_socket_path = path(value);
         } else if (option == "--force-difficulty") {
@@ -245,6 +260,11 @@ int main(int argument_count, char* argument_values[]) {
 
     if (*proxy_mode == ProxyMode::AgentIntercept && !agent_socket_path) {
         cerr << "Agent interception requires --agent-socket.\n";
+        return 1;
+    }
+
+    if (capture_options_set && !capture_path) {
+        cerr << "Capture options require --capture <path>.\n";
         return 1;
     }
 
@@ -311,7 +331,7 @@ int main(int argument_count, char* argument_values[]) {
         shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer;
 
         if (capture_path) {
-            auto capture_writer_result = create_play_packet_capture_writer(*capture_path);
+            auto capture_writer_result = create_play_packet_capture_writer(*capture_path, capture_options);
 
             if (!capture_writer_result) {
                 cerr << "Could not open Play packet capture file: " << capture_path->string() << '\n';
@@ -320,6 +340,7 @@ int main(int argument_count, char* argument_values[]) {
 
             play_packet_capture_writer = move(*capture_writer_result);
             cout << "Capturing Play packets to " << capture_path->string() << ".\n";
+            cout << "Capture schema 3, payload=" << (capture_options.payload_mode == CapturePayloadMode::Full ? "full" : "metadata") << ", max bytes=" << capture_options.maximum_bytes << " (0=unlimited).\n";
         }
 
         shared_ptr<AgentKeyStore> agent_key_store;
@@ -348,9 +369,12 @@ int main(int argument_count, char* argument_values[]) {
                 osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
             }
             log_play_packet_event(event, play_log_mode);
-            if (capture_writer && !capture_writer->write(event)) {
-                osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
-                capture_writer.reset();
+            if (capture_writer) {
+                const auto written = capture_writer->write(event);
+                if (!written) {
+                    osyncstream(cout) << (written.error() == PlayPacketCaptureError::SizeLimitReached ? "Capture size limit reached; file capture stopped. Proxy and console remain active.\n" : "Play packet capture failed; file capture has been disabled.\n");
+                    capture_writer.reset();
+                }
             }
         });
 

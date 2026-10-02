@@ -22,6 +22,7 @@ add_executable(
     src/control/ConsoleInput.cpp
     src/control/ConsoleCommand.cpp
     src/control/PacketInjection.cpp
+    src/capture/PlayPacketCaptureOptions.cpp
     src/main.cpp
     src/events/PlayPacketEventSource.cpp
     src/events/PlayPacketEventDispatcher.cpp
@@ -757,4 +758,5 @@ if(BUILD_TESTING)
     add_test(NAME packet_draft_tests COMMAND m1tmc_packet_draft_tests)
     target_sources(m1tmc_packet_history_tests PRIVATE src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
     target_sources(m1tmc_packet_draft_tests PRIVATE src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp)
+    target_sources(m1tmc_play_packet_capture_writer_tests PRIVATE src/capture/PlayPacketCaptureOptions.cpp)
 endif()

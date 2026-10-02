@@ -103,13 +103,18 @@ ordered_json typed_fields(const TypedPlayPacket& packet) {
     }, packet);
 }
 
-string packet_record(int32_t identifier, span<const byte> payload, const PacketContext& context, const optional<TypedPlayPacket>& typed) {
+string packet_record(int32_t identifier, span<const byte> payload, const PacketContext& context, const optional<TypedPlayPacket>& typed, CapturePayloadMode mode, bool reuse_payload = false) {
     ordered_json record;
     record["id"] = identifier;
     const auto name = get_play_packet_name(identifier, context);
     record["name"] = name ? ordered_json(*name) : ordered_json(nullptr);
     record["payload_size"] = payload.size();
+    if (mode == CapturePayloadMode::Metadata) return record.dump();
     record["decoded"] = typed ? typed_fields(*typed) : ordered_json(nullptr);
+    if (reuse_payload) {
+        record["payload_ref"] = "original.payload_hex";
+        return record.dump();
+    }
     string encoded = record.dump();
     encoded.pop_back();
     encoded += ",\"payload_hex\":\"";
@@ -120,10 +125,11 @@ string packet_record(int32_t identifier, span<const byte> payload, const PacketC
 
 }
 
-string serialize_play_packet_event_json(const PlayPacketEvent& event) {
+string serialize_play_packet_event_json(const PlayPacketEvent& event, CapturePayloadMode payload_mode, std::uint64_t additional_dropped_events) {
     const auto& original = event.original;
     ordered_json record;
-    record["schema_version"] = 2;
+    record["schema_version"] = 3;
+    record["payload_mode"] = payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
     record["event"] = event.delivery ? "play_packet_delivery" : event.injected ? "play_packet_injected" : "play_packet_processed";
     if (event.injected) {
         record["delivery_status"] = "queued";
@@ -139,7 +145,7 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event) {
     record["sequence"] = event.sequence;
     record["timestamp_unix_us"] = event.timestamp_unix_us;
     record["elapsed_us"] = event.elapsed_us;
-    record["dropped_events_before"] = event.dropped_events_before;
+    record["dropped_events_before"] = event.dropped_events_before + additional_dropped_events;
     record["protocol"] = original.context.protocol_version;
     record["state"] = state_name(original.context.state);
     record["direction"] = original.context.direction == PacketDirection::ClientToServer ? "client_to_server" : "server_to_client";
@@ -150,7 +156,7 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event) {
         record["error"] = event.delivery->written ? ordered_json(nullptr) : ordered_json(event.delivery->error);
         return record.dump();
     }
-    const string original_record = packet_record(original.identifier, original.payload, original.context, event.typed_packet);
+    const string original_record = packet_record(original.identifier, original.payload, original.context, event.typed_packet, payload_mode);
     record["processing_status"] = event.decode_error ? "decode_error" : event.transform_error ? "transform_error" : event.apply_error ? "apply_error" : "ok";
     record["decode_error"] = event.decode_error ? ordered_json(error_name(*event.decode_error)) : ordered_json(nullptr);
     record["transform_error"] = event.transform_error ? ordered_json(error_name(*event.transform_error)) : ordered_json(nullptr);
@@ -165,11 +171,15 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event) {
         record["transform"] = {{"action", action_name(event.transform->action)}, {"rules", rules}};
         if (!event.decode_error && !event.transform_error && !event.apply_error) {
             if (event.transform->action == PlayPacketTransformAction::Pass) {
-                result_record = original_record;
+                result_record = "{\"ref\":\"original\"}";
             } else if (event.transform->action == PlayPacketTransformAction::Modify && event.transform->packet) {
                 const auto& packet = *event.transform->packet;
                 const auto typed = decode_typed_play_packet(packet, original.context);
-                result_record = packet_record(packet.identifier, packet.payload, original.context, typed ? *typed : optional<TypedPlayPacket>{});
+                if (packet.identifier == original.identifier && packet.payload == original.payload) {
+                    result_record = "{\"ref\":\"original\"}";
+                } else {
+                    result_record = packet_record(packet.identifier, packet.payload, original.context, typed ? *typed : optional<TypedPlayPacket>{}, payload_mode, packet.payload == original.payload);
+                }
             }
         }
     }

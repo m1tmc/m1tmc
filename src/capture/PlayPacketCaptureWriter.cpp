@@ -21,14 +21,27 @@ using std::ofstream;
 using std::shared_ptr;
 using std::unexpected;
 
-PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream) : output_stream(move(output_stream)) {}
+PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream, PlayPacketCaptureOptions options) : options(move(options)), output_stream(move(output_stream)) {}
 
 expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const PlayPacketEvent& event) {
     lock_guard lock(output_mutex);
 
-    const auto record = serialize_play_packet_event_json(event);
+    if (limit_reached) return unexpected(PlayPacketCaptureError::SizeLimitReached);
+    if (!matches_capture_filter(event, options)) {
+        pending_dropped_events += event.dropped_events_before;
+        return {};
+    }
+    const auto record = serialize_play_packet_event_json(event, options.payload_mode, pending_dropped_events);
+    if (options.maximum_bytes != 0 && record.size() + 1 > options.maximum_bytes - bytes_written) {
+        limit_reached = true;
+        output_stream.flush();
+        if (!output_stream) return unexpected(PlayPacketCaptureError::WriteFailed);
+        return unexpected(PlayPacketCaptureError::SizeLimitReached);
+    }
     output_stream << record << '\n';
     bytes_since_flush += record.size() + 1;
+    bytes_written += record.size() + 1;
+    pending_dropped_events = 0;
     const auto now = steady_clock::now();
     if (bytes_since_flush >= 256 * 1024 || now - last_flush >= milliseconds(250)) {
         output_stream.flush();
@@ -54,14 +67,14 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush() {
     return {};
 }
 
-expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(const std::filesystem::path& path) {
-    ofstream output_stream(path, std::ios::out | std::ios::trunc);
+expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(const std::filesystem::path& path, PlayPacketCaptureOptions options) {
+    ofstream output_stream(path, std::ios::out | std::ios::trunc | std::ios::binary);
 
     if (!output_stream) {
         return unexpected(PlayPacketCaptureError::OpenFailed);
     }
 
-    return make_shared<PlayPacketCaptureWriter>(move(output_stream));
+    return make_shared<PlayPacketCaptureWriter>(move(output_stream), move(options));
 }
 
 }

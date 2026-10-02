@@ -12,6 +12,7 @@
 namespace {
 
 using m1tmc::Difficulty;
+using m1tmc::CapturePayloadMode;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
@@ -43,14 +44,14 @@ void test_pass_capture_and_context() {
     auto event = source.make_event(MinecraftPacket{0x7FFF, {byte{0}, byte{0x7F}, byte{0x80}, byte{0xFF}}}, SERVERBOUND, {}, false);
     event.dropped_events_before = 2;
     const json record = json::parse(serialize_play_packet_event_json(event));
-    require(record["schema_version"] == 2 && record["event"] == "play_packet_processed", "Capture must identify its schema and processing stage.");
+    require(record["schema_version"] == 3 && record["event"] == "play_packet_processed", "Capture must identify its schema and processing stage.");
     require(record["session_id"] == event.session_id && record["sequence"] == 1, "Capture must identify session and packet order.");
     require(record["timestamp_unix_us"] == event.timestamp_unix_us && record["elapsed_us"] == event.elapsed_us, "Capture must retain both clock values.");
     require(record["dropped_events_before"] == 2, "Capture must expose queue losses.");
     require(record["protocol"] == 772 && record["state"] == "play" && record["direction"] == "client_to_server", "Capture must preserve interpretation context.");
     require(record["original"]["id"] == 0x7FFF && record["original"]["name"].is_null(), "Unknown packet must retain its ID without a fabricated name.");
     require(record["original"]["payload_hex"] == "007f80ff" && record["original"]["payload_size"] == 4, "All binary bytes must be preserved in hexadecimal.");
-    require(record["original"]["decoded"].is_null() && record["result"] == record["original"], "Opaque Pass must retain the original representation.");
+    require(record["original"]["decoded"].is_null() && record["result"] == json{{"ref", "original"}}, "Opaque Pass must reference the original representation.");
     require(record["transform"]["action"] == "pass" && record["transform"]["rules"].empty(), "Pass must have no transformation provenance.");
 }
 
@@ -70,7 +71,7 @@ void test_large_payload_and_escaped_metadata() {
     const json record = json::parse(serialize_play_packet_event_json(event));
     require(record["session_id"] == event.session_id, "Metadata must remain JSON escaped.");
     require(record["original"]["payload_hex"] == expected_hex, "Large captures must preserve every byte value.");
-    require(record["result"] == record["original"], "Large Pass records must preserve both packet representations.");
+    require(record["result"] == json{{"ref", "original"}}, "Large Pass records must not duplicate the original payload.");
     event.transform = PlayPacketTransformResult::modify(MinecraftPacket{0x7FFF, {byte{0xFF}, byte{0}}});
     event.transform->applied_rules.push_back({"rule\"\\\n", PlayPacketTransformAction::Modify});
     const json modified = json::parse(serialize_play_packet_event_json(event));
@@ -113,10 +114,36 @@ void test_drop_and_error_capture() {
     require(application["processing_status"] == "apply_error" && application["apply_error"] == "packet_compression_failed" && application["result"].is_null(), "Application failures must not be labeled successful.");
 }
 
+void test_compact_and_metadata_records() {
+    PlayPacketEventSource source;
+    auto event = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{5}}}, SERVERBOUND, {}, false);
+    const json metadata = json::parse(serialize_play_packet_event_json(event, CapturePayloadMode::Metadata));
+    require(metadata["payload_mode"] == "metadata" && metadata["original"]["payload_size"] == 2, "Metadata capture must retain packet size and declare its mode.");
+    require(!metadata["original"].contains("payload_hex") && !metadata["original"].contains("decoded"), "Metadata capture must omit raw payloads and typed values.");
+    event.transform = PlayPacketTransformResult::modify(MinecraftPacket{0x34, {byte{0}, byte{5}}});
+    const json identical = json::parse(serialize_play_packet_event_json(event));
+    require(identical["transform"]["action"] == "modify" && identical["result"]["ref"] == "original", "Identical modifications must retain their action without duplicating data.");
+    event.transform = PlayPacketTransformResult::modify(MinecraftPacket{0x7FFF, {byte{0}, byte{5}}});
+    const json id_changed = json::parse(serialize_play_packet_event_json(event));
+    require(id_changed["result"]["id"] == 0x7FFF && id_changed["result"]["payload_ref"] == "original.payload_hex" && !id_changed["result"].contains("payload_hex"), "ID-only changes must retain result metadata and reuse the original bytes.");
+    event.transform = PlayPacketTransformResult::modify(MinecraftPacket{0x34, {byte{0}, byte{2}}});
+    const json changed_metadata = json::parse(serialize_play_packet_event_json(event, CapturePayloadMode::Metadata));
+    require(changed_metadata["result"]["payload_size"] == 2 && !changed_metadata["result"].contains("payload_hex") && !changed_metadata["result"].contains("decoded"), "Metadata mode must omit changed payloads too.");
+    auto large = source.make_event(MinecraftPacket{0x7FFF, vector<byte>(256 * 1024, byte{0xAB})}, CLIENTBOUND, {}, false);
+    const auto full = serialize_play_packet_event_json(large);
+    const auto compact = serialize_play_packet_event_json(large, CapturePayloadMode::Metadata);
+    require(full.size() < 256 * 1024 * 2 + 2048, "Unchanged full capture must contain only one hex payload.");
+    require(compact.size() < 2048, "Metadata capture size must not scale with payload size.");
+    event.dropped_events_before = 3;
+    const json losses = json::parse(serialize_play_packet_event_json(event, CapturePayloadMode::Full, 5));
+    require(losses["dropped_events_before"] == 8, "Losses carried from filtered events must be preserved.");
+}
+
 }
 
 int main() {
     test_pass_capture_and_context();
+    test_compact_and_metadata_records();
     test_large_payload_and_escaped_metadata();
     test_modified_capture();
     test_drop_and_error_capture();
@@ -126,7 +153,7 @@ int main() {
     injected.replay_of = 42;
     injected.draft_id = 7;
     const json record = json::parse(serialize_play_packet_event_json(injected));
-    require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["result"]["payload_hex"] == "0300", "Injected packets must be distinguishable from received traffic.");
+    require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["original"]["payload_hex"] == "0300" && record["result"]["ref"] == "original", "Injected packets must be distinguishable from received traffic.");
     const auto written = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, true, "");
     const json written_record = json::parse(serialize_play_packet_event_json(written));
     require(written.sequence > injected.sequence && written.session_id == injected.session_id, "Delivery must have its own event sequence in the same session.");
