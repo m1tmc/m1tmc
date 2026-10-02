@@ -1,4 +1,5 @@
 #include "control/ConsoleInput.hpp"
+#include "ui/TerminalUi.hpp"
 #include "auth/MinecraftAuthenticator.hpp"
 #include "auth/MinecraftSession.hpp"
 #include "transport/ProxyMode.hpp"
@@ -45,6 +46,7 @@ using m1tmc::MinecraftSession;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
 using m1tmc::ConsoleInput;
+using m1tmc::TerminalUi;
 using std::unique_ptr;
 using std::make_unique;
 using m1tmc::PlayPacketEvent;
@@ -171,7 +173,7 @@ int main(int argument_count, char* argument_values[]) {
              << "[--capture <path>] "
              << "[--agent-socket <path>] "
              << "[--force-difficulty <peaceful|easy|normal|hard>] "
-             << "[--force-held-slot <0-8>] [--console <on|off>] "
+             << "[--force-held-slot <0-8>] [--console <on|off>] [--tui <on|off>] "
              << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
              << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n";
@@ -193,6 +195,7 @@ int main(int argument_count, char* argument_values[]) {
     bool capture_options_set = false;
     optional<path> agent_socket_path;
     bool console_enabled = false;
+    bool tui_enabled = false;
 
     const int endpoint_argument_index = argument_count - 4;
     int option_argument_index = 3;
@@ -215,6 +218,12 @@ int main(int argument_count, char* argument_values[]) {
             }
 
             play_log_mode = *parsed_play_log_mode;
+        } else if (option == "--tui") {
+            if (value != "on" && value != "off") {
+                cerr << "TUI must be on or off.\n";
+                return 1;
+            }
+            tui_enabled = value == "on";
         } else if (option == "--console") {
             if (value != "on" && value != "off") {
                 cerr << "Console must be on or off.\n";
@@ -268,8 +277,18 @@ int main(int argument_count, char* argument_values[]) {
         return 1;
     }
 
-    if (console_enabled && *proxy_mode != ProxyMode::AgentIntercept) {
-        cerr << "Console injection requires agent-intercept mode.\n";
+    if (tui_enabled && console_enabled) {
+        cerr << "Use either --tui on or --console on.\n";
+        return 1;
+    }
+    if (tui_enabled && !TerminalUi::supported()) {
+        cerr << "TUI requires an interactive terminal with TERM set (not dumb).\n";
+        return 1;
+    }
+    if (tui_enabled) play_log_mode = PlayLogMode::None;
+
+    if ((console_enabled || tui_enabled) && *proxy_mode != ProxyMode::AgentIntercept) {
+        cerr << "Console and TUI require agent-intercept mode.\n";
         return 1;
     }
 
@@ -364,6 +383,7 @@ int main(int argument_count, char* argument_values[]) {
             cout << "Listening for Minecraft AES secret on " << agent_socket_path->string() << ".\n";
         }
 
+        unique_ptr<TerminalUi> tui;
         auto play_event_dispatcher = make_shared<PlayPacketEventDispatcher>([play_log_mode, capture_writer = play_packet_capture_writer](const PlayPacketEvent& event) mutable {
             if (event.dropped_events_before != 0) {
                 osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
@@ -405,9 +425,18 @@ int main(int argument_count, char* argument_values[]) {
             console->start();
             osyncstream(cout) << "Console enabled. Type help or sessions.\n";
         }
+        if (tui_enabled) {
+            proxy_server.enable_history();
+            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); });
+            tui->start();
+        }
         input_output_context.run();
         proxy_server.stop();
         play_event_dispatcher->close();
+        if (tui) {
+            tui->stop();
+            osyncstream(cout) << "TUI closed. Proxy stopped.\n";
+        }
         if (play_packet_capture_writer && !play_packet_capture_writer->flush()) {
             osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
         }

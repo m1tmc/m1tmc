@@ -6,6 +6,7 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace m1tmc {
 
@@ -16,10 +17,24 @@ struct PacketHistoryEntry {
     bool injected;
 };
 
+struct PacketHistoryFilter {
+    std::optional<PacketDirection> direction;
+    std::optional<std::int32_t> identifier;
+};
+
+struct PacketHistorySnapshot {
+    std::vector<PacketHistoryEntry> entries;
+    std::size_t retained = 0;
+    std::size_t retained_bytes = 0;
+    std::uint64_t evicted = 0;
+    std::uint64_t skipped = 0;
+};
+
 class PacketHistory {
 public:
     explicit PacketHistory(std::size_t maximum_entries = 10000, std::size_t maximum_bytes = 16 * 1024 * 1024);
     void record(const PlayPacketEvent& event);
+    PacketHistorySnapshot snapshot(const PacketHistoryFilter& filter) const;
     std::optional<PacketHistoryEntry> find(std::uint64_t sequence) const;
     std::string list(const ConsoleCommand& command);
     std::string inspect(std::uint64_t sequence) const;

@@ -60,6 +60,19 @@ string PacketHistory::list(const ConsoleCommand& command) {
     return output.str();
 }
 
+PacketHistorySnapshot PacketHistory::snapshot(const PacketHistoryFilter& filter) const {
+    PacketHistorySnapshot result{{}, entries.size(), retained_bytes, evicted, skipped};
+    size_t bytes = 0;
+    for (auto entry = entries.rbegin(); entry != entries.rend(); ++entry) {
+        if (filter.direction && *filter.direction != entry->context.direction) continue;
+        if (filter.identifier && *filter.identifier != entry->packet.identifier) continue;
+        if (result.entries.size() == 100 || entry->packet.payload.size() > 1024 * 1024 - bytes) break;
+        bytes += entry->packet.payload.size();
+        result.entries.push_back(*entry);
+    }
+    return result;
+}
+
 string PacketHistory::inspect(uint64_t sequence) const {
     const auto entry = find(sequence);
     if (!entry) {

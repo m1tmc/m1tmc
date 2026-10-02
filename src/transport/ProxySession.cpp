@@ -722,6 +722,14 @@ void ProxySession::start_write(PacketDirection direction) {
     });
 }
 
+SessionSnapshot ProxySession::snapshot(std::uint64_t number) const {
+    return {number, protocol_state, client_protocol_version, agent_encryption_enabled, can_inject()};
+}
+
+PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& filter) const {
+    return packet_history ? packet_history->snapshot(filter) : PacketHistorySnapshot{};
+}
+
 void ProxySession::enable_history() {
     packet_history.emplace();
 }

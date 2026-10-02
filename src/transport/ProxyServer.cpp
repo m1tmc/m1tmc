@@ -36,6 +36,23 @@ ProxyServer::ProxyServer(
       play_event_dispatcher(move(play_event_dispatcher)),
       agent_key_store(move(agent_key_store)) {}
 
+std::vector<SessionSnapshot> ProxyServer::session_snapshots() {
+    prune_sessions();
+    std::vector<SessionSnapshot> result;
+    for (const auto& [number, weak_session] : sessions) {
+        if (const auto session = weak_session.lock()) result.push_back(session->snapshot(number));
+    }
+    return result;
+}
+
+PacketHistorySnapshot ProxyServer::history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->history_snapshot(filter);
+    }
+    return {};
+}
+
 void ProxyServer::enable_history() {
     history_enabled = true;
 }
