@@ -1,0 +1,37 @@
+#pragma once
+
+#include "control/PacketDraftStore.hpp"
+#include <deque>
+#include <functional>
+
+namespace m1tmc {
+
+enum class DraftAction { Edit, Reset, Delete, Send };
+
+struct DraftCommand {
+    DraftAction action;
+    std::uint64_t id;
+    std::vector<std::byte> payload;
+};
+
+struct DraftSendStatus {
+    std::uint64_t sequence;
+    std::uint64_t draft_id;
+    std::optional<bool> written;
+    std::string error;
+};
+
+struct DraftWorkspaceSnapshot {
+    std::vector<PacketDraft> drafts;
+    std::deque<DraftSendStatus> sends;
+};
+
+struct DraftWorkspaceAccess {
+    std::function<DraftWorkspaceSnapshot(std::uint64_t)> snapshot;
+    std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const PacketHistoryEntry&)> create;
+    std::function<std::string(std::uint64_t, const DraftCommand&)> command;
+};
+
+void track_draft_send(std::deque<DraftSendStatus>& sends, const PlayPacketEvent& event);
+
+}

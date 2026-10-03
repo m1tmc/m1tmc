@@ -730,11 +730,37 @@ PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& 
     return packet_history ? packet_history->snapshot(filter) : PacketHistorySnapshot{};
 }
 
+DraftWorkspaceSnapshot ProxySession::draft_snapshot() const {
+    return {packet_drafts.snapshot(), draft_sends};
+}
+
+std::expected<std::uint64_t, std::string> ProxySession::create_draft(const PacketHistoryEntry& entry) {
+    if (connection_closed || entry.context.protocol_version != client_protocol_version || entry.context.state != protocol_state) {
+        return std::unexpected("Packet context no longer matches the active session.");
+    }
+    return packet_drafts.create(entry);
+}
+
+std::string ProxySession::draft_command(const DraftCommand& request) {
+    if (connection_closed) return "Session is no longer active.";
+    ConsoleCommand command{ConsoleAction::DraftEdit};
+    command.draft_id = request.id;
+    command.packet.payload = request.payload;
+    switch (request.action) {
+        case DraftAction::Edit: command.action = ConsoleAction::DraftEdit; break;
+        case DraftAction::Reset: command.action = ConsoleAction::DraftReset; break;
+        case DraftAction::Delete: command.action = ConsoleAction::DraftDelete; break;
+        case DraftAction::Send: command.action = ConsoleAction::DraftSend; break;
+    }
+    return execute_draft_command(command);
+}
+
 void ProxySession::enable_history() {
     packet_history.emplace();
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
+    track_draft_send(draft_sends, event);
     if (packet_history && !event.delivery) {
         packet_history->record(event);
     }

@@ -53,6 +53,30 @@ PacketHistorySnapshot ProxyServer::history_snapshot(std::uint64_t number, const 
     return {};
 }
 
+DraftWorkspaceSnapshot ProxyServer::draft_snapshot(std::uint64_t number) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->draft_snapshot();
+    }
+    return {};
+}
+
+std::expected<std::uint64_t, std::string> ProxyServer::create_draft(std::uint64_t number, const PacketHistoryEntry& entry) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->create_draft(entry);
+    }
+    return std::unexpected("Session is no longer active.");
+}
+
+std::string ProxyServer::draft_command(std::uint64_t number, const DraftCommand& command) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->draft_command(command);
+    }
+    return "Session is no longer active.";
+}
+
 void ProxyServer::enable_history() {
     history_enabled = true;
 }

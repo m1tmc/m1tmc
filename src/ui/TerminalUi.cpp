@@ -101,7 +101,7 @@ void assign_duplicate(stream_descriptor& stream, int source) {
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
-    State(io_context& context, SessionReader sessions, HistorySnapshotReader history) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)) {}
+    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), repeater(move(drafts)) {}
 
     ~State() {
         stop();
@@ -144,10 +144,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             fcntl(STDOUT_FILENO, F_SETFL, output_flags);
         }
         if (entered) {
-            constexpr string_view restore = "\x1b[0m\x1b[?25h\x1b[?1049l";
+            constexpr string_view restore = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
             const auto ignored_write = ::write(STDOUT_FILENO, restore.data(), restore.size());
             static_cast<void>(ignored_write);
         }
+        repeater.close();
         sessions = {};
         history = {};
     }
@@ -164,15 +165,29 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         });
     }
 
+    void navigate(int offset) {
+        if (editing_filter || repeater.input_active()) return;
+        if (repeater.visible) repeater.move_selection(offset);
+        else model.move_selection(offset);
+    }
+
     void key(unsigned char value) {
         if (!escape.empty()) {
             escape.push_back(static_cast<char>(value));
             if (escape.size() == 2 && (value == '[' || value == 'O')) return;
             if (escape.size() >= 3 && value >= 0x40 && value <= 0x7e) {
-                if (escape == "\x1b[A" || escape == "\x1bOA") model.move_selection(-1);
-                if (escape == "\x1b[B" || escape == "\x1bOB") model.move_selection(1);
+                if (escape == "\x1b[200~") pasting = true;
+                else if (escape == "\x1b[201~") pasting = false;
+                else if (!pasting) {
+                    if (escape == "\x1b[A" || escape == "\x1bOA") navigate(-1);
+                    if (escape == "\x1b[B" || escape == "\x1bOB") navigate(1);
+                }
                 escape.clear();
             } else if (escape.size() == 2 || escape.size() > 16) {
+                if (!pasting) {
+                    editing_filter = false;
+                    repeater.cancel_input();
+                }
                 escape.clear();
             }
             return;
@@ -180,8 +195,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (value == 27) {
             escape = "\x1b";
             escape_deadline = std::chrono::steady_clock::now() + milliseconds(150);
-            editing_filter = false;
-            model.message.clear();
+            return;
+        }
+        if (pasting) {
+            if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < 32) filter_text.push_back(static_cast<char>(value));
+            else repeater.paste_character(value);
+            return;
+        }
+        if (repeater.input_active()) {
+            repeater.key(value);
             return;
         }
         if (editing_filter) {
@@ -196,11 +218,29 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return;
         }
         if (value == 'q' || value == 4) context.stop();
-        else if (value == '\t') model.next_session();
-        else if (value == 'j') model.move_selection(1);
-        else if (value == 'k') model.move_selection(-1);
-        else if (value == '[') model.scroll_detail(-5);
-        else if (value == ']') model.scroll_detail(5);
+        else if (value == '\t') {
+            model.next_session();
+            repeater.refresh(model.session);
+        }
+        else if (value == 'j') navigate(1);
+        else if (value == 'k') navigate(-1);
+        else if (value == '[' || value == ']') {
+            if (repeater.visible) repeater.scroll(value == '[' ? -5 : 5);
+            else model.scroll_detail(value == '[' ? -5 : 5);
+        }
+        else if (value == 'v') {
+            repeater.visible = !repeater.visible;
+            if (repeater.visible) model.paused = true;
+        }
+        else if (value == 'n' && !repeater.visible) {
+            repeater.refresh(model.session);
+            if (model.session && !model.history.entries.empty()) {
+                repeater.create(model.history.entries[model.selected]);
+                model.paused = true;
+            } else repeater.message = "Select a retained packet first.";
+            model.message = repeater.message;
+        }
+        else if (repeater.visible) repeater.key(value);
         else if (value == ' ') model.toggle_pause();
         else if (value == 'd') model.cycle_direction();
         else if (value == 'f') {
@@ -213,6 +253,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     void tick() {
         if (stopped) return;
         model.refresh(sessions(), history);
+        repeater.refresh(model.session);
         if (!writing) {
             winsize size{};
             if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0) {
@@ -220,8 +261,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 return;
             }
             auto lines = model.render(size.ws_col, size.ws_row, logs.recent());
+            if (repeater.visible) lines = repeater.render(move(lines), size.ws_col);
             if (editing_filter && lines.size() >= 2) lines[lines.size() - 2] = "Packet ID (decimal/0x..., blank=all, Esc cancels): " + filter_text;
-            auto frame = make_shared<string>(entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
+            auto frame = make_shared<string>(entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[H\x1b[2J");
             entered = true;
             const size_t width = size.ws_col > 0 ? size.ws_col - 1 : 0;
             for (size_t index = 0; index < lines.size() && index < size.ws_row; ++index) {
@@ -235,7 +277,14 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (error && !self->stopped) self->context.stop();
             });
         }
-        if (std::chrono::steady_clock::now() >= escape_deadline) escape.clear();
+        if (!escape.empty() && std::chrono::steady_clock::now() >= escape_deadline) {
+            if (escape == "\x1b") {
+                editing_filter = false;
+                repeater.cancel_input();
+                model.message.clear();
+            }
+            escape.clear();
+        }
         timer.expires_after(milliseconds(250));
         timer.async_wait([self = shared_from_this()](const error_code& error) {
             if (!error && !self->stopped) self->tick();
@@ -249,6 +298,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     SessionReader sessions;
     HistorySnapshotReader history;
     TuiModel model;
+    TuiRepeater repeater;
+    bool pasting = false;
     TerminalLog logs;
     streambuf* previous_output = nullptr;
     streambuf* previous_error = nullptr;
@@ -271,7 +322,7 @@ bool TerminalUi::supported() {
     return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && terminal && *terminal && string_view(terminal) != "dumb";
 }
 
-TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history) : state(make_shared<State>(context, move(sessions), move(history))) {
+TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts) : state(make_shared<State>(context, move(sessions), move(history), move(drafts))) {
     state->initialize();
 }
 

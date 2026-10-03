@@ -47,6 +47,7 @@ using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
 using m1tmc::ConsoleInput;
 using m1tmc::TerminalUi;
+using m1tmc::DraftWorkspaceAccess;
 using std::unique_ptr;
 using std::make_unique;
 using m1tmc::PlayPacketEvent;
@@ -427,7 +428,11 @@ int main(int argument_count, char* argument_values[]) {
         }
         if (tui_enabled) {
             proxy_server.enable_history();
-            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); });
+            DraftWorkspaceAccess drafts;
+            drafts.snapshot = [&proxy_server](auto number) { return proxy_server.draft_snapshot(number); };
+            drafts.create = [&proxy_server](auto number, const auto& entry) { return proxy_server.create_draft(number, entry); };
+            drafts.command = [&proxy_server](auto number, const auto& command) { return proxy_server.draft_command(number, command); };
+            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts));
             tui->start();
         }
         input_output_context.run();

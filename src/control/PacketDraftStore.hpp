@@ -25,6 +25,7 @@ public:
     std::expected<void, std::string> reset(std::uint64_t id);
     std::string compare(std::uint64_t id) const;
     std::string list() const;
+    std::vector<PacketDraft> snapshot() const;
     std::string inspect(std::uint64_t id) const;
 
 private:

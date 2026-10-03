@@ -115,6 +115,108 @@ void test_model() {
     require(model.render(40, 10, {}).front().find("80 columns") != string::npos, "Small terminals must get a resize message.");
 }
 
+struct DraftFixture {
+    m1tmc::PacketDraftStore store;
+    std::deque<m1tmc::DraftSendStatus> sends;
+    unsigned int sent = 0;
+    std::uint64_t sequence = 100;
+
+    m1tmc::DraftWorkspaceAccess access() {
+        return {
+            [this](auto) { return m1tmc::DraftWorkspaceSnapshot{store.snapshot(), sends}; },
+            [this](auto, const auto& entry) { return store.create(entry); },
+            [this](auto, const m1tmc::DraftCommand& command) -> string {
+                if (command.action == m1tmc::DraftAction::Delete) return store.erase(command.id) ? "Draft deleted." : "Missing draft.";
+                if (command.action == m1tmc::DraftAction::Edit || command.action == m1tmc::DraftAction::Reset) {
+                    const auto changed = command.action == m1tmc::DraftAction::Edit ? store.edit(command.id, command.payload) : store.reset(command.id);
+                    return changed ? "Draft updated. Nothing sent." : changed.error();
+                }
+                ++sent;
+                auto queued = packet(++sequence, PacketDirection::ClientToServer, 0x34);
+                queued.injected = true;
+                queued.draft_id = command.id;
+                m1tmc::track_draft_send(sends, queued);
+                PlayPacketEvent delivered;
+                delivered.delivery = m1tmc::PlayPacketDelivery{sequence, true, {}};
+                m1tmc::track_draft_send(sends, delivered);
+                return "Send " + std::to_string(sequence) + " queued. Minecraft acceptance is not confirmed.";
+            }
+        };
+    }
+};
+
+void test_repeater() {
+    DraftFixture fixture;
+    m1tmc::TuiRepeater repeater(fixture.access());
+    repeater.refresh(1);
+    m1tmc::PacketHistoryEntry entry{7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    repeater.create(entry);
+    require(repeater.visible && fixture.store.find(1).has_value(), "A pinned packet must create a draft without consulting live history.");
+    repeater.key('e');
+    repeater.key(21);
+    for (auto c : string("0005")) repeater.key(c);
+    repeater.key('\r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Editing must update the draft without sending.");
+    repeater.key('e');
+    repeater.key(21);
+    for (auto c : string("0009")) repeater.key(c);
+    repeater.key('\r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Invalid known payloads must preserve the valid draft.");
+    require(repeater.message.find("validation") != string::npos, "Validation errors must be visible.");
+    repeater.key('s');
+    repeater.key(27);
+    repeater.key('\r');
+    require(fixture.sent == 0, "Cancelling send must not send a packet.");
+    repeater.key('s');
+    repeater.paste_character('\r');
+    require(fixture.sent == 0, "Pasted input must not confirm a send.");
+    repeater.key('\r');
+    repeater.key('\r');
+    require(fixture.sent == 1, "A confirmation must send exactly once.");
+    repeater.key('c');
+    auto screen = repeater.render(vector<string>(24), 100);
+    string rendered;
+    for (const auto& line : screen) rendered += line + '\n';
+    require(rendered.find("written to socket") != string::npos && rendered.find("Original:") != string::npos, "Repeater must show comparison and correlated delivery status.");
+    repeater.key('r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{0} && fixture.sent == 1, "Reset must restore the original without sending.");
+    repeater.key('e');
+    repeater.key(21);
+    repeater.paste_character('0');
+    repeater.paste_character('0');
+    repeater.paste_character('0');
+    repeater.paste_character('5');
+    repeater.paste_character('\n');
+    require(fixture.store.find(1)->packet.payload[1] == byte{0}, "Pasting must not save an edit.");
+    repeater.refresh(2);
+    repeater.key('\r');
+    require(!repeater.input_active() && fixture.store.find(1)->packet.payload[1] == byte{0}, "Session changes must cancel pending edits.");
+    repeater.key('s');
+    repeater.refresh(std::nullopt);
+    repeater.key('\r');
+    require(fixture.sent == 1, "Session closure must cancel pending sends.");
+    repeater.refresh(1);
+    repeater.key('x');
+    require(!fixture.store.find(1) && fixture.sent == 1, "Deleting a draft must not send.");
+    require(m1tmc::parse_draft_hex("-")->empty(), "Empty payload syntax should work.");
+    require(!m1tmc::parse_draft_hex("0") && !m1tmc::parse_draft_hex("zz") && !m1tmc::parse_draft_hex(string(131074, '0')), "Invalid and oversized hex must be rejected.");
+    std::deque<m1tmc::DraftSendStatus> statuses;
+    for (std::uint64_t seq = 1; seq <= 65; ++seq) {
+        auto event = packet(seq, PacketDirection::ClientToServer, 0x34);
+        event.injected = true;
+        event.draft_id = 1;
+        m1tmc::track_draft_send(statuses, event);
+    }
+    require(statuses.size() == 64 && statuses.front().sequence == 2, "Delivery tracking must stay bounded.");
+    PlayPacketEvent delivery;
+    delivery.delivery = m1tmc::PlayPacketDelivery{64, false, "Disconnected"};
+    m1tmc::track_draft_send(statuses, delivery);
+    require(statuses[62].written == false && !statuses.back().written.has_value(), "Out-of-order completion must update only its own send.");
+    delivery.delivery->send_sequence = 1;
+    m1tmc::track_draft_send(statuses, delivery);
+    require(!statuses.back().written.has_value(), "An evicted completion must not update another send.");
+}
+
 void run_terminal_fixture(bool disconnect) {
     boost::asio::io_context context;
     PacketHistory history;
@@ -131,7 +233,8 @@ void run_terminal_fixture(bool disconnect) {
         closing.async_wait([&sessions](const auto& error) { if (!error) sessions.clear(); });
     }
     {
-        TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); });
+        DraftFixture drafts;
+        TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access());
         std::cout << "Remote log: \x1b[31m control sequence\n";
         ui.start();
         context.run();
@@ -147,5 +250,6 @@ int main(int count, char** arguments) {
     else {
         test_history_snapshots();
         test_model();
+        test_repeater();
     }
 }

@@ -9,6 +9,7 @@
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "agent/AgentKeyStore.hpp"
 #include "control/SessionSnapshot.hpp"
+#include "control/DraftWorkspace.hpp"
 #include "control/PacketHistory.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
@@ -37,6 +38,9 @@ public:
     void start();
     void stop();
     void enable_history();
+    DraftWorkspaceSnapshot draft_snapshot(std::uint64_t number);
+    std::expected<std::uint64_t, std::string> create_draft(std::uint64_t number, const PacketHistoryEntry& entry);
+    std::string draft_command(std::uint64_t number, const DraftCommand& command);
     std::vector<SessionSnapshot> session_snapshots();
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter);
     std::string execute_command(std::string_view command);

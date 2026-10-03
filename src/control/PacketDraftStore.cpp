@@ -84,6 +84,12 @@ bool PacketDraftStore::erase(uint64_t id) {
     return true;
 }
 
+vector<PacketDraft> PacketDraftStore::snapshot() const {
+    vector<PacketDraft> result;
+    for (const auto& [id, draft] : drafts) result.push_back(draft);
+    return result;
+}
+
 string PacketDraftStore::list() const {
     ostringstream output;
     output << drafts.size() << " drafts, " << retained_bytes << " reserved payload bytes (original + editable, including reset space). Drafts expire when this session closes.\n";

@@ -8,6 +8,7 @@
 #include "transport/PacketWriteQueue.hpp"
 #include "control/PacketHistory.hpp"
 #include "control/SessionSnapshot.hpp"
+#include "control/DraftWorkspace.hpp"
 #include "control/PacketDraftStore.hpp"
 #include "transport/UpstreamTarget.hpp"
 #include "protocol/PacketDirection.hpp"
@@ -48,6 +49,9 @@ public:
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
     std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     void enable_history();
+    DraftWorkspaceSnapshot draft_snapshot() const;
+    std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
+    std::string draft_command(const DraftCommand& command);
     std::string execute_packet_command(const ConsoleCommand& command);
 
 private:
@@ -58,6 +62,7 @@ private:
     void publish_event(PlayPacketEvent event);
     std::optional<PacketHistory> packet_history;
     PacketDraftStore packet_drafts;
+    std::deque<DraftSendStatus> draft_sends;
     std::string execute_draft_command(const ConsoleCommand& command);
     void queue_write(PacketDirection direction, std::vector<std::byte> data, std::function<void(const boost::system::error_code&, std::size_t)> completion);
     void start_write(PacketDirection direction);
