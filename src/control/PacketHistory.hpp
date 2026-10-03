@@ -17,10 +17,23 @@ struct PacketHistoryEntry {
     bool injected;
 };
 
+struct PacketHistoryExclusion {
+    std::optional<PacketDirection> direction;
+    std::int32_t identifier;
+    bool operator==(const PacketHistoryExclusion&) const = default;
+};
+
 struct PacketHistoryFilter {
     std::optional<PacketDirection> direction;
     std::optional<std::int32_t> identifier;
+    std::string name = {};
+    std::optional<bool> injected = {};
+    std::optional<std::size_t> minimum_bytes = {};
+    std::optional<std::size_t> maximum_bytes = {};
+    std::vector<PacketHistoryExclusion> excluded = {};
 };
+
+bool matches_history_filter(const PacketHistoryEntry& entry, const PacketHistoryFilter& filter);
 
 struct PacketHistorySnapshot {
     std::vector<PacketHistoryEntry> entries;

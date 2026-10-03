@@ -79,6 +79,9 @@ using m1tmc::PlayPacketCaptureWriter;
 using m1tmc::PlayPacketCaptureOptions;
 using m1tmc::PlayPacketCaptureError;
 using m1tmc::CapturePayloadMode;
+using m1tmc::CaptureState;
+using std::to_string;
+using std::vector;
 using m1tmc::apply_capture_option;
 using m1tmc::Difficulty;
 using m1tmc::PlayPacketTransformConfig;
@@ -432,7 +435,30 @@ int main(int argument_count, char* argument_values[]) {
             drafts.snapshot = [&proxy_server](auto number) { return proxy_server.draft_snapshot(number); };
             drafts.create = [&proxy_server](auto number, const auto& entry) { return proxy_server.create_draft(number, entry); };
             drafts.command = [&proxy_server](auto number, const auto& command) { return proxy_server.draft_command(number, command); };
-            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts));
+            auto status = [play_packet_capture_writer, play_event_dispatcher, capture_path, target = string(target_address_text), port = *target_port] {
+                vector<string> lines;
+                if (!play_packet_capture_writer) lines.push_back("Capture: off | output drops " + to_string(play_event_dispatcher->dropped_events()));
+                else {
+                    const auto capture = play_packet_capture_writer->status();
+                    const string state = capture.state == CaptureState::Active ? "active" : capture.state == CaptureState::LimitReached ? "stopped (size limit)" : "FAILED";
+                    lines.push_back("Capture: " + state + " | " + to_string(capture.bytes) + "/" + (capture.options.maximum_bytes == 0 ? "unlimited" : to_string(capture.options.maximum_bytes)) + " bytes");
+                    lines.push_back("File: " + capture_path->string());
+                    lines.push_back("Records: " + to_string(capture.records) + " | filtered events: " + to_string(capture.filtered));
+                    lines.push_back("Payload: " + string(capture.options.payload_mode == CapturePayloadMode::Full ? "full" : "metadata") + " | direction: " + (!capture.options.direction ? "both" : *capture.options.direction == m1tmc::PacketDirection::ClientToServer ? "c2s" : "s2c"));
+                    string identifiers = "Packet IDs: ";
+                    if (capture.options.packet_ids.empty()) identifiers += "all";
+                    else for (const auto id : capture.options.packet_ids) {
+                        if (identifiers.size() > 160) { identifiers += " ..."; break; }
+                        identifiers += to_string(id) + " ";
+                    }
+                    lines.push_back(identifiers);
+                    lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
+                }
+                lines.push_back("Output events dropped: " + to_string(play_event_dispatcher->dropped_events()) + " | sink failures: " + to_string(play_event_dispatcher->sink_failures()));
+                lines.push_back("Target: " + target + ":" + to_string(port));
+                return lines;
+            };
+            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status));
             tui->start();
         }
         input_output_context.run();

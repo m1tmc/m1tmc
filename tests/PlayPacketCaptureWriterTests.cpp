@@ -83,6 +83,7 @@ void test_writer_reports_stream_failures() {
     const auto event = source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND, {}, false);
     const auto written = writer.write(event);
     require(!written && written.error() == PlayPacketCaptureError::WriteFailed, "Failed writes must be reported.");
+    require(writer.status().state == m1tmc::CaptureState::Failed, "Capture status must retain stream failures.");
     const auto flushed = writer.flush();
     require(!flushed && flushed.error() == PlayPacketCaptureError::WriteFailed, "Failed flushes must be reported.");
 }
@@ -141,6 +142,8 @@ void test_filtering_and_metadata_output() {
     require((*writer)->write(selected).has_value(), "Matching injection should be captured.");
     const auto completion = source.make_delivery_event(selected.sequence, SERVERBOUND, 0x34, true, "");
     require((*writer)->write(completion).has_value() && (*writer)->flush().has_value(), "Matching completion should be captured.");
+    const auto status = (*writer)->status();
+    require(status.state == m1tmc::CaptureState::Active && status.records == 2 && status.filtered == 2 && status.bytes > 0, "Capture status must report active records, filtered events and accepted bytes.");
     ifstream input(capture_path);
     string line;
     std::getline(input, line);
@@ -168,6 +171,7 @@ void test_file_limit() {
     const auto stopped = (*writer)->write(event);
     require(!stopped && stopped.error() == PlayPacketCaptureError::SizeLimitReached, "Next record must stop capture before exceeding the budget.");
     require(std::filesystem::file_size(capture_path) == options.maximum_bytes, "Size-limit stop must flush the complete prefix without exceeding the limit.");
+    require((*writer)->status().state == m1tmc::CaptureState::LimitReached && (*writer)->status().records == 1 && (*writer)->status().bytes == options.maximum_bytes, "Capture status must preserve its stopped state and exact completed prefix.");
     require(!(*writer)->write(event), "A stopped capture must not resume writing smaller records.");
     ifstream input(capture_path);
     string line;

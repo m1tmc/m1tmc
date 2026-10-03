@@ -13,6 +13,10 @@ struct SessionSnapshot {
     std::optional<std::int32_t> protocol;
     bool encrypted;
     bool ready;
+    std::optional<std::int32_t> compression_threshold = {};
+    std::uint64_t client_bytes = 0;
+    std::uint64_t server_bytes = 0;
+    bool inspecting = true;
 };
 
 }

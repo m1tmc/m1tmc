@@ -26,16 +26,22 @@ PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream, PlayPac
 expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const PlayPacketEvent& event) {
     lock_guard lock(output_mutex);
 
+    if (capture_state.load() == CaptureState::Failed) return unexpected(PlayPacketCaptureError::WriteFailed);
     if (limit_reached) return unexpected(PlayPacketCaptureError::SizeLimitReached);
     if (!matches_capture_filter(event, options)) {
+        ++filtered;
         pending_dropped_events += event.dropped_events_before;
         return {};
     }
     const auto record = serialize_play_packet_event_json(event, options.payload_mode, pending_dropped_events);
     if (options.maximum_bytes != 0 && record.size() + 1 > options.maximum_bytes - bytes_written) {
         limit_reached = true;
+        capture_state.store(CaptureState::LimitReached);
         output_stream.flush();
-        if (!output_stream) return unexpected(PlayPacketCaptureError::WriteFailed);
+        if (!output_stream) {
+            capture_state.store(CaptureState::Failed);
+            return unexpected(PlayPacketCaptureError::WriteFailed);
+        }
         return unexpected(PlayPacketCaptureError::SizeLimitReached);
     }
     output_stream << record << '\n';
@@ -50,10 +56,17 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const Play
     }
 
     if (!output_stream) {
+        capture_state.store(CaptureState::Failed);
         return unexpected(PlayPacketCaptureError::WriteFailed);
     }
 
+    published_bytes.store(bytes_written);
+    ++records;
     return {};
+}
+
+CaptureStatus PlayPacketCaptureWriter::status() const {
+    return {capture_state.load(), published_bytes.load(), records.load(), filtered.load(), options};
 }
 
 expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush() {
@@ -62,6 +75,7 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush() {
     bytes_since_flush = 0;
     last_flush = steady_clock::now();
     if (!output_stream) {
+        capture_state.store(CaptureState::Failed);
         return unexpected(PlayPacketCaptureError::WriteFailed);
     }
     return {};

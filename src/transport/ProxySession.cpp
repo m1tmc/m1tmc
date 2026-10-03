@@ -723,7 +723,7 @@ void ProxySession::start_write(PacketDirection direction) {
 }
 
 SessionSnapshot ProxySession::snapshot(std::uint64_t number) const {
-    return {number, protocol_state, client_protocol_version, agent_encryption_enabled, can_inject()};
+    return {number, protocol_state, client_protocol_version, agent_encryption_enabled, can_inject(), compression_threshold, client_to_server_byte_count, server_to_client_byte_count, client_frame_inspection_enabled && server_frame_inspection_enabled};
 }
 
 PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& filter) const {

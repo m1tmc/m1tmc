@@ -1,4 +1,5 @@
 #include "ui/TerminalUi.hpp"
+#include "ui/TerminalLog.hpp"
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 
@@ -113,6 +114,138 @@ void test_model() {
     }
     require(all.find("slot: 0") != string::npos && all.find("held_item_slot") != string::npos, "Inspection should include typed fields and packet names.");
     require(model.render(40, 10, {}).front().find("80 columns") != string::npos, "Small terminals must get a resize message.");
+}
+
+void test_analysis_filters_and_bookmarks() {
+    PacketHistory history;
+    history.record(packet(1, PacketDirection::ClientToServer, 0x34));
+    auto injected = packet(2, PacketDirection::ClientToServer, 0x34);
+    injected.injected = true;
+    history.record(injected);
+    history.record(packet(3, PacketDirection::ServerToClient, 0x0a));
+    PacketHistoryFilter filter;
+    filter.name = "HELD_ITEM";
+    require(history.snapshot(filter).entries.size() == 2, "Name search must be case-insensitive and match substrings.");
+    filter.injected = false;
+    require(history.snapshot(filter).entries.front().sequence == 1, "Received origin must exclude injected packets.");
+    filter.injected = true;
+    filter.minimum_bytes = 2;
+    filter.maximum_bytes = 2;
+    require(history.snapshot(filter).entries.size() == 1 && history.snapshot(filter).entries.front().sequence == 2, "All filters must combine with inclusive byte bounds.");
+    filter.direction = PacketDirection::ServerToClient;
+    require(history.snapshot(filter).entries.empty(), "Direction must combine with name and origin filters.");
+    TuiModel model;
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}};
+    PacketHistory evicting(1, 65536);
+    auto read = [&evicting](auto, const auto& current) { return evicting.snapshot(current); };
+    evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
+    model.refresh(sessions, read);
+    model.toggle_bookmark();
+    model.toggle_pause();
+    evicting.record(packet(2, PacketDirection::ClientToServer, 0x34));
+    model.refresh(sessions, read);
+    require(model.history.entries.front().sequence == 2, "Live history should advance after resuming.");
+    model.toggle_bookmarks();
+    require(model.history.entries.size() == 1 && model.history.entries.front().sequence == 1, "Bookmarks must survive history eviction.");
+    require(model.set_name_filter("keep_alive"), "Name filter should be accepted.");
+    model.refresh(sessions, read);
+    require(model.history.entries.empty() && model.history.retained == 1, "Filters must hide bookmarks without deleting them.");
+    model.clear_filters();
+    model.refresh(sessions, read);
+    require(model.history.entries.front().sequence == 1, "Clearing filters must restore matching bookmarks.");
+    require(model.set_size_filter("2:2"), "Inclusive exact-size filters should work.");
+    require(!model.set_size_filter("3:2") && model.filter.minimum_bytes == 2 && model.filter.maximum_bytes == 2, "Invalid ranges must not partially change the filter.");
+    require(!model.set_size_filter("0:65537") && !model.set_size_filter("-1:2"), "Unsupported bounds must be rejected.");
+    require(!model.set_name_filter(string(65, 'x')) && !model.set_name_filter("bad\x1b"), "Search must reject oversized or control-bearing input.");
+    model.clear_filters();
+    model.toggle_bookmarks();
+    sessions.push_back({2, ProtocolState::Play, 772, true, true});
+    model.refresh(sessions, read);
+    model.next_session();
+    evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
+    model.refresh(sessions, read);
+    model.toggle_bookmark();
+    model.refresh({sessions.back()}, read);
+    model.toggle_bookmarks();
+    require(model.history.entries.size() == 1, "Closing one session must preserve other sessions' bookmarks with the same sequence.");
+    model.refresh({}, read);
+    require(model.history.entries.empty(), "Bookmarks must expire when their session closes.");
+    model.toggle_bookmarks();
+    sessions.resize(1);
+    for (std::uint64_t sequence = 1; sequence <= 33; ++sequence) {
+        evicting.record(packet(sequence, PacketDirection::ClientToServer, 0x777, 0));
+        model.paused = false;
+        model.refresh(sessions, read);
+        model.toggle_bookmark();
+    }
+    require(model.message.find("limit") != string::npos, "Bookmark count must be bounded.");
+    model.toggle_bookmarks();
+    require(model.history.entries.size() == 32, "Zero-byte packets must still count toward the bookmark limit.");
+    model.refresh({}, read);
+    model.toggle_bookmarks();
+    for (std::uint64_t sequence = 1; sequence <= 17; ++sequence) {
+        evicting.record(packet(sequence, PacketDirection::ClientToServer, 0x777, 65536));
+        model.paused = false;
+        model.refresh(sessions, read);
+        model.toggle_bookmark();
+    }
+    model.toggle_bookmarks();
+    require(model.history.entries.size() == 16 && model.history.retained_bytes == 1048576, "Bookmark payload memory must stay bounded to 1 MiB.");
+}
+
+void test_exclusions() {
+    TuiModel model;
+    require(model.set_exclusions("s2c:0x26, c2s:0x1b,52,52"), "Direction-qualified and bare exclusions must parse.");
+    require(model.filter.excluded.size() == 3, "Duplicate exclusions must not consume capacity.");
+    const auto previous = model.exclusions_text();
+    for (const auto* invalid : {"0x26,", "c2s:", "other:12", "-1", "2147483648", "1,,2"}) {
+        require(!model.set_exclusions(invalid) && model.exclusions_text() == previous, "Invalid exclusions must preserve the existing filter.");
+    }
+    string excessive;
+    for (int id = 0; id < 33; ++id) excessive += (id == 0 ? "" : ",") + std::to_string(id);
+    require(!model.set_exclusions(excessive) && model.exclusions_text() == previous, "Exclusion count must stay bounded without partial updates.");
+    PacketHistory history;
+    history.record(packet(1, PacketDirection::ClientToServer, 0x26));
+    history.record(packet(2, PacketDirection::ServerToClient, 0x26));
+    history.record(packet(3, PacketDirection::ClientToServer, 0x34));
+    history.record(packet(4, PacketDirection::ServerToClient, 0x34));
+    const auto filtered = history.snapshot(model.filter);
+    require(filtered.entries.size() == 1 && filtered.entries.front().sequence == 1, "Qualified IDs must affect only their direction; bare IDs affect both.");
+    require(history.snapshot({}).entries.size() == 4, "Exclusions must not remove packets from retained history.");
+    model.clear_filters();
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}};
+    auto read = [&history](auto, const auto& filter) { return history.snapshot(filter); };
+    model.refresh(sessions, read);
+    model.toggle_bookmark();
+    model.toggle_bookmarks();
+    model.hide_selected_type();
+    model.refresh(sessions, read);
+    require(model.history.entries.empty() && model.history.retained == 1, "Hiding a bookmarked type must not delete its bookmark.");
+    require(model.exclusions_text() == "s2c:0x34", "Hide shortcut must capture both direction and ID.");
+    model.clear_filters();
+    model.refresh(sessions, read);
+    require(model.history.entries.size() == 1, "Clearing filters must reveal the bookmark again.");
+    require(model.set_exclusions("") && model.filter.excluded.empty(), "Blank input must clear exclusions.");
+}
+
+void test_log_view() {
+    m1tmc::TerminalLog log;
+    std::ostream output(&log);
+    for (int index = 0; index < 300; ++index) output << "Line " << index << '\n';
+    output << string(700, 'x') << '\n';
+    const auto snapshot = log.snapshot();
+    require(snapshot.lines.size() == 256 && snapshot.discarded == 45 && snapshot.truncated == 1 && snapshot.lines.back().size() == 512, "Log retention must bound both line count and line length.");
+    m1tmc::TerminalLogView view;
+    view.toggle(log);
+    view.navigate(-20, log);
+    const auto frozen = view.render(vector<string>(24), log);
+    output << "NEW LOG LINE\n";
+    require(view.render(vector<string>(24), log) == frozen, "Scrolled log views must remain stable while logging continues.");
+    view.toggle_pause(log);
+    const auto live = view.render(vector<string>(24), log);
+    string all;
+    for (const auto& line : live) all += line;
+    require(all.find("NEW LOG LINE") != string::npos && all.find("LIVE TAIL") != string::npos, "Resuming logs must return to the latest lines.");
 }
 
 struct DraftFixture {
@@ -235,6 +368,7 @@ void run_terminal_fixture(bool disconnect) {
     {
         DraftFixture drafts;
         TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access());
+        for (int index = 0; index < 100; ++index) std::cout << "Fixture log " << index << '\n';
         std::cout << "Remote log: \x1b[31m control sequence\n";
         ui.start();
         context.run();
@@ -251,5 +385,8 @@ int main(int count, char** arguments) {
         test_history_snapshots();
         test_model();
         test_repeater();
+        test_analysis_filters_and_bookmarks();
+        test_log_view();
+        test_exclusions();
     }
 }

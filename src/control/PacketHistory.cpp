@@ -60,12 +60,31 @@ string PacketHistory::list(const ConsoleCommand& command) {
     return output.str();
 }
 
+bool matches_history_filter(const PacketHistoryEntry& entry, const PacketHistoryFilter& filter) {
+    for (const auto& excluded : filter.excluded) {
+        if (entry.packet.identifier == excluded.identifier && (!excluded.direction || entry.context.direction == *excluded.direction)) return false;
+    }
+    if (filter.direction && *filter.direction != entry.context.direction) return false;
+    if (filter.identifier && *filter.identifier != entry.packet.identifier) return false;
+    if (filter.injected && *filter.injected != entry.injected) return false;
+    if (filter.minimum_bytes && entry.packet.payload.size() < *filter.minimum_bytes) return false;
+    if (filter.maximum_bytes && entry.packet.payload.size() > *filter.maximum_bytes) return false;
+    if (!filter.name.empty()) {
+        auto name = packet_name(entry.packet, entry.context);
+        auto query = filter.name;
+        const auto lower = [](unsigned char value) { return value >= 'A' && value <= 'Z' ? static_cast<char>(value + 'a' - 'A') : static_cast<char>(value); };
+        std::transform(name.begin(), name.end(), name.begin(), lower);
+        std::transform(query.begin(), query.end(), query.begin(), lower);
+        if (name.find(query) == string::npos) return false;
+    }
+    return true;
+}
+
 PacketHistorySnapshot PacketHistory::snapshot(const PacketHistoryFilter& filter) const {
     PacketHistorySnapshot result{{}, entries.size(), retained_bytes, evicted, skipped};
     size_t bytes = 0;
     for (auto entry = entries.rbegin(); entry != entries.rend(); ++entry) {
-        if (filter.direction && *filter.direction != entry->context.direction) continue;
-        if (filter.identifier && *filter.identifier != entry->packet.identifier) continue;
+        if (!matches_history_filter(*entry, filter)) continue;
         if (result.entries.size() == 100 || entry->packet.payload.size() > 1024 * 1024 - bytes) break;
         bytes += entry->packet.payload.size();
         result.entries.push_back(*entry);
