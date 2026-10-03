@@ -70,6 +70,12 @@ void TuiRepeater::cancel_input() {
     input.clear();
 }
 
+std::optional<PacketHistoryEntry> TuiRepeater::inspection_packet() const {
+    const auto* draft = selected_draft();
+    if (!draft) return {};
+    return PacketHistoryEntry{draft->source_sequence, draft->context, draft->packet, false};
+}
+
 bool TuiRepeater::input_active() const {
     return editing || confirming;
 }
@@ -196,7 +202,7 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
     const size_t left_width = width / 2;
     const size_t right_width = width - left_width - 3;
     const size_t body_rows = screen.size() - 11;
-    screen[0] = "m1tmc | M11.3 repeater | Editing never sends packets";
+    screen[0] = "m1tmc | M11.4 repeater | Editing never sends packets";
     screen[2] = "Drafts: " + to_string(workspace.drafts.size()) + " / 32 | session-local; original and edited payloads retained";
     screen[3] = "Send: none | Socket write does not confirm Minecraft acceptance.";
     const auto* draft = selected_draft();
@@ -230,7 +236,7 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
         screen[5 + row] = pane(left, start + row < details.size() ? details[start + row] : "");
     }
     screen[screen.size() - 2] = message;
-    screen.back() = "Esc packets | e edit | c compare | r reset | x delete | s send | ? help | q quit";
+    screen.back() = "Esc packets | u bytes | e edit | c compare | r reset | x delete | s send | ? help | q quit";
     if (editing) {
         const string prefix = "Hex (Ctrl+U clear): ";
         const size_t available = width - prefix.size();

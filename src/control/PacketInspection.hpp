@@ -5,8 +5,11 @@
 
 #include <span>
 #include <string>
+#include <vector>
 
 namespace m1tmc {
+
+std::vector<std::string> interpret_packet_bytes(std::span<const std::byte> bytes, bool little_endian = false);
 
 std::string packet_name(const MinecraftPacket& packet, const PacketContext& context);
 std::string describe_packet(const MinecraftPacket& packet, const PacketContext& context);

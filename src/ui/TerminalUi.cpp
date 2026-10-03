@@ -1,5 +1,6 @@
 #include "ui/TerminalUi.hpp"
 #include "ui/TerminalLog.hpp"
+#include "ui/TuiByteInspector.hpp"
 #include <algorithm>
 
 #include <boost/asio/posix/stream_descriptor.hpp>
@@ -139,6 +140,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             repeater.message = "Cancelled. Nothing sent.";
             return;
         }
+        inspector.close();
         log_view.visible = false;
         status_view = help_view = false;
         repeater.visible = false;
@@ -166,6 +168,16 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (escape.size() >= 3 && value >= 0x40 && value <= 0x7e) {
                 if (escape == "\x1b[200~") pasting = true;
                 else if (escape == "\x1b[201~") pasting = false;
+                else if (!pasting && inspector.visible) {
+                    if (escape == "\x1b[A" || escape == "\x1bOA") inspector.key('k');
+                    else if (escape == "\x1b[B" || escape == "\x1bOB") inspector.key('j');
+                    else if (escape == "\x1b[C" || escape == "\x1bOC") inspector.key('l');
+                    else if (escape == "\x1b[D" || escape == "\x1bOD") inspector.key('h');
+                    else if (escape == "\x1b[5~") inspector.key('[');
+                    else if (escape == "\x1b[6~") inspector.key(']');
+                    else if (escape == "\x1b[H" || escape == "\x1b[1~") inspector.key('0');
+                    else if (escape == "\x1b[F" || escape == "\x1b[4~") inspector.key('$');
+                }
                 else if (!pasting) {
                     if (escape == "\x1b[A" || escape == "\x1bOA") navigate(-1);
                     if (escape == "\x1b[B" || escape == "\x1bOB") navigate(1);
@@ -209,6 +221,21 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return;
         }
         if (value == 'q' || value == 4) context.stop();
+        else if (inspector.visible) {
+            if (value == 'u') inspector.close();
+            else inspector.key(value);
+        }
+        else if (value == 'u' && !log_view.visible && !status_view && !help_view) {
+            if (!model.session) return;
+            if (repeater.visible) {
+                const auto packet = repeater.inspection_packet();
+                if (packet) inspector.open(*model.session, *packet, "edited draft snapshot");
+            } else if (!model.history.entries.empty()) {
+                const auto& packet = model.history.entries[model.selected];
+                inspector.open(*model.session, packet, "sequence " + std::to_string(packet.sequence));
+                model.paused = true;
+            }
+        }
         else if (value == '\t') {
             model.next_session();
             repeater.refresh(model.session);
@@ -268,6 +295,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             screen[0] = "m1tmc | HELP";
             content = {
                 "Packets: arrows/j/k select and pause; Space resumes live view.",
+                "u opens the universal byte inspector for a packet or edited draft.",
+                "Inspector: arrows/hjkl move; +/- selects 1..64 bytes; t toggles endian.",
+                "Inspector: PgUp/PgDn moves 256 bytes; 0/$ jumps to start/end.",
+                "Numeric interpretations are candidates, not decoded packet fields.",
                 "Tab switches active sessions. [ ] scroll packet fields/hex.",
                 "/ searches packet names (case-insensitive substring). Blank clears.",
                 "f filters one packet ID (decimal or 0x-prefixed hex). Blank clears.",
@@ -316,6 +347,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         model.refresh(sessions(), history);
         repeater.refresh(model.session);
+        if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
         if (!writing) {
             winsize size{};
             if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0) {
@@ -328,6 +360,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (lines.size() >= 24 && !capture.empty()) lines[lines.size() - 6] = capture.front();
             if (log_view.visible) lines = log_view.render(move(lines), logs);
             else if (status_view || help_view) lines = panel(move(lines), size.ws_col, capture);
+            if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
             if (editing_filter && lines.size() >= 2) {
                 const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
                 const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
@@ -362,6 +395,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     HistorySnapshotReader history;
     TuiModel model;
     TuiRepeater repeater;
+    TuiByteInspector inspector;
     bool pasting = false;
     TerminalLog logs;
     TerminalLogView log_view;

@@ -1,5 +1,8 @@
 #include "ui/TerminalUi.hpp"
 #include "ui/TerminalLog.hpp"
+#include "ui/TuiByteInspector.hpp"
+#include "control/PacketInspection.hpp"
+#include <algorithm>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 
@@ -350,6 +353,80 @@ void test_repeater() {
     require(!statuses.back().written.has_value(), "An evicted completion must not update another send.");
 }
 
+bool contains_line(const vector<string>& lines, string_view text) {
+    return std::any_of(lines.begin(), lines.end(), [&](const string& line) { return line.find(text) != string::npos; });
+}
+
+void test_byte_inspector() {
+    using m1tmc::interpret_packet_bytes;
+    vector<byte> bytes{byte{0x40}, byte{0x59}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}};
+    require(contains_line(interpret_packet_bytes(bytes), "8B double=100"), "Known big-endian double must decode exactly.");
+    std::reverse(bytes.begin(), bytes.end());
+    require(contains_line(interpret_packet_bytes(bytes, true), "8B double=100"), "Little-endian double must decode exactly.");
+    bytes = {byte{0x3f}, byte{0x80}, byte{0}, byte{0}};
+    require(contains_line(interpret_packet_bytes(bytes), "4B float=1"), "Known float must decode.");
+    bytes.assign(8, byte{0xff});
+    auto values = interpret_packet_bytes(bytes);
+    require(contains_line(values, "8B integer: unsigned=18446744073709551615 signed=-1"), "Integer interpretation must preserve all 64 bits.");
+    require(contains_line(values, "2B integer: unsigned=65535 signed=-1"), "Short signed integers must be sign-extended.");
+    require(contains_line(values, "VarInt: invalid"), "Overlong VarInt must be rejected.");
+    bytes = {byte{0xac}, byte{0x02}};
+    require(contains_line(interpret_packet_bytes(bytes), "VarInt: 300 (2B consumed)"), "VarInt must use continuation bits.");
+    require(contains_line(interpret_packet_bytes(bytes, true), "VarInt: 300"), "Endian toggle must not change VarInt interpretation.");
+    bytes = {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}};
+    require(contains_line(interpret_packet_bytes(bytes), "VarInt: -1"), "Minecraft VarInt is signed without ZigZag.");
+    bytes.back() = byte{0x10};
+    require(contains_line(interpret_packet_bytes(bytes), "VarInt: invalid"), "VarInt overflow bits must be detected.");
+    bytes.assign(10, byte{0xff});
+    bytes.back() = byte{1};
+    require(contains_line(interpret_packet_bytes(bytes), "VarLong: -1"), "VarLong must preserve signed 64-bit values.");
+    bytes.back() = byte{2};
+    require(contains_line(interpret_packet_bytes(bytes), "VarLong: invalid"), "VarLong overflow bits must be detected.");
+    bytes = {byte{0x80}};
+    require(contains_line(interpret_packet_bytes(bytes), "incomplete within selection"), "Truncated VarInt must not read outside selection.");
+    require(!contains_line(interpret_packet_bytes(bytes), "2B integer"), "Fixed-width interpretations must require enough selected bytes.");
+    require(contains_line(interpret_packet_bytes({}), "No bytes selected"), "Empty payloads must work.");
+    bytes = {byte{0x1b}, byte{0x0a}, byte{0x41}, byte{0xff}};
+    require(contains_line(interpret_packet_bytes(bytes), "ASCII (. = non-printable): ..A."), "ASCII previews must not emit control characters.");
+    m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {99, vector<byte>(65536, byte{0})}, false};
+    entry.packet.payload.back() = byte{0x41};
+    m1tmc::TuiByteInspector inspector;
+    require(inspector.open(1, entry, "sequence 9"), "Maximum retained payload must open.");
+    entry.packet.payload.back() = byte{0};
+    inspector.key('$');
+    auto screen = inspector.render(vector<string>(24), 80);
+    require(inspector.offset == 65535 && contains_line(screen, "selected 1/8"), "End navigation must clamp selection to payload boundary.");
+    require(contains_line(screen, "[41]"), "Inspector must own a stable copy through the last payload byte.");
+    inspector.key('l');
+    require(inspector.offset == 65535, "Navigation must not cross the payload end.");
+    inspector.key('0');
+    inspector.key('h');
+    require(inspector.offset == 0, "Navigation must not underflow.");
+    inspector.key(']');
+    require(inspector.offset == 256, "Page navigation must reach beyond old preview limit.");
+    for (int index = 0; index < 100; ++index) inspector.key('+');
+    require(inspector.length == 64, "Byte selection must be bounded.");
+    screen = inspector.render(vector<string>(24), 80);
+    require(contains_line(screen, "ASCII") && contains_line(screen, "VarLong"), "Long selections must retain every interpretation in a small terminal.");
+    for (size_t row = 4; row + 2 < screen.size(); ++row) require(screen[row].size() <= 79, "Hex and interpretations must fit without silently clipping values.");
+    for (int index = 0; index < 100; ++index) inspector.key('-');
+    require(inspector.length == 1, "Byte selection must remain nonzero.");
+    inspector.key('t');
+    require(inspector.little_endian, "Endian toggle must work.");
+    inspector.render(vector<string>(24), 120);
+    inspector.key('j');
+    require(inspector.offset == 272, "Vertical cursor movement must follow rendered row width.");
+    entry.packet.payload.clear();
+    inspector.open(1, entry, "empty");
+    inspector.key('$');
+    inspector.key('j');
+    require(contains_line(inspector.render(vector<string>(24), 80), "No bytes selected"), "Empty inspection must render and navigate safely.");
+    entry.packet.payload.resize(65537);
+    require(!inspector.open(1, entry, "oversized"), "Inspector must enforce its snapshot memory limit.");
+    inspector.close();
+    require(!inspector.visible, "Close must release the snapshot view.");
+}
+
 void run_terminal_fixture(bool disconnect) {
     boost::asio::io_context context;
     PacketHistory history;
@@ -388,5 +465,6 @@ int main(int count, char** arguments) {
         test_analysis_filters_and_bookmarks();
         test_log_view();
         test_exclusions();
+        test_byte_inspector();
     }
 }

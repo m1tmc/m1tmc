@@ -3,6 +3,9 @@
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <limits>
 #include <iomanip>
 #include <sstream>
 
@@ -21,6 +24,65 @@ using std::size_t;
 using std::span;
 using std::string;
 using std::to_integer;
+
+std::vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian) {
+    using std::bit_cast;
+    using std::int32_t;
+    using std::int64_t;
+    using std::uint32_t;
+    using std::uint64_t;
+    using std::to_string;
+    std::vector<string> lines;
+    lines.push_back("Candidate interpretations of selection prefixes (not decoded fields)");
+    if (bytes.empty()) {
+        lines.push_back("No bytes selected.");
+        return lines;
+    }
+    const auto fixed = [&](size_t count) {
+        uint64_t value = 0;
+        for (size_t index = 0; index < count; ++index) value = (value << 8) | to_integer<unsigned int>(bytes[little_endian ? count - index - 1 : index]);
+        return value;
+    };
+    for (size_t count : {1U, 2U, 4U, 8U}) {
+        if (bytes.size() < count) continue;
+        const uint64_t value = fixed(count);
+        const uint64_t extended = count < 8 && (value & (uint64_t{1} << (count * 8 - 1))) ? value | (~uint64_t{0} << (count * 8)) : value;
+        lines.push_back(to_string(count) + "B integer: unsigned=" + to_string(value) + " signed=" + to_string(bit_cast<int64_t>(extended)));
+    }
+    ostringstream floats;
+    floats << std::setprecision(std::numeric_limits<double>::max_digits10);
+    if (bytes.size() >= 4) floats << "4B float=" << bit_cast<float>(static_cast<uint32_t>(fixed(4)));
+    if (bytes.size() >= 8) floats << "  8B double=" << bit_cast<double>(fixed(8));
+    if (!floats.str().empty()) lines.push_back(floats.str());
+    for (const size_t limit : {5U, 10U}) {
+        uint64_t value = 0;
+        string result = "incomplete within selection";
+        for (size_t index = 0; index < min(bytes.size(), limit); ++index) {
+            const auto part = to_integer<unsigned int>(bytes[index]);
+            if (index == limit - 1 && ((part & 0x80) || (part & 0x7f) > (limit == 5 ? 15U : 1U))) {
+                result = "invalid (overflow or excessive length)";
+                break;
+            }
+            value |= static_cast<uint64_t>(part & 0x7f) << (index * 7);
+            if (!(part & 0x80)) {
+                result = (limit == 5 ? to_string(bit_cast<int32_t>(static_cast<uint32_t>(value))) : to_string(bit_cast<int64_t>(value))) + " (" + to_string(index + 1) + "B consumed)";
+                break;
+            }
+        }
+        lines.push_back(string(limit == 5 ? "VarInt: " : "VarLong: ") + result);
+    }
+    string bits;
+    const auto first = to_integer<unsigned int>(bytes.front());
+    for (int bit = 7; bit >= 0; --bit) bits += first & (1U << bit) ? '1' : '0';
+    lines.push_back("First byte bits: " + bits + " (bit 7 -> bit 0)");
+    string ascii;
+    for (byte value : bytes.first(min(bytes.size(), size_t{64}))) {
+        const auto character = to_integer<unsigned int>(value);
+        ascii += character >= 32 && character <= 126 ? static_cast<char>(character) : '.';
+    }
+    lines.push_back("ASCII (. = non-printable): " + ascii);
+    return lines;
+}
 
 string packet_name(const MinecraftPacket& packet, const PacketContext& context) {
     return string(get_play_packet_name(packet.identifier, context).value_or("unknown"));

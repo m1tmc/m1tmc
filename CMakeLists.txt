@@ -17,7 +17,7 @@ option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSan
 add_executable(
     m1tmc
     src/control/DraftWorkspace.cpp
-    src/ui/TuiRepeater.cpp
+    src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp
     src/ui/TerminalLog.cpp
     src/ui/TuiModel.cpp
     src/ui/TerminalUi.cpp
@@ -766,7 +766,7 @@ if(BUILD_TESTING)
     target_sources(m1tmc_play_packet_capture_writer_tests PRIVATE src/capture/PlayPacketCaptureOptions.cpp)
     add_executable(m1tmc_tui_tests tests/TuiTests.cpp src/ui/TuiModel.cpp src/ui/TerminalUi.cpp src/control/PacketHistory.cpp src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
     target_include_directories(m1tmc_tui_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
-    target_sources(m1tmc_tui_tests PRIVATE src/ui/TerminalLog.cpp src/control/DraftWorkspace.cpp src/ui/TuiRepeater.cpp src/control/PacketDraftStore.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
+    target_sources(m1tmc_tui_tests PRIVATE src/ui/TerminalLog.cpp src/control/DraftWorkspace.cpp src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp src/control/PacketDraftStore.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
     target_link_libraries(m1tmc_tui_tests PRIVATE Threads::Threads ZLIB::ZLIB)
     target_compile_definitions(m1tmc_tui_tests PRIVATE BOOST_ASIO_NO_DEPRECATED)
     if(NOT MSVC)
