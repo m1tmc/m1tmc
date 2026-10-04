@@ -141,26 +141,34 @@ expected<CaptureRecord, string> parse_capture_record(string_view line) {
     }
 }
 
-CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, uint64_t)>& record, const std::function<void(uint64_t, string_view)>& problem) {
+CaptureReadStats scan_capture(std::istream& input, const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& record, const std::function<void(uint64_t, string_view)>& problem) {
     CaptureReadStats stats;
+    if (!input.good()) { stats.io_error = true; return stats; }
+    CaptureRecordLocation location;
+    location.fingerprint = 14695981039346656037ULL;
     string line;
     bool oversized = false;
     const auto consume = [&] {
-        ++stats.lines;
+        location.line = ++stats.lines;
         if (oversized) {
             ++stats.invalid;
             problem(stats.lines, "Record exceeds the 16 MiB line limit");
         } else {
             const auto parsed = parse_capture_record(line);
-            if (parsed) { ++stats.records; record(*parsed, stats.lines); }
+            if (parsed) { ++stats.records; record(*parsed, location); }
             else { ++stats.invalid; problem(stats.lines, parsed.error()); }
         }
+        location.offset += location.length;
+        location.length = 0;
+        location.fingerprint = 14695981039346656037ULL;
         line.clear();
         oversized = false;
     };
     try {
         auto* buffer = input.rdbuf();
         for (auto value = buffer->sbumpc(); value != std::char_traits<char>::eof(); value = buffer->sbumpc()) {
+            ++location.length;
+            location.fingerprint = (location.fingerprint ^ static_cast<unsigned char>(value)) * 1099511628211ULL;
             if (value == '\n') consume();
             else if (line.size() < CAPTURE_LINE_LIMIT) line.push_back(static_cast<char>(value));
             else oversized = true;
@@ -169,6 +177,16 @@ CaptureReadStats read_capture(std::istream& input, const std::function<void(cons
         stats.io_error = input.bad();
     } catch (const std::ios_base::failure&) { stats.io_error = true; }
     return stats;
+}
+
+uint64_t capture_fingerprint(string_view bytes) {
+    uint64_t fingerprint = 14695981039346656037ULL;
+    for (unsigned char value : bytes) fingerprint = (fingerprint ^ value) * 1099511628211ULL;
+    return fingerprint;
+}
+
+CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, uint64_t)>& record, const std::function<void(uint64_t, string_view)>& problem) {
+    return scan_capture(input, [&](const CaptureRecord& value, const CaptureRecordLocation& location) { record(value, location.line); }, problem);
 }
 
 }

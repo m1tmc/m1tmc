@@ -18,11 +18,13 @@ struct CaptureInspectionOptions {
     std::optional<std::string> event;
     std::uint64_t offset = 0;
     std::uint64_t limit = 20;
+    bool tui = false;
     bool details = false;
     bool sessions = false;
 };
 
 std::expected<CaptureInspectionOptions, std::string> parse_capture_inspection_options(std::span<const std::string_view> arguments);
+std::string describe_capture_record(const CaptureRecord& record, std::uint64_t line);
 int inspect_capture(std::istream& input, const CaptureInspectionOptions& options, std::ostream& output, std::ostream& errors);
 int run_capture_inspection(std::span<const std::string_view> arguments, std::ostream& output, std::ostream& errors);
 

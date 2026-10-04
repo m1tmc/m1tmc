@@ -1,3 +1,4 @@
+#include "ui/CaptureBrowser.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "control/ConsoleInput.hpp"
 #include "ui/TerminalUi.hpp"
@@ -174,6 +175,8 @@ optional<uint16_t> parse_held_item_slot(string_view slot_text) {
 int main(int argument_count, char* argument_values[]) {
     if (argument_count > 1 && string_view(argument_values[1]) == "inspect-capture") {
         vector<string_view> arguments(argument_values + 2, argument_values + argument_count);
+        const auto options = m1tmc::parse_capture_inspection_options(arguments);
+        if (options && options->tui) return m1tmc::run_capture_browser(*options, cout, cerr);
         return m1tmc::run_capture_inspection(arguments, cout, cerr);
     }
 

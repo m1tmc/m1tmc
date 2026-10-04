@@ -130,6 +130,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void back() {
+        if (view.back) { view.back(); return; }
         if (editing_filter) {
             editing_filter = false;
             filter_text.clear();
@@ -156,6 +157,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void navigate(int offset) {
+        if (view.navigate) { view.navigate(offset); return; }
         if (editing_filter || repeater.input_active() || intercept.input_active()) return;
         if (log_view.visible) log_view.navigate(offset, logs);
         else if (status_view || help_view) panel_offset = static_cast<size_t>(std::clamp(static_cast<int>(panel_offset) + offset, 0, 256));
@@ -176,6 +178,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (escape.size() >= 3 && value >= 0x40 && value <= 0x7e) {
                 if (escape == "\x1b[200~") pasting = true;
                 else if (escape == "\x1b[201~") pasting = false;
+                else if (!pasting && view.escape) view.escape(escape);
                 else if (!pasting && inspector.visible) {
                     if (escape == "\x1b[A" || escape == "\x1bOA") inspector.key('k');
                     else if (escape == "\x1b[B" || escape == "\x1bOB") inspector.key('j');
@@ -205,9 +208,14 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return;
         }
         if (pasting) {
+            if (view.paste) { view.paste(value); return; }
             if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024 : 64)) filter_text.push_back(static_cast<char>(value));
             else if (intercept.input_active()) intercept.paste_character(value);
             else repeater.paste_character(value);
+            return;
+        }
+        if (view.key) {
+            if (view.key(value)) context.stop();
             return;
         }
         if (intercept.input_active()) {
@@ -391,30 +399,34 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (escape == "\x1b" && !pasting) back();
             escape.clear();
         }
-        model.refresh(sessions(), history);
-        repeater.refresh(model.session);
-        intercept.refresh(model.session);
-        if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
+        if (!view.render) {
+            model.refresh(sessions(), history);
+            repeater.refresh(model.session);
+            intercept.refresh(model.session);
+            if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
+        }
         if (!writing) {
             winsize size{};
             if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0) {
                 context.stop();
                 return;
             }
-            auto lines = model.render(size.ws_col, size.ws_row, logs.recent());
-            const auto capture = status ? status() : vector<string>{"Capture: off"};
-            if (lines.size() >= 24 && !intercept.summary().empty()) lines[0] = "m1tmc | " + intercept.summary();
-            if (repeater.visible) lines = repeater.render(move(lines), size.ws_col);
-            if (lines.size() >= 24 && !capture.empty()) lines[lines.size() - 6] = capture.front();
-            if (intercept.visible) lines = intercept.render(move(lines), size.ws_col);
-            if (log_view.visible) lines = log_view.render(move(lines), logs);
-            else if (status_view || help_view) lines = panel(move(lines), size.ws_col, capture);
-            if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
-            if (editing_filter && lines.size() >= 2) {
-                const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
-                const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
-                const size_t available = size.ws_col > prefix.size() + 1 ? size.ws_col - prefix.size() - 1 : 0;
-                lines[lines.size() - 2] = prefix + filter_text.substr(filter_text.size() > available ? filter_text.size() - available : 0);
+            auto lines = view.render ? view.render(size.ws_col, size.ws_row) : model.render(size.ws_col, size.ws_row, logs.recent());
+            if (!view.render) {
+                const auto capture = status ? status() : vector<string>{"Capture: off"};
+                if (lines.size() >= 24 && !intercept.summary().empty()) lines[0] = "m1tmc | " + intercept.summary();
+                if (repeater.visible) lines = repeater.render(move(lines), size.ws_col);
+                if (lines.size() >= 24 && !capture.empty()) lines[lines.size() - 6] = capture.front();
+                if (intercept.visible) lines = intercept.render(move(lines), size.ws_col);
+                if (log_view.visible) lines = log_view.render(move(lines), logs);
+                else if (status_view || help_view) lines = panel(move(lines), size.ws_col, capture);
+                if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
+                if (editing_filter && lines.size() >= 2) {
+                    const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
+                    const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
+                    const size_t available = size.ws_col > prefix.size() + 1 ? size.ws_col - prefix.size() - 1 : 0;
+                    lines[lines.size() - 2] = prefix + filter_text.substr(filter_text.size() > available ? filter_text.size() - available : 0);
+                }
             }
             auto frame = make_shared<string>(entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[H\x1b[2J");
             entered = true;
@@ -436,6 +448,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         });
     }
 
+    TerminalView view;
     io_context& context;
     stream_descriptor input;
     stream_descriptor output;
@@ -476,6 +489,11 @@ bool TerminalUi::supported() {
 }
 
 TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception) : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception))) {
+    state->initialize();
+}
+
+TerminalUi::TerminalUi(io_context& context, TerminalView view) : state(make_shared<State>(context, SessionReader{}, HistorySnapshotReader{}, DraftWorkspaceAccess{}, StatusReader{}, InterceptionWorkspaceAccess{})) {
+    state->view = move(view);
     state->initialize();
 }
 

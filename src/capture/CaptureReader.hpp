@@ -40,9 +40,18 @@ struct CaptureReadStats {
     bool io_error = false;
 };
 
+struct CaptureRecordLocation {
+    std::uint64_t line = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t length = 0;
+    std::uint64_t fingerprint = 0;
+};
+
 inline constexpr std::size_t CAPTURE_LINE_LIMIT = 16 * 1024 * 1024;
 
 std::expected<CaptureRecord, std::string> parse_capture_record(std::string_view line);
+std::uint64_t capture_fingerprint(std::string_view bytes);
+CaptureReadStats scan_capture(std::istream& input, const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& record, const std::function<void(std::uint64_t, std::string_view)>& problem);
 CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, std::uint64_t)>& record, const std::function<void(std::uint64_t, std::string_view)>& problem);
 
 }

@@ -9,11 +9,21 @@
 
 namespace m1tmc {
 
+struct TerminalView {
+    std::function<bool(unsigned char)> key;
+    std::function<void(unsigned char)> paste;
+    std::function<void()> back;
+    std::function<void(int)> navigate;
+    std::function<std::vector<std::string>(std::size_t, std::size_t)> render;
+    std::function<void(std::string_view)> escape;
+};
+
 class TerminalUi {
 public:
     using StatusReader = std::function<std::vector<std::string>()>;
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
     TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {}, StatusReader status = {}, InterceptionWorkspaceAccess interception = {});
+    TerminalUi(boost::asio::io_context& context, TerminalView view);
     ~TerminalUi();
     void start();
     void stop();

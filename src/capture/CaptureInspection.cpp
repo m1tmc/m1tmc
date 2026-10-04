@@ -26,10 +26,11 @@ using std::unexpected;
 
 namespace {
 
-constexpr string_view HELP = "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] [--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details]\n"
+constexpr string_view HELP = "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] [--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--tui]\n"
     "Events: processed, injected, interception, delivery, interception_delivery.\n"
     "Records appear in file order. Packet filters match original, result or replacement IDs.\n"
     "--sequence requires --session; --sessions lists session counts instead of packets.\n"
+    "--tui opens the read-only browser; combine with session/direction/packet/sequence/event filters.\n"
     "Supports schema 3. Metadata captures have no bytes to decode. Exit 2 reports invalid records or incomplete reads.\n";
 
 expected<uint64_t, string> parse_number(string_view value, uint64_t maximum, bool hexadecimal = false) {
@@ -112,6 +113,7 @@ expected<CaptureInspectionOptions, string> parse_capture_inspection_options(span
     options.path = arguments.front();
     for (std::size_t index = 1; index < arguments.size(); ++index) {
         const auto option = arguments[index];
+        if (option == "--tui") { options.tui = true; continue; }
         if (option == "--details") { options.details = true; continue; }
         if (option == "--sessions") { options.sessions = true; continue; }
         if (++index == arguments.size()) return unexpected("Missing value for " + string(option));
@@ -139,7 +141,14 @@ expected<CaptureInspectionOptions, string> parse_capture_inspection_options(span
     }
     if (options.sequence && !options.session) return unexpected("--sequence requires --session because sequences are local to a session");
     if (options.sessions && (options.details || options.sequence)) return unexpected("--sessions cannot be combined with --details or --sequence");
+    if (options.tui && (options.sessions || options.details || options.offset != 0 || options.limit != 20)) return unexpected("--tui cannot use listing/detail pagination options");
     return options;
+}
+
+string describe_capture_record(const CaptureRecord& record, uint64_t line) {
+    std::ostringstream output;
+    print_record(output, record, line, true);
+    return output.str();
 }
 
 int inspect_capture(std::istream& input, const CaptureInspectionOptions& options, ostream& output, ostream& errors) {
@@ -189,6 +198,7 @@ int run_capture_inspection(span<const string_view> arguments, ostream& output, o
     if (arguments.size() == 1 && arguments.front() == "--help") { output << HELP; return 0; }
     const auto options = parse_capture_inspection_options(arguments);
     if (!options) { errors << safe_text(options.error()) << '\n' << HELP; return 1; }
+    if (options->tui) { errors << "Interactive browser must be launched through m1tmc inspect-capture.\n"; return 1; }
     std::error_code error;
     if (!std::filesystem::is_regular_file(options->path, error)) { errors << "Capture path must be a readable regular file.\n"; return 1; }
     std::ifstream input(options->path, std::ios::binary);

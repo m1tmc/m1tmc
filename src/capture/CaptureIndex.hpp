@@ -1,0 +1,47 @@
+#pragma once
+
+#include "capture/CaptureReader.hpp"
+
+#include <filesystem>
+#include <fstream>
+
+namespace m1tmc {
+
+struct CaptureIndexEntry {
+    CaptureRecordLocation location;
+    PacketContext context;
+    std::uint64_t sequence = 0;
+    std::uint64_t payload_size = 0;
+    std::size_t session = 0;
+    std::int32_t identifier = 0;
+    std::optional<std::int32_t> result_identifier;
+    std::optional<std::int32_t> replacement_identifier;
+    unsigned int event = 0;
+    bool has_payload = false;
+};
+
+class CaptureIndex {
+public:
+    explicit CaptureIndex(std::filesystem::path path, std::size_t maximum_records = 250000);
+    std::expected<void, std::string> open();
+    std::expected<CaptureRecord, std::string> load(std::size_t index);
+    const std::vector<CaptureIndexEntry>& entries() const { return records; }
+    const std::vector<std::string>& sessions() const { return session_ids; }
+    const CaptureReadStats& stats() const { return read_stats; }
+    const std::vector<std::string>& problems() const { return diagnostics; }
+    bool limited() const { return limit_reached; }
+    std::string name() const { return path.filename().string(); }
+    static std::string_view event_name(unsigned int event);
+
+private:
+    std::filesystem::path path;
+    std::ifstream input;
+    std::vector<CaptureIndexEntry> records;
+    std::vector<std::string> session_ids;
+    std::vector<std::string> diagnostics;
+    CaptureReadStats read_stats;
+    std::size_t maximum_records;
+    bool limit_reached = false;
+};
+
+}
