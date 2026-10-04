@@ -1,0 +1,48 @@
+#pragma once
+
+#include "protocol/MinecraftPacket.hpp"
+#include "protocol/PacketContext.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <istream>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace m1tmc {
+
+struct CapturedPacket {
+    std::int32_t identifier = 0;
+    std::uint64_t payload_size = 0;
+    std::optional<std::vector<std::byte>> payload;
+};
+
+struct CaptureRecord {
+    nlohmann::json fields;
+    PacketContext context;
+    std::string session;
+    std::uint64_t sequence = 0;
+    std::string event;
+    std::optional<CapturedPacket> original;
+    std::optional<CapturedPacket> result;
+    std::optional<CapturedPacket> replacement;
+    bool result_is_original = false;
+};
+
+struct CaptureReadStats {
+    std::uint64_t lines = 0;
+    std::uint64_t records = 0;
+    std::uint64_t invalid = 0;
+    bool io_error = false;
+};
+
+inline constexpr std::size_t CAPTURE_LINE_LIMIT = 16 * 1024 * 1024;
+
+std::expected<CaptureRecord, std::string> parse_capture_record(std::string_view line);
+CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, std::uint64_t)>& record, const std::function<void(std::uint64_t, std::string_view)>& problem);
+
+}

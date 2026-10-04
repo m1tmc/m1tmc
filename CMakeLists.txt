@@ -47,6 +47,8 @@ add_executable(
     src/control/ConsoleCommand.cpp
     src/control/PacketInjection.cpp
     src/capture/PlayPacketCaptureOptions.cpp
+    src/capture/CaptureReader.cpp
+    src/capture/CaptureInspection.cpp
     src/main.cpp
     src/events/PlayPacketEventSource.cpp
     src/events/PlayPacketEventDispatcher.cpp
@@ -839,4 +841,16 @@ if(BUILD_TESTING)
         target_link_options(m1tmc_tui_interception_tests PRIVATE -fsanitize=address,undefined)
     endif()
     add_test(NAME tui_interception_tests COMMAND m1tmc_tui_interception_tests)
+    add_executable(m1tmc_capture_reader_tests tests/CaptureReaderTests.cpp src/capture/CaptureReader.cpp src/capture/CaptureInspection.cpp src/capture/PlayPacketCaptureSerializer.cpp src/events/PlayPacketEventSource.cpp src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/protocol/play/PlayPacketObserver.cpp src/protocol/play/PlayPacketTransformer.cpp src/protocol/play/PlayPacketTransformPipeline.cpp src/protocol/play/PlayPacketEncoder.cpp src/protocol/play/rules/ForceDifficultyRule.cpp src/protocol/play/rules/ForceHeldItemSlotRule.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
+    target_link_libraries(m1tmc_capture_reader_tests PRIVATE m1tmc_packet_structure nlohmann_json::nlohmann_json)
+    if(MSVC)
+        target_compile_options(m1tmc_capture_reader_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_capture_reader_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_capture_reader_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_capture_reader_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME capture_reader_tests COMMAND m1tmc_capture_reader_tests)
 endif()

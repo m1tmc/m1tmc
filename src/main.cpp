@@ -1,3 +1,4 @@
+#include "capture/CaptureInspection.hpp"
 #include "control/ConsoleInput.hpp"
 #include "ui/TerminalUi.hpp"
 #include "auth/MinecraftAuthenticator.hpp"
@@ -171,6 +172,11 @@ optional<uint16_t> parse_held_item_slot(string_view slot_text) {
 }
 
 int main(int argument_count, char* argument_values[]) {
+    if (argument_count > 1 && string_view(argument_values[1]) == "inspect-capture") {
+        vector<string_view> arguments(argument_values + 2, argument_values + argument_count);
+        return m1tmc::run_capture_inspection(arguments, cout, cerr);
+    }
+
     if (argument_count < 7 || string_view(argument_values[1]) != "--mode") {
         cerr << "Usage: m1tmc --mode "
              << "<relay|offline-intercept|online-intercept|agent-intercept> "
@@ -181,7 +187,8 @@ int main(int argument_count, char* argument_values[]) {
              << "[--force-held-slot <0-8>] [--console <on|off>] [--tui <on|off>] "
              << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
              << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
-             << "<listen-address> <listen-port> <target-address> <target-port>\n";
+             << "<listen-address> <listen-port> <target-address> <target-port>\n"
+             << "Offline inspection: m1tmc inspect-capture --help\n";
         return 1;
     }
 
