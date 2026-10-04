@@ -609,7 +609,7 @@ if(BUILD_TESTING)
         src/protocol/play/rules/ForceHeldItemSlotRule.cpp
     )
 
-    target_include_directories(m1tmc_play_packet_event_tests PRIVATE src)
+    target_include_directories(m1tmc_play_packet_event_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
     target_link_libraries(m1tmc_play_packet_event_tests PRIVATE Threads::Threads)
 
     if(MSVC)

@@ -42,6 +42,7 @@ private:
     std::string input;
     std::size_t detail_offset = 0;
     std::optional<ConsoleAction> editing;
+    bool input_overflow = false;
 };
 
 }

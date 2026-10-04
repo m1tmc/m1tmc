@@ -90,7 +90,9 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     }
     if (event.delivery) {
         osyncstream output(cout);
-        output << "Send " << event.delivery->send_sequence << (event.delivery->written ? " written to socket" : " failed") << ", session=" << event.session_id;
+        if (event.delivery->held_sequence) output << "Interception release " << event.delivery->send_sequence << " (held " << *event.delivery->held_sequence << ")";
+        else output << "Send " << event.delivery->send_sequence;
+        output << (event.delivery->written ? " written to socket" : " failed") << ", session=" << event.session_id;
         if (!event.delivery->written) output << ": " << event.delivery->error;
         output << '\n';
         return;

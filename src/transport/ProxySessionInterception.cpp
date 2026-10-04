@@ -36,6 +36,7 @@ InterceptionSnapshot ProxySession::interception_snapshot() {
     snapshot.maximum_bytes = interception.byte_limit();
     if (snapshot.held) snapshot.remaining_ms = std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(interception.deadline() - PacketInterception::Clock::now()).count());
     snapshot.last_decision = last_interception_decision;
+    snapshot.last_write = last_interception_write;
     return snapshot;
 }
 
@@ -96,6 +97,7 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
     auto plaintext = !drop && action == "forward" ? interception.forward(sequence, compression_threshold) : interception.release(sequence, drop);
     if (!plaintext) return plaintext.error();
     cancel_interception_timeout();
+    vector<std::byte> encrypted_output;
     if (!plaintext->empty()) {
         auto& queue = context.direction == PacketDirection::ClientToServer ? server_writes : client_writes;
         auto& cipher = context.direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
@@ -110,15 +112,21 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
             close_connection();
             return "Interception encryption failed; session closed.";
         }
-        queue_write(context.direction, move(*encrypted), [this, direction = context.direction](const error_code& error, size_t count) {
-            auto& byte_count = direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
-            byte_count += count;
-            if (error) close_connection();
-        });
+        encrypted_output = move(*encrypted);
     }
     auto decision = play_event_source.make_interception_event(context, identifier, sequence, replacement ? "forward_edited" : move(action), frames, bytes);
     decision.interception->replacement = replacement;
+    const auto release_sequence = decision.sequence;
     publish_event(move(decision));
+    if (!encrypted_output.empty()) {
+        queue_write(context.direction, move(encrypted_output), [this, context, identifier, sequence, release_sequence](const error_code& error, size_t count) {
+            auto& byte_count = context.direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
+            byte_count += count;
+            publish_event(play_event_source.make_delivery_event(release_sequence, context, identifier, !error, error ? error.message() : "", sequence));
+            if (error) close_connection();
+        });
+    }
+    if (drop && plaintext->empty()) return "Held packet dropped; no followers to forward. Interception disarmed.";
     if (replacement) return "Edited held packet and unchanged followers queued. Interception disarmed; Minecraft acceptance is not confirmed.";
     return drop ? "Held packet dropped; later buffered packets queued unchanged. Interception disarmed." : "Held packet and buffered followers queued unchanged. Interception disarmed; Minecraft acceptance is not confirmed.";
 }

@@ -46,6 +46,7 @@ struct Fixture {
     vector<ConsoleCommand> commands;
     vector<byte> output;
     std::optional<PlayPacketInterception> last;
+    std::optional<m1tmc::PlayPacketDelivery> last_write;
 
     InterceptionSnapshot snapshot(uint64_t number) {
         if (number != 2 || !active) return {};
@@ -67,6 +68,7 @@ struct Fixture {
         result.maximum_bytes = queue.byte_limit();
         result.remaining_ms = queue.head() ? std::chrono::duration_cast<milliseconds>(queue.deadline() - now).count() : 0;
         result.last_decision = last;
+        result.last_write = last_write;
         return result;
     }
 
@@ -182,6 +184,31 @@ void test_disable_confirmation_during_match() {
     require(fixture.commands.empty() && fixture.queue.head(), "A hold arriving during disable confirmation must not be silently released.");
 }
 
+void test_oversized_input_and_write_status() {
+    Fixture fixture;
+    fixture.hold(42);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    view.key('e');
+    view.key(21);
+    for (const auto value : string("00 08")) view.paste_character(value);
+    for (int index = 0; index < 262144; ++index) view.paste_character(' ');
+    view.key('\n');
+    require(fixture.commands.empty() && !fixture.queue.edited() && view.input_active(), "An oversized paste must not save its valid but truncated prefix.");
+    require(contains(view.render(vector<string>(24), 120), "Input exceeds its limit"), "Input overflow must be visible.");
+    view.key(21);
+    for (const auto value : string("0008")) view.paste_character(value);
+    view.key('\n');
+    require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{8}, "Explicit clearing must allow a fresh edit after overflow.");
+    fixture.last_write = m1tmc::PlayPacketDelivery{100, true, "", 41};
+    view.refresh(2);
+    require(contains(view.render(vector<string>(24), 120), "held #41: written to socket (not Minecraft acceptance)"), "Write status must distinguish a prior held packet from the current one and avoid claiming acceptance.");
+    fixture.last_write = m1tmc::PlayPacketDelivery{101, false, "Operation cancelled", 41};
+    view.refresh(2);
+    require(contains(view.render(vector<string>(24), 120), "FAILED: Operation cancelled"), "The TUI must expose failed release writes.");
+}
+
 void test_held_editing() {
     Fixture fixture;
     fixture.hold(42);
@@ -252,6 +279,7 @@ int main() {
     require(m1tmc::encode_packet_hex(bytes) == "00afff" && *m1tmc::parse_packet_hex("00 Af FF") == bytes, "Hex editing must round-trip mixed-case byte pairs.");
     require(m1tmc::parse_packet_hex("-")->empty() && m1tmc::parse_packet_hex("")->empty(), "Empty payloads must be representable.");
     require(!m1tmc::parse_packet_hex("0") && !m1tmc::parse_packet_hex("zz") && !m1tmc::parse_packet_hex(string(131074, '0')), "Hex editing must reject malformed and oversized payloads.");
+    test_oversized_input_and_write_status();
     test_held_editing();
     test_arm_and_inspect();
     test_confirmations();

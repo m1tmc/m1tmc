@@ -178,4 +178,12 @@ int main() {
     require(edited_metadata["replacement"]["payload_size"] == 2 && !edited_metadata["replacement"].contains("payload_hex"), "Metadata capture must still omit edited bytes.");
     require(!edited_full.contains("delivery_status"), "Forwarding decisions must not claim delivery or Minecraft acceptance.");
 
+    const auto release_written = source.make_delivery_event(edited_forward.sequence, SERVERBOUND, 52, true, "", 42);
+    const json release_record = json::parse(serialize_play_packet_event_json(release_written));
+    require(release_record["event"] == "play_packet_interception_delivery" && release_record["release_sequence"] == edited_forward.sequence && release_record["held_sequence"] == 42 && release_record["delivery_status"] == "written", "Interception receipt must correlate the write with both the release and held packet.");
+    require(!release_record.contains("send_sequence") && !release_record.contains("original") && !release_record.contains("replacement"), "Release receipt must not masquerade as an injection or duplicate payloads.");
+    const auto release_failed = source.make_delivery_event(edited_forward.sequence, SERVERBOUND, 52, false, "Operation cancelled", 42);
+    const json failed_release_record = json::parse(serialize_play_packet_event_json(release_failed));
+    require(failed_release_record["delivery_status"] == "failed" && failed_release_record["error"] == "Operation cancelled", "Failed release receipts must preserve the failure reason.");
+
 }

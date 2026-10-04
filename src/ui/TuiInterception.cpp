@@ -89,7 +89,7 @@ string TuiInterception::summary() const {
 }
 
 bool TuiInterception::input_active() const { return editing.has_value() || confirmation.has_value(); }
-void TuiInterception::cancel_input() { editing.reset(); confirmation.reset(); input.clear(); }
+void TuiInterception::cancel_input() { editing.reset(); confirmation.reset(); input.clear(); input_overflow = false; }
 void TuiInterception::close() { cancel_input(); visible = false; }
 void TuiInterception::scroll(int offset) { detail_offset = static_cast<size_t>(clamp(static_cast<int>(detail_offset) + offset, 0, 8192)); }
 optional<PacketHistoryEntry> TuiInterception::inspection_packet() const {
@@ -100,7 +100,13 @@ optional<PacketHistoryEntry> TuiInterception::inspection_packet() const {
 
 void TuiInterception::paste_character(unsigned char value) {
     const size_t limit = editing == ConsoleAction::InterceptEdit ? 262144 : editing == ConsoleAction::InterceptEditField ? 8192 : 96;
-    if (editing && value >= 32 && value <= 126 && input.size() < limit) input.push_back(static_cast<char>(value));
+    if (!editing || value < 32 || value > 126) return;
+    if (input.size() == limit || input_overflow) {
+        input_overflow = true;
+        message = "Input exceeds its limit. Ctrl+U clears it; Esc cancels. Nothing will be saved.";
+        return;
+    }
+    input.push_back(static_cast<char>(value));
 }
 
 void TuiInterception::confirm(ConsoleAction action) {
@@ -143,7 +149,7 @@ void TuiInterception::key(unsigned char value) {
     if (editing) {
         if (value == '\r' || value == '\n') {
             reload();
-            if (!editing || !session || !access.command) return;
+            if (!editing || !session || !access.command || input_overflow) return;
             ConsoleCommand command{*editing};
             command.session = *session;
             command.sequence = input_sequence;
@@ -161,7 +167,7 @@ void TuiInterception::key(unsigned char value) {
             message = access.command(*session, command);
             reload();
             if (command.action != ConsoleAction::InterceptArm && workspace.held && workspace.held->sequence == input_sequence && workspace.edit_revision == input_revision) editing = command.action;
-        } else if (value == 21) input.clear();
+        } else if (value == 21) { input.clear(); input_overflow = false; message.clear(); }
         else if (value == 127 || value == 8) {
             if (!input.empty()) input.pop_back();
         } else paste_character(value);
@@ -183,6 +189,7 @@ void TuiInterception::key(unsigned char value) {
             message = access.command(*session, command);
             reload();
         } else {
+            input_overflow = false;
             input_sequence = workspace.held->sequence;
             input_revision = workspace.edit_revision;
             editing = value == 'e' ? ConsoleAction::InterceptEdit : ConsoleAction::InterceptEditField;
@@ -196,6 +203,7 @@ void TuiInterception::key(unsigned char value) {
         if (!workspace.ready || !session || !access.command) message = "Interception requires an active encrypted protocol-772 Play session.";
         else if (workspace.held) message = "Resolve the held packet before arming another rule.";
         else {
+            input_overflow = false;
             input = rule;
             editing = ConsoleAction::InterceptArm;
             message = "Enter direction, packet ID, and optional timeout in milliseconds (100..30000).";
@@ -220,6 +228,9 @@ vector<string> TuiInterception::render(vector<string> screen, size_t columns) co
     screen[4] = workspace.edited ? "EDITED locally (not sent). f + Enter forwards edits; r resets." : "Original held packet after automatic transforms. e hex | E field | c compare";
     screen[5] = "Timeout/overflow/disable discards edits and forwards original buffered traffic.";
     if (workspace.last_decision) screen[6] = "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence);
+    if (workspace.last_write && workspace.last_write->held_sequence) {
+        screen[7] = "Last release of held #" + to_string(*workspace.last_write->held_sequence) + (workspace.last_write->written ? ": written to socket (not Minecraft acceptance)" : ": FAILED: " + workspace.last_write->error);
+    }
     vector<string> lines;
     istringstream content(description);
     string line;

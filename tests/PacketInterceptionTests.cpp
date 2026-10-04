@@ -127,6 +127,22 @@ void test_small_packet_burst() {
     require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} && overflow.output.back() == byte{3}, "The larger frame budget must still enforce ordered overflow release.");
 }
 
+void test_disconnect_and_old_deadline() {
+    PacketInterception queue;
+    require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "Lifecycle fixture must arm.");
+    queue.offer(SLOT, C2S, 1, {byte{1}}, NOW);
+    require(queue.edit_field(1, "slotId=8").has_value(), "Lifecycle fixture must edit.");
+    const auto old_deadline = queue.deadline();
+    queue.clear();
+    require(!queue.head() && !queue.edited() && queue.queued_frames() == 0 && queue.queued_bytes() == 0 && queue.revision() == 0, "Close must clear the held frame, edits, followers and revision.");
+    require(!queue.expired(old_deadline) && !queue.forward(1, nullopt), "A delayed timeout or command must not release a closed hold.");
+    require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "A fresh lifecycle must arm independently.");
+    queue.offer(SLOT, C2S, 2, {byte{2}}, NOW + milliseconds(1000));
+    require(!queue.expired(old_deadline), "An old timer callback must not expire a newer hold early.");
+    require(!queue.edit_field(1, "slotId=3") && queue.head()->sequence == 2, "An old edit must not touch a fresh hold.");
+    require(queue.release(2, true)->empty() && !queue.head(), "Dropping a lone head must produce no socket bytes.");
+}
+
 void test_edit_lifecycle() {
     PacketInterception queue;
     require(queue.arm(C2S.direction, 52, milliseconds(30000)).has_value(), "Edit fixture must arm.");
@@ -215,6 +231,7 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 }
 
 int main() {
+    test_disconnect_and_old_deadline();
     test_edit_lifecycle();
     test_small_packet_burst();
     test_commands();

@@ -17,6 +17,7 @@ struct PlayPacketDelivery {
     std::uint64_t send_sequence;
     bool written;
     std::string error;
+    std::optional<std::uint64_t> held_sequence = {};
 };
 
 struct PlayPacketInterception {

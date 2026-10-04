@@ -19,6 +19,7 @@ struct InterceptionSnapshot {
     std::size_t maximum_bytes = 0;
     std::int64_t remaining_ms = 0;
     std::optional<PlayPacketInterception> last_decision;
+    std::optional<PlayPacketDelivery> last_write;
 };
 
 struct InterceptionWorkspaceAccess {

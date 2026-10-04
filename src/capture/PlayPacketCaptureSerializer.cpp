@@ -130,7 +130,7 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event, CapturePay
     ordered_json record;
     record["schema_version"] = 3;
     record["payload_mode"] = payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
-    record["event"] = event.interception ? "play_packet_interception" : event.delivery ? "play_packet_delivery" : event.injected ? "play_packet_injected" : "play_packet_processed";
+    record["event"] = event.interception ? "play_packet_interception" : event.delivery ? (event.delivery->held_sequence ? "play_packet_interception_delivery" : "play_packet_delivery") : event.injected ? "play_packet_injected" : "play_packet_processed";
     if (event.injected) {
         record["delivery_status"] = "queued";
         record["send_sequence"] = event.sequence;
@@ -163,7 +163,10 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event, CapturePay
         return record.dump();
     }
     if (event.delivery) {
-        record["send_sequence"] = event.delivery->send_sequence;
+        if (event.delivery->held_sequence) {
+            record["release_sequence"] = event.delivery->send_sequence;
+            record["held_sequence"] = *event.delivery->held_sequence;
+        } else record["send_sequence"] = event.delivery->send_sequence;
         record["delivery_status"] = event.delivery->written ? "written" : "failed";
         record["packet_id"] = original.identifier;
         record["error"] = event.delivery->written ? ordered_json(nullptr) : ordered_json(event.delivery->error);

@@ -320,7 +320,7 @@ vector<string> TuiModel::render(size_t columns, size_t rows, const vector<string
     const size_t width = min(columns - 1, size_t{199});
     rows = min(rows, size_t{70});
     vector<string> lines;
-    lines.push_back("m1tmc | M12.3 packet inspector | " + string(bookmarks_only ? "BOOKMARKS" : paused ? "PAUSED VIEW (traffic continues)" : "LIVE"));
+    lines.push_back("m1tmc | M12.4 packet inspector | " + string(bookmarks_only ? "BOOKMARKS" : paused ? "PAUSED VIEW (traffic continues)" : "LIVE"));
     string summary = "No active sessions. Join Minecraft through the proxy.";
     const auto current = find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return session && item.number == *session; });
     if (current != sessions.end()) {

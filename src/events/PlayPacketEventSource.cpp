@@ -62,11 +62,11 @@ PlayPacketEvent PlayPacketEventSource::make_base_event() {
     return event;
 }
 
-PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, string error) {
+PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, string error, std::optional<uint64_t> held_sequence) {
     auto event = make_base_event();
     event.original.context = context;
     event.original.identifier = identifier;
-    event.delivery = PlayPacketDelivery{send_sequence, written, move(error)};
+    event.delivery = PlayPacketDelivery{send_sequence, written, move(error), held_sequence};
     return event;
 }
 

@@ -69,6 +69,7 @@ private:
     std::string execute_interception_command(const ConsoleCommand& command);
     PacketInterception interception;
     std::optional<PlayPacketInterception> last_interception_decision;
+    std::optional<PlayPacketDelivery> last_interception_write;
     void start_relay();
     void publish_event(PlayPacketEvent event);
     std::optional<PacketHistory> packet_history;
