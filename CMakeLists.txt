@@ -14,8 +14,25 @@ find_package(ZLIB REQUIRED)
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v772/PlayPacketSchema.json" M1TMC_PLAY_PACKET_SCHEMA)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v772/PlayPacketSchema.json")
+configure_file(src/protocol/versions/v772/PlayPacketSchemaData.hpp.in generated/PlayPacketSchemaData.hpp @ONLY)
+add_library(m1tmc_packet_structure STATIC src/protocol/StructuredPacketDecoder.cpp src/protocol/PacketFieldEditor.cpp)
+target_include_directories(m1tmc_packet_structure PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(m1tmc_packet_structure PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(m1tmc_packet_structure PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(m1tmc_packet_structure PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+    target_compile_options(m1tmc_packet_structure PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(m1tmc_packet_structure INTERFACE -fsanitize=address,undefined)
+endif()
+
 add_executable(
     m1tmc
+    src/control/PacketInterception.cpp
     src/control/DraftWorkspace.cpp
     src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp
     src/ui/TerminalLog.cpp
@@ -33,6 +50,7 @@ add_executable(
     src/events/PlayPacketEventDispatcher.cpp
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
+    src/transport/ProxySessionInterception.cpp
     src/codec/VarInt.cpp
     src/codec/PacketReader.cpp
     src/codec/MinecraftFrameDecoder.cpp
@@ -78,6 +96,7 @@ target_link_libraries(
     PRIVATE
     Threads::Threads
     nlohmann_json::nlohmann_json
+    m1tmc_packet_structure
     OpenSSL::Crypto
     CURL::libcurl
     ZLIB::ZLIB
@@ -777,4 +796,32 @@ if(BUILD_TESTING)
         target_link_options(m1tmc_tui_tests PRIVATE -fsanitize=address,undefined)
     endif()
     add_test(NAME tui_tests COMMAND m1tmc_tui_tests)
+    foreach(target m1tmc_packet_history_tests m1tmc_packet_draft_tests m1tmc_tui_tests)
+        target_link_libraries(${target} PRIVATE m1tmc_packet_structure)
+    endforeach()
+    add_executable(m1tmc_packet_structure_tests tests/StructuredPacketTests.cpp)
+    target_link_libraries(m1tmc_packet_structure_tests PRIVATE m1tmc_packet_structure)
+    if(NOT MSVC)
+        target_compile_options(m1tmc_packet_structure_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME packet_structure_tests COMMAND m1tmc_packet_structure_tests)
+    add_executable(m1tmc_packet_field_tests tests/PacketFieldEditorTests.cpp)
+    target_link_libraries(m1tmc_packet_field_tests PRIVATE m1tmc_packet_structure)
+    if(NOT MSVC)
+        target_compile_options(m1tmc_packet_field_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME packet_field_tests COMMAND m1tmc_packet_field_tests)
+    add_executable(m1tmc_packet_interception_tests tests/PacketInterceptionTests.cpp src/control/PacketInterception.cpp src/control/ConsoleCommand.cpp src/control/PacketInjection.cpp src/codec/VarInt.cpp src/codec/PacketReader.cpp src/codec/MinecraftFrameDecoder.cpp src/codec/MinecraftFrameEncoder.cpp src/codec/MinecraftCompression.cpp src/protocol/MinecraftPacketEncoder.cpp src/protocol/MinecraftPacketDecoder.cpp src/protocol/play/PlayPacketDecoder.cpp src/crypto/AesCfb8Cipher.cpp)
+    target_include_directories(m1tmc_packet_interception_tests PRIVATE src)
+    target_link_libraries(m1tmc_packet_interception_tests PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
+    if(MSVC)
+        target_compile_options(m1tmc_packet_interception_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_packet_interception_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_packet_interception_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_packet_interception_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME packet_interception_tests COMMAND m1tmc_packet_interception_tests)
 endif()

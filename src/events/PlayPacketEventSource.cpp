@@ -70,4 +70,12 @@ PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequenc
     return event;
 }
 
+PlayPacketEvent PlayPacketEventSource::make_interception_event(const PacketContext& context, std::int32_t identifier, uint64_t held_sequence, string action, std::size_t frames, std::size_t bytes) {
+    auto event = make_base_event();
+    event.original.context = context;
+    event.original.identifier = identifier;
+    event.interception = PlayPacketInterception{held_sequence, move(action), frames, bytes};
+    return event;
+}
+
 }

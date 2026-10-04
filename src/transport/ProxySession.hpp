@@ -7,6 +7,8 @@
 #include "transport/ProxyMode.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include "control/PacketHistory.hpp"
+#include "control/PacketInterception.hpp"
+#include <boost/asio/steady_timer.hpp>
 #include "control/SessionSnapshot.hpp"
 #include "control/DraftWorkspace.hpp"
 #include "control/PacketDraftStore.hpp"
@@ -58,6 +60,12 @@ private:
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
     static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
     
+    void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
+    void schedule_interception_timeout();
+    void cancel_interception_timeout();
+    std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
+    std::string execute_interception_command(const ConsoleCommand& command);
+    PacketInterception interception;
     void start_relay();
     void publish_event(PlayPacketEvent event);
     std::optional<PacketHistory> packet_history;
@@ -105,6 +113,7 @@ private:
 
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;
+    boost::asio::steady_timer interception_timer;
     UpstreamTarget upstream_target;
     std::array<std::byte, RELAY_BUFFER_SIZE> client_receive_buffer{};
     std::array<std::byte, RELAY_BUFFER_SIZE> server_receive_buffer{};

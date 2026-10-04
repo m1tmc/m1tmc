@@ -1,6 +1,7 @@
 #include "control/PacketInspection.hpp"
 #include "control/PacketDraftStore.hpp"
 #include "control/PacketInjection.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -67,6 +68,14 @@ expected<void, string> PacketDraftStore::edit(uint64_t id, const vector<byte>& p
     draft.packet = move(replacement);
     retained_bytes = other_bytes + draft.original_payload.size() + max(draft.original_payload.size(), payload.size());
     return {};
+}
+
+expected<void, string> PacketDraftStore::edit_field(uint64_t id, std::string_view expression) {
+    const auto found = drafts.find(id);
+    if (found == drafts.end()) return unexpected("Draft does not exist in this session.");
+    const auto payload = edit_packet_field(found->second.packet, found->second.context, expression);
+    if (!payload) return unexpected(payload.error());
+    return edit(id, *payload);
 }
 
 optional<PacketDraft> PacketDraftStore::find(uint64_t id) const {

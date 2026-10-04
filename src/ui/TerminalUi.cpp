@@ -220,7 +220,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             }
             return;
         }
-        if (value == 'q' || value == 4) context.stop();
+        if (value == 4) context.stop();
         else if (inspector.visible) {
             if (value == 'u') inspector.close();
             else inspector.key(value);
@@ -313,6 +313,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "b bookmarks/unmarks a selected packet; B switches bookmark view.",
                 "Bookmarks survive history eviction, but expire on session closure.",
                 "n creates a draft from a packet or bookmark; v opens/closes drafts.",
+                "Drafts: E edits a typed field with path=value (e.g. x=101.5).",
+                "Nested paths: flags.onGround=true, location.x=-1, entityIds[0]=7.",
+                "Strings use JSON quotes; enum names or integers are accepted.",
+                "Typed edits require a fully decoded layout and keep its structure.",
                 "Drafts: e edits hex, Ctrl+U clears, Enter saves locally, Esc cancels.",
                 "Drafts: c compares, r resets, x deletes; s then Enter sends once.",
                 "A socket write does not confirm Minecraft accepted the packet.",

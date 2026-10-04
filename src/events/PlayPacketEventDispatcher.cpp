@@ -17,6 +17,7 @@ namespace {
 
 size_t event_storage_size(const PlayPacketEvent& event) {
     size_t bytes = sizeof(PlayPacketEvent) + event.session_id.capacity() + event.original.payload.capacity();
+    if (event.interception) bytes += event.interception->action.capacity();
     if (event.transform) {
         if (event.transform->packet) {
             bytes += event.transform->packet->payload.capacity();

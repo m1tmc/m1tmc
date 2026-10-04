@@ -6,12 +6,13 @@
 
 namespace m1tmc {
 
-enum class DraftAction { Edit, Reset, Delete, Send };
+enum class DraftAction { Edit, EditField, Reset, Delete, Send };
 
 struct DraftCommand {
     DraftAction action;
     std::uint64_t id;
     std::vector<std::byte> payload;
+    std::string expression = {};
 };
 
 struct DraftSendStatus {

@@ -84,6 +84,10 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
 
 void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     const auto direction = event.original.context.direction;
+    if (event.interception) {
+        osyncstream(cout) << "Interception " << event.interception->held_sequence << ": " << event.interception->action << ", " << get_direction_name(direction) << ", buffered=" << event.interception->buffered_frames << " frames/" << event.interception->buffered_bytes << " bytes, session=" << event.session_id << '\n';
+        return;
+    }
     if (event.delivery) {
         osyncstream output(cout);
         output << "Send " << event.delivery->send_sequence << (event.delivery->written ? " written to socket" : " failed") << ", session=" << event.session_id;

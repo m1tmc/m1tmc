@@ -262,6 +262,10 @@ struct DraftFixture {
             [this](auto) { return m1tmc::DraftWorkspaceSnapshot{store.snapshot(), sends}; },
             [this](auto, const auto& entry) { return store.create(entry); },
             [this](auto, const m1tmc::DraftCommand& command) -> string {
+                if (command.action == m1tmc::DraftAction::EditField) {
+                    const auto changed = store.edit_field(command.id, command.expression);
+                    return changed ? "Field updated. Nothing sent." : changed.error();
+                }
                 if (command.action == m1tmc::DraftAction::Delete) return store.erase(command.id) ? "Draft deleted." : "Missing draft.";
                 if (command.action == m1tmc::DraftAction::Edit || command.action == m1tmc::DraftAction::Reset) {
                     const auto changed = command.action == m1tmc::DraftAction::Edit ? store.edit(command.id, command.payload) : store.reset(command.id);
@@ -355,6 +359,49 @@ void test_repeater() {
 
 bool contains_line(const vector<string>& lines, string_view text) {
     return std::any_of(lines.begin(), lines.end(), [&](const string& line) { return line.find(text) != string::npos; });
+}
+
+void test_typed_repeater_edit() {
+    DraftFixture fixture;
+    m1tmc::TuiRepeater repeater(fixture.access());
+    repeater.refresh(1);
+    repeater.create({7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
+    auto type = [&](string_view expression) { repeater.key('E'); for (unsigned char c : expression) repeater.key(c); repeater.key('\r'); };
+    type("slotId=5");
+    require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must save locally without sending.");
+    type("slotId=9");
+    require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must retain existing packet validation and roll back invalid values.");
+    repeater.key('E');
+    for (unsigned char c : string("slotId=2")) repeater.paste_character(c);
+    repeater.paste_character('\r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Pasted newlines must not save typed edits.");
+    repeater.key(27);
+    repeater.key('\r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Escape must cancel typed edits.");
+    repeater.key('E');
+    for (unsigned char c : string("slotId=1")) repeater.key(c);
+    repeater.refresh(2);
+    repeater.key('\r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Session switches must cancel typed edits.");
+
+}
+
+void test_structured_inspection_view() {
+    PacketHistory history;
+    auto movement = packet(1, PacketDirection::ClientToServer, 0x1d, 25);
+    movement.original.payload[0] = byte{0x40};
+    movement.original.payload[1] = byte{0x59};
+    movement.original.payload[24] = byte{3};
+    history.record(movement);
+    TuiModel model;
+    model.refresh({{1, ProtocolState::Play, 772, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
+    string visible;
+    for (int page = 0; page < 12; ++page) {
+        for (const auto& line : model.render(120, 30, {})) visible += line + "\n";
+        model.scroll_detail(5);
+    }
+    require(visible.find("fully decoded layout") != string::npos && visible.find("x: 100") != string::npos && visible.find("@0+8") != string::npos, "Packet pane must show structured coordinates and byte ranges.");
+    require(visible.find("hasHorizontalCollision: true") != string::npos, "Nested flags must remain reachable by detail scrolling.");
 }
 
 void test_byte_inspector() {
@@ -466,5 +513,7 @@ int main(int count, char** arguments) {
         test_log_view();
         test_exclusions();
         test_byte_inspector();
+        test_structured_inspection_view();
+        test_typed_repeater_edit();
     }
 }

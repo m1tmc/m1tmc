@@ -1,4 +1,5 @@
 #include "control/PacketInspection.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
@@ -95,7 +96,7 @@ string describe_packet(const MinecraftPacket& packet, const PacketContext& conte
     if (!decoded) {
         output << "Fields: malformed typed payload\n";
     } else if (!decoded->has_value()) {
-        output << "Fields: no typed decoder\n";
+        output << "Fields: schema inspection below\n";
     } else if (const auto* slot = get_if<HeldItemSlotPacket>(&**decoded)) {
         output << "slot: " << slot->slot << '\n';
     } else if (const auto* difficulty = get_if<DifficultyPacket>(&**decoded)) {
@@ -103,6 +104,7 @@ string describe_packet(const MinecraftPacket& packet, const PacketContext& conte
     } else if (const auto* keep_alive = get_if<KeepAlivePacket>(&**decoded)) {
         output << "keep_alive_id: " << keep_alive->identifier << '\n';
     }
+    output << describe_packet_structure(decode_packet_structure(packet, context), packet.payload.size());
     output << "Hex: ";
     for (size_t index = 0; index < min(packet.payload.size(), size_t{256}); ++index) {
         output << hex << setfill('0') << setw(2) << to_integer<unsigned int>(packet.payload[index]);

@@ -19,12 +19,20 @@ struct PlayPacketDelivery {
     std::string error;
 };
 
+struct PlayPacketInterception {
+    std::uint64_t held_sequence;
+    std::string action;
+    std::size_t buffered_frames;
+    std::size_t buffered_bytes;
+};
+
 struct PlayPacketEvent {
     std::string session_id;
     bool injected = false;
     std::optional<std::uint64_t> replay_of;
     std::optional<std::uint64_t> draft_id;
     std::optional<PlayPacketDelivery> delivery;
+    std::optional<PlayPacketInterception> interception;
     std::uint64_t sequence = 0;
     std::int64_t timestamp_unix_us = 0;
     std::int64_t elapsed_us = 0;

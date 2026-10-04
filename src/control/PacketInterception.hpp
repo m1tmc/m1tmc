@@ -1,0 +1,51 @@
+#pragma once
+
+#include "control/PacketHistory.hpp"
+
+#include <chrono>
+#include <deque>
+#include <expected>
+
+namespace m1tmc {
+
+enum class InterceptionStep { Pass, Held, Buffered, TimeoutForward, OverflowForward };
+
+struct InterceptionResult {
+    InterceptionStep step;
+    std::vector<std::byte> output;
+};
+
+class PacketInterception {
+public:
+    using Clock = std::chrono::steady_clock;
+    explicit PacketInterception(std::size_t maximum_frames = 128, std::size_t maximum_bytes = 1024 * 1024);
+    std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::chrono::milliseconds timeout);
+    InterceptionResult offer(const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, Clock::time_point now);
+    std::expected<std::vector<std::byte>, std::string> release(std::uint64_t sequence, bool drop);
+    std::vector<std::byte> disable();
+    void clear();
+    bool blocks(PacketDirection direction) const;
+    bool armed() const;
+    bool expired(Clock::time_point now) const;
+    const std::optional<PacketHistoryEntry>& head() const;
+    Clock::time_point deadline() const;
+    std::size_t queued_frames() const;
+    std::size_t queued_bytes() const;
+    PacketDirection direction() const;
+    std::int32_t identifier() const;
+
+private:
+    std::vector<std::byte> drain(bool drop);
+    bool enabled = false;
+    PacketDirection selected_direction = PacketDirection::ClientToServer;
+    std::int32_t selected_identifier = 0;
+    std::chrono::milliseconds timeout{5000};
+    std::optional<PacketHistoryEntry> held;
+    Clock::time_point expires{};
+    std::deque<std::vector<std::byte>> frames;
+    std::size_t bytes = 0;
+    std::size_t maximum_frames;
+    std::size_t maximum_bytes;
+};
+
+}

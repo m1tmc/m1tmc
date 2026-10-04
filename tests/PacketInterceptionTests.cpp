@@ -1,0 +1,177 @@
+#include "control/PacketInterception.hpp"
+#include "control/PacketInjection.hpp"
+#include "codec/MinecraftFrameDecoder.hpp"
+#include "codec/MinecraftCompression.hpp"
+#include "crypto/AesCfb8Cipher.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
+
+#include <array>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+
+using m1tmc::AesCfb8Cipher;
+using m1tmc::ConsoleAction;
+using m1tmc::InterceptionStep;
+using m1tmc::MinecraftFrameDecoder;
+using m1tmc::MinecraftPacket;
+using m1tmc::MinecraftSharedSecret;
+using m1tmc::PacketContext;
+using m1tmc::PacketDirection;
+using m1tmc::PacketInterception;
+using m1tmc::ProtocolState;
+using m1tmc::decode_compressed_packet;
+using m1tmc::decode_minecraft_packet;
+using m1tmc::encode_injected_packet;
+using m1tmc::parse_console_command;
+using std::array;
+using std::byte;
+using std::int32_t;
+using std::nullopt;
+using std::optional;
+using std::runtime_error;
+using std::string;
+using std::vector;
+using std::chrono::milliseconds;
+
+constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext S2C{772, ProtocolState::Play, PacketDirection::ServerToClient};
+const MinecraftPacket SLOT{0x34, {byte{0}, byte{5}}};
+const PacketInterception::Clock::time_point NOW{};
+
+void require(bool condition, const string& message) {
+    if (!condition) throw runtime_error(message);
+}
+
+void test_commands() {
+    const auto armed = parse_console_command("intercept 2 c2s 0x34 30000");
+    require(armed && armed->action == ConsoleAction::InterceptArm && armed->session == 2 && armed->direction == C2S.direction && armed->packet.identifier == 52 && armed->timeout_ms == 30000, "Interception must retain the exact selector and timeout.");
+    const auto defaults = parse_console_command("intercept 1 s2c 10");
+    require(defaults && defaults->timeout_ms == 5000 && defaults->direction == S2C.direction, "Default timeout must be five seconds.");
+    require(parse_console_command("held 1")->action == ConsoleAction::InterceptInspect, "Held command must inspect.");
+    require(parse_console_command("intercept-off 1")->action == ConsoleAction::InterceptOff, "Disable command must parse.");
+    const auto forward = parse_console_command("forward-held 1 42");
+    const auto drop = parse_console_command("drop-held 1 42");
+    require(forward && forward->action == ConsoleAction::InterceptForward && forward->sequence == 42 && drop && drop->action == ConsoleAction::InterceptDrop, "Release commands must require a held sequence.");
+    for (const auto* command : {"intercept", "intercept 0 c2s 52", "intercept 1 any 52", "intercept 1 c2s -1", "intercept 1 c2s 0x", "intercept 1 c2s 2147483648", "intercept 1 c2s 52 99", "intercept 1 c2s 52 30001", "intercept 1 c2s 52 5000 extra", "held 1 extra", "intercept-off 1 extra", "forward-held 1", "drop-held 1 0", "drop-held 1 42 extra", "intercept 1 c2s 52 18446744073709551616"}) {
+        require(!parse_console_command(command), string("Invalid interception command accepted: ") + command);
+    }
+}
+
+void test_hold_and_release() {
+    PacketInterception queue;
+    require(queue.offer(SLOT, C2S, 1, {byte{1}}, NOW).output == vector<byte>{byte{1}}, "Interception must be transparent by default.");
+    require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "Rule should arm.");
+    require(queue.offer({53, {}}, C2S, 2, {byte{2}}, NOW).step == InterceptionStep::Pass && queue.armed(), "Nonmatching IDs must pass without disarming.");
+    require(queue.offer(SLOT, S2C, 3, {byte{3}}, NOW).step == InterceptionStep::Pass, "The same ID in the other direction must pass.");
+    auto packet = SLOT;
+    require(queue.offer(packet, C2S, 4, {byte{4}}, NOW).step == InterceptionStep::Held, "First match must be held.");
+    packet.payload[1] = byte{8};
+    require(queue.head()->packet.payload == SLOT.payload && queue.head()->sequence == 4, "Held inspection must own the outgoing packet.");
+    require(queue.blocks(C2S.direction) && !queue.blocks(S2C.direction) && !queue.armed(), "A hold must block only its direction and consume the one-shot rule.");
+    require(!queue.arm(S2C.direction, 10, milliseconds(5000)), "Rearming must not replace a held packet.");
+    require(queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW).step == InterceptionStep::Buffered, "Nonmatching followers must wait behind the head.");
+    require(queue.offer(SLOT, S2C, 6, {byte{6}}, NOW).output == vector<byte>{byte{6}}, "Opposite traffic must continue while held.");
+    require(!queue.release(5, true) && queue.queued_frames() == 2, "Stale or follower sequences must not release the head.");
+    const auto released = queue.release(4, true);
+    require(released && *released == vector<byte>{byte{5}}, "Drop must remove only the head, retaining followers in order.");
+    require(!queue.head() && !queue.armed() && queue.queued_bytes() == 0, "Release must disarm and reset budgets.");
+    require(queue.offer(SLOT, C2S, 7, {byte{7}}, NOW).step == InterceptionStep::Pass, "One-shot release must not intercept the next match.");
+    require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "Rearming after release should work.");
+    queue.offer(SLOT, C2S, 8, {byte{8}}, NOW);
+    require(!queue.release(4, true) && queue.head()->sequence == 8, "An earlier hold command must not affect a newly held packet.");
+    require(queue.disable() == vector<byte>{byte{8}} && !queue.head(), "Disable must release unchanged.");
+    require(!queue.arm(C2S.direction, -1, milliseconds(5000)) && !queue.arm(C2S.direction, 52, milliseconds(99)), "Invalid rules must be rejected by the backend too.");
+}
+
+void test_limits_and_deadline() {
+    PacketInterception queue(2, 3);
+    require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Short timeout should arm.");
+    queue.offer(SLOT, C2S, 1, {byte{1}}, NOW);
+    queue.offer({99, {}}, C2S, 2, {byte{2}}, NOW + milliseconds(99));
+    require(!queue.expired(NOW + milliseconds(99)) && queue.expired(NOW + milliseconds(100)), "Followers must not extend the head deadline.");
+    const auto timeout = queue.offer({99, {}}, C2S, 3, {byte{3}}, NOW + milliseconds(100));
+    require(timeout.step == InterceptionStep::TimeoutForward && timeout.output == vector<byte>{byte{1}, byte{2}, byte{3}}, "Timeout must forward the held prefix before the current frame.");
+    require(!queue.head() && !queue.armed(), "Timeout must disarm.");
+    for (const bool byte_limit : {false, true}) {
+        require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Limit test should arm.");
+        queue.offer(SLOT, C2S, 4, {byte{4}}, NOW);
+        if (!byte_limit) queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW);
+        const auto result = queue.offer({99, {}}, C2S, 6, byte_limit ? vector<byte>{byte{5}, byte{6}, byte{7}} : vector<byte>{byte{6}}, NOW);
+        require(result.step == InterceptionStep::OverflowForward, "Both frame and byte limits must forward on overflow.");
+        require(result.output == (byte_limit ? vector<byte>{byte{4}, byte{5}, byte{6}, byte{7}} : vector<byte>{byte{4}, byte{5}, byte{6}}), "Overflow must preserve the full prefix and current frame in order.");
+        require(!queue.armed() && !queue.head() && queue.queued_bytes() == 0, "Overflow must release all held memory and disarm.");
+    }
+    require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Oversized test should arm.");
+    const auto oversized = queue.offer({52, vector<byte>(65537)}, C2S, 7, {byte{7}}, NOW);
+    require(oversized.step == InterceptionStep::OverflowForward && oversized.output == vector<byte>{byte{7}}, "Compressed large payloads must not bypass the inspection payload limit.");
+    require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Clear test should arm.");
+    queue.offer(SLOT, C2S, 8, {byte{8}}, NOW);
+    queue.clear();
+    require(!queue.head() && !queue.blocks(C2S.direction) && queue.disable().empty(), "Session closure must discard retained frames without forwarding.");
+}
+
+void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context) {
+    PacketInterception queue;
+    const MinecraftPacket prefix{0x7FFF, {byte{1}}};
+    const MinecraftPacket target{0x7FFE, vector<byte>(1024, byte{2})};
+    const MinecraftPacket follower{0x7FFD, {byte{3}}};
+    const MinecraftPacket suffix{0x7FFC, {byte{4}}};
+    MinecraftSharedSecret secret{};
+    auto encryptor = AesCfb8Cipher::create_encryptor(secret);
+    auto decryptor = AesCfb8Cipher::create_decryptor(secret);
+    require(encryptor && decryptor, "Ciphers must initialize.");
+    MinecraftFrameDecoder decoder;
+    const auto write = [&](const vector<byte>& bytes) {
+        const auto encrypted = encryptor->process(bytes);
+        require(encrypted.has_value(), "Released plaintext must encrypt.");
+        for (const auto value : *encrypted) {
+            const auto decoded = decryptor->process(array<byte, 1>{value});
+            require(decoded.has_value(), "Continuous stream must decrypt through arbitrary fragmentation.");
+            decoder.append(*decoded);
+        }
+    };
+    const auto frame = [&](const MinecraftPacket& packet) {
+        const auto encoded = encode_injected_packet(packet, context, threshold);
+        require(encoded.has_value(), "Fixture packet must encode.");
+        return *encoded;
+    };
+    write(frame(prefix));
+    require(queue.arm(context.direction, target.identifier, milliseconds(5000)).has_value(), "Stream test should arm.");
+    const auto held = queue.offer(target, context, 2, frame(target), NOW);
+    const auto buffered = queue.offer(follower, context, 3, frame(follower), NOW);
+    require(held.output.empty() && buffered.output.empty(), "Held packets must not advance the destination cipher.");
+    const auto released = queue.release(2, drop);
+    require(released.has_value(), "Stream release should succeed.");
+    write(*released);
+    write(frame(suffix));
+    const vector<MinecraftPacket> expected = drop ? vector<MinecraftPacket>{prefix, follower, suffix} : vector<MinecraftPacket>{prefix, target, follower, suffix};
+    for (const auto& packet : expected) {
+        const auto next = decoder.next_frame();
+        require(next && next->has_value(), "Released ciphertext must contain complete ordered frames.");
+        auto body = (**next).packet_data;
+        if (threshold) {
+            const auto uncompressed = decode_compressed_packet(body, *threshold);
+            require(uncompressed.has_value(), "Released compression must remain valid.");
+            body = *uncompressed;
+        }
+        const auto decoded = decode_minecraft_packet(body);
+        require(decoded && decoded->identifier == packet.identifier && decoded->payload == packet.payload, "Dropping or forwarding the head must preserve prefix, followers, suffix and cipher state.");
+    }
+    require(!decoder.next_frame()->has_value(), "Drop must not leak an extra frame.");
+}
+
+}
+
+int main() {
+    test_commands();
+    test_hold_and_release();
+    test_limits_and_deadline();
+    for (const auto& context : {C2S, S2C}) {
+        for (const auto threshold : array<optional<int32_t>, 3>{nullopt, 0, 256}) {
+            test_encrypted_stream(false, threshold, context);
+            test_encrypted_stream(true, threshold, context);
+        }
+    }
+}

@@ -30,6 +30,10 @@ PlayPacketEvent event(std::uint64_t sequence, std::size_t size) {
 
 int main() {
     PacketHistory history(2, 4);
+    auto decision = event(99, 0);
+    decision.interception = m1tmc::PlayPacketInterception{1, "held", 1, 4};
+    history.record(decision);
+    require(!history.find(99), "Interception decisions must not create fake replayable packets.");
     auto first = event(1, 2);
     history.record(first);
     first.original.payload[0] = byte{8};

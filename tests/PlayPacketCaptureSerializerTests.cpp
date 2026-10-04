@@ -162,4 +162,12 @@ int main() {
     const auto failed = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, false, "Connection closed");
     const json failed_record = json::parse(serialize_play_packet_event_json(failed));
     require(failed_record["delivery_status"] == "failed" && failed_record["error"] == "Connection closed", "Failed writes must record their error.");
+    const auto held = source.make_interception_event(SERVERBOUND, 52, 42, "held", 1, 4);
+    const json held_record = json::parse(serialize_play_packet_event_json(held));
+    require(held_record["event"] == "play_packet_interception" && held_record["held_sequence"] == 42 && held_record["action"] == "held", "Interception must correlate a separate decision event with the held packet.");
+    require(held_record["buffered_frames"] == 1 && held_record["buffered_bytes"] == 4 && held_record["packet_id"] == 52 && held_record["direction"] == "client_to_server", "Interception capture must describe its selector and queue.");
+    require(!held_record.contains("original") && !held_record.contains("result") && !held_record.contains("delivery_status"), "A hold decision must not claim packet delivery or duplicate payloads.");
+    const auto released = source.make_interception_event(SERVERBOUND, 52, 42, "timeout_forward", 3, 24);
+    require(released.sequence > held.sequence && released.session_id == held.session_id, "Interception decisions must retain session identity and distinct event sequences.");
+
 }

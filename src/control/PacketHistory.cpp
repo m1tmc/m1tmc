@@ -18,6 +18,7 @@ using std::uint64_t;
 PacketHistory::PacketHistory(size_t maximum_entries, size_t maximum_bytes) : maximum_entries(maximum_entries), maximum_bytes(maximum_bytes) {}
 
 void PacketHistory::record(const PlayPacketEvent& event) {
+    if (event.delivery || event.interception) return;
     const auto size = event.original.payload.size();
     if (maximum_entries == 0 || size > maximum_bytes || size > 65536) {
         ++skipped;

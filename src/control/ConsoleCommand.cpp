@@ -52,6 +52,7 @@ expected<ConsoleCommand, string> parse_draft_command(istringstream& input, const
     if (action == "reset-draft") command.action = ConsoleAction::DraftReset;
     if (action == "drafts") command.action = ConsoleAction::DraftList;
     if (action == "show-draft") command.action = ConsoleAction::DraftInspect;
+    if (action == "set-field") command.action = ConsoleAction::DraftEditField;
     if (action == "edit-draft") command.action = ConsoleAction::DraftEdit;
     if (action == "send-draft") command.action = ConsoleAction::DraftSend;
     if (action == "delete-draft") command.action = ConsoleAction::DraftDelete;
@@ -73,6 +74,12 @@ expected<ConsoleCommand, string> parse_draft_command(istringstream& input, const
         command.sequence = identifier;
     } else {
         command.draft_id = identifier;
+    }
+    if (command.action == ConsoleAction::DraftEditField) {
+        std::getline(input >> std::ws, command.expression);
+        const auto equals = command.expression.find('=');
+        if (equals == string::npos || equals == 0 || equals + 1 == command.expression.size()) return unexpected("Use: set-field <session> <draft-id> <path>=<value>");
+        return command;
     }
     if (command.action == ConsoleAction::DraftEdit) {
         if (!(input >> payload)) {
@@ -105,8 +112,32 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
         }
         return ConsoleCommand{action == "help" ? ConsoleAction::Help : ConsoleAction::Sessions};
     }
-    if (action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
+    if (action == "set-field" || action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
+    }
+    if (action == "intercept" || action == "held" || action == "forward-held" || action == "drop-held" || action == "intercept-off") {
+        ConsoleCommand command{ConsoleAction::InterceptArm};
+        if (action == "held") command.action = ConsoleAction::InterceptInspect;
+        if (action == "forward-held") command.action = ConsoleAction::InterceptForward;
+        if (action == "drop-held") command.action = ConsoleAction::InterceptDrop;
+        if (action == "intercept-off") command.action = ConsoleAction::InterceptOff;
+        if (!(input >> session) || !parse_positive_number(session, command.session)) return unexpected("Session must be a positive integer.");
+        if (command.action == ConsoleAction::InterceptArm) {
+            if (!(input >> direction >> identifier)) return unexpected("Use: intercept <session> <c2s|s2c> <packet-id> [timeout-ms]");
+            const auto filter = parse_console_command("send " + session + " " + direction + " " + identifier + " -");
+            if (!filter) return unexpected(filter.error());
+            command.direction = filter->direction;
+            command.packet.identifier = filter->packet.identifier;
+            string timeout;
+            if (input >> timeout) {
+                if (!parse_positive_number(timeout, command.timeout_ms) || command.timeout_ms < 100 || command.timeout_ms > 30000) return unexpected("Interception timeout must be 100..30000 milliseconds.");
+            }
+        } else if (command.action == ConsoleAction::InterceptForward || command.action == ConsoleAction::InterceptDrop) {
+            string sequence;
+            if (!(input >> sequence) || !parse_positive_number(sequence, command.sequence)) return unexpected("A positive held sequence is required.");
+        }
+        if (input >> extra) return unexpected("Unexpected command arguments.");
+        return command;
     }
     if (action == "history" || action == "inspect" || action == "replay") {
         ConsoleCommand command{action == "history" ? ConsoleAction::History : action == "inspect" ? ConsoleAction::Inspect : ConsoleAction::Replay};

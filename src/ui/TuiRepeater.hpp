@@ -24,7 +24,7 @@ public:
 
 private:
     const PacketDraft* selected_draft() const;
-    void execute(DraftAction action, std::vector<std::byte> payload = {});
+    void execute(DraftAction action, std::vector<std::byte> payload = {}, std::string expression = {});
     void reload();
 
     DraftWorkspaceAccess access;
@@ -34,6 +34,7 @@ private:
     std::size_t detail_offset = 0;
     bool comparing = false;
     bool editing = false;
+    bool editing_field = false;
     bool confirming = false;
     std::string input;
 };

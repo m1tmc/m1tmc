@@ -66,6 +66,7 @@ const PacketDraft* TuiRepeater::selected_draft() const {
 
 void TuiRepeater::cancel_input() {
     editing = false;
+    editing_field = false;
     confirming = false;
     input.clear();
 }
@@ -137,15 +138,15 @@ void TuiRepeater::move_selection(int offset) {
 }
 
 void TuiRepeater::scroll(int offset) {
-    detail_offset = static_cast<size_t>(std::clamp(static_cast<long long>(detail_offset) + offset, 0LL, 256LL));
+    detail_offset = static_cast<size_t>(std::clamp(static_cast<long long>(detail_offset) + offset, 0LL, 4096LL));
 }
 
-void TuiRepeater::execute(DraftAction action, vector<byte> payload) {
+void TuiRepeater::execute(DraftAction action, vector<byte> payload, string expression) {
     if (!session || !selected || !access.command) {
         message = "Select a draft in an active session.";
         return;
     }
-    message = access.command(*session, {action, *selected, move(payload)});
+    message = access.command(*session, {action, *selected, move(payload), move(expression)});
     reload();
 }
 
@@ -167,16 +168,19 @@ void TuiRepeater::key(unsigned char value) {
     }
     if (editing) {
         if (value == '\r' || value == '\n') {
-            const auto payload = parse_draft_hex(input);
-            if (!payload) message = payload.error();
-            else execute(DraftAction::Edit, *payload);
+            if (editing_field) execute(DraftAction::EditField, {}, input);
+            else {
+                const auto payload = parse_draft_hex(input);
+                if (!payload) message = payload.error();
+                else execute(DraftAction::Edit, *payload);
+            }
             cancel_input();
         } else if (value == 21) input.clear();
         else if (value == 127 || value == 8) {
             if (!input.empty()) input.pop_back();
         } else if (value >= 32 && value <= 126) {
-            if (input.size() < 131072) input.push_back(static_cast<char>(value));
-            else message = "Hex editor limit reached (64 KiB).";
+            if (input.size() < (editing_field ? size_t{8192} : size_t{131072})) input.push_back(static_cast<char>(value));
+            else message = editing_field ? "Field edit limit reached (8192 characters)." : "Hex editor limit reached (64 KiB).";
         }
         return;
     }
@@ -185,7 +189,10 @@ void TuiRepeater::key(unsigned char value) {
         message = "No draft selected. Press v, select a packet, then n.";
         return;
     }
-    if (value == 'e') {
+    if (value == 'E') {
+        input.clear();
+        editing = editing_field = true;
+    } else if (value == 'e') {
         input = hex_payload(draft->packet.payload);
         editing = true;
     } else if (value == 's') confirming = true;
@@ -202,7 +209,7 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
     const size_t left_width = width / 2;
     const size_t right_width = width - left_width - 3;
     const size_t body_rows = screen.size() - 11;
-    screen[0] = "m1tmc | M11.4 repeater | Editing never sends packets";
+    screen[0] = "m1tmc | M11.6 repeater | Editing never sends packets";
     screen[2] = "Drafts: " + to_string(workspace.drafts.size()) + " / 32 | session-local; original and edited payloads retained";
     screen[3] = "Send: none | Socket write does not confirm Minecraft acceptance.";
     const auto* draft = selected_draft();
@@ -236,12 +243,12 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
         screen[5 + row] = pane(left, start + row < details.size() ? details[start + row] : "");
     }
     screen[screen.size() - 2] = message;
-    screen.back() = "Esc packets | u bytes | e edit | c compare | r reset | x delete | s send | ? help | q quit";
+    screen.back() = "E field | e hex | c compare | r reset | s send | u bytes | Esc packets | ? help";
     if (editing) {
-        const string prefix = "Hex (Ctrl+U clear): ";
+        const string prefix = editing_field ? "Field path=value: " : "Hex (Ctrl+U clear): ";
         const size_t available = width - prefix.size();
         screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
-        screen.back() = "Enter saves locally | Esc cancels | Backspace deletes | - means empty payload";
+        screen.back() = editing_field ? "Enter saves | Esc cancels | Ctrl+U clears | Strings use JSON quotes" : "Enter saves locally | Esc cancels | Backspace deletes | - means empty payload";
     } else if (confirming && draft) {
         screen[screen.size() - 2] = "SEND draft " + to_string(draft->id) + " to " + (draft->context.direction == PacketDirection::ClientToServer ? "server" : "client") + " in session " + to_string(*session) + "?";
         screen.back() = "Enter sends once | Esc cancels | Minecraft acceptance is not confirmed";

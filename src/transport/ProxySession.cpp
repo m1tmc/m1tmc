@@ -95,6 +95,7 @@ ProxySession::ProxySession(
     std::shared_ptr<AgentKeyStore> agent_key_store
 ) : client_socket(move(client_socket)),
       server_socket(input_output_context),
+      interception_timer(input_output_context),
       upstream_target(move(upstream_target)),
       proxy_mode(proxy_mode),
       play_packet_transform_config(move(play_packet_transform_config)),
@@ -553,6 +554,12 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    cancel_interception_timeout();
+    if (interception.head()) {
+        const auto& head = *interception.head();
+        publish_event(play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes()));
+    }
+    interception.clear();
     client_writes.cancel(boost::asio::error::operation_aborted);
     server_writes.cancel(boost::asio::error::operation_aborted);
 
@@ -746,7 +753,9 @@ std::string ProxySession::draft_command(const DraftCommand& request) {
     ConsoleCommand command{ConsoleAction::DraftEdit};
     command.draft_id = request.id;
     command.packet.payload = request.payload;
+    command.expression = request.expression;
     switch (request.action) {
+        case DraftAction::EditField: command.action = ConsoleAction::DraftEditField; break;
         case DraftAction::Edit: command.action = ConsoleAction::DraftEdit; break;
         case DraftAction::Reset: command.action = ConsoleAction::DraftReset; break;
         case DraftAction::Delete: command.action = ConsoleAction::DraftDelete; break;
@@ -761,7 +770,7 @@ void ProxySession::enable_history() {
 
 void ProxySession::publish_event(PlayPacketEvent event) {
     track_draft_send(draft_sends, event);
-    if (packet_history && !event.delivery) {
+    if (packet_history && !event.delivery && !event.interception) {
         packet_history->record(event);
     }
     if (play_event_dispatcher) {
@@ -770,6 +779,16 @@ void ProxySession::publish_event(PlayPacketEvent event) {
 }
 
 std::string ProxySession::execute_packet_command(const ConsoleCommand& command) {
+    switch (command.action) {
+        case ConsoleAction::InterceptArm:
+        case ConsoleAction::InterceptInspect:
+        case ConsoleAction::InterceptForward:
+        case ConsoleAction::InterceptDrop:
+        case ConsoleAction::InterceptOff:
+            return execute_interception_command(command);
+        default:
+            break;
+    }
     if (!packet_history) {
         return "History is disabled.";
     }
@@ -777,6 +796,7 @@ std::string ProxySession::execute_packet_command(const ConsoleCommand& command) 
         case ConsoleAction::DraftCreate:
         case ConsoleAction::DraftList:
         case ConsoleAction::DraftInspect:
+        case ConsoleAction::DraftEditField:
         case ConsoleAction::DraftEdit:
         case ConsoleAction::DraftSend:
         case ConsoleAction::DraftCompare:
@@ -824,6 +844,10 @@ std::string ProxySession::execute_draft_command(const ConsoleCommand& command) {
     if (command.action == ConsoleAction::DraftInspect) {
         return packet_drafts.inspect(command.draft_id);
     }
+    if (command.action == ConsoleAction::DraftEditField) {
+        const auto edited = packet_drafts.edit_field(command.draft_id, command.expression);
+        return edited ? "Field updated. Nothing sent." : edited.error();
+    }
     if (command.action == ConsoleAction::DraftEdit) {
         const auto edited = packet_drafts.edit(command.draft_id, command.packet.payload);
         return edited ? "Draft updated. Nothing sent." : edited.error();
@@ -853,6 +877,7 @@ std::string ProxySession::inject_packet(const MinecraftPacket& packet, PacketDir
     if (!can_inject()) {
         return "Injection requires an active encrypted protocol-772 Play session.";
     }
+    if (interception.blocks(direction)) return "Injection blocked while a packet is held in this direction; forward or drop it first.";
     const PacketContext context{*client_protocol_version, protocol_state, direction};
     auto frame = encode_injected_packet(packet, context, compression_threshold);
     if (!frame) {
@@ -1682,6 +1707,10 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
         const MinecraftFrame& wire_frame = **decoded_frame;
         const optional<int32_t> frame_compression_threshold = compression_threshold;
         const ProtocolState frame_protocol_state = protocol_state;
+        if (frame_protocol_state != ProtocolState::Play && interception.blocks(PacketDirection::ClientToServer)) {
+            close_connection();
+            return nullopt;
+        }
         vector<std::byte> decoded_packet_data;
 
         if (frame_compression_threshold) {
@@ -1712,6 +1741,7 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
         }
 
         vector<std::byte> transformed_wire_packet_data = wire_frame.packet_data;
+        optional<PlayPacketEvent> processed_event;
 
         if (frame_protocol_state == ProtocolState::Play) {
             auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
@@ -1737,15 +1767,15 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
                 return nullopt;
             }
 
-            publish_event(move(event));
             if (!applied_transform->has_value()) {
+                publish_event(move(event));
                 continue;
             }
-
+            processed_event.emplace(move(event));
             transformed_wire_packet_data = move(**applied_transform);
         }
 
-        const auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);
+        auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);
 
         if (!encoded_frame) {
             osyncstream(cout) << "Client -> server transformed Minecraft frame could not be encoded.\n";
@@ -1753,7 +1783,11 @@ optional<vector<std::byte>> ProxySession::process_agent_client_plaintext_data(sp
             return nullopt;
         }
 
-        transformed_stream.insert(transformed_stream.end(), encoded_frame->begin(), encoded_frame->end());
+        if (processed_event) {
+            stage_interception(move(*processed_event), move(*encoded_frame), transformed_stream);
+        } else {
+            transformed_stream.insert(transformed_stream.end(), encoded_frame->begin(), encoded_frame->end());
+        }
     }
 
     return transformed_stream;
@@ -1812,6 +1846,10 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
         const optional<int32_t> frame_compression_threshold = compression_threshold;
 
         const ProtocolState frame_protocol_state = protocol_state;
+        if (frame_protocol_state != ProtocolState::Play && interception.blocks(PacketDirection::ServerToClient)) {
+            close_connection();
+            return nullopt;
+        }
         vector<std::byte> decoded_packet_data;
 
         if (frame_compression_threshold) {
@@ -1845,6 +1883,7 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
         }
 
         vector<std::byte> transformed_wire_packet_data = wire_frame.packet_data;
+        optional<PlayPacketEvent> processed_event;
 
         if (frame_protocol_state == ProtocolState::Play) {
             auto packet = decode_minecraft_packet(decoded_packet_frame.packet_data);
@@ -1870,15 +1909,15 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
                 return nullopt;
             }
 
-            publish_event(move(event));
             if (!applied_transform->has_value()) {
+                publish_event(move(event));
                 continue;
             }
-
+            processed_event.emplace(move(event));
             transformed_wire_packet_data = move(**applied_transform);
         }
 
-        const auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);
+        auto encoded_frame = encode_minecraft_frame(transformed_wire_packet_data);
 
         if (!encoded_frame) {
             osyncstream(cout) << "Server -> client transformed Minecraft frame could not be encoded.\n";
@@ -1886,7 +1925,11 @@ optional<vector<std::byte>> ProxySession::process_agent_server_plaintext_data(sp
             return nullopt;
         }
 
-        transformed_stream.insert(transformed_stream.end(), encoded_frame->begin(), encoded_frame->end());
+        if (processed_event) {
+            stage_interception(move(*processed_event), move(*encoded_frame), transformed_stream);
+        } else {
+            transformed_stream.insert(transformed_stream.end(), encoded_frame->begin(), encoded_frame->end());
+        }
     }
 
     return transformed_stream;

@@ -137,6 +137,22 @@ void test_commands() {
     }
 }
 
+void test_typed_edit_storage() {
+    const auto command = m1tmc::parse_console_command("set-field 2 1 text=\"hello world\"");
+    require(command && command->action == m1tmc::ConsoleAction::DraftEditField && command->session == 2 && command->draft_id == 1 && command->expression == "text=\"hello world\"", "Console field edits must preserve quoted values and spaces.");
+    require(!m1tmc::parse_console_command("set-field 2 1 slot") && !m1tmc::parse_console_command("set-field 2 1 slotId="), "Incomplete field commands must be rejected.");
+    PacketDraftStore drafts(2, 6);
+    PacketHistoryEntry entry{1, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, {byte{1}, byte{'a'}}}, false};
+    const auto created = drafts.create(entry);
+    require(created.has_value(), "String packet must create a bounded draft.");
+    require(!drafts.edit_field(*created, "name=\"hello\""), "Typed edits must respect the draft storage budget.");
+    require(drafts.find(*created)->packet.payload == entry.packet.payload, "Failed typed edits must be atomic.");
+    require(drafts.edit_field(*created, "name=\"ab\"").has_value(), "Typed string growth within the budget must succeed.");
+    require(drafts.find(*created)->original_payload == entry.packet.payload, "Typed edits must preserve the original for comparison and reset.");
+    require(drafts.reset(*created).has_value() && drafts.find(*created)->packet.payload == entry.packet.payload, "Reset must restore the original after a typed edit.");
+    require(!drafts.edit_field(99, "name=\"x\""), "Missing drafts must reject typed edits.");
+}
+
 void test_inspection_and_comparison() {
     const auto entry = slot(1);
     require(packet_name(entry.packet, entry.context) != "unknown", "Known packets must resolve their names.");
@@ -164,4 +180,5 @@ int main() {
     test_limits_and_validation();
     test_commands();
     test_inspection_and_comparison();
+    test_typed_edit_storage();
 }

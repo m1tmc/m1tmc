@@ -4,6 +4,7 @@
 
 #include <expected>
 #include <map>
+#include <string_view>
 
 namespace m1tmc {
 
@@ -20,6 +21,7 @@ public:
     explicit PacketDraftStore(std::size_t maximum_drafts = 32, std::size_t maximum_bytes = 1024 * 1024);
     std::expected<std::uint64_t, std::string> create(const PacketHistoryEntry& entry);
     std::expected<void, std::string> edit(std::uint64_t id, const std::vector<std::byte>& payload);
+    std::expected<void, std::string> edit_field(std::uint64_t id, std::string_view expression);
     std::optional<PacketDraft> find(std::uint64_t id) const;
     bool erase(std::uint64_t id);
     std::expected<void, std::string> reset(std::uint64_t id);
