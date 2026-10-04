@@ -48,6 +48,7 @@ add_executable(
     src/control/PacketInjection.cpp
     src/capture/PlayPacketCaptureOptions.cpp
     src/capture/CaptureReader.cpp
+    src/capture/CaptureAnalysis.cpp
     src/capture/CaptureIndex.cpp
     src/ui/CaptureBrowser.cpp
     src/capture/CaptureInspection.cpp
@@ -854,6 +855,7 @@ if(BUILD_TESTING)
         target_compile_options(m1tmc_capture_reader_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(m1tmc_capture_reader_tests PRIVATE -fsanitize=address,undefined)
     endif()
+    target_sources(m1tmc_capture_reader_tests PRIVATE src/capture/CaptureAnalysis.cpp)
     add_test(NAME capture_reader_tests COMMAND m1tmc_capture_reader_tests)
     add_executable(m1tmc_capture_browser_tests tests/CaptureBrowserTests.cpp src/capture/CaptureIndex.cpp src/capture/CaptureReader.cpp src/capture/CaptureInspection.cpp src/ui/CaptureBrowser.cpp src/ui/TerminalUi.cpp src/ui/TuiModel.cpp src/ui/TuiRepeater.cpp src/ui/TuiInterception.cpp src/ui/TuiByteInspector.cpp src/ui/TerminalLog.cpp src/control/PacketInspection.cpp src/control/PacketHistory.cpp src/control/PacketDraftStore.cpp src/control/DraftWorkspace.cpp src/control/ConsoleCommand.cpp src/control/PacketInterception.cpp src/control/PacketInjection.cpp src/control/PacketHex.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
     target_include_directories(m1tmc_capture_browser_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
@@ -868,5 +870,6 @@ if(BUILD_TESTING)
         target_compile_options(m1tmc_capture_browser_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(m1tmc_capture_browser_tests PRIVATE -fsanitize=address,undefined)
     endif()
+    target_sources(m1tmc_capture_browser_tests PRIVATE src/capture/CaptureAnalysis.cpp)
     add_test(NAME capture_browser_tests COMMAND m1tmc_capture_browser_tests)
 endif()

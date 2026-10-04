@@ -22,11 +22,19 @@ private:
     void filter();
     void load();
     void apply_input();
+    void advance_search();
     void escape(std::string_view sequence);
     const CapturedPacket* payload() const;
     CaptureIndex& index;
     CaptureInspectionOptions options;
     std::vector<std::size_t> matches;
+    std::vector<std::size_t> candidates;
+    CaptureAnalysis analysis;
+    std::size_t search_position = 0;
+    std::size_t search_unavailable = 0;
+    std::size_t search_errors = 0;
+    bool searching = false;
+    bool search_cancelled = false;
     std::vector<PacketContext> hidden_contexts;
     std::vector<std::int32_t> hidden_ids;
     std::size_t selected = 0;
@@ -42,6 +50,7 @@ private:
     bool input_overflow = false;
     bool detail_view = false;
     bool help_view = false;
+    bool statistics_view = false;
 };
 
 int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& output, std::ostream& errors);

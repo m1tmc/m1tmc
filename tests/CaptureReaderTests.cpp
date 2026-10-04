@@ -134,6 +134,52 @@ void test_result_filters_and_lifecycle() {
     require(inspect_capture(unsupported, options, output, errors) == 0 && output.str().contains("Hex: 0005") && !output.str().contains("slot: 5"), "Unsupported protocols must retain bytes without applying the protocol-772 codec.");
 }
 
+void test_byte_search_and_statistics() {
+    PlayPacketEventSource source;
+    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S, {}, false);
+    event.transform = PlayPacketTransformResult::modify({52, {byte{0}, byte{8}}});
+    const auto modified = parse_capture_record(serialize_play_packet_event_json(event));
+    const auto pattern = m1tmc::parse_capture_byte_pattern("00 08");
+    require(pattern.has_value(), "Spaced byte pairs must parse.");
+    const auto found = m1tmc::search_capture_bytes(*modified, *pattern, m1tmc::CapturePayloadSelection::Any);
+    require(found.searchable && found.match && found.match->source == m1tmc::CapturePayloadSelection::Result && found.match->offset == 0, "Search must find modified bytes in the result at a payload-relative offset.");
+    require(!m1tmc::search_capture_bytes(*modified, *pattern, m1tmc::CapturePayloadSelection::Original).match, "Original-only search must not search changed output bytes.");
+    const auto metadata = parse_capture_record(serialize_play_packet_event_json(event, CapturePayloadMode::Metadata));
+    require(!m1tmc::search_capture_bytes(*metadata, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Metadata bytes must be reported unavailable, not as a searched nonmatch.");
+    auto opaque = source.make_event({0x7fff, {byte{0}, byte{0}, byte{0}, byte{1}}}, C2S, {}, false);
+    const auto repeated = parse_capture_record(serialize_play_packet_event_json(opaque));
+    const auto suffix = m1tmc::parse_capture_byte_pattern("000001");
+    const auto suffix_match = m1tmc::search_capture_bytes(*repeated, *suffix, m1tmc::CapturePayloadSelection::Result);
+    require(suffix_match.match && suffix_match.match->offset == 1, "Search must handle overlapping prefixes and original-result references.");
+    for (const auto text : {"", "0", "0x00", "xz", "-"}) require(!m1tmc::parse_capture_byte_pattern(text), "Invalid hex patterns must fail.");
+    require(!m1tmc::parse_capture_byte_pattern(string(514, '0')), "Patterns must be bounded to 256 bytes.");
+    const auto delivery = source.make_delivery_event(event.sequence, C2S, 52, true, "");
+    const auto receipt = parse_capture_record(serialize_play_packet_event_json(delivery));
+    require(!m1tmc::search_capture_bytes(*receipt, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Write receipts must not expose fabricated bytes.");
+    auto held = source.make_interception_event(C2S, 52, 1, "forward_edited", 1, 2);
+    held.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
+    const auto replacement = parse_capture_record(serialize_play_packet_event_json(held));
+    require(m1tmc::search_capture_bytes(*replacement, *pattern, m1tmc::CapturePayloadSelection::Replacement).match.has_value(), "Edited interception replacements must be searchable independently.");
+    const auto empty = parse_capture_record(serialize_play_packet_event_json(source.make_event({0x7fff, {}}, C2S, {}, false)));
+    require(m1tmc::search_capture_bytes(*empty, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Recorded empty payloads are searchable nonmatches, not missing data.");
+    m1tmc::CaptureAnalysis analysis;
+    analysis.add(m1tmc::capture_observation(*modified));
+    analysis.add(m1tmc::capture_observation(*metadata));
+    analysis.add(m1tmc::capture_observation(*receipt));
+    require(analysis.totals().received == 2 && analysis.totals().bytes == 4 && analysis.totals().metadata == 1 && analysis.totals().modified == 2, "Statistics must count original packets once, excluding result bytes and receipts.");
+    const auto capture = serialize_play_packet_event_json(event) + "\n" + serialize_play_packet_event_json(event, CapturePayloadMode::Metadata) + "\n" + serialize_play_packet_event_json(delivery);
+    const vector<string_view> args{"capture", "--stats", "--hex", "00 08", "--payload", "result"};
+    const auto options = parse_capture_inspection_options(args);
+    require(options.has_value(), "Stats and scoped search must combine.");
+    istringstream input(capture); ostringstream output, errors;
+    require(inspect_capture(input, *options, output, errors) == 0, "Combined statistics/search query must succeed.");
+    require(output.str().contains("received=1") && output.str().contains("original_payload_bytes=2") && output.str().contains("2 records unavailable"), "Filtered statistics and unavailable counts must be distinct.");
+    for (const auto& invalid : vector<vector<string_view>>{{"f", "--stats", "--details"}, {"f", "--stats", "--sessions"}, {"f", "--hex", "0"}, {"f", "--payload", "result"}}) require(!parse_capture_inspection_options(invalid), "Ambiguous analysis options must be rejected.");
+    m1tmc::CaptureAnalysis limited;
+    for (int id = 0; id <= 4096; ++id) limited.add({C2S, id, 2, 0, true});
+    require(limited.incomplete() && limited.totals().received == 4097, "Group limits must be explicit while overall totals remain complete.");
+}
+
 void test_offline_queries() {
     auto first = fixture();
     auto other = first; other["session_id"] = "run-2";
@@ -166,5 +212,6 @@ int main() {
     test_invalid_records();
     test_stream_recovery();
     test_offline_queries();
+    test_byte_search_and_statistics();
     test_result_filters_and_lifecycle();
 }

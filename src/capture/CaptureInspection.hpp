@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture/CaptureReader.hpp"
+#include "capture/CaptureAnalysis.hpp"
 
 #include <expected>
 #include <filesystem>
@@ -18,6 +19,9 @@ struct CaptureInspectionOptions {
     std::optional<std::string> event;
     std::uint64_t offset = 0;
     std::uint64_t limit = 20;
+    std::optional<CaptureBytePattern> hex;
+    CapturePayloadSelection payload_selection = CapturePayloadSelection::Any;
+    bool statistics = false;
     bool tui = false;
     bool details = false;
     bool sessions = false;

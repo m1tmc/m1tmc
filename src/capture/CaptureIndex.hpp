@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture/CaptureReader.hpp"
+#include "capture/CaptureAnalysis.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,9 @@ struct CaptureIndexEntry {
     std::optional<std::int32_t> replacement_identifier;
     unsigned int event = 0;
     bool has_payload = false;
+    CaptureOutcome outcome = CaptureOutcome::None;
+    bool written = false;
+    CaptureObservation observation() const { return {context, identifier, payload_size, event, has_payload, outcome, written}; }
 };
 
 class CaptureIndex {

@@ -50,6 +50,9 @@ expected<void, string> CaptureIndex::open() {
         if (record.result) entry.result_identifier = record.result->identifier;
         if (record.replacement) entry.replacement_identifier = record.replacement->identifier;
         for (unsigned int index = 0; index < EVENTS.size(); ++index) if (record.event == EVENTS[index]) entry.event = index;
+        const auto observation = capture_observation(record);
+        entry.outcome = observation.outcome;
+        entry.written = observation.written;
         records.push_back(entry);
     }, [&](std::uint64_t line, string_view problem) {
         if (diagnostics.size() < 10) diagnostics.push_back("Line " + to_string(line) + ": " + string(problem));

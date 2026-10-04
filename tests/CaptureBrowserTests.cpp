@@ -94,6 +94,35 @@ void test_browser_navigation() {
     require(browser.render(60, 10).size() == 1, "Small terminals must have a resize message.");
 }
 
+void test_analysis_views() {
+    Fixture file;
+    auto modified = packet("first", 2);
+    modified["transform"]["action"] = "modify";
+    modified["result"] = {{"id", 52}, {"payload_size", 2}, {"payload_hex", "0008"}};
+    file.write(packet("first", 1).dump() + "\n" + modified.dump() + "\n" + packet("second", 1, false).dump());
+    CaptureIndex index(file.path); require(index.open().has_value(), "Analysis fixture must open.");
+    CaptureBrowser browser(index, {});
+    browser.key('i');
+    require(contains(browser.render(160, 40), "received=3") && contains(browser.render(160, 40), "original_payload_bytes=6"), "TUI statistics must include metadata observations once.");
+    browser.back(); browser.key('p'); type(browser, "00 08\n");
+    for (int tick = 0; tick < 10; ++tick) browser.render(160, 40);
+    require(browser.match_count() == 1 && contains(browser.render(160, 40), "unavailable 1"), "Hex search must separate missing bytes from nonmatches.");
+    require(contains(browser.render(160, 40), "Hex match: result payload offset 0"), "Selected matches must identify the result and offset.");
+    browser.key('u'); require(contains(browser.render(160, 40), "offline result"), "Byte inspection must select the matched variant.");
+    browser.back(); browser.key('i');
+    require(contains(browser.render(160, 40), "received=1"), "Statistics must follow the hex-search result set.");
+    browser.back(); browser.key('w');
+    for (int tick = 0; tick < 10; ++tick) browser.render(160, 40);
+    require(browser.match_count() == 0, "Original-only scope must exclude result-only matches.");
+    browser.key('a'); require(browser.match_count() == 3, "Clear must remove the payload query too.");
+    browser.key('p'); type(browser, "00\n"); browser.back();
+    require(contains(browser.render(160, 40), "CANCELLED/PARTIAL"), "Cancelling a pending scan must label its incomplete results.");
+    browser.key('i'); require(contains(browser.render(160, 40), "PARTIAL SEARCH"), "Partial search statistics must never appear complete.");
+    browser.back(); browser.key('a'); browser.key('p'); type(browser, "xz\n");
+    require(contains(browser.render(160, 40), "requires hexadecimal"), "Invalid search input must remain editable.");
+    browser.back(); require(browser.match_count() == 3, "Rejected search input must not change active filters.");
+}
+
 void test_input_and_limits() {
     Fixture file; file.write(packet("first", 1).dump());
     CaptureIndex index(file.path); require(index.open().has_value(), "Input fixture must open.");
@@ -121,4 +150,5 @@ int main() {
     test_index_locations();
     test_browser_navigation();
     test_input_and_limits();
+    test_analysis_views();
 }

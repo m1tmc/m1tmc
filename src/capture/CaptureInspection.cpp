@@ -26,11 +26,13 @@ using std::unexpected;
 
 namespace {
 
-constexpr string_view HELP = "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] [--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--tui]\n"
+constexpr string_view HELP = "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] [--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--stats] [--hex <byte pairs>] [--payload <any|original|result|replacement>] [--tui]\n"
     "Events: processed, injected, interception, delivery, interception_delivery.\n"
     "Records appear in file order. Packet filters match original, result or replacement IDs.\n"
     "--sequence requires --session; --sessions lists session counts instead of packets.\n"
     "--tui opens the read-only browser; combine with session/direction/packet/sequence/event filters.\n"
+    "--stats groups matching packet observations by original ID/version/direction; --offset/--limit page groups.\n"
+    "--hex searches recorded payload bytes only, excluding packet IDs/framing. One match per record; metadata may be unsearchable.\n"
     "Supports schema 3. Metadata captures have no bytes to decode. Exit 2 reports invalid records or incomplete reads.\n";
 
 expected<uint64_t, string> parse_number(string_view value, uint64_t maximum, bool hexadecimal = false) {
@@ -113,12 +115,23 @@ expected<CaptureInspectionOptions, string> parse_capture_inspection_options(span
     options.path = arguments.front();
     for (std::size_t index = 1; index < arguments.size(); ++index) {
         const auto option = arguments[index];
+        if (option == "--stats") { options.statistics = true; continue; }
         if (option == "--tui") { options.tui = true; continue; }
         if (option == "--details") { options.details = true; continue; }
         if (option == "--sessions") { options.sessions = true; continue; }
         if (++index == arguments.size()) return unexpected("Missing value for " + string(option));
         const auto value = arguments[index];
-        if (option == "--session") {
+        if (option == "--hex") {
+            auto parsed = parse_capture_byte_pattern(value);
+            if (!parsed) return unexpected(parsed.error());
+            options.hex = std::move(*parsed);
+        } else if (option == "--payload") {
+            if (value == "any") options.payload_selection = CapturePayloadSelection::Any;
+            else if (value == "original") options.payload_selection = CapturePayloadSelection::Original;
+            else if (value == "result") options.payload_selection = CapturePayloadSelection::Result;
+            else if (value == "replacement") options.payload_selection = CapturePayloadSelection::Replacement;
+            else return unexpected("Payload scope must be any, original, result or replacement");
+        } else if (option == "--session") {
             if (value.empty() || value.size() > 1024) return unexpected("Invalid session ID");
             options.session = value;
         } else if (option == "--direction") {
@@ -142,6 +155,8 @@ expected<CaptureInspectionOptions, string> parse_capture_inspection_options(span
     if (options.sequence && !options.session) return unexpected("--sequence requires --session because sequences are local to a session");
     if (options.sessions && (options.details || options.sequence)) return unexpected("--sessions cannot be combined with --details or --sequence");
     if (options.tui && (options.sessions || options.details || options.offset != 0 || options.limit != 20)) return unexpected("--tui cannot use listing/detail pagination options");
+    if (options.statistics && (options.sessions || options.details)) return unexpected("--stats cannot be combined with --sessions or --details");
+    if (!options.hex && options.payload_selection != CapturePayloadSelection::Any && !options.tui) return unexpected("--payload requires --hex in text mode");
     return options;
 }
 
@@ -153,6 +168,9 @@ string describe_capture_record(const CaptureRecord& record, uint64_t line) {
 
 int inspect_capture(std::istream& input, const CaptureInspectionOptions& options, ostream& output, ostream& errors) {
     uint64_t matched = 0;
+    uint64_t searched = 0;
+    uint64_t unavailable = 0;
+    CaptureAnalysis analysis;
     uint64_t shown = 0;
     uint64_t diagnostics = 0;
     uint64_t reported_losses = 0;
@@ -164,17 +182,27 @@ int inspect_capture(std::istream& input, const CaptureInspectionOptions& options
         if (losses > numeric_limits<uint64_t>::max() - reported_losses) loss_overflow = true;
         else reported_losses += losses;
         if (!matches(record, options)) return;
+        CaptureByteSearch search;
+        if (options.hex) {
+            search = search_capture_bytes(record, *options.hex, options.payload_selection);
+            if (search.searchable) ++searched; else ++unavailable;
+            if (!search.match) return;
+        }
         ++matched;
+        if (options.statistics) { analysis.add(capture_observation(record)); return; }
         if (options.sessions) {
             if (!sessions.contains(record.session) && sessions.size() == 1024) { session_overflow = true; return; }
             ++sessions[record.session];
         } else if (matched > options.offset && shown < options.limit) {
             print_record(output, record, line, options.details);
+            if (search.match) output << "Hex match: " << capture_payload_name(search.match->source) << " payload offset " << search.match->offset << '\n';
             ++shown;
         }
     }, [&](uint64_t line, string_view problem) {
         if (diagnostics++ < 10) errors << "Line " << line << ": " << safe_text(problem) << '\n';
     });
+    if (options.statistics) for (const auto& line : analysis.lines(options.offset, options.limit)) output << line << '\n';
+    if (options.hex) output << "Hex search (" << capture_payload_name(options.payload_selection) << "): " << searched << " records with searchable bytes, " << unavailable << " records unavailable in this scope (metadata or no payload).\n";
     if (options.sessions) {
         uint64_t position = 0;
         for (const auto& [session, count] : sessions) {
@@ -185,13 +213,13 @@ int inspect_capture(std::istream& input, const CaptureInspectionOptions& options
         output << "Sessions listed: " << shown << " / " << sessions.size() << " (matching records, sorted by ID).\n";
     }
     output << "Records: " << stats.records << " valid, " << stats.invalid << " invalid; " << matched << " matched";
-    if (!options.sessions) output << ", " << shown << " shown (offset " << options.offset << ")";
+    if (!options.sessions && !options.statistics) output << ", " << shown << " shown (offset " << options.offset << ")";
     output << ". Reported event loss: " << (loss_overflow ? "counter overflow" : to_string(reported_losses)) << ".\n";
     output << "Capture filters, size limits and unrecorded events may leave gaps; zero reported loss does not prove completeness.\n";
     if (diagnostics > 10) errors << "Further diagnostics suppressed; " << diagnostics << " invalid records in total.\n";
     if (session_overflow) errors << "Session listing reached its 1024-session limit; use --session to inspect a specific ID.\n";
     if (stats.io_error) errors << "Capture read failed before completion.\n";
-    return stats.invalid || stats.io_error || session_overflow || loss_overflow ? 2 : 0;
+    return stats.invalid || stats.io_error || session_overflow || loss_overflow || analysis.incomplete() ? 2 : 0;
 }
 
 int run_capture_inspection(span<const string_view> arguments, ostream& output, ostream& errors) {

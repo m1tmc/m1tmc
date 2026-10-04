@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <chrono>
 #include <iomanip>
 #include <sstream>
 #include <utility>
@@ -37,14 +38,16 @@ const char* direction(PacketDirection value) { return value == PacketDirection::
 
 }
 
-CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options) : index(index), options(move(options)) { filter(); }
+CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options) : index(index), options(move(options)) { statistics_view = this->options.statistics; filter(); }
 
 TerminalView CaptureBrowser::view() {
     return {[this](unsigned char value) { return key(value); }, [this](unsigned char value) { paste(value); }, [this] { back(); }, [this](int amount) { navigate(amount); }, [this](size_t columns, size_t rows) { return render(columns, rows); }, [this](string_view sequence) { escape(sequence); }};
 }
 
 void CaptureBrowser::filter() {
-    matches.clear();
+    matches.clear(); candidates.clear(); analysis = {};
+    search_position = search_unavailable = search_errors = 0;
+    searching = search_cancelled = false;
     for (size_t position = 0; position < index.entries().size(); ++position) {
         const auto& entry = index.entries()[position];
         if (options.session && *options.session != index.sessions()[entry.session]) continue;
@@ -58,11 +61,35 @@ void CaptureBrowser::filter() {
             const auto& context = hidden_contexts[id];
             if (entry.identifier == hidden_ids[id] && context.protocol_version == entry.context.protocol_version && context.direction == entry.context.direction) { hidden = true; break; }
         }
-        if (!hidden) matches.push_back(position);
+        if (!hidden) {
+            if (options.hex) candidates.push_back(position);
+            else { matches.push_back(position); analysis.add(entry.observation()); }
+        }
     }
+    searching = options.hex && !candidates.empty();
     selected = detail_offset = 0;
     inspector.close();
     load();
+}
+
+void CaptureBrowser::advance_search() {
+    if (!searching) return;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+    size_t batch = 0;
+    const bool empty = matches.empty();
+    while (search_position < candidates.size() && batch++ < 2048) {
+        const auto position = candidates[search_position++];
+        const auto record = index.load(position);
+        if (!record) { ++search_errors; message = record.error(); }
+        else {
+            const auto result = search_capture_bytes(*record, *options.hex, options.payload_selection);
+            if (!result.searchable) ++search_unavailable;
+            if (result.match) { matches.push_back(position); analysis.add(index.entries()[position].observation()); }
+        }
+        if (std::chrono::steady_clock::now() >= until) break;
+    }
+    searching = search_position < candidates.size();
+    if (empty && !matches.empty()) load();
 }
 
 void CaptureBrowser::load() {
@@ -72,6 +99,13 @@ void CaptureBrowser::load() {
     if (!record) { details.push_back(record.error()); message = record.error(); return; }
     current = move(*record);
     if (!current->original && current->replacement) payload_variant = 2;
+    if (options.hex) {
+        const auto result = search_capture_bytes(*current, *options.hex, options.payload_selection);
+        if (result.match) {
+            details.push_back("Hex match: " + string(capture_payload_name(result.match->source)) + " payload offset " + to_string(result.match->offset));
+            payload_variant = result.match->source == CapturePayloadSelection::Original ? 0 : result.match->source == CapturePayloadSelection::Result ? 1 : 2;
+        }
+    }
     std::istringstream description(describe_capture_record(*current, index.entries()[matches[selected]].location.line));
     string line;
     while (std::getline(description, line)) details.push_back(move(line));
@@ -86,13 +120,15 @@ const CapturedPacket* CaptureBrowser::payload() const {
 
 void CaptureBrowser::back() {
     if (editing) { editing = 0; input.clear(); input_overflow = false; message = "Filter edit cancelled."; return; }
-    inspector.close(); detail_view = help_view = false; detail_offset = 0; message.clear();
+    if (searching) { searching = false; search_cancelled = true; message = "Hex search cancelled; results and statistics are partial. Change a filter to search again."; }
+    else message.clear();
+    inspector.close(); detail_view = help_view = statistics_view = false; detail_offset = 0;
 }
 
 void CaptureBrowser::navigate(int amount) {
     if (editing) return;
     if (inspector.visible) { inspector.key(amount < 0 ? (amount == -1 ? 'k' : '[') : (amount == 1 ? 'j' : ']')); return; }
-    if (detail_view || help_view) { detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + amount, 0LL, 100000LL)); return; }
+    if (detail_view || help_view || statistics_view) { detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + amount, 0LL, 100000LL)); return; }
     if (matches.empty()) return;
     selected = static_cast<size_t>(clamp(static_cast<long long>(selected) + amount, 0LL, static_cast<long long>(matches.size() - 1)));
     message.clear();
@@ -110,13 +146,20 @@ void CaptureBrowser::escape(string_view sequence) {
 
 void CaptureBrowser::paste(unsigned char value) {
     if (!editing || value < 32 || value > 126) return;
-    if (input.size() >= 128 || input_overflow) { input_overflow = true; message = "Filter input too long. Ctrl+U clears; Esc cancels."; return; }
+    if (input.size() >= (editing == 'p' ? 1024U : 128U) || input_overflow) { input_overflow = true; message = "Filter input too long. Ctrl+U clears; Esc cancels."; return; }
     input += static_cast<char>(value);
 }
 
 void CaptureBrowser::apply_input() {
     if (input_overflow) return;
-    if (editing == '/') name_filter = lower(input);
+    if (editing == 'p') {
+        if (input.empty()) options.hex.reset();
+        else {
+            auto parsed = parse_capture_byte_pattern(input);
+            if (!parsed) { message = parsed.error(); return; }
+            options.hex = move(*parsed);
+        }
+    } else if (editing == '/') name_filter = lower(input);
     else if (input.empty()) options.identifier.reset();
     else {
         const vector<string_view> arguments{"capture", "--packet", input};
@@ -140,13 +183,14 @@ bool CaptureBrowser::key(unsigned char value) {
         if (value == 'u') inspector.close(); else inspector.key(value);
         return false;
     }
-    if (value == '?') { help_view = !help_view; detail_offset = 0; return false; }
+    if (value == '?') { help_view = !help_view; statistics_view = false; detail_offset = 0; return false; }
+    if (value == 'i') { statistics_view = !statistics_view; help_view = false; detail_offset = 0; return false; }
     if (value == 'j') navigate(1);
     else if (value == 'k') navigate(-1);
     else if (value == '[' || value == ']') detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + (value == '[' ? -5 : 5), 0LL, 100000LL));
     else if (help_view) return false;
-    else if (value == '\n' || value == '\r') { detail_view = !detail_view; detail_offset = 0; }
-    else if (value == 'f' || value == '/') { editing = value; input.clear(); input_overflow = false; message.clear(); }
+    else if (value == '\n' || value == '\r') { detail_view = !detail_view; statistics_view = false; detail_offset = 0; }
+    else if (value == 'f' || value == '/' || value == 'p') { editing = value; input.clear(); input_overflow = false; message.clear(); }
     else if (value == 'd') {
         if (!options.direction) options.direction = PacketDirection::ClientToServer;
         else if (*options.direction == PacketDirection::ClientToServer) options.direction = PacketDirection::ServerToClient;
@@ -168,8 +212,12 @@ bool CaptureBrowser::key(unsigned char value) {
             if (event >= 4) options.event.reset(); else options.event = CaptureIndex::event_name(event + 1);
         }
         filter();
+    } else if (value == 'w') {
+        options.payload_selection = static_cast<CapturePayloadSelection>((static_cast<unsigned int>(options.payload_selection) + 1) % 4);
+        filter();
     } else if (value == 'a') {
         options.session.reset(); options.direction.reset(); options.identifier.reset(); options.sequence.reset(); options.event.reset();
+        options.hex.reset(); options.payload_selection = CapturePayloadSelection::Any;
         hidden_contexts.clear(); hidden_ids.clear(); name_filter.clear(); filter();
     } else if (value == 'h' && !matches.empty()) {
         if (hidden_ids.size() >= 256) message = "Hidden type limit reached; x clears hidden types.";
@@ -187,6 +235,7 @@ bool CaptureBrowser::key(unsigned char value) {
 }
 
 vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
+    advance_search();
     if (columns < 80 || rows < 24) return {"m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit"};
     rows = min(rows, size_t{70});
     const size_t width = min(columns - 1, size_t{199});
@@ -196,7 +245,8 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
     screen[2] = "Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_ids.size());
     screen[3] = "Event " + (options.event ? options.event->substr(12) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + (payload_variant == 0 ? "original" : payload_variant == 1 ? "result" : "replacement");
     size_t detail_start = 4;
-    if (!detail_view && !help_view) {
+    if (options.hex) screen[3] = "Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B)" + " | checked " + to_string(search_position) + "/" + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + (searching ? " | SEARCHING (Esc stops)" : search_cancelled ? " | CANCELLED/PARTIAL" : search_errors ? " | INCOMPLETE" : " | complete");
+    if (!detail_view && !help_view && !statistics_view) {
         const size_t list_rows = min(size_t{10}, (rows - 10) / 2);
         const size_t start = selected >= list_rows ? selected - list_rows + 1 : 0;
         for (size_t row = 0; row < list_rows && start + row < matches.size(); ++row) {
@@ -207,7 +257,12 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
         detail_start += list_rows;
         screen[detail_start++] = "--- Selected record | Enter expands | [ ] scroll details | v payload variant ---";
     }
-    vector<string> content = details;
+    vector<string> content = statistics_view ? analysis.lines(0, 4096) : details;
+    if (statistics_view) {
+        content.insert(content.begin(), "STATISTICS | matching indexed records" + string(searching || search_cancelled || search_errors ? " | PARTIAL SEARCH" : ""));
+        if (analysis.incomplete()) content.insert(content.begin() + 1, "Analysis group/counter limit reached; see the table footer for details.");
+        if (index.limited() || index.stats().invalid || index.stats().io_error) content.insert(content.begin() + 1, "Capture has invalid/unindexed records; these statistics cover the readable indexed subset.");
+    }
     if (help_view) {
         content = {
             "OFFLINE CAPTURE: no sockets, agent, Minecraft session or send commands.",
@@ -218,6 +273,12 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
             "ID filters match original/result/replacement IDs; filters combine with AND.",
             "h hides selected original ID for its version/direction; x clears hidden types.",
             "a clears every filter; blank input clears that filter. Ctrl+U clears input.",
+            "i opens packet statistics for current matches, including metadata captures.",
+            "p searches hexadecimal byte pairs (e.g. 00 05), 1..256 bytes; blank clears.",
+            "w cycles hex-search scope: any / original / result / replacement.",
+            "Search scans in batches; unavailable bytes and read errors are counted.",
+            "Esc stops a running search; partial results remain clearly labelled.",
+            "Search excludes packet IDs/framing and reports the first matching payload offset.",
             "v chooses original/result/replacement bytes; u opens the byte inspector.",
             "Byte inspector: arrows/hjkl move, +/- selection length, t toggles endian.",
             "Bytes above 64 KiB remain decodable but cannot open in the byte inspector.",
@@ -241,9 +302,9 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
     detail_offset = min(detail_offset, wrapped.size() > count ? wrapped.size() - count : 0);
     for (size_t row = 0; row < count && detail_offset + row < wrapped.size(); ++row) screen[detail_start + row] = wrapped[detail_offset + row];
     screen[rows - 3] = message;
-    if (editing) screen[rows - 2] = string(editing == '/' ? "Name contains" : "Packet ID") + " (Enter apply, Ctrl+U clear, Esc cancel): " + input;
+    if (editing) screen[rows - 2] = string(editing == '/' ? "Name contains" : editing == 'p' ? "Hex bytes" : "Packet ID") + " (Enter apply, Ctrl+U clear, Esc cancel): " + input;
     else screen[rows - 2] = "Tab session | d direction | f ID | / name | o event | h hide | a clear | ? help";
-    screen.back() = "Enter details | [ ] scroll | v bytes variant | u inspect | Esc list | q quit";
+    screen.back() = "Enter details | i stats | p hex | w scope | v variant | u bytes | Esc list | q quit";
     if (inspector.visible) screen = inspector.render(move(screen), columns);
     return screen;
 }
