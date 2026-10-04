@@ -63,7 +63,7 @@ void assign_duplicate(stream_descriptor& stream, int source) {
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
-    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), repeater(move(drafts)), status(move(status)) {}
+    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), repeater(move(drafts)), intercept(move(interception)), status(move(status)) {}
 
     ~State() {
         stop();
@@ -111,6 +111,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             static_cast<void>(ignored_write);
         }
         repeater.close();
+        intercept.close();
         sessions = {};
         history = {};
         status = {};
@@ -135,6 +136,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             model.message = "Filter edit cancelled.";
             return;
         }
+        if (intercept.input_active()) {
+            intercept.cancel_input();
+            intercept.message = "Cancelled. Interception unchanged.";
+            return;
+        }
         if (repeater.input_active()) {
             repeater.cancel_input();
             repeater.message = "Cancelled. Nothing sent.";
@@ -144,14 +150,16 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         log_view.visible = false;
         status_view = help_view = false;
         repeater.visible = false;
+        intercept.close();
         if (model.bookmarks_only) model.toggle_bookmarks();
         model.message.clear();
     }
 
     void navigate(int offset) {
-        if (editing_filter || repeater.input_active()) return;
+        if (editing_filter || repeater.input_active() || intercept.input_active()) return;
         if (log_view.visible) log_view.navigate(offset, logs);
         else if (status_view || help_view) panel_offset = static_cast<size_t>(std::clamp(static_cast<int>(panel_offset) + offset, 0, 256));
+        else if (intercept.visible) intercept.scroll(offset);
         else if (repeater.visible) repeater.move_selection(offset);
         else model.move_selection(offset);
     }
@@ -198,7 +206,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (pasting) {
             if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024 : 64)) filter_text.push_back(static_cast<char>(value));
+            else if (intercept.input_active()) intercept.paste_character(value);
             else repeater.paste_character(value);
+            return;
+        }
+        if (intercept.input_active()) {
+            intercept.key(value);
             return;
         }
         if (repeater.input_active()) {
@@ -227,7 +240,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         else if (value == 'u' && !log_view.visible && !status_view && !help_view) {
             if (!model.session) return;
-            if (repeater.visible) {
+            if (intercept.visible) {
+                const auto packet = intercept.inspection_packet();
+                if (packet) inspector.open(*model.session, *packet, "held sequence " + std::to_string(packet->sequence) + " snapshot");
+            } else if (repeater.visible) {
                 const auto packet = repeater.inspection_packet();
                 if (packet) inspector.open(*model.session, *packet, "edited draft snapshot");
             } else if (!model.history.entries.empty()) {
@@ -239,6 +255,18 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         else if (value == '\t') {
             model.next_session();
             repeater.refresh(model.session);
+            intercept.refresh(model.session);
+        }
+        else if (value == 't') {
+            if (intercept.visible && !log_view.visible && !status_view && !help_view) intercept.close();
+            else {
+                intercept.refresh(model.session);
+                const auto draft = repeater.visible ? repeater.inspection_packet() : std::optional<PacketHistoryEntry>{};
+                intercept.open(draft ? &*draft : model.history.entries.empty() ? nullptr : &model.history.entries[model.selected]);
+                repeater.visible = false;
+                log_view.visible = status_view = help_view = false;
+                model.paused = true;
+            }
         }
         else if (value == 'g') {
             log_view.toggle(logs);
@@ -254,12 +282,14 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         else if (value == 'k') navigate(-1);
         else if (value == '[' || value == ']') {
             if (log_view.visible || status_view || help_view) navigate(value == '[' ? -5 : 5);
+            else if (intercept.visible) intercept.scroll(value == '[' ? -5 : 5);
             else if (repeater.visible) repeater.scroll(value == '[' ? -5 : 5);
             else model.scroll_detail(value == '[' ? -5 : 5);
         }
         else if (log_view.visible || status_view || help_view) {
             if (value == ' ' && log_view.visible) log_view.toggle_pause(logs);
         }
+        else if (intercept.visible) intercept.key(value);
         else if (value == 'v') {
             repeater.visible = !repeater.visible;
             if (repeater.visible) model.paused = true;
@@ -320,6 +350,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Drafts: e edits hex, Ctrl+U clears, Enter saves locally, Esc cancels.",
                 "Drafts: c compares, r resets, x deletes; s then Enter sends once.",
                 "A socket write does not confirm Minecraft accepted the packet.",
+                "t opens Intercept; the selected packet prefills direction and ID.",
+                "Intercept: a edits a one-shot rule; Enter arms, Esc cancels input.",
+                "Rule format: c2s 0x34 30000 (timeout ms, default 5000).",
+                "Intercept: f forwards, d drops the held head; Enter confirms each.",
+                "x disables interception and releases buffered packets, after Enter.",
+                "u inspects the held packet bytes; [ ] scrolls decoded fields.",
+                "A hold blocks its direction, including later nonmatching packets.",
+                "Timeout or 4096-frame/1-MiB overflow forwards unchanged and disarms.",
+                "Esc returns to packets without disabling an active interception rule.",
                 "g opens logs; arrows or PgUp/PgDn scroll, Space resumes the tail.",
                 "i opens session/capture status; [ ] or arrows scroll this panel.",
                 "q or Ctrl+C stops the proxy and disconnects active sessions."
@@ -351,6 +390,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         model.refresh(sessions(), history);
         repeater.refresh(model.session);
+        intercept.refresh(model.session);
         if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
         if (!writing) {
             winsize size{};
@@ -360,8 +400,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             }
             auto lines = model.render(size.ws_col, size.ws_row, logs.recent());
             const auto capture = status ? status() : vector<string>{"Capture: off"};
+            if (lines.size() >= 24 && !intercept.summary().empty()) lines[0] = "m1tmc | " + intercept.summary();
             if (repeater.visible) lines = repeater.render(move(lines), size.ws_col);
             if (lines.size() >= 24 && !capture.empty()) lines[lines.size() - 6] = capture.front();
+            if (intercept.visible) lines = intercept.render(move(lines), size.ws_col);
             if (log_view.visible) lines = log_view.render(move(lines), logs);
             else if (status_view || help_view) lines = panel(move(lines), size.ws_col, capture);
             if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
@@ -399,6 +441,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     HistorySnapshotReader history;
     TuiModel model;
     TuiRepeater repeater;
+    TuiInterception intercept;
     TuiByteInspector inspector;
     bool pasting = false;
     TerminalLog logs;
@@ -429,7 +472,7 @@ bool TerminalUi::supported() {
     return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && terminal && *terminal && string_view(terminal) != "dumb";
 }
 
-TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status) : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status))) {
+TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception) : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception))) {
     state->initialize();
 }
 

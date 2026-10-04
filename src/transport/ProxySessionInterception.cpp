@@ -20,6 +20,23 @@ const char* direction_name(PacketDirection direction) {
 
 }
 
+InterceptionSnapshot ProxySession::interception_snapshot() {
+    if (interception.expired(PacketInterception::Clock::now())) release_interception(interception.head()->sequence, false, "timeout_forward");
+    InterceptionSnapshot snapshot;
+    snapshot.ready = can_inject();
+    snapshot.armed = interception.armed();
+    snapshot.direction = interception.direction();
+    snapshot.identifier = interception.identifier();
+    snapshot.held = interception.head();
+    snapshot.frames = interception.queued_frames();
+    snapshot.bytes = interception.queued_bytes();
+    snapshot.maximum_frames = interception.frame_limit();
+    snapshot.maximum_bytes = interception.byte_limit();
+    if (snapshot.held) snapshot.remaining_ms = std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(interception.deadline() - PacketInterception::Clock::now()).count());
+    snapshot.last_decision = last_interception_decision;
+    return snapshot;
+}
+
 void ProxySession::cancel_interception_timeout() {
     try {
         interception_timer.cancel();

@@ -112,6 +112,21 @@ void test_limits_and_deadline() {
     require(!queue.head() && !queue.blocks(C2S.direction) && queue.disable().empty(), "Session closure must discard retained frames without forwarding.");
 }
 
+void test_small_packet_burst() {
+    PacketInterception queue;
+    require(queue.frame_limit() == 4096 && queue.byte_limit() == 1024 * 1024, "Default budgets must allow small-packet bursts while retaining the byte cap.");
+    require(queue.arm(C2S.direction, 52, milliseconds(30000)).has_value(), "Burst fixture should arm.");
+    queue.offer(SLOT, C2S, 1, {byte{1}}, NOW);
+    for (std::uint64_t sequence = 2; sequence <= 1000; ++sequence) {
+        const auto step = queue.offer({99, {}}, C2S, sequence, {byte{2}}, NOW + milliseconds(sequence * 20));
+        require(step.step == InterceptionStep::Buffered, "1000 tiny packets over 20 seconds must not trigger the previous 128-frame overflow.");
+    }
+    require(queue.head() && queue.queued_bytes() == 1000, "Tiny packet inspection must remain available within its timeout.");
+    for (std::uint64_t sequence = 1001; sequence <= 4096; ++sequence) queue.offer({99, {}}, C2S, sequence, {byte{2}}, NOW + milliseconds(20000));
+    const auto overflow = queue.offer({99, {}}, C2S, 4097, {byte{3}}, NOW + milliseconds(20000));
+    require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} && overflow.output.back() == byte{3}, "The larger frame budget must still enforce ordered overflow release.");
+}
+
 void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context) {
     PacketInterception queue;
     const MinecraftPacket prefix{0x7FFF, {byte{1}}};
@@ -165,6 +180,7 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 }
 
 int main() {
+    test_small_packet_burst();
     test_commands();
     test_hold_and_release();
     test_limits_and_deadline();

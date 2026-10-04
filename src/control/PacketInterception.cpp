@@ -72,6 +72,8 @@ bool PacketInterception::armed() const { return enabled; }
 bool PacketInterception::expired(Clock::time_point now) const { return held && now >= expires; }
 const std::optional<PacketHistoryEntry>& PacketInterception::head() const { return held; }
 PacketInterception::Clock::time_point PacketInterception::deadline() const { return expires; }
+size_t PacketInterception::frame_limit() const { return maximum_frames; }
+size_t PacketInterception::byte_limit() const { return maximum_bytes; }
 size_t PacketInterception::queued_frames() const { return frames.size(); }
 size_t PacketInterception::queued_bytes() const { return bytes; }
 PacketDirection PacketInterception::direction() const { return selected_direction; }

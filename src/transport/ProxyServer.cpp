@@ -53,6 +53,31 @@ PacketHistorySnapshot ProxyServer::history_snapshot(std::uint64_t number, const 
     return {};
 }
 
+InterceptionSnapshot ProxyServer::interception_snapshot(std::uint64_t number) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->interception_snapshot();
+    }
+    return {};
+}
+
+std::string ProxyServer::interception_command(std::uint64_t number, const ConsoleCommand& command) {
+    switch (command.action) {
+        case ConsoleAction::InterceptArm:
+        case ConsoleAction::InterceptForward:
+        case ConsoleAction::InterceptDrop:
+        case ConsoleAction::InterceptOff:
+            break;
+        default:
+            return "Unsupported interception action.";
+    }
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->execute_packet_command(command);
+    }
+    return "Session is no longer active or does not exist.";
+}
+
 DraftWorkspaceSnapshot ProxyServer::draft_snapshot(std::uint64_t number) {
     const auto found = sessions.find(number);
     if (found != sessions.end()) {

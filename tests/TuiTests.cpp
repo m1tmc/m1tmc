@@ -474,6 +474,35 @@ void test_byte_inspector() {
     require(!inspector.visible, "Close must release the snapshot view.");
 }
 
+struct InterceptFixture {
+    m1tmc::InterceptionSnapshot snapshot;
+
+    InterceptFixture() {
+        snapshot.ready = true;
+        snapshot.maximum_frames = 4096;
+        snapshot.maximum_bytes = 1024 * 1024;
+    }
+
+    m1tmc::InterceptionWorkspaceAccess access() {
+        return {[this](auto) { return snapshot; }, [this](auto number, const m1tmc::ConsoleCommand& command) {
+            if (command.action == m1tmc::ConsoleAction::InterceptArm) {
+                snapshot.direction = command.direction;
+                snapshot.identifier = command.packet.identifier;
+                snapshot.held = m1tmc::PacketHistoryEntry{77, {772, ProtocolState::Play, command.direction}, {command.packet.identifier, {byte{0}, byte{7}}}, false};
+                snapshot.frames = 1;
+                snapshot.bytes = 5;
+                snapshot.remaining_ms = 29000;
+                return string("Fixture held sequence 77.");
+            }
+            require(command.sequence == 77, "Terminal release must use the fixture held sequence.");
+            const string action = command.action == m1tmc::ConsoleAction::InterceptDrop ? "drop" : "forward";
+            snapshot.held.reset();
+            snapshot.frames = snapshot.bytes = 0;
+            return "Fixture " + action + " session " + std::to_string(number) + " sequence 77.";
+        }};
+    }
+};
+
 void run_terminal_fixture(bool disconnect) {
     boost::asio::io_context context;
     PacketHistory history;
@@ -491,7 +520,8 @@ void run_terminal_fixture(bool disconnect) {
     }
     {
         DraftFixture drafts;
-        TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access());
+        InterceptFixture interception;
+        TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access(), {}, interception.access());
         for (int index = 0; index < 100; ++index) std::cout << "Fixture log " << index << '\n';
         std::cout << "Remote log: \x1b[31m control sequence\n";
         ui.start();

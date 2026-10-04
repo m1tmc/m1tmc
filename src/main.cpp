@@ -48,6 +48,7 @@ using m1tmc::ProxyServer;
 using m1tmc::ConsoleInput;
 using m1tmc::TerminalUi;
 using m1tmc::DraftWorkspaceAccess;
+using m1tmc::InterceptionWorkspaceAccess;
 using std::unique_ptr;
 using std::make_unique;
 using m1tmc::PlayPacketEvent;
@@ -431,6 +432,9 @@ int main(int argument_count, char* argument_values[]) {
         }
         if (tui_enabled) {
             proxy_server.enable_history();
+            InterceptionWorkspaceAccess interception;
+            interception.snapshot = [&proxy_server](auto number) { return proxy_server.interception_snapshot(number); };
+            interception.command = [&proxy_server](auto number, const auto& command) { return proxy_server.interception_command(number, command); };
             DraftWorkspaceAccess drafts;
             drafts.snapshot = [&proxy_server](auto number) { return proxy_server.draft_snapshot(number); };
             drafts.create = [&proxy_server](auto number, const auto& entry) { return proxy_server.create_draft(number, entry); };
@@ -458,7 +462,7 @@ int main(int argument_count, char* argument_values[]) {
                 lines.push_back("Target: " + target + ":" + to_string(port));
                 return lines;
             };
-            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status));
+            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status), move(interception));
             tui->start();
         }
         input_output_context.run();

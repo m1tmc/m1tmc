@@ -769,6 +769,7 @@ void ProxySession::enable_history() {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
+    if (event.interception) last_interception_decision = event.interception;
     track_draft_send(draft_sends, event);
     if (packet_history && !event.delivery && !event.interception) {
         packet_history->record(event);

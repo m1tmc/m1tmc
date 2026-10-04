@@ -8,6 +8,7 @@
 #include "transport/PacketWriteQueue.hpp"
 #include "control/PacketHistory.hpp"
 #include "control/PacketInterception.hpp"
+#include "control/InterceptionWorkspace.hpp"
 #include <boost/asio/steady_timer.hpp>
 #include "control/SessionSnapshot.hpp"
 #include "control/DraftWorkspace.hpp"
@@ -43,6 +44,7 @@ public:
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
+    InterceptionSnapshot interception_snapshot();
     void connect_to_server();
     void stop();
     bool is_closed() const;
@@ -66,6 +68,7 @@ private:
     std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
     std::string execute_interception_command(const ConsoleCommand& command);
     PacketInterception interception;
+    std::optional<PlayPacketInterception> last_interception_decision;
     void start_relay();
     void publish_event(PlayPacketEvent event);
     std::optional<PacketHistory> packet_history;

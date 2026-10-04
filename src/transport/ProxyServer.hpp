@@ -10,6 +10,7 @@
 #include "agent/AgentKeyStore.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "control/DraftWorkspace.hpp"
+#include "control/InterceptionWorkspace.hpp"
 #include "control/PacketHistory.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
@@ -35,6 +36,8 @@ public:
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
+    InterceptionSnapshot interception_snapshot(std::uint64_t number);
+    std::string interception_command(std::uint64_t number, const ConsoleCommand& command);
     void start();
     void stop();
     void enable_history();

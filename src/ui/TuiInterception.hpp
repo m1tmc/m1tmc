@@ -1,0 +1,41 @@
+#pragma once
+
+#include "control/InterceptionWorkspace.hpp"
+
+namespace m1tmc {
+
+class TuiInterception {
+public:
+    explicit TuiInterception(InterceptionWorkspaceAccess access = {});
+    void refresh(std::optional<std::uint64_t> session);
+    void open(const PacketHistoryEntry* selected = nullptr);
+    void key(unsigned char value);
+    void paste_character(unsigned char value);
+    void scroll(int offset);
+    void cancel_input();
+    void close();
+    bool input_active() const;
+    std::string summary() const;
+    std::optional<PacketHistoryEntry> inspection_packet() const;
+    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
+
+    bool visible = false;
+    std::string message;
+
+private:
+    void reload();
+    void confirm(ConsoleAction action);
+    InterceptionWorkspaceAccess access;
+    std::optional<std::uint64_t> session;
+    InterceptionSnapshot workspace;
+    std::optional<ConsoleAction> confirmation;
+    std::uint64_t confirmed_sequence = 0;
+    std::uint64_t described_sequence = 0;
+    std::string description;
+    std::string rule = "c2s ";
+    std::string input;
+    std::size_t detail_offset = 0;
+    bool editing = false;
+};
+
+}

@@ -320,7 +320,7 @@ vector<string> TuiModel::render(size_t columns, size_t rows, const vector<string
     const size_t width = min(columns - 1, size_t{199});
     rows = min(rows, size_t{70});
     vector<string> lines;
-    lines.push_back("m1tmc | M11.6 packet inspector | " + string(bookmarks_only ? "BOOKMARKS" : paused ? "PAUSED VIEW (traffic continues)" : "LIVE"));
+    lines.push_back("m1tmc | M12.2 packet inspector | " + string(bookmarks_only ? "BOOKMARKS" : paused ? "PAUSED VIEW (traffic continues)" : "LIVE"));
     string summary = "No active sessions. Join Minecraft through the proxy.";
     const auto current = find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return session && item.number == *session; });
     if (current != sessions.end()) {
@@ -367,7 +367,7 @@ vector<string> TuiModel::render(size_t columns, size_t rows, const vector<string
         lines.push_back(first_log + index < logs.size() ? logs[first_log + index] : "");
     }
     lines.push_back(message);
-    lines.push_back("u bytes | n draft | v drafts | / search | h hide | x exclusions | Esc back | ? help | q quit");
+    lines.push_back("t intercept | u bytes | n draft | v drafts | / search | h hide | x exclusions | Esc back | ? help | q quit");
     for (auto& line : lines) line = terminal_text(line, width);
     return lines;
 }
