@@ -179,6 +179,27 @@ CaptureReadStats scan_capture(std::istream& input, const std::function<void(cons
     return stats;
 }
 
+expected<CaptureRecord, string> read_capture_line(std::istream& input, uint64_t requested) {
+    if (!requested || !input.good()) return unexpected("Invalid line number or unreadable capture");
+    uint64_t line = 1;
+    string text;
+    try {
+        auto* buffer = input.rdbuf();
+        for (auto value = buffer->sbumpc(); value != std::char_traits<char>::eof(); value = buffer->sbumpc()) {
+            if (value == '\n') {
+                if (line == requested) return parse_capture_record(text);
+                ++line;
+            } else if (line == requested) {
+                if (text.size() == CAPTURE_LINE_LIMIT) return unexpected("Selected record exceeds the 16 MiB line limit");
+                text.push_back(static_cast<char>(value));
+            }
+        }
+        if (input.bad()) return unexpected("Capture read failed");
+        if (line == requested && !text.empty()) return parse_capture_record(text);
+        return unexpected("Requested line does not exist in the capture");
+    } catch (const std::ios_base::failure&) { return unexpected("Capture read failed"); }
+}
+
 uint64_t capture_fingerprint(string_view bytes) {
     uint64_t fingerprint = 14695981039346656037ULL;
     for (unsigned char value : bytes) fingerprint = (fingerprint ^ value) * 1099511628211ULL;

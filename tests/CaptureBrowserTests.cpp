@@ -123,6 +123,23 @@ void test_analysis_views() {
     browser.back(); require(browser.match_count() == 3, "Rejected search input must not change active filters.");
 }
 
+void test_pinned_comparison() {
+    Fixture file;
+    auto second = packet("second", 1); second["original"]["payload_hex"] = "0008";
+    file.write(packet("first", 1).dump() + "\n" + second.dump() + "\n" + packet("third", 1, false).dump());
+    CaptureIndex index(file.path); require(index.open().has_value(), "Comparison fixture must open.");
+    CaptureBrowser browser(index, {});
+    browser.key('c'); require(contains(browser.render(160, 40), "Pin a baseline"), "Comparison needs an explicit baseline.");
+    browser.key('b'); browser.navigate(1); browser.key('c');
+    require(contains(browser.render(160, 40), "1 changed fields") && contains(browser.render(160, 40), "offset 1: 05 -> 08"), "Pinned baseline must compare against another session's packet.");
+    browser.back(); browser.key('	'); browser.key('	'); browser.key('c');
+    require(contains(browser.render(160, 40), "baseline L1 original") && contains(browser.render(160, 40), "1 changed fields"), "Session filtering must preserve the pinned snapshot.");
+    browser.back(); browser.key('a'); browser.navigate(2); browser.key('c');
+    require(contains(browser.render(160, 40), "do not establish byte equality"), "TUI comparison must explain missing metadata bytes.");
+    browser.back(); browser.key('B'); browser.key('c');
+    require(contains(browser.render(160, 40), "Pin a baseline"), "Explicit clear must release the baseline.");
+}
+
 void test_input_and_limits() {
     Fixture file; file.write(packet("first", 1).dump());
     CaptureIndex index(file.path); require(index.open().has_value(), "Input fixture must open.");
@@ -151,4 +168,5 @@ int main() {
     test_browser_navigation();
     test_input_and_limits();
     test_analysis_views();
+    test_pinned_comparison();
 }

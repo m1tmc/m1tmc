@@ -114,7 +114,7 @@ string describe_packet(const MinecraftPacket& packet, const PacketContext& conte
     return output.str();
 }
 
-string compare_packet_payloads(span<const byte> original, span<const byte> edited) {
+string compare_packet_payloads(span<const byte> original, span<const byte> edited, std::string_view left_label, std::string_view right_label) {
     ostringstream output;
     size_t changed = 0;
     for (size_t offset = 0; offset < max(original.size(), edited.size()); ++offset) {
@@ -130,7 +130,7 @@ string compare_packet_payloads(span<const byte> original, span<const byte> edite
         }
         ++changed;
     }
-    output << dec << changed << " differing byte positions; original=" << original.size() << " bytes, edited=" << edited.size() << " bytes.";
+    output << dec << changed << " differing byte positions; " << left_label << "=" << original.size() << " bytes, " << right_label << "=" << edited.size() << " bytes.";
     if (changed > 32) output << " First 32 positions shown.";
     return output.str();
 }

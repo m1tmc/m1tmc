@@ -93,7 +93,7 @@ void CaptureBrowser::advance_search() {
 }
 
 void CaptureBrowser::load() {
-    current.reset(); details.clear(); detail_offset = 0; payload_variant = 0;
+    current.reset(); details.clear(); comparison.clear(); detail_offset = 0; payload_variant = 0;
     if (matches.empty()) return;
     auto record = index.load(matches[selected]);
     if (!record) { details.push_back(record.error()); message = record.error(); return; }
@@ -109,6 +109,23 @@ void CaptureBrowser::load() {
     std::istringstream description(describe_capture_record(*current, index.entries()[matches[selected]].location.line));
     string line;
     while (std::getline(description, line)) details.push_back(move(line));
+    if (comparison_view) refresh_comparison();
+}
+
+std::expected<CapturedPacketSnapshot, string> CaptureBrowser::selected_snapshot() const {
+    if (!current || matches.empty()) return std::unexpected("No readable packet selected.");
+    const auto variant = payload_variant == 0 ? CapturePayloadSelection::Original : payload_variant == 1 ? CapturePayloadSelection::Result : CapturePayloadSelection::Replacement;
+    return snapshot_capture_packet(*current, variant, index.name(), index.entries()[matches[selected]].location.line);
+}
+
+void CaptureBrowser::refresh_comparison() {
+    comparison.clear(); detail_offset = 0;
+    if (!baseline) { comparison.push_back("Pin a baseline with b first."); return; }
+    const auto selected = selected_snapshot();
+    if (!selected) { comparison.push_back(selected.error()); return; }
+    std::istringstream text(compare_captured_packets(*baseline, *selected));
+    string line;
+    while (std::getline(text, line)) comparison.push_back(move(line));
 }
 
 const CapturedPacket* CaptureBrowser::payload() const {
@@ -122,13 +139,13 @@ void CaptureBrowser::back() {
     if (editing) { editing = 0; input.clear(); input_overflow = false; message = "Filter edit cancelled."; return; }
     if (searching) { searching = false; search_cancelled = true; message = "Hex search cancelled; results and statistics are partial. Change a filter to search again."; }
     else message.clear();
-    inspector.close(); detail_view = help_view = statistics_view = false; detail_offset = 0;
+    inspector.close(); detail_view = help_view = statistics_view = comparison_view = false; detail_offset = 0;
 }
 
 void CaptureBrowser::navigate(int amount) {
     if (editing) return;
     if (inspector.visible) { inspector.key(amount < 0 ? (amount == -1 ? 'k' : '[') : (amount == 1 ? 'j' : ']')); return; }
-    if (detail_view || help_view || statistics_view) { detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + amount, 0LL, 100000LL)); return; }
+    if (detail_view || help_view || statistics_view || comparison_view) { detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + amount, 0LL, 100000LL)); return; }
     if (matches.empty()) return;
     selected = static_cast<size_t>(clamp(static_cast<long long>(selected) + amount, 0LL, static_cast<long long>(matches.size() - 1)));
     message.clear();
@@ -183,13 +200,13 @@ bool CaptureBrowser::key(unsigned char value) {
         if (value == 'u') inspector.close(); else inspector.key(value);
         return false;
     }
-    if (value == '?') { help_view = !help_view; statistics_view = false; detail_offset = 0; return false; }
-    if (value == 'i') { statistics_view = !statistics_view; help_view = false; detail_offset = 0; return false; }
+    if (value == '?') { help_view = !help_view; statistics_view = comparison_view = false; detail_offset = 0; return false; }
+    if (value == 'i') { statistics_view = !statistics_view; help_view = comparison_view = false; detail_offset = 0; return false; }
     if (value == 'j') navigate(1);
     else if (value == 'k') navigate(-1);
     else if (value == '[' || value == ']') detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + (value == '[' ? -5 : 5), 0LL, 100000LL));
     else if (help_view) return false;
-    else if (value == '\n' || value == '\r') { detail_view = !detail_view; statistics_view = false; detail_offset = 0; }
+    else if (value == '\n' || value == '\r') { detail_view = !detail_view; statistics_view = comparison_view = false; detail_offset = 0; }
     else if (value == 'f' || value == '/' || value == 'p') { editing = value; input.clear(); input_overflow = false; message.clear(); }
     else if (value == 'd') {
         if (!options.direction) options.direction = PacketDirection::ClientToServer;
@@ -223,8 +240,27 @@ bool CaptureBrowser::key(unsigned char value) {
         if (hidden_ids.size() >= 256) message = "Hidden type limit reached; x clears hidden types.";
         else { const auto& entry = index.entries()[matches[selected]]; hidden_contexts.push_back(entry.context); hidden_ids.push_back(entry.identifier); filter(); }
     } else if (value == 'x') { hidden_contexts.clear(); hidden_ids.clear(); filter(); }
-    else if (value == 'v') {
+    else if (value == 'b') {
+        auto selected = selected_snapshot();
+        if (!selected) message = selected.error();
+        else {
+            baseline = move(*selected);
+            message = "Pinned baseline L" + to_string(baseline->line) + " " + string(capture_payload_name(baseline->variant)) + ". b replaces it; B clears it.";
+            if (comparison_view) refresh_comparison();
+        }
+    } else if (value == 'B') {
+        baseline.reset(); comparison.clear(); comparison_view = false;
+        message = "Baseline cleared.";
+    } else if (value == 'c') {
+        if (!baseline) message = "Pin a baseline with b first.";
+        else {
+            comparison_view = !comparison_view;
+            statistics_view = help_view = false;
+            if (comparison_view) refresh_comparison();
+        }
+    } else if (value == 'v') {
         for (int attempt = 0; attempt < 3; ++attempt) { payload_variant = (payload_variant + 1) % 3; if (payload()) break; }
+        if (comparison_view) refresh_comparison();
     } else if (value == 'u') {
         const auto* packet = payload();
         if (!packet) message = "This lifecycle record has no packet payload.";
@@ -240,13 +276,13 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
     rows = min(rows, size_t{70});
     const size_t width = min(columns - 1, size_t{199});
     vector<string> screen(rows);
-    screen[0] = "m1tmc | OFFLINE CAPTURE | READ ONLY | " + index.name();
+    screen[0] = "m1tmc | OFFLINE CAPTURE | READ ONLY | " + string(baseline ? "baseline L" + to_string(baseline->line) + " " + string(capture_payload_name(baseline->variant)) + " | " : "") + index.name();
     screen[1] = "Indexed " + to_string(index.entries().size()) + "/" + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : " | reopen to refresh");
     screen[2] = "Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_ids.size());
     screen[3] = "Event " + (options.event ? options.event->substr(12) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + (payload_variant == 0 ? "original" : payload_variant == 1 ? "result" : "replacement");
     size_t detail_start = 4;
     if (options.hex) screen[3] = "Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B)" + " | checked " + to_string(search_position) + "/" + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + (searching ? " | SEARCHING (Esc stops)" : search_cancelled ? " | CANCELLED/PARTIAL" : search_errors ? " | INCOMPLETE" : " | complete");
-    if (!detail_view && !help_view && !statistics_view) {
+    if (!detail_view && !help_view && !statistics_view && !comparison_view) {
         const size_t list_rows = min(size_t{10}, (rows - 10) / 2);
         const size_t start = selected >= list_rows ? selected - list_rows + 1 : 0;
         for (size_t row = 0; row < list_rows && start + row < matches.size(); ++row) {
@@ -257,7 +293,8 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
         detail_start += list_rows;
         screen[detail_start++] = "--- Selected record | Enter expands | [ ] scroll details | v payload variant ---";
     }
-    vector<string> content = statistics_view ? analysis.lines(0, 4096) : details;
+    vector<string> content = comparison_view ? comparison : statistics_view ? analysis.lines(0, 4096) : details;
+    if (comparison_view && content.empty()) content.push_back("No readable packet selected for comparison.");
     if (statistics_view) {
         content.insert(content.begin(), "STATISTICS | matching indexed records" + string(searching || search_cancelled || search_errors ? " | PARTIAL SEARCH" : ""));
         if (analysis.incomplete()) content.insert(content.begin() + 1, "Analysis group/counter limit reached; see the table footer for details.");
@@ -280,6 +317,11 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
             "Esc stops a running search; partial results remain clearly labelled.",
             "Search excludes packet IDs/framing and reports the first matching payload offset.",
             "v chooses original/result/replacement bytes; u opens the byte inspector.",
+            "b pins the chosen variant as a baseline snapshot; B clears it.",
+            "c compares baseline vs selection; v also changes the right variant there.",
+            "The baseline survives filters and session switches; b replaces it explicitly.",
+            "Comparison: byte offsets are positional, not insertion/deletion alignment.",
+            "Named fields are compared only for matching context/ID and complete layouts.",
             "Byte inspector: arrows/hjkl move, +/- selection length, t toggles endian.",
             "Bytes above 64 KiB remain decodable but cannot open in the byte inspector.",
             "Metadata captures have no recoverable bytes. Lifecycle records may have none.",
@@ -304,7 +346,7 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
     screen[rows - 3] = message;
     if (editing) screen[rows - 2] = string(editing == '/' ? "Name contains" : editing == 'p' ? "Hex bytes" : "Packet ID") + " (Enter apply, Ctrl+U clear, Esc cancel): " + input;
     else screen[rows - 2] = "Tab session | d direction | f ID | / name | o event | h hide | a clear | ? help";
-    screen.back() = "Enter details | i stats | p hex | w scope | v variant | u bytes | Esc list | q quit";
+    screen.back() = "b baseline | c compare | i stats | p hex | w scope | v variant | u bytes | Esc | q";
     if (inspector.visible) screen = inspector.render(move(screen), columns);
     return screen;
 }

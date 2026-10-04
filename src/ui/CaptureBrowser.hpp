@@ -2,6 +2,7 @@
 
 #include "capture/CaptureIndex.hpp"
 #include "capture/CaptureInspection.hpp"
+#include "capture/CaptureComparison.hpp"
 #include "ui/TerminalUi.hpp"
 #include "ui/TuiByteInspector.hpp"
 
@@ -23,6 +24,8 @@ private:
     void load();
     void apply_input();
     void advance_search();
+    std::expected<CapturedPacketSnapshot, std::string> selected_snapshot() const;
+    void refresh_comparison();
     void escape(std::string_view sequence);
     const CapturedPacket* payload() const;
     CaptureIndex& index;
@@ -41,6 +44,9 @@ private:
     std::size_t detail_offset = 0;
     std::optional<CaptureRecord> current;
     std::vector<std::string> details;
+    std::optional<CapturedPacketSnapshot> baseline;
+    std::vector<std::string> comparison;
+    bool comparison_view = false;
     TuiByteInspector inspector;
     std::string name_filter;
     std::string input;
