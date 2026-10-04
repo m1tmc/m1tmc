@@ -242,7 +242,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (!model.session) return;
             if (intercept.visible) {
                 const auto packet = intercept.inspection_packet();
-                if (packet) inspector.open(*model.session, *packet, "held sequence " + std::to_string(packet->sequence) + " snapshot");
+                if (packet) inspector.open(*model.session, *packet, "held working copy " + std::to_string(packet->sequence) + " snapshot");
             } else if (repeater.visible) {
                 const auto packet = repeater.inspection_packet();
                 if (packet) inspector.open(*model.session, *packet, "edited draft snapshot");
@@ -354,6 +354,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Intercept: a edits a one-shot rule; Enter arms, Esc cancels input.",
                 "Rule format: c2s 0x34 30000 (timeout ms, default 5000).",
                 "Intercept: f forwards, d drops the held head; Enter confirms each.",
+                "Held edits: e hex, E typed path=value, c compare, r reset.",
+                "Enter saves edits locally; only f then Enter sends edited bytes.",
+                "Timeout, overflow and disable discard edits and forward the original.",
                 "x disables interception and releases buffered packets, after Enter.",
                 "u inspects the held packet bytes; [ ] scrolls decoded fields.",
                 "A hold blocks its direction, including later nonmatching packets.",

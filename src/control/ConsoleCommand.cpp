@@ -115,6 +115,25 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
     if (action == "set-field" || action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
     }
+    if (action == "edit-held" || action == "set-held-field" || action == "reset-held" || action == "compare-held") {
+        ConsoleCommand command{action == "edit-held" ? ConsoleAction::InterceptEdit : action == "set-held-field" ? ConsoleAction::InterceptEditField : action == "reset-held" ? ConsoleAction::InterceptReset : ConsoleAction::InterceptCompare};
+        string sequence;
+        if (!(input >> session >> sequence) || !parse_positive_number(session, command.session) || !parse_positive_number(sequence, command.sequence)) return unexpected("A positive session and held sequence are required.");
+        if (command.action == ConsoleAction::InterceptEditField) {
+            std::getline(input >> std::ws, command.expression);
+            const auto equals = command.expression.find('=');
+            if (equals == string::npos || equals == 0 || equals + 1 == command.expression.size()) return unexpected("Use: set-held-field <session> <sequence> <path>=<value>");
+        } else {
+            if (command.action == ConsoleAction::InterceptEdit) {
+                if (!(input >> payload)) return unexpected("Use: edit-held <session> <sequence> <hex-payload|->");
+                auto bytes = parse_payload(payload);
+                if (!bytes) return unexpected(bytes.error());
+                command.packet.payload = move(*bytes);
+            }
+            if (input >> extra) return unexpected("Unexpected command arguments.");
+        }
+        return command;
+    }
     if (action == "intercept" || action == "held" || action == "forward-held" || action == "drop-held" || action == "intercept-off") {
         ConsoleCommand command{ConsoleAction::InterceptArm};
         if (action == "held") command.action = ConsoleAction::InterceptInspect;

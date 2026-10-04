@@ -127,7 +127,40 @@ void test_small_packet_burst() {
     require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} && overflow.output.back() == byte{3}, "The larger frame budget must still enforce ordered overflow release.");
 }
 
-void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context) {
+void test_edit_lifecycle() {
+    PacketInterception queue;
+    require(queue.arm(C2S.direction, 52, milliseconds(30000)).has_value(), "Edit fixture must arm.");
+    queue.offer(SLOT, C2S, 42, {byte{1}}, NOW);
+    queue.offer({99, {}}, C2S, 43, {byte{2}}, NOW);
+    const auto deadline = queue.deadline();
+    require(queue.edit_field(42, "slotId=7").has_value(), "Typed held editing must use schema fields.");
+    require(queue.edited() && queue.edited()->payload == vector<byte>{byte{0}, byte{7}} && queue.head()->packet.payload == SLOT.payload, "Edits must preserve the original held packet.");
+    const auto revision = queue.revision();
+    require(!queue.edit_field(42, "slotId=9") && queue.revision() == revision && queue.edited()->payload[1] == byte{7}, "Invalid edits must roll back without changing revision.");
+    require(!queue.edit(41, {}) && !queue.edit(42, vector<byte>(65537)), "Stale or oversized edits must fail.");
+    require(queue.deadline() == deadline && queue.queued_bytes() == 2, "Editing must not extend the timeout or replace the original wire queue.");
+    require(queue.reset(42).has_value() && !queue.edited() && queue.revision() > revision, "Reset must restore the original working copy.");
+    require(queue.edit(42, {byte{0}, byte{8}}).has_value(), "Valid raw edit must save locally.");
+    require(queue.disable() == vector<byte>{byte{1}, byte{2}} && !queue.edited(), "Disable must discard edits and release original frames.");
+    for (const bool timeout : {false, true}) {
+        PacketInterception bounded(1, 100);
+        require(bounded.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Automatic release fixture must arm.");
+        bounded.offer(SLOT, C2S, 1, {byte{1}}, NOW);
+        require(bounded.edit_field(1, "slotId=8").has_value(), "Automatic release fixture must edit.");
+        const auto result = bounded.offer({99, {}}, C2S, 2, {byte{2}}, NOW + milliseconds(timeout ? 100 : 0));
+        require(result.output == vector<byte>{byte{1}, byte{2}} && !bounded.edited(), "Timeout and overflow must discard unsent edits and preserve original bytes.");
+    }
+    PacketInterception budget(2, 4);
+    require(budget.arm(C2S.direction, 0x7FFF, milliseconds(5000)).has_value(), "Budget fixture must arm.");
+    budget.offer({0x7FFF, {}}, C2S, 1, {byte{1}}, NOW);
+    require(budget.edit(1, vector<byte>(100)).has_value(), "A local edit may exceed the remaining wire budget.");
+    require(!budget.forward(1, nullopt) && budget.head() && budget.edited(), "Oversized edited forwarding must fail atomically with the hold intact.");
+    require(budget.disable() == vector<byte>{byte{1}}, "Failed edited forwarding must leave the original queue intact.");
+    for (const auto* text : {"edit-held 2 42 0007", "set-held-field 2 42 slotId=5", "reset-held 2 42", "compare-held 2 42"}) require(parse_console_command(text).has_value(), "Held edit commands must parse.");
+    for (const auto* text : {"edit-held 2 42 0", "edit-held 2 42 zz", "set-held-field 2 42 slotId", "reset-held 2", "compare-held 2 42 extra", "edit-held 2 0 00"}) require(!parse_console_command(text), "Invalid held edit commands must fail.");
+}
+
+void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context, bool edit) {
     PacketInterception queue;
     const MinecraftPacket prefix{0x7FFF, {byte{1}}};
     const MinecraftPacket target{0x7FFE, vector<byte>(1024, byte{2})};
@@ -157,11 +190,13 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
     const auto held = queue.offer(target, context, 2, frame(target), NOW);
     const auto buffered = queue.offer(follower, context, 3, frame(follower), NOW);
     require(held.output.empty() && buffered.output.empty(), "Held packets must not advance the destination cipher.");
-    const auto released = queue.release(2, drop);
+    const MinecraftPacket edited_target{target.identifier, vector<byte>(17, byte{9})};
+    if (edit) require(queue.edit(2, edited_target.payload).has_value(), "Stream fixture must save an edit across the compression threshold.");
+    const auto released = drop ? queue.release(2, true) : queue.forward(2, threshold);
     require(released.has_value(), "Stream release should succeed.");
     write(*released);
     write(frame(suffix));
-    const vector<MinecraftPacket> expected = drop ? vector<MinecraftPacket>{prefix, follower, suffix} : vector<MinecraftPacket>{prefix, target, follower, suffix};
+    const vector<MinecraftPacket> expected = drop ? vector<MinecraftPacket>{prefix, follower, suffix} : vector<MinecraftPacket>{prefix, edit ? edited_target : target, follower, suffix};
     for (const auto& packet : expected) {
         const auto next = decoder.next_frame();
         require(next && next->has_value(), "Released ciphertext must contain complete ordered frames.");
@@ -180,14 +215,17 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 }
 
 int main() {
+    test_edit_lifecycle();
     test_small_packet_burst();
     test_commands();
     test_hold_and_release();
     test_limits_and_deadline();
     for (const auto& context : {C2S, S2C}) {
         for (const auto threshold : array<optional<int32_t>, 3>{nullopt, 0, 256}) {
-            test_encrypted_stream(false, threshold, context);
-            test_encrypted_stream(true, threshold, context);
+            for (const bool edit : {false, true}) {
+                test_encrypted_stream(false, threshold, context, edit);
+                test_encrypted_stream(true, threshold, context, edit);
+            }
         }
     }
 }

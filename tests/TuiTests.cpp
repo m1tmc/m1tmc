@@ -2,6 +2,7 @@
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiByteInspector.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/PacketInterception.hpp"
 #include <algorithm>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
@@ -475,29 +476,38 @@ void test_byte_inspector() {
 }
 
 struct InterceptFixture {
-    m1tmc::InterceptionSnapshot snapshot;
-
-    InterceptFixture() {
-        snapshot.ready = true;
-        snapshot.maximum_frames = 4096;
-        snapshot.maximum_bytes = 1024 * 1024;
-    }
+    m1tmc::PacketInterception queue;
 
     m1tmc::InterceptionWorkspaceAccess access() {
-        return {[this](auto) { return snapshot; }, [this](auto number, const m1tmc::ConsoleCommand& command) {
+        return {[this](auto) {
+            m1tmc::InterceptionSnapshot snapshot;
+            snapshot.ready = true;
+            snapshot.armed = queue.armed();
+            snapshot.direction = queue.direction();
+            snapshot.identifier = queue.identifier();
+            snapshot.held = queue.head();
+            snapshot.edited = queue.edited();
+            snapshot.edit_revision = queue.revision();
+            snapshot.frames = queue.queued_frames();
+            snapshot.bytes = queue.queued_bytes();
+            snapshot.maximum_frames = queue.frame_limit();
+            snapshot.maximum_bytes = queue.byte_limit();
+            snapshot.remaining_ms = 29000;
+            return snapshot;
+        }, [this](auto number, const m1tmc::ConsoleCommand& command) {
             if (command.action == m1tmc::ConsoleAction::InterceptArm) {
-                snapshot.direction = command.direction;
-                snapshot.identifier = command.packet.identifier;
-                snapshot.held = m1tmc::PacketHistoryEntry{77, {772, ProtocolState::Play, command.direction}, {command.packet.identifier, {byte{0}, byte{7}}}, false};
-                snapshot.frames = 1;
-                snapshot.bytes = 5;
-                snapshot.remaining_ms = 29000;
+                require(queue.arm(command.direction, command.packet.identifier, std::chrono::milliseconds(command.timeout_ms)).has_value(), "Terminal fixture must arm.");
+                queue.offer({command.packet.identifier, {byte{0}, byte{7}}}, {772, ProtocolState::Play, command.direction}, 77, {byte{1}}, m1tmc::PacketInterception::Clock::now());
                 return string("Fixture held sequence 77.");
             }
-            require(command.sequence == 77, "Terminal release must use the fixture held sequence.");
-            const string action = command.action == m1tmc::ConsoleAction::InterceptDrop ? "drop" : "forward";
-            snapshot.held.reset();
-            snapshot.frames = snapshot.bytes = 0;
+            require(command.sequence == 77, "Terminal action must use the fixture held sequence.");
+            if (command.action == m1tmc::ConsoleAction::InterceptEdit || command.action == m1tmc::ConsoleAction::InterceptEditField || command.action == m1tmc::ConsoleAction::InterceptReset) {
+                const auto result = command.action == m1tmc::ConsoleAction::InterceptEdit ? queue.edit(77, command.packet.payload) : command.action == m1tmc::ConsoleAction::InterceptEditField ? queue.edit_field(77, command.expression) : queue.reset(77);
+                return result ? string("Fixture edit saved locally.") : result.error();
+            }
+            const string action = command.action == m1tmc::ConsoleAction::InterceptDrop ? "drop" : queue.edited() ? "forward edited" : "forward";
+            const auto output = command.action == m1tmc::ConsoleAction::InterceptForward ? queue.forward(77, std::nullopt) : queue.release(77, command.action == m1tmc::ConsoleAction::InterceptDrop);
+            require(output.has_value(), "Terminal fixture release must succeed.");
             return "Fixture " + action + " session " + std::to_string(number) + " sequence 77.";
         }};
     }

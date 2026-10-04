@@ -1,5 +1,6 @@
 #include "ui/TuiInterception.hpp"
 #include "control/PacketInterception.hpp"
+#include "control/PacketHex.hpp"
 
 #include <map>
 #include <stdexcept>
@@ -58,6 +59,8 @@ struct Fixture {
         result.direction = queue.direction();
         result.identifier = queue.identifier();
         result.held = queue.head();
+        result.edited = queue.edited();
+        result.edit_revision = queue.revision();
         result.frames = queue.queued_frames();
         result.bytes = queue.queued_bytes();
         result.maximum_frames = queue.frame_limit();
@@ -74,11 +77,15 @@ struct Fixture {
             const auto result = queue.arm(command.direction, command.packet.identifier, milliseconds(command.timeout_ms));
             return result ? "Armed" : result.error();
         }
+        if (command.action == ConsoleAction::InterceptEdit || command.action == ConsoleAction::InterceptEditField || command.action == ConsoleAction::InterceptReset) {
+            const auto result = command.action == ConsoleAction::InterceptEdit ? queue.edit(command.sequence, command.packet.payload) : command.action == ConsoleAction::InterceptEditField ? queue.edit_field(command.sequence, command.expression) : queue.reset(command.sequence);
+            return result ? "Edit saved locally" : result.error();
+        }
         if (command.action == ConsoleAction::InterceptOff) {
             output = queue.disable();
             return "Disabled";
         }
-        const auto released = queue.release(command.sequence, command.action == ConsoleAction::InterceptDrop);
+        const auto released = command.action == ConsoleAction::InterceptForward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
         if (!released) return released.error();
         output = *released;
         return "Released";
@@ -175,6 +182,39 @@ void test_disable_confirmation_during_match() {
     require(fixture.commands.empty() && fixture.queue.head(), "A hold arriving during disable confirmation must not be silently released.");
 }
 
+void test_held_editing() {
+    Fixture fixture;
+    fixture.hold(42);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    view.key('E');
+    for (const auto value : string("slotId=5")) view.paste_character(value);
+    view.key('\n');
+    require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{5} && fixture.output.empty(), "Saving a typed edit must not send traffic.");
+    require(contains(view.render(vector<string>(30), 120), "EDITED locally") && view.inspection_packet()->packet.payload[1] == byte{5}, "Both field view and byte inspector must expose the working copy.");
+    view.key('c');
+    require(contains(view.render(vector<string>(40), 120), "Original held packet:") && contains(view.render(vector<string>(40), 120), "Working copy:"), "Compare must show original and edited values.");
+    view.key('r');
+    require(!fixture.queue.edited(), "Reset must restore the original without forwarding.");
+    view.key('e');
+    view.key(21);
+    for (const auto value : string("00 08")) view.paste_character(value);
+    view.key('\n');
+    require(fixture.queue.edited()->payload[1] == byte{8}, "Hex editor must accept byte pairs separated by spaces.");
+    view.key('f');
+    require(contains(view.render(vector<string>(24), 120), "FORWARD EDITED"), "Forward confirmation must explicitly identify edited traffic.");
+    require(fixture.queue.edit_field(42, "slotId=6").has_value(), "External edit fixture must change revision.");
+    const auto before = fixture.commands.size();
+    view.key('\n');
+    require(fixture.commands.size() == before && fixture.queue.head(), "Changed edits must invalidate pending forwarding confirmation.");
+    view.key('E');
+    for (const auto value : string("slotId=4")) view.paste_character(value);
+    fixture.now += milliseconds(30000);
+    view.key('\n');
+    require(!view.input_active() && !fixture.queue.head() && fixture.output == vector<byte>{byte{1}, byte{2}}, "Expiry during editing must cancel input and release the original bytes.");
+}
+
 void test_rule_input_and_missing_sessions() {
     Fixture fixture;
     TuiInterception view(fixture.access());
@@ -208,6 +248,11 @@ void test_rule_input_and_missing_sessions() {
 }
 
 int main() {
+    const vector<byte> bytes{byte{0}, byte{0xAF}, byte{0xFF}};
+    require(m1tmc::encode_packet_hex(bytes) == "00afff" && *m1tmc::parse_packet_hex("00 Af FF") == bytes, "Hex editing must round-trip mixed-case byte pairs.");
+    require(m1tmc::parse_packet_hex("-")->empty() && m1tmc::parse_packet_hex("")->empty(), "Empty payloads must be representable.");
+    require(!m1tmc::parse_packet_hex("0") && !m1tmc::parse_packet_hex("zz") && !m1tmc::parse_packet_hex(string(131074, '0')), "Hex editing must reject malformed and oversized payloads.");
+    test_held_editing();
     test_arm_and_inspect();
     test_confirmations();
     test_stale_confirmations();

@@ -32,6 +32,7 @@ endif()
 
 add_executable(
     m1tmc
+    src/control/PacketHex.cpp
     src/control/PacketInterception.cpp
     src/control/DraftWorkspace.cpp
     src/ui/TuiInterception.cpp
@@ -786,7 +787,7 @@ if(BUILD_TESTING)
     target_sources(m1tmc_play_packet_capture_writer_tests PRIVATE src/capture/PlayPacketCaptureOptions.cpp)
     add_executable(m1tmc_tui_tests tests/TuiTests.cpp src/ui/TuiModel.cpp src/ui/TerminalUi.cpp src/control/PacketHistory.cpp src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
     target_include_directories(m1tmc_tui_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
-    target_sources(m1tmc_tui_tests PRIVATE src/ui/TuiInterception.cpp src/control/ConsoleCommand.cpp src/ui/TerminalLog.cpp src/control/DraftWorkspace.cpp src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp src/control/PacketDraftStore.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
+    target_sources(m1tmc_tui_tests PRIVATE src/control/PacketInterception.cpp src/control/PacketHex.cpp src/ui/TuiInterception.cpp src/control/ConsoleCommand.cpp src/ui/TerminalLog.cpp src/control/DraftWorkspace.cpp src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp src/control/PacketDraftStore.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
     target_link_libraries(m1tmc_tui_tests PRIVATE Threads::Threads ZLIB::ZLIB)
     target_compile_definitions(m1tmc_tui_tests PRIVATE BOOST_ASIO_NO_DEPRECATED)
     if(NOT MSVC)
@@ -814,7 +815,7 @@ if(BUILD_TESTING)
     add_test(NAME packet_field_tests COMMAND m1tmc_packet_field_tests)
     add_executable(m1tmc_packet_interception_tests tests/PacketInterceptionTests.cpp src/control/PacketInterception.cpp src/control/ConsoleCommand.cpp src/control/PacketInjection.cpp src/codec/VarInt.cpp src/codec/PacketReader.cpp src/codec/MinecraftFrameDecoder.cpp src/codec/MinecraftFrameEncoder.cpp src/codec/MinecraftCompression.cpp src/protocol/MinecraftPacketEncoder.cpp src/protocol/MinecraftPacketDecoder.cpp src/protocol/play/PlayPacketDecoder.cpp src/crypto/AesCfb8Cipher.cpp)
     target_include_directories(m1tmc_packet_interception_tests PRIVATE src)
-    target_link_libraries(m1tmc_packet_interception_tests PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
+    target_link_libraries(m1tmc_packet_interception_tests PRIVATE m1tmc_packet_structure OpenSSL::Crypto ZLIB::ZLIB)
     if(MSVC)
         target_compile_options(m1tmc_packet_interception_tests PRIVATE /W4 /permissive-)
     else()
@@ -826,7 +827,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME packet_interception_tests COMMAND m1tmc_packet_interception_tests)
     add_executable(m1tmc_tui_interception_tests tests/TuiInterceptionTests.cpp src/ui/TuiInterception.cpp src/control/PacketInterception.cpp src/control/ConsoleCommand.cpp src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
-    target_link_libraries(m1tmc_tui_interception_tests PRIVATE m1tmc_packet_structure)
+    target_sources(m1tmc_tui_interception_tests PRIVATE src/control/PacketHex.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
+    target_link_libraries(m1tmc_tui_interception_tests PRIVATE m1tmc_packet_structure ZLIB::ZLIB)
     if(MSVC)
         target_compile_options(m1tmc_tui_interception_tests PRIVATE /W4 /permissive-)
     else()

@@ -31,11 +31,17 @@ private:
     std::optional<ConsoleAction> confirmation;
     std::uint64_t confirmed_sequence = 0;
     std::uint64_t described_sequence = 0;
+    std::uint64_t described_revision = 0;
+    std::uint64_t confirmed_revision = 0;
+    std::uint64_t input_sequence = 0;
+    std::uint64_t input_revision = 0;
+    bool comparing = false;
+    bool described_comparing = false;
     std::string description;
     std::string rule = "c2s ";
     std::string input;
     std::size_t detail_offset = 0;
-    bool editing = false;
+    std::optional<ConsoleAction> editing;
 };
 
 }

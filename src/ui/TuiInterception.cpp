@@ -1,5 +1,6 @@
 #include "ui/TuiInterception.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/PacketHex.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -40,6 +41,7 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
         rule = "c2s ";
         detail_offset = 0;
         described_sequence = 0;
+        comparing = false;
         description.clear();
         message.clear();
     }
@@ -49,14 +51,27 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
 void TuiInterception::reload() {
     workspace = session && access.snapshot ? access.snapshot(*session) : InterceptionSnapshot{};
     const auto sequence = workspace.held ? workspace.held->sequence : 0;
-    if (confirmation && (!workspace.ready || confirmed_sequence != sequence || (sequence == 0 && !workspace.armed))) {
+    if (confirmation && (!workspace.ready || confirmed_sequence != sequence || confirmed_revision != workspace.edit_revision || (sequence == 0 && !workspace.armed))) {
         confirmation.reset();
         message = "Interception changed; pending action cancelled. Review the current state.";
     }
-    if (sequence != described_sequence) {
+    if (editing && *editing != ConsoleAction::InterceptArm && (!workspace.ready || input_sequence != sequence || input_revision != workspace.edit_revision)) {
+        cancel_input();
+        message = "Held packet changed or expired; edit cancelled. Edits were not sent.";
+    }
+    if (sequence != described_sequence || described_revision != workspace.edit_revision || described_comparing != comparing) {
         described_sequence = sequence;
         detail_offset = 0;
-        description = workspace.held ? describe_packet(workspace.held->packet, workspace.held->context) : string{};
+        described_revision = workspace.edit_revision;
+        described_comparing = comparing;
+        description.clear();
+        if (workspace.held) {
+            const auto& original = workspace.held->packet;
+            const auto& current = workspace.edited ? *workspace.edited : original;
+            const auto& context = workspace.held->context;
+            description = describe_packet(current, context);
+            if (comparing) description = "Original held packet:\n" + describe_packet(original, context) + "\nWorking copy:\n" + description + "\n" + compare_packet_payloads(original.payload, current.payload);
+        }
     }
 }
 
@@ -73,14 +88,19 @@ string TuiInterception::summary() const {
     return workspace.armed ? "Interception ARMED " + selector(workspace.direction, workspace.identifier) + " | t intercept" : string{};
 }
 
-bool TuiInterception::input_active() const { return editing || confirmation.has_value(); }
-void TuiInterception::cancel_input() { editing = false; confirmation.reset(); input.clear(); }
+bool TuiInterception::input_active() const { return editing.has_value() || confirmation.has_value(); }
+void TuiInterception::cancel_input() { editing.reset(); confirmation.reset(); input.clear(); }
 void TuiInterception::close() { cancel_input(); visible = false; }
 void TuiInterception::scroll(int offset) { detail_offset = static_cast<size_t>(clamp(static_cast<int>(detail_offset) + offset, 0, 8192)); }
-optional<PacketHistoryEntry> TuiInterception::inspection_packet() const { return workspace.held; }
+optional<PacketHistoryEntry> TuiInterception::inspection_packet() const {
+    auto packet = workspace.held;
+    if (packet && workspace.edited) packet->packet = *workspace.edited;
+    return packet;
+}
 
 void TuiInterception::paste_character(unsigned char value) {
-    if (editing && value >= 32 && value <= 126 && input.size() < 96) input.push_back(static_cast<char>(value));
+    const size_t limit = editing == ConsoleAction::InterceptEdit ? 262144 : editing == ConsoleAction::InterceptEditField ? 8192 : 96;
+    if (editing && value >= 32 && value <= 126 && input.size() < limit) input.push_back(static_cast<char>(value));
 }
 
 void TuiInterception::confirm(ConsoleAction action) {
@@ -98,6 +118,7 @@ void TuiInterception::confirm(ConsoleAction action) {
         return;
     }
     confirmed_sequence = workspace.held ? workspace.held->sequence : 0;
+    confirmed_revision = workspace.edit_revision;
     confirmation = action;
 }
 
@@ -121,20 +142,53 @@ void TuiInterception::key(unsigned char value) {
     }
     if (editing) {
         if (value == '\r' || value == '\n') {
-            if (!session || !access.command) return;
-            const auto command = parse_console_command("intercept " + to_string(*session) + " " + input);
-            if (!command) {
-                message = command.error();
-                return;
-            }
-            rule = input;
-            editing = false;
-            message = access.command(*session, *command);
             reload();
+            if (!editing || !session || !access.command) return;
+            ConsoleCommand command{*editing};
+            command.session = *session;
+            command.sequence = input_sequence;
+            if (*editing == ConsoleAction::InterceptArm) {
+                const auto parsed = parse_console_command("intercept " + to_string(*session) + " " + input);
+                if (!parsed) { message = parsed.error(); return; }
+                command = *parsed;
+                rule = input;
+            } else if (*editing == ConsoleAction::InterceptEdit) {
+                const auto payload = parse_packet_hex(input);
+                if (!payload) { message = payload.error(); return; }
+                command.packet.payload = *payload;
+            } else command.expression = input;
+            editing.reset();
+            message = access.command(*session, command);
+            reload();
+            if (command.action != ConsoleAction::InterceptArm && workspace.held && workspace.held->sequence == input_sequence && workspace.edit_revision == input_revision) editing = command.action;
         } else if (value == 21) input.clear();
         else if (value == 127 || value == 8) {
             if (!input.empty()) input.pop_back();
         } else paste_character(value);
+        return;
+    }
+    if (value == 'e' || value == 'E' || value == 'r' || value == 'c') {
+        reload();
+        if (!workspace.ready || !workspace.held || !session || !access.command) {
+            message = "No packet is held.";
+            return;
+        }
+        if (value == 'c') {
+            comparing = !comparing;
+            reload();
+        } else if (value == 'r') {
+            ConsoleCommand command{ConsoleAction::InterceptReset};
+            command.session = *session;
+            command.sequence = workspace.held->sequence;
+            message = access.command(*session, command);
+            reload();
+        } else {
+            input_sequence = workspace.held->sequence;
+            input_revision = workspace.edit_revision;
+            editing = value == 'e' ? ConsoleAction::InterceptEdit : ConsoleAction::InterceptEditField;
+            input = value == 'e' ? encode_packet_hex(workspace.edited ? workspace.edited->payload : workspace.held->packet.payload) : string{};
+            message = value == 'e' ? "Edit payload hex. Enter saves locally; only explicit Forward sends changes." : "Enter path=value (e.g. slotId=5). Enter saves locally; nothing is sent.";
+        }
         return;
     }
     if (value == 'a') {
@@ -143,7 +197,7 @@ void TuiInterception::key(unsigned char value) {
         else if (workspace.held) message = "Resolve the held packet before arming another rule.";
         else {
             input = rule;
-            editing = true;
+            editing = ConsoleAction::InterceptArm;
             message = "Enter direction, packet ID, and optional timeout in milliseconds (100..30000).";
         }
     } else if (value == 'f') confirm(ConsoleAction::InterceptForward);
@@ -163,8 +217,8 @@ vector<string> TuiInterception::render(vector<string> screen, size_t columns) co
         screen[2] = "Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms";
         screen[3] = "Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) + "/" + to_string(workspace.maximum_bytes) + " bytes";
     } else screen[2] = workspace.armed ? "Waiting for the next matching outgoing packet." : "Select a packet before opening this panel to prefill its direction and ID.";
-    screen[4] = "Matches after automatic transforms. Followers wait in the same direction.";
-    screen[5] = "Timeout/overflow forwards unchanged and disarms. Drop removes only the held head.";
+    screen[4] = workspace.edited ? "EDITED locally (not sent). f + Enter forwards edits; r resets." : "Original held packet after automatic transforms. e hex | E field | c compare";
+    screen[5] = "Timeout/overflow/disable discards edits and forwards original buffered traffic.";
     if (workspace.last_decision) screen[6] = "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence);
     vector<string> lines;
     istringstream content(description);
@@ -179,14 +233,15 @@ vector<string> TuiInterception::render(vector<string> screen, size_t columns) co
     for (size_t index = 0; index < count && offset + index < lines.size(); ++index) screen[8 + index] = lines[offset + index];
     screen[screen.size() - 3] = message;
     if (editing) {
-        const auto available = columns - 8;
-        screen[screen.size() - 2] = "Rule: " + input.substr(input.size() > available ? input.size() - available : 0) + "_";
+        const string label = *editing == ConsoleAction::InterceptArm ? "Rule: " : *editing == ConsoleAction::InterceptEdit ? "Hex: " : "Field: ";
+        const auto available = columns - label.size() - 2;
+        screen[screen.size() - 2] = label + input.substr(input.size() > available ? input.size() - available : 0) + "_";
     }
     else if (confirmation) {
-        const string action = *confirmation == ConsoleAction::InterceptDrop ? "DROP" : *confirmation == ConsoleAction::InterceptOff ? "DISABLE" : "FORWARD";
+        const string action = *confirmation == ConsoleAction::InterceptDrop ? "DROP" : *confirmation == ConsoleAction::InterceptOff ? "DISABLE" : workspace.edited ? "FORWARD EDITED" : "FORWARD ORIGINAL";
         screen[screen.size() - 2] = "Enter: " + action + " | session " + to_string(*session) + " sequence " + to_string(confirmed_sequence) + " | Esc cancel";
     }
-    screen.back() = editing ? "Enter arm | Ctrl+U clear | Esc cancel" : "Esc packets | a rule | f forward | d drop | x off | u bytes | [ ] fields";
+    screen.back() = editing ? (*editing == ConsoleAction::InterceptArm ? "Enter arm | Ctrl+U clear | Esc cancel" : "Enter save locally | Ctrl+U clear | Esc cancel") : "Esc back | a rule | f forward | d drop | x off | e hex | E field | c diff | r reset";
     return screen;
 }
 

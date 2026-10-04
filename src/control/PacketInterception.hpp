@@ -22,6 +22,12 @@ public:
     std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::chrono::milliseconds timeout);
     InterceptionResult offer(const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, Clock::time_point now);
     std::expected<std::vector<std::byte>, std::string> release(std::uint64_t sequence, bool drop);
+    std::expected<void, std::string> edit(std::uint64_t sequence, const std::vector<std::byte>& payload);
+    std::expected<void, std::string> edit_field(std::uint64_t sequence, std::string_view expression);
+    std::expected<void, std::string> reset(std::uint64_t sequence);
+    std::expected<std::vector<std::byte>, std::string> forward(std::uint64_t sequence, std::optional<std::int32_t> compression_threshold);
+    const std::optional<MinecraftPacket>& edited() const;
+    std::uint64_t revision() const;
     std::vector<std::byte> disable();
     void clear();
     bool blocks(PacketDirection direction) const;
@@ -43,6 +49,8 @@ private:
     std::int32_t selected_identifier = 0;
     std::chrono::milliseconds timeout{5000};
     std::optional<PacketHistoryEntry> held;
+    std::optional<MinecraftPacket> edited_packet;
+    std::uint64_t edit_revision = 0;
     Clock::time_point expires{};
     std::deque<std::vector<std::byte>> frames;
     std::size_t bytes = 0;

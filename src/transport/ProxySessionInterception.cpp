@@ -28,6 +28,8 @@ InterceptionSnapshot ProxySession::interception_snapshot() {
     snapshot.direction = interception.direction();
     snapshot.identifier = interception.identifier();
     snapshot.held = interception.head();
+    snapshot.edited = interception.edited();
+    snapshot.edit_revision = interception.revision();
     snapshot.frames = interception.queued_frames();
     snapshot.bytes = interception.queued_bytes();
     snapshot.maximum_frames = interception.frame_limit();
@@ -90,7 +92,8 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
     const auto identifier = interception.head()->packet.identifier;
     const auto frames = interception.queued_frames();
     const auto bytes = interception.queued_bytes();
-    auto plaintext = interception.release(sequence, drop);
+    const auto replacement = !drop && action == "forward" ? interception.edited() : std::optional<MinecraftPacket>{};
+    auto plaintext = !drop && action == "forward" ? interception.forward(sequence, compression_threshold) : interception.release(sequence, drop);
     if (!plaintext) return plaintext.error();
     cancel_interception_timeout();
     if (!plaintext->empty()) {
@@ -113,7 +116,10 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
             if (error) close_connection();
         });
     }
-    publish_event(play_event_source.make_interception_event(context, identifier, sequence, move(action), frames, bytes));
+    auto decision = play_event_source.make_interception_event(context, identifier, sequence, replacement ? "forward_edited" : move(action), frames, bytes);
+    decision.interception->replacement = replacement;
+    publish_event(move(decision));
+    if (replacement) return "Edited held packet and unchanged followers queued. Interception disarmed; Minecraft acceptance is not confirmed.";
     return drop ? "Held packet dropped; later buffered packets queued unchanged. Interception disarmed." : "Held packet and buffered followers queued unchanged. Interception disarmed; Minecraft acceptance is not confirmed.";
 }
 
@@ -133,12 +139,23 @@ std::string ProxySession::execute_interception_command(const ConsoleCommand& com
         const bool drop = command.action == ConsoleAction::InterceptDrop;
         return release_interception(command.sequence, drop, drop ? "drop" : "forward");
     }
+    if (command.action == ConsoleAction::InterceptEdit || command.action == ConsoleAction::InterceptEditField || command.action == ConsoleAction::InterceptReset || command.action == ConsoleAction::InterceptCompare) {
+        if (!interception.head() || interception.head()->sequence != command.sequence) return "Held sequence no longer matches; run held <session> again.";
+        const auto& head = *interception.head();
+        if (command.action == ConsoleAction::InterceptCompare) {
+            const auto& current = interception.edited() ? *interception.edited() : head.packet;
+            return "Original held packet:\n" + describe_packet(head.packet, head.context) + "\nEdited:\n" + describe_packet(current, head.context) + "\n" + compare_packet_payloads(head.packet.payload, current.payload);
+        }
+        const auto result = command.action == ConsoleAction::InterceptEdit ? interception.edit(command.sequence, command.packet.payload) : command.action == ConsoleAction::InterceptEditField ? interception.edit_field(command.sequence, command.expression) : interception.reset(command.sequence);
+        if (!result) return result.error();
+        return command.action == ConsoleAction::InterceptReset ? "Held edits reset. Nothing sent." : "Held edit saved locally. Only explicit Forward sends edits; timeout/overflow/disable forwards the original.";
+    }
     if (!interception.head()) {
         return interception.armed() ? "Armed for " + std::string(direction_name(interception.direction())) + ", packet ID " + to_string(interception.identifier()) + ". No packet held yet." : "Interception disabled. No packet held.";
     }
     const auto& head = *interception.head();
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(interception.deadline() - PacketInterception::Clock::now()).count();
-    return "Held sequence " + to_string(head.sequence) + ", " + std::string(direction_name(head.context.direction)) + ", packet ID " + to_string(head.packet.identifier) + ", outgoing packet after transforms.\n" + to_string(interception.queued_frames()) + " frames / " + to_string(interception.queued_bytes()) + " bytes buffered; automatic forward in " + to_string(std::max<std::int64_t>(0, remaining)) + " ms.\n" + describe_packet(head.packet, head.context);
+    return "Held sequence " + to_string(head.sequence) + ", " + std::string(direction_name(head.context.direction)) + ", packet ID " + to_string(head.packet.identifier) + ", outgoing packet after transforms.\n" + to_string(interception.queued_frames()) + " frames / " + to_string(interception.queued_bytes()) + " bytes buffered; automatic forward in " + to_string(std::max<std::int64_t>(0, remaining)) + " ms.\n" + (interception.edited() ? "EDITED (not sent):\n" + describe_packet(*interception.edited(), head.context) : describe_packet(head.packet, head.context));
 }
 
 }

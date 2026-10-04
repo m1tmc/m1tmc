@@ -769,7 +769,10 @@ void ProxySession::enable_history() {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
-    if (event.interception) last_interception_decision = event.interception;
+    if (event.interception) {
+        last_interception_decision = event.interception;
+        last_interception_decision->replacement.reset();
+    }
     track_draft_send(draft_sends, event);
     if (packet_history && !event.delivery && !event.interception) {
         packet_history->record(event);
@@ -785,6 +788,10 @@ std::string ProxySession::execute_packet_command(const ConsoleCommand& command) 
         case ConsoleAction::InterceptInspect:
         case ConsoleAction::InterceptForward:
         case ConsoleAction::InterceptDrop:
+        case ConsoleAction::InterceptEdit:
+        case ConsoleAction::InterceptEditField:
+        case ConsoleAction::InterceptReset:
+        case ConsoleAction::InterceptCompare:
         case ConsoleAction::InterceptOff:
             return execute_interception_command(command);
         default:

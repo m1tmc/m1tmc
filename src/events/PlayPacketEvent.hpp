@@ -24,6 +24,7 @@ struct PlayPacketInterception {
     std::string action;
     std::size_t buffered_frames;
     std::size_t buffered_bytes;
+    std::optional<MinecraftPacket> replacement = {};
 };
 
 struct PlayPacketEvent {

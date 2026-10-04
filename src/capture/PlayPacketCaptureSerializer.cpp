@@ -154,6 +154,11 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event, CapturePay
         record["action"] = event.interception->action;
         record["buffered_frames"] = event.interception->buffered_frames;
         record["buffered_bytes"] = event.interception->buffered_bytes;
+        if (event.interception->replacement) {
+            const auto& packet = *event.interception->replacement;
+            const auto typed = decode_typed_play_packet(packet, original.context);
+            record["replacement"] = ordered_json::parse(packet_record(packet.identifier, packet.payload, original.context, typed ? *typed : optional<TypedPlayPacket>{}, payload_mode));
+        }
         record["packet_id"] = original.identifier;
         return record.dump();
     }

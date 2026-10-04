@@ -66,6 +66,10 @@ std::string ProxyServer::interception_command(std::uint64_t number, const Consol
         case ConsoleAction::InterceptArm:
         case ConsoleAction::InterceptForward:
         case ConsoleAction::InterceptDrop:
+        case ConsoleAction::InterceptEdit:
+        case ConsoleAction::InterceptEditField:
+        case ConsoleAction::InterceptReset:
+        case ConsoleAction::InterceptCompare:
         case ConsoleAction::InterceptOff:
             break;
         default:
@@ -179,7 +183,7 @@ std::string ProxyServer::execute_command(std::string_view text) {
     }
     prune_sessions();
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>";
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

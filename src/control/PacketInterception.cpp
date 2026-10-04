@@ -1,4 +1,6 @@
 #include "control/PacketInterception.hpp"
+#include "control/PacketInjection.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 
 #include <utility>
 
@@ -65,8 +67,50 @@ expected<vector<byte>, string> PacketInterception::release(std::uint64_t sequenc
     return drain(drop);
 }
 
+expected<void, string> PacketInterception::edit(std::uint64_t sequence, const vector<byte>& payload) {
+    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; run held <session> again.");
+    if (payload.size() > 65536) return unexpected("Held edits are limited to 64 KiB.");
+    MinecraftPacket replacement{held->packet.identifier, payload};
+    const auto encoded = encode_injected_packet(replacement, held->context, std::nullopt);
+    if (!encoded) return unexpected(encoded.error());
+    const auto structure = decode_packet_structure(replacement, held->context);
+    if (structure.status == StructuredDecodeStatus::Malformed) return unexpected("Edited packet layout is malformed: " + structure.message);
+    if (payload == held->packet.payload) edited_packet.reset();
+    else edited_packet = move(replacement);
+    ++edit_revision;
+    return {};
+}
+
+expected<void, string> PacketInterception::edit_field(std::uint64_t sequence, std::string_view expression) {
+    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; run held <session> again.");
+    const auto payload = edit_packet_field(edited_packet ? *edited_packet : held->packet, held->context, expression);
+    if (!payload) return unexpected(payload.error());
+    return edit(sequence, *payload);
+}
+
+expected<void, string> PacketInterception::reset(std::uint64_t sequence) {
+    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; run held <session> again.");
+    edited_packet.reset();
+    ++edit_revision;
+    return {};
+}
+
+expected<vector<byte>, string> PacketInterception::forward(std::uint64_t sequence, std::optional<std::int32_t> compression_threshold) {
+    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; run held <session> again.");
+    if (!edited_packet) return release(sequence, false);
+    auto replacement = encode_injected_packet(*edited_packet, held->context, compression_threshold);
+    if (!replacement) return unexpected(replacement.error());
+    if (replacement->size() > maximum_bytes - (bytes - frames.front().size())) return unexpected("Edited frame exceeds the remaining interception buffer budget; reset or drop it.");
+    bytes = bytes - frames.front().size() + replacement->size();
+    frames.front() = move(*replacement);
+    return drain(false);
+}
+
+const std::optional<MinecraftPacket>& PacketInterception::edited() const { return edited_packet; }
+std::uint64_t PacketInterception::revision() const { return edit_revision; }
+
 vector<byte> PacketInterception::disable() { return drain(false); }
-void PacketInterception::clear() { frames.clear(); held.reset(); bytes = 0; enabled = false; }
+void PacketInterception::clear() { frames.clear(); held.reset(); edited_packet.reset(); edit_revision = 0; bytes = 0; enabled = false; }
 bool PacketInterception::blocks(PacketDirection direction) const { return held && selected_direction == direction; }
 bool PacketInterception::armed() const { return enabled; }
 bool PacketInterception::expired(Clock::time_point now) const { return held && now >= expires; }

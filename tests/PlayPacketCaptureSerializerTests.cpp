@@ -170,4 +170,12 @@ int main() {
     const auto released = source.make_interception_event(SERVERBOUND, 52, 42, "timeout_forward", 3, 24);
     require(released.sequence > held.sequence && released.session_id == held.session_id, "Interception decisions must retain session identity and distinct event sequences.");
 
+    auto edited_forward = source.make_interception_event(SERVERBOUND, 52, 42, "forward_edited", 2, 10);
+    edited_forward.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
+    const json edited_full = json::parse(serialize_play_packet_event_json(edited_forward));
+    const json edited_metadata = json::parse(serialize_play_packet_event_json(edited_forward, CapturePayloadMode::Metadata));
+    require(edited_full["action"] == "forward_edited" && edited_full["replacement"]["payload_hex"] == "0008", "Capture must preserve the explicitly forwarded edited payload.");
+    require(edited_metadata["replacement"]["payload_size"] == 2 && !edited_metadata["replacement"].contains("payload_hex"), "Metadata capture must still omit edited bytes.");
+    require(!edited_full.contains("delivery_status"), "Forwarding decisions must not claim delivery or Minecraft acceptance.");
+
 }

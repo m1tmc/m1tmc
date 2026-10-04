@@ -11,6 +11,8 @@ struct InterceptionSnapshot {
     PacketDirection direction = PacketDirection::ClientToServer;
     std::int32_t identifier = 0;
     std::optional<PacketHistoryEntry> held;
+    std::optional<MinecraftPacket> edited;
+    std::uint64_t edit_revision = 0;
     std::size_t frames = 0;
     std::size_t bytes = 0;
     std::size_t maximum_frames = 0;
