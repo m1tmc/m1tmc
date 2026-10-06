@@ -68,7 +68,7 @@ public:
             if (!width || width > 64 || width % 8) gaps.insert("unsupported packed bitfield width");
         } else if (kind == "restBuffer") gaps.insert("opaque restBuffer content");
         else {
-            static const set<string> primitives{"varint", "varlong", "bool", "UUID", "void", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"};
+            static const set<string> primitives{"varint", "varlong", "bool", "UUID", "void", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64", "anonymousNbt", "anonOptionalNbt"};
             if (!primitives.contains(kind)) gaps.insert("unsupported type: " + kind);
         }
     }
@@ -135,7 +135,7 @@ int run_protocol_coverage(span<const string_view> arguments, std::ostream& outpu
            << "supported: no identified schema blockers; conditional: runtime selector/flag checks needed.\n"
            << "gaps: reachable unsupported/opaque data or an audit limit; missing: no schema.\n"
            << "These are capabilities, not observed decode results or semantic validation. Recursion/traversal gaps require runtime verification. An optional gap may not occur in every packet.\n"
-           << "Runtime limits still apply: 64 KiB payload, 128 array entries, 512 nodes, depth 32. Invalid bytes can be malformed in any category.\n";
+           << "Runtime limits still apply: 64 KiB payload, 128 array/NBT collection entries, 512 nodes, depth 32. Invalid bytes can be malformed in any category.\n";
     std::array<size_t, 4> counts{};
     std::map<string, size_t> reasons;
     for (const auto& item : audit_play_schema()) {

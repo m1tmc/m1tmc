@@ -131,7 +131,7 @@ void test_custom_payload_and_unknown() {
     context.state = ProtocolState::Login;
     require(decode_packet_structure({0x15, bytes}, context).status == StructuredDecodeStatus::Unknown, "Play schemas must not decode Login packets.");
     result = decode_packet_structure({0x1c, {byte{0}}}, S2C);
-    require(result.status == StructuredDecodeStatus::Partial && result.message.find("anonymousNbt") != string::npos, "Unsupported NBT must stop explicitly without guessing offsets.");
+    require(result.status == StructuredDecodeStatus::Complete, "Root NBT End must consume its tag without guessing a root name.");
 }
 
 void test_schema_bounds() {

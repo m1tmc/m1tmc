@@ -210,6 +210,9 @@ public:
                     field.children.push_back(move(child));
                 }
             }
+        } else if (kind == "anonymousNbt" || kind == "anonOptionalNbt") {
+            field = nbt_tag(field.name, false, depth + 1);
+            if (!stopped && kind == "anonOptionalNbt" && field.integer == 0) field.value = "absent";
         } else if (kind == "varint" || kind == "varlong") {
             const size_t maximum = kind == "varint" ? 5 : 10;
             uint64_t result = 0;
@@ -268,6 +271,121 @@ public:
     string message;
 
 private:
+    bool nbt_budget(size_t depth) {
+        if (stopped) return false;
+        if (++nodes > 512 || depth > 32) {
+            fail(StructuredDecodeStatus::Partial, "NBT inspection node/depth limit reached");
+            return false;
+        }
+        return true;
+    }
+
+    PacketField nbt_scalar(string_view kind, string name, size_t depth) {
+        Symbols symbols;
+        auto result = read(string(kind), move(name), symbols, depth);
+        result.encoding.reset();
+        return result;
+    }
+
+    PacketField nbt_string(string name, size_t depth) {
+        PacketField result;
+        result.name = move(name);
+        result.type = "NBT string (modified UTF-8)";
+        result.offset = position;
+        if (!nbt_budget(depth)) return result;
+        const auto length = nbt_scalar("u16", "length", depth + 1);
+        if (!stopped && available(static_cast<size_t>(*length.integer))) {
+            const auto end = position + static_cast<size_t>(*length.integer);
+            ostringstream text;
+            text << '"';
+            size_t characters = 0;
+            while (position < end && !stopped) {
+                const auto lead = to_integer<unsigned int>(bytes[position++]);
+                uint32_t value = lead;
+                const size_t extra = lead < 128 ? 0 : (lead & 0xe0) == 0xc0 ? 1 : (lead & 0xf0) == 0xe0 ? 2 : 3;
+                if (extra == 3 || extra > end - position) { fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8"); break; }
+                if (extra) value = lead & (extra == 1 ? 0x1f : 0x0f);
+                for (size_t index = 0; index < extra; ++index) {
+                    const auto next = to_integer<unsigned int>(bytes[position++]);
+                    if ((next & 0xc0) != 0x80) { fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8 continuation"); break; }
+                    value = (value << 6) | (next & 0x3f);
+                }
+                if (stopped) break;
+                if (characters++ >= 64) continue;
+                if (value >= 32 && value <= 126 && value != '"' && value != '\\') text << static_cast<char>(value);
+                else text << "\\u" << std::hex << std::setfill('0') << std::setw(4) << value;
+            }
+            if (characters > 64) text << "... (preview)";
+            text << '"';
+            result.value = text.str();
+        }
+        result.length = position - result.offset;
+        return result;
+    }
+
+    PacketField nbt_tag(string name, bool named, size_t depth) {
+        PacketField result;
+        result.name = move(name);
+        result.type = named ? "NBT named tag" : "NBT anonymous tag";
+        result.offset = position;
+        if (!nbt_budget(depth)) return result;
+        auto tag = nbt_scalar("u8", "tag", depth + 1);
+        const auto kind = tag.integer.value_or(0);
+        result.children.push_back(move(tag));
+        if (!stopped && kind > 12) fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
+        if (!stopped && named && kind) result.children.push_back(nbt_string("name", depth + 1));
+        if (!stopped) result.children.push_back(nbt_value(static_cast<unsigned int>(kind), "value", depth + 1));
+        result.integer = kind;
+        result.length = position - result.offset;
+        return result;
+    }
+
+    PacketField nbt_value(unsigned int tag, string name, size_t depth) {
+        PacketField result;
+        result.name = move(name);
+        result.offset = position;
+        static constexpr string_view labels[]{"End", "Byte", "Short", "Int", "Long", "Float", "Double", "ByteArray", "String", "List", "Compound", "IntArray", "LongArray"};
+        result.type = "NBT " + string(tag <= 12 ? labels[tag] : "invalid");
+        if (!nbt_budget(depth)) return result;
+        if (tag == 0) result.value = "end";
+        else if (tag <= 6) {
+            static constexpr string_view kinds[]{"void", "i8", "i16", "i32", "i64", "f32", "f64"};
+            auto value = nbt_scalar(kinds[tag], result.name, depth + 1);
+            value.type = result.type;
+            return value;
+        } else if (tag == 8) return nbt_string(result.name, depth + 1);
+        else if (tag == 10) {
+            size_t entries = 0;
+            while (!stopped) {
+                if (!available(1)) break;
+                if (entries >= 128 && bytes[position] != byte{0}) { fail(StructuredDecodeStatus::Partial, "NBT compound inspection limit (128 entries)"); break; }
+                const bool end = bytes[position] == byte{0};
+                result.children.push_back(nbt_tag(end ? "end" : "[" + to_string(entries) + "]", true, depth + 1));
+                if (end) break;
+                ++entries;
+            }
+            result.value = to_string(entries) + " entries";
+        } else if (tag == 7 || tag == 9 || tag == 11 || tag == 12) {
+            unsigned int element = tag == 7 ? 1 : tag == 11 ? 3 : 4;
+            if (tag == 9) {
+                auto type = nbt_scalar("u8", "element_type", depth + 1);
+                element = static_cast<unsigned int>(type.integer.value_or(0));
+                result.children.push_back(move(type));
+            }
+            auto count = nbt_scalar("i32", "length", depth + 1);
+            const auto length = count.integer.value_or(0);
+            result.children.push_back(move(count));
+            if (!stopped && (length < 0 || element > 12 || (element == 0 && length != 0))) fail(StructuredDecodeStatus::Malformed, "Invalid NBT array/list length or element tag");
+            if (!stopped && length > 128) fail(StructuredDecodeStatus::Partial, "NBT array/list inspection limit (128 entries)");
+            if (!stopped) {
+                result.value = to_string(length) + " entries";
+                for (int64_t index = 0; index < length && !stopped; ++index) result.children.push_back(nbt_value(element, "[" + to_string(index) + "]", depth + 1));
+            }
+        } else fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
+        result.length = position - result.offset;
+        return result;
+    }
+
     bool available(size_t count) {
         if (count <= bytes.size() - position) return true;
         fail(StructuredDecodeStatus::Malformed, "Truncated field at payload offset " + to_string(position));
