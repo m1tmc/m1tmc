@@ -180,7 +180,7 @@ int main(int argument_count, char* argument_values[]) {
         if (argument_count != 3) { cerr << "Usage: m1tmc script-check <path>\n"; return 1; }
         const auto script = m1tmc::load_experiment_script(argument_values[2]);
         if (!script) { cerr << script.error() << '\n'; return 1; }
-        cout << "Script syntax valid: " << script->steps.size() << " steps, " << script->sends << " sends, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.\n";
+        cout << "Script syntax valid: " << script->steps.size() << " steps, " << script->sends << " send/replacement steps, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.\n";
         return 0;
     }
     if (argument_count > 1 && string_view(argument_values[1]) == "protocol-coverage") {
@@ -453,7 +453,7 @@ int main(int argument_count, char* argument_values[]) {
         unique_ptr<ConsoleInput> console;
         if (console_enabled) {
             proxy_server.enable_history();
-            experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [](const string& line) { osyncstream(cout) << line << '\n'; });
+            experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [](const string& line) { osyncstream(cout) << line << '\n'; }, [&proxy_server](auto session, const auto& packet, auto direction, auto timeout, auto completion) { return proxy_server.script_replace(session, packet, direction, timeout, std::move(completion)); }, [&proxy_server](auto session) { proxy_server.cancel_script_replacement(session); });
             proxy_server.set_packet_observer(experiment->observer());
             console = make_unique<ConsoleInput>(input_output_context, [&proxy_server, &experiment](const string& command) {
                 const auto result = experiment->command(command);

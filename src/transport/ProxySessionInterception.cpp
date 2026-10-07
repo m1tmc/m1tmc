@@ -56,8 +56,39 @@ void ProxySession::schedule_interception_timeout() {
     });
 }
 
+std::expected<void, std::string> ProxySession::arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion) {
+    if (!can_inject()) return std::unexpected("Replacement requires an active encrypted protocol-772 Play session.");
+    if (interception.armed() || interception.head()) return std::unexpected("Manual interception is active; disable it before a script replacement.");
+    const auto result = script_replacement.arm(packet, {772, ProtocolState::Play, direction}, timeout_ms, PacketReplacement::Clock::now());
+    if (!result) return result;
+    replacement_completion = std::move(completion);
+    return {};
+}
+
+void ProxySession::cancel_script_replacement() {
+    script_replacement.cancel();
+    replacement_completion = {};
+}
+
 void ProxySession::stage_interception(PlayPacketEvent event, vector<std::byte> frame, vector<std::byte>& output) {
     const auto context = event.original.context;
+    if (script_replacement.active()) {
+        const MinecraftPacket original{event.original.identifier, event.original.payload};
+        const auto& outgoing = event.transform->packet ? *event.transform->packet : original;
+        auto result = script_replacement.offer(outgoing, context, event.sequence, move(frame), compression_threshold, PacketReplacement::Clock::now());
+        const auto original_sequence = event.sequence;
+        const auto identifier = outgoing.identifier;
+        publish_event(move(event));
+        output.insert(output.end(), result.frame.begin(), result.frame.end());
+        if (result.completion) {
+            auto decision = play_event_source.make_interception_event(context, identifier, original_sequence, result.replacement ? "script_replaced" : "script_replacement_failed", 0, 0);
+            decision.interception->replacement = move(result.replacement);
+            publish_event(move(decision));
+            auto completion = std::move(replacement_completion);
+            if (completion) completion(std::move(*result.completion));
+        }
+        return;
+    }
     if ((!interception.armed() && !interception.head()) || context.direction != interception.direction()) {
         publish_event(move(event));
         output.insert(output.end(), frame.begin(), frame.end());
@@ -132,6 +163,7 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
 }
 
 std::string ProxySession::execute_interception_command(const ConsoleCommand& command) {
+    if (script_replacement.active()) return "A script replacement is armed. Use script-stop before manual interception.";
     if (interception.expired(PacketInterception::Clock::now())) release_interception(interception.head()->sequence, false, "timeout_forward");
     if (!can_inject()) return "Interception requires an active encrypted protocol-772 Play session.";
     if (command.action == ConsoleAction::InterceptArm) {

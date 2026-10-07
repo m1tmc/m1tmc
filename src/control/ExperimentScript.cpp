@@ -160,7 +160,16 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             script.steps.push_back(std::move(step));
             continue;
         }
-        if (action == "await") {
+        if (action == "replace-next") {
+            std::istringstream tokens(argument);
+            string timeout, extra;
+            tokens >> step.name >> timeout;
+            const auto parsed = std::from_chars(timeout.data(), timeout.data() + timeout.size(), step.wait_ms);
+            if (!templates.contains(step.name) || parsed.ec != std::errc{} || parsed.ptr != timeout.data() + timeout.size() || step.wait_ms < 100 || step.wait_ms > 10000 || (tokens >> extra)) return error("Use replace-next <template> <100..10000 timeout-ms>.");
+            step.action = ExperimentAction::Replace;
+            if (++script.sends > 64) return error("Script exceeds 64 sends/replacements.");
+            script.duration_ms += step.wait_ms + 100;
+        } else if (action == "await") {
             std::istringstream tokens(argument);
             string direction, identifier, timeout;
             tokens >> direction >> identifier >> timeout;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "control/PacketReplacement.hpp"
+
 #include <functional>
 
 #include <expected>
@@ -57,6 +59,8 @@ public:
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
+    std::expected<void, std::string> arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion);
+    void cancel_script_replacement();
     void enable_history();
     DraftWorkspaceSnapshot draft_snapshot() const;
     std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
@@ -66,6 +70,8 @@ public:
     void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
 
 private:
+    PacketReplacement script_replacement;
+    ReplacementCompletion replacement_completion;
     std::function<void(const PlayPacketEvent&)> packet_observer;
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
     static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;

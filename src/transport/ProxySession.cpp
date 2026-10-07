@@ -554,6 +554,11 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    script_replacement.cancel();
+    if (replacement_completion) {
+        auto completion = std::move(replacement_completion);
+        completion(std::unexpected("Session closed before replacement."));
+    }
     cancel_interception_timeout();
     if (interception.head()) {
         const auto& head = *interception.head();

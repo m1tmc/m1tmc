@@ -1,0 +1,2 @@
+packet slot c2s 0x34 0000
+replace-next slot 10000

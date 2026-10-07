@@ -272,6 +272,91 @@ void test_branch_await() {
     require(sends == 1 && runner.command("script-status")->contains("completed"), "A matched branch must resume at its correct continuation.");
 }
 
+void test_packet_replacement() {
+    using m1tmc::PacketReplacement;
+    const auto now = PacketReplacement::Clock::now();
+    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
+    const m1tmc::MinecraftPacket replacement{52, {std::byte{0}, std::byte{0}}};
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
+    require(rule.arm(replacement, context, 100, now).has_value(), "Valid replacement must arm.");
+    require(!rule.arm(replacement, context, 100, now), "An active replacement must not be overwritten.");
+    auto other = context;
+    other.direction = m1tmc::PacketDirection::ServerToClient;
+    auto passed = rule.offer(original, other, 1, frame, {}, now);
+    require(passed.frame == frame && !passed.completion && rule.active(), "Wrong direction must preserve the original frame.");
+    passed = rule.offer({53, {}}, context, 2, frame, {}, now);
+    require(passed.frame == frame && !passed.completion, "Wrong packet IDs must not consume the rule.");
+    auto replaced = rule.offer(original, context, 3, frame, {}, now);
+    require(replaced.frame == std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{0}} && replaced.completion && **replaced.completion == 3 && !rule.active(), "Replacement must substitute exactly one framed packet.");
+    require(rule.offer(original, context, 4, frame, {}, now).frame == frame, "Later packets must remain unchanged.");
+    require(rule.arm(replacement, context, 100, now).has_value(), "Replacement must rearm after completion or cancellation.");
+    auto timed_out = rule.offer(original, context, 5, frame, {}, now + std::chrono::milliseconds(100));
+    require(timed_out.frame == frame && timed_out.completion && !*timed_out.completion && !rule.active(), "Deadline must preserve the original even if the timer callback is delayed.");
+    require(rule.arm(replacement, context, 100, now).has_value(), "Replacement must rearm after completion or cancellation.");
+    rule.cancel();
+    require(rule.offer(original, context, 6, frame, {}, now).frame == frame, "Cancellation must leave no replacement behind.");
+    require(!rule.arm({52, {std::byte{0}, std::byte{9}}}, context, 100, now), "Invalid typed replacements must be rejected before arming.");
+    require(rule.arm(replacement, context, 100, now).has_value(), "Replacement must rearm after completion or cancellation.");
+    other = context;
+    other.protocol_version = 771;
+    auto changed = rule.offer(original, other, 7, frame, {}, now);
+    require(changed.frame == frame && changed.completion && !*changed.completion && !rule.active(), "Protocol changes must disarm and preserve traffic.");
+    require(rule.arm(replacement, context, 100, now).has_value(), "Replacement must rearm after completion or cancellation.");
+    auto compressed = rule.offer(original, context, 8, frame, 256, now);
+    require(compressed.frame == std::vector<std::byte>{std::byte{4}, std::byte{0}, std::byte{52}, std::byte{0}, std::byte{0}}, "Replacement must respect the compression envelope.");
+}
+
+void test_replacement_runner() {
+    Fixture fixture;
+    fixture.write("packet slot c2s 0x34 0000\nreplace-next slot 100\nsend slot");
+    boost::asio::io_context context;
+    unsigned sends = 0, cancellations = 0, arms = 0;
+    m1tmc::ReplacementCompletion completion;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {}, [&](auto session, const auto& packet, auto direction, auto timeout, auto done) -> std::expected<void, string> {
+        require(session == 7 && packet.identifier == 52 && direction == m1tmc::PacketDirection::ClientToServer && timeout == 100, "Replacement must bind the exact session, template and deadline.");
+        ++arms;
+        completion = std::move(done);
+        return {};
+    }, [&](auto session) { require(session == 7, "Cancellation must target the bound session."); ++cancellations; completion = {}; });
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    require(arms == 1 && sends == 0 && completion, "Replacement must wait before later sends.");
+    auto stale = completion;
+    completion(42);
+    require(sends == 0, "Replacement completion must never send synchronously.");
+    stale(42);
+    context.run();
+    require(sends == 1 && runner.command("script-status")->contains("replaced=1"), "A completion must resume the run only once.");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    stale = completion;
+    runner.command("script-stop");
+    stale(43);
+    context.run();
+    require(sends == 1 && cancellations == 1, "Stop must disarm and ignore stale completions.");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.run();
+    require(sends == 1 && cancellations == 2 && runner.command("script-status")->contains("timed out"), "Replacement timeout must disarm and prevent later sends.");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    completion(std::unexpected("Session closed"));
+    context.run();
+    require(sends == 1 && runner.command("script-status")->contains("Session closed"), "Session closure must fail the script.");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    stale(99);
+    require(runner.command("script-status")->contains("waiting for replacement"), "Old generations must not complete new replacements.");
+    runner.command("script-stop");
+    context.run();
+    for (const auto& invalid : {"replace-next missing 100", "packet slot c2s 0x34 0000\nreplace-next slot 0", "packet slot c2s 0x34 0000\nreplace-next slot 10001", "packet slot c2s 0x34 0000\nreplace-next slot 100 extra"}) require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
+}
+
 void test_runner() {
     Fixture fixture;
     fixture.write("send c2s 0x34 0005\nwait 1\nsend c2s 0x34 0000\n");
@@ -333,6 +418,8 @@ void test_stop_restart_and_rejection() {
 
 int main() {
     test_parser();
+    test_packet_replacement();
+    test_replacement_runner();
     test_conditions_and_repeat_parser();
     test_branch_execution();
     test_branch_await();

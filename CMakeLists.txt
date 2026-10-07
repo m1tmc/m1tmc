@@ -43,6 +43,7 @@ add_executable(
     src/control/PacketInspection.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHistory.cpp
+    src/control/PacketReplacement.cpp
     src/control/ExperimentFlow.cpp
     src/control/ExperimentValue.cpp
     src/control/ExperimentScript.cpp
@@ -934,9 +935,9 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(m1tmc_experiment_tests tests/ExperimentTests.cpp src/control/ExperimentFlow.cpp src/control/ExperimentValue.cpp src/control/ExperimentRunner.cpp src/control/ExperimentScript.cpp src/control/ConsoleCommand.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
+    add_executable(m1tmc_experiment_tests tests/ExperimentTests.cpp src/control/PacketReplacement.cpp src/control/PacketInjection.cpp src/codec/MinecraftFrameEncoder.cpp src/codec/MinecraftCompression.cpp src/protocol/MinecraftPacketEncoder.cpp src/control/ExperimentFlow.cpp src/control/ExperimentValue.cpp src/control/ExperimentRunner.cpp src/control/ExperimentScript.cpp src/control/ConsoleCommand.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
     target_include_directories(m1tmc_experiment_tests PRIVATE src "${BOOST_INCLUDE_DIRECTORY}")
-    target_link_libraries(m1tmc_experiment_tests PRIVATE Threads::Threads m1tmc_packet_structure)
+    target_link_libraries(m1tmc_experiment_tests PRIVATE Threads::Threads m1tmc_packet_structure ZLIB::ZLIB)
     if(NOT MSVC)
         target_compile_options(m1tmc_experiment_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()

@@ -183,6 +183,17 @@ void ProxyServer::set_packet_observer(std::function<void(std::uint64_t, const Pl
     *packet_observer = std::move(observer);
 }
 
+std::expected<void, std::string> ProxyServer::script_replace(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock()) return session->arm_script_replacement(packet, direction, timeout_ms, std::move(completion));
+    return std::unexpected("Session is no longer active or does not exist.");
+}
+
+void ProxyServer::cancel_script_replacement(std::uint64_t number) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock()) session->cancel_script_replacement();
+}
+
 std::expected<std::uint64_t, std::string> ProxyServer::script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction) {
     const auto found = sessions.find(number);
     if (found != sessions.end()) if (const auto session = found->second.lock()) return session->queue_injected_packet(packet, direction);

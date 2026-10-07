@@ -17,7 +17,7 @@ using std::to_string;
 using std::uint64_t;
 
 struct ExperimentRunner::State : std::enable_shared_from_this<State> {
-    State(boost::asio::io_context& context, Send send, std::function<void(string)> output) : timer(context), send(std::move(send)), output(std::move(output)) {}
+    State(boost::asio::io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel) : timer(context), send(std::move(send)), output(std::move(output)), replace(std::move(replace)), cancel(std::move(cancel)) {}
 
     void schedule(uint64_t milliseconds) {
         timer.expires_after(std::chrono::milliseconds(milliseconds));
@@ -56,17 +56,49 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void fail(const ExperimentStep& step, const string& reason) {
         running = awaiting = false;
         status = "failed at line " + to_string(step.line) + ": " + reason;
-        output("Script " + status + ". Previously queued sends are not undone.");
+        output("Script " + status + ". Previously queued sends and staged replacements are not undone.");
+    }
+
+    void replace_next(const ExperimentStep& step) {
+        if (!replace || !cancel) { fail(step, "Replacement control is unavailable."); return; }
+        const auto& target = templates.at(step.name);
+        replacing = true;
+        status = "waiting for replacement at line " + to_string(step.line);
+        const auto generation_at_arm = generation;
+        const auto index_at_arm = index;
+        const auto armed = replace(session, target.first, target.second, step.wait_ms, [weak = weak_from_this(), generation_at_arm, index_at_arm](std::expected<uint64_t, string> result) {
+            const auto self = weak.lock();
+            if (!self || !self->running || !self->replacing || self->generation != generation_at_arm || self->index != index_at_arm) return;
+            self->replacing = false;
+            self->timer.cancel();
+            const auto& current = self->script.steps[index_at_arm - 1];
+            if (!result) { self->fail(current, result.error()); return; }
+            ++self->replaced;
+            self->status = "running";
+            self->output("Script line " + to_string(current.line) + ": replacement staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.");
+            self->schedule(100);
+        });
+        if (!armed) { replacing = false; fail(step, armed.error()); return; }
+        if (!replacing) return;
+        timer.expires_after(std::chrono::milliseconds(step.wait_ms));
+        timer.async_wait([self = shared_from_this(), generation_at_arm, index_at_arm](const boost::system::error_code& error) {
+            if (error || !self->running || !self->replacing || self->generation != generation_at_arm || self->index != index_at_arm) return;
+            self->replacing = false;
+            self->cancel(self->session);
+            self->fail(self->script.steps[index_at_arm - 1], "Replacement timed out; rule disarmed.");
+        });
+        output("Script " + status + ". Matching uses outgoing packets after automatic transforms.");
     }
 
     void advance() {
         if (index == script.steps.size()) {
             running = false;
             status = "completed";
-            output("Script completed: " + to_string(queued) + " sends queued. Minecraft acceptance is not confirmed.");
+            output("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " replacements staged. Minecraft acceptance is not confirmed.");
             return;
         }
         const auto& step = script.steps[index++];
+        if (step.action == ExperimentAction::Replace) { replace_next(step); return; }
         if (step.action == ExperimentAction::If) {
             const auto result = evaluate_experiment_condition(step.expression, variables);
             if (!result) { fail(step, result.error()); return; }
@@ -132,7 +164,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         if (!result) {
             running = false;
             status = "failed at line " + to_string(step.line) + ": " + result.error();
-            output("Script " + status + ". Previously queued sends are not undone.");
+            output("Script " + status + ". Previously queued sends and staged replacements are not undone.");
             return;
         }
         ++queued;
@@ -143,6 +175,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void stop() {
         running = false;
         awaiting = false;
+        if (replacing && cancel) cancel(session);
+        replacing = false;
         ++generation;
         timer.cancel();
         status = "stopped";
@@ -151,6 +185,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     boost::asio::steady_timer timer;
     Send send;
     std::function<void(string)> output;
+    Replace replace;
+    CancelReplacement cancel;
+    bool replacing = false;
+    std::size_t replaced = 0;
     ExperimentScript script;
     ExperimentVariables variables;
     std::map<string, std::pair<MinecraftPacket, PacketDirection>> templates;
@@ -166,12 +204,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     string status = "idle";
 };
 
-ExperimentRunner::ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(string)> output) : state(std::make_shared<State>(context, std::move(send), std::move(output))) {}
+ExperimentRunner::ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel) : state(std::make_shared<State>(context, std::move(send), std::move(output), std::move(replace), std::move(cancel))) {}
 
 ExperimentRunner::~ExperimentRunner() {
     state->stop();
     state->send = {};
     state->output = {};
+    state->replace = {};
+    state->cancel = {};
 }
 
 std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer() {
@@ -185,16 +225,16 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     string action;
     input >> action;
     if (!action.starts_with("script-")) return std::nullopt;
-    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms> | await <c2s|s2c> <id> <1..10000 ms> [path=value]. One statement per line. if <expression> <comparison> <expression> / else / endif; repeat <1..16> / endrepeat. Comparisons: == != < <= > >=. No shell commands.\nLimits: 64 KiB file, 256 source/expanded statements, 8 control levels, 32 templates/64 KiB combined, 64 sends, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates execute in statement order; each send uses its current template. capture <variable> <path> reads the last await match (fully decoded, at most 64 KiB). let <variable> = <expression> calculates a value. set-value <template> <path> <expression> edits a numeric field. Expressions support decimal numbers, variables, + - * / and parentheses, with 32 variables and finite values within +/-9007199254740991. Runtime value errors stop execution. Initialize variables before conditional blocks; declare templates outside all control blocks. Repeat counts are literal; expanded branches share the send and delay budgets. Numeric comparisons use floating-point values; equality is exact. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends. Await consumes one future original packet; injected packets never match. Conditions use exact encoded-value equality for editable fields; unsupported conditions do not match. Timeout stops the run.";
+    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms> | await <c2s|s2c> <id> <1..10000 ms> [path=value]. One statement per line. if <expression> <comparison> <expression> / else / endif; repeat <1..16> / endrepeat. Comparisons: == != < <= > >=. No shell commands.\nLimits: 64 KiB file, 256 source/expanded statements, 8 control levels, 32 templates/64 KiB combined, 64 sends/replacements, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates execute in statement order; each send uses its current template. capture <variable> <path> reads the last await match (fully decoded, at most 64 KiB). let <variable> = <expression> calculates a value. set-value <template> <path> <expression> edits a numeric field. Expressions support decimal numbers, variables, + - * / and parentheses, with 32 variables and finite values within +/-9007199254740991. Runtime value errors stop execution. Initialize variables before conditional blocks; declare templates outside all control blocks. Repeat counts are literal; expanded branches share the send and delay budgets. Numeric comparisons use floating-point values; equality is exact. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends. Await consumes one future original packet; injected packets never match. Conditions use exact encoded-value equality for editable fields; unsupported conditions do not match. Timeout stops the run. replace-next <template> <100..10000 ms> waits for one future outgoing packet with the template direction/ID and substitutes its payload. Stop/timeout disarms; already staged replacements are not undone. Manual interception must be idle.";
     if (action == "script-status" || action == "script-stop") {
         string extra;
         if (input >> extra) return "This script command takes no arguments.";
         if (action == "script-stop") {
             if (!state->running) return "No script is running.";
             state->stop();
-            return "Script stopped. Previously queued sends are not undone.";
+            return "Script stopped. Previously queued sends and staged replacements are not undone.";
         }
-        return "Script " + state->status + " | session=" + to_string(state->session) + " | steps=" + to_string(state->index) + "/" + to_string(state->script.steps.size()) + " | queued=" + to_string(state->queued);
+        return "Script " + state->status + " | session=" + to_string(state->session) + " | steps=" + to_string(state->index) + "/" + to_string(state->script.steps.size()) + " | queued=" + to_string(state->queued) + " | replaced=" + to_string(state->replaced);
     }
     if (action != "script-check" && action != "script-run") return "Unknown script command. Use script-help.";
     uint64_t session = 0;
@@ -211,13 +251,13 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     if (path.empty()) return "A script file path is required.";
     const auto script = load_experiment_script(path);
     if (!script) return script.error();
-    if (action == "script-check") return "Script syntax valid: " + to_string(script->steps.size()) + " steps, " + to_string(script->sends) + " sends, " + to_string(script->duration_ms) + " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.";
+    if (action == "script-check") return "Script syntax valid: " + to_string(script->steps.size()) + " steps, " + to_string(script->sends) + " send/replacement steps, " + to_string(script->duration_ms) + " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.";
     state->variables.clear();
     state->templates.clear();
     state->matched_packet.reset();
     state->script = *script;
     state->session = session;
-    state->index = state->queued = 0;
+    state->index = state->queued = state->replaced = 0;
     state->running = true;
     state->awaiting = false;
     state->status = "running";

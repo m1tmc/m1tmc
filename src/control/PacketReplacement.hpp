@@ -1,0 +1,32 @@
+#pragma once
+
+#include "control/PacketInjection.hpp"
+
+#include <chrono>
+#include <functional>
+
+namespace m1tmc {
+
+using ReplacementCompletion = std::function<void(std::expected<std::uint64_t, std::string>)>;
+
+struct PacketReplacementResult {
+    std::vector<std::byte> frame;
+    std::optional<std::expected<std::uint64_t, std::string>> completion;
+    std::optional<MinecraftPacket> replacement;
+};
+
+class PacketReplacement {
+public:
+    using Clock = std::chrono::steady_clock;
+    std::expected<void, std::string> arm(const MinecraftPacket& packet, const PacketContext& context, std::uint64_t timeout_ms, Clock::time_point now);
+    PacketReplacementResult offer(const MinecraftPacket& outgoing, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, std::optional<std::int32_t> compression, Clock::time_point now);
+    bool active() const;
+    void cancel();
+
+private:
+    std::optional<MinecraftPacket> packet;
+    PacketContext selected{};
+    Clock::time_point deadline;
+};
+
+}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "control/PacketReplacement.hpp"
+
 #include <functional>
 
 #include <boost/asio/io_context.hpp>
@@ -51,6 +53,8 @@ public:
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 
+    std::expected<void, std::string> script_replace(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion);
+    void cancel_script_replacement(std::uint64_t number);
     void set_packet_observer(std::function<void(std::uint64_t, const PlayPacketEvent&)> observer);
 
 private:
