@@ -1,4 +1,7 @@
 #include "control/ExperimentRunner.hpp"
+#include "control/ExperimentValue.hpp"
+#include "control/ExperimentFlow.hpp"
+#include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 
 #include <boost/asio/steady_timer.hpp>
@@ -41,11 +44,19 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             const auto edited = edit_packet_field({packet.identifier, packet.payload}, packet.context, step.condition);
             if (!edited || *edited != packet.payload) return;
         }
+        matched_packet = packet.payload.size() <= 65536 ? std::optional<MinecraftPacket>{{packet.identifier, packet.payload}} : std::nullopt;
+        matched_context = packet.context;
         awaiting = false;
         timer.cancel();
         status = "running";
         output("Script line " + to_string(step.line) + ": matched original packet sequence " + to_string(event.sequence) + ".");
         schedule(0);
+    }
+
+    void fail(const ExperimentStep& step, const string& reason) {
+        running = awaiting = false;
+        status = "failed at line " + to_string(step.line) + ": " + reason;
+        output("Script " + status + ". Previously queued sends are not undone.");
     }
 
     void advance() {
@@ -56,7 +67,56 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         const auto& step = script.steps[index++];
+        if (step.action == ExperimentAction::If) {
+            const auto result = evaluate_experiment_condition(step.expression, variables);
+            if (!result) { fail(step, result.error()); return; }
+            output("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".");
+            if (!*result) index = step.jump;
+            schedule(0);
+            return;
+        }
+        if (step.action == ExperimentAction::Else) {
+            index = step.jump;
+            schedule(0);
+            return;
+        }
+        if (step.action == ExperimentAction::Packet) {
+            std::size_t total = step.packet.payload.size();
+            for (const auto& [name, packet] : templates) total += packet.first.payload.size();
+            if (total > 65536) { fail(step, "Template payload budget exceeded."); return; }
+            templates[step.name] = {step.packet, step.direction};
+            schedule(0);
+            return;
+        }
+        if (step.action == ExperimentAction::Capture || step.action == ExperimentAction::Let) {
+            const auto value = step.action == ExperimentAction::Let ? evaluate_experiment_value(step.expression, variables) : matched_packet ? capture_experiment_value(*matched_packet, matched_context, step.field) : std::expected<double, string>(std::unexpected("No matched packet within the 64 KiB capture limit."));
+            if (!value) { fail(step, value.error()); return; }
+            variables[step.name] = *value;
+            output("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(*value));
+            schedule(0);
+            return;
+        }
+        if (step.action == ExperimentAction::Set || step.action == ExperimentAction::SetValue) {
+            auto& target = templates.at(step.name);
+            string expression = step.expression;
+            if (step.action == ExperimentAction::SetValue) {
+                const auto value = evaluate_experiment_value(expression, variables);
+                if (!value) { fail(step, value.error()); return; }
+                expression = step.field + "=" + format_experiment_value(*value);
+            }
+            const PacketContext context{772, ProtocolState::Play, target.second};
+            const auto edited = edit_packet_field(target.first, context, expression);
+            if (!edited) { fail(step, edited.error()); return; }
+            std::size_t total = 0;
+            for (const auto& [name, packet] : templates) total += packet.first.payload.size();
+            if (edited->size() > 4096 || total - target.first.payload.size() + edited->size() > 65536) { fail(step, "Template payload budget exceeded."); return; }
+            if (!decode_typed_play_packet({target.first.identifier, *edited}, context)) { fail(step, "Known packet payload failed validation."); return; }
+            target.first.payload = *edited;
+            schedule(0);
+            return;
+        }
         if (step.await_ms) {
+            matched_packet.reset();
             awaiting = true;
             status = "waiting at line " + to_string(step.line);
             deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(*step.await_ms);
@@ -68,7 +128,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         if (step.wait_ms) { schedule(step.wait_ms); return; }
-        const auto result = send(session, step.packet, step.direction);
+        const auto result = step.name.empty() ? send(session, step.packet, step.direction) : send(session, templates.at(step.name).first, templates.at(step.name).second);
         if (!result) {
             running = false;
             status = "failed at line " + to_string(step.line) + ": " + result.error();
@@ -92,6 +152,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Send send;
     std::function<void(string)> output;
     ExperimentScript script;
+    ExperimentVariables variables;
+    std::map<string, std::pair<MinecraftPacket, PacketDirection>> templates;
+    std::optional<MinecraftPacket> matched_packet;
+    PacketContext matched_context{};
     uint64_t session = 0;
     uint64_t generation = 0;
     std::size_t index = 0;
@@ -121,7 +185,7 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     string action;
     input >> action;
     if (!action.starts_with("script-")) return std::nullopt;
-    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms> | await <c2s|s2c> <id> <1..10000 ms> [path=value]. One statement per line. No shell commands or loops.\nLimits: 64 KiB file, 256 statements, 32 templates/64 KiB combined, 64 sends, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates and edits resolve before execution; each send snapshots its current template. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends. Await consumes one future original packet; injected packets never match. Conditions use exact encoded-value equality for editable fields; unsupported conditions do not match. Timeout stops the run.";
+    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms> | await <c2s|s2c> <id> <1..10000 ms> [path=value]. One statement per line. if <expression> <comparison> <expression> / else / endif; repeat <1..16> / endrepeat. Comparisons: == != < <= > >=. No shell commands.\nLimits: 64 KiB file, 256 source/expanded statements, 8 control levels, 32 templates/64 KiB combined, 64 sends, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates execute in statement order; each send uses its current template. capture <variable> <path> reads the last await match (fully decoded, at most 64 KiB). let <variable> = <expression> calculates a value. set-value <template> <path> <expression> edits a numeric field. Expressions support decimal numbers, variables, + - * / and parentheses, with 32 variables and finite values within +/-9007199254740991. Runtime value errors stop execution. Initialize variables before conditional blocks; declare templates outside all control blocks. Repeat counts are literal; expanded branches share the send and delay budgets. Numeric comparisons use floating-point values; equality is exact. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends. Await consumes one future original packet; injected packets never match. Conditions use exact encoded-value equality for editable fields; unsupported conditions do not match. Timeout stops the run.";
     if (action == "script-status" || action == "script-stop") {
         string extra;
         if (input >> extra) return "This script command takes no arguments.";
@@ -147,7 +211,10 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     if (path.empty()) return "A script file path is required.";
     const auto script = load_experiment_script(path);
     if (!script) return script.error();
-    if (action == "script-check") return "Script valid: " + to_string(script->steps.size()) + " steps, " + to_string(script->sends) + " sends, " + to_string(script->duration_ms) + " ms maximum waits/timeouts including send spacing. Nothing sent.";
+    if (action == "script-check") return "Script syntax valid: " + to_string(script->steps.size()) + " steps, " + to_string(script->sends) + " sends, " + to_string(script->duration_ms) + " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.";
+    state->variables.clear();
+    state->templates.clear();
+    state->matched_packet.reset();
     state->script = *script;
     state->session = session;
     state->index = state->queued = 0;

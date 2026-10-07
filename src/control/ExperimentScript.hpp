@@ -12,8 +12,15 @@
 
 namespace m1tmc {
 
+enum class ExperimentAction { Send, Packet, Set, SetValue, Capture, Let, If, Else };
+
 struct ExperimentStep {
+    ExperimentAction action = ExperimentAction::Send;
+    std::string name;
+    std::string expression;
+    std::string field;
     std::size_t line = 0;
+    std::size_t jump = 0;
     std::uint64_t wait_ms = 0;
     PacketDirection direction = PacketDirection::ClientToServer;
     MinecraftPacket packet{};

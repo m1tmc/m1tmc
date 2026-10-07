@@ -1,4 +1,6 @@
 #include "control/ExperimentScript.hpp"
+#include "control/ExperimentValue.hpp"
+#include "control/ExperimentFlow.hpp"
 #include "control/ConsoleCommand.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/PacketFieldEditor.hpp"
@@ -40,18 +42,20 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
     std::map<string, ConsoleCommand> templates;
     std::size_t template_bytes = 0;
     std::size_t statements = 0;
-    std::istringstream input{string(text)};
-    string line;
-    std::size_t number = 0;
-    while (std::getline(input, line)) {
-        ++number;
-        if (line.size() > 8192) return unexpected("Line " + std::to_string(number) + ": exceeds 8192 bytes.");
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const auto first = line.find_first_not_of(" \t");
-        if (first == string::npos) continue;
-        line.erase(0, first);
-        const auto last = line.find_last_not_of(" \t");
-        line.erase(last + 1);
+    ExperimentVariables variables;
+    bool matched_packet = false;
+    struct Branch {
+        std::size_t start;
+        std::optional<std::size_t> alternative;
+        bool matched_before;
+        bool matched_then = false;
+    };
+    std::vector<Branch> branches;
+    const auto expanded = expand_experiment_repeats(text);
+    if (!expanded) return unexpected(expanded.error());
+    for (const auto& source : *expanded) {
+        const auto& line = source.text;
+        const auto number = source.number;
         ExperimentStep step;
         step.line = number;
         const auto split = line.find_first_of(" \t");
@@ -59,6 +63,65 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
         const auto argument = split == string::npos ? string{} : line.substr(split + 1);
         const auto error = [&](string reason) { return unexpected("Line " + std::to_string(number) + ": " + reason); };
         if (++statements > 256) return error("Script exceeds 256 statements.");
+        if (action == "if") {
+            const auto checked = evaluate_experiment_condition(argument, variables, true);
+            if (!checked) return error(checked.error());
+            step.action = ExperimentAction::If;
+            step.expression = argument;
+            branches.push_back({script.steps.size(), {}, matched_packet});
+            script.steps.push_back(std::move(step));
+            continue;
+        }
+        if (action == "else") {
+            auto& branch = branches.back();
+            branch.matched_then = matched_packet;
+            matched_packet = branch.matched_before;
+            branch.alternative = script.steps.size();
+            script.steps[branch.start].jump = script.steps.size() + 1;
+            step.action = ExperimentAction::Else;
+            script.steps.push_back(std::move(step));
+            continue;
+        }
+        if (action == "endif") {
+            const auto branch = branches.back();
+            script.steps[branch.alternative.value_or(branch.start)].jump = script.steps.size();
+            matched_packet = matched_packet && (branch.alternative ? branch.matched_then : branch.matched_before);
+            branches.pop_back();
+            continue;
+        }
+        if (action == "capture" || action == "let" || action == "set-value") {
+            std::istringstream tokens(argument);
+            tokens >> step.name;
+            if (!experiment_name(step.name)) return error("Invalid variable or template name.");
+            if (action == "set-value") {
+                tokens >> step.field;
+                if (!templates.contains(step.name) || step.field.empty()) return error("set-value requires a declared template and field path.");
+                step.action = ExperimentAction::SetValue;
+                std::getline(tokens >> std::ws, step.expression);
+            } else if (action == "capture") {
+                string extra;
+                tokens >> step.field;
+                if (!matched_packet || step.field.empty() || (tokens >> extra)) return error("capture requires a preceding await and one field path.");
+                step.action = ExperimentAction::Capture;
+            } else {
+                string equals;
+                tokens >> equals;
+                if (equals != "=") return error("Use let <name> = <expression>.");
+                step.action = ExperimentAction::Let;
+                std::getline(tokens >> std::ws, step.expression);
+            }
+            if (action != "capture") {
+                const auto value = evaluate_experiment_value(step.expression, variables, true);
+                if (!value) return error(value.error());
+            }
+            if (action != "set-value") {
+                if (!branches.empty() && !variables.contains(step.name)) return error("Initialize variables before using them inside conditional blocks.");
+                if (!variables.contains(step.name) && variables.size() == 32) return error("Script exceeds 32 variables.");
+                variables[step.name] = 0;
+            }
+            script.steps.push_back(std::move(step));
+            continue;
+        }
         if (action == "packet" || action == "set") {
             std::istringstream tokens(argument);
             string name, value;
@@ -74,6 +137,10 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
                 if (template_bytes + command->packet.payload.size() > 65536) return error("Template payloads exceed 64 KiB.");
                 template_bytes += command->packet.payload.size();
                 templates.emplace(name, *command);
+                step.action = ExperimentAction::Packet;
+                step.name = name;
+                step.packet = command->packet;
+                step.direction = command->direction;
             } else {
                 if (found == templates.end()) return error("Unknown template: " + name);
                 auto& command = found->second;
@@ -86,7 +153,11 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
                 if (size > 65536) return error("Template payloads exceed 64 KiB.");
                 template_bytes = size;
                 command.packet.payload = *edited;
+                step.action = ExperimentAction::Set;
+                step.name = name;
+                step.expression = value;
             }
+            script.steps.push_back(std::move(step));
             continue;
         }
         if (action == "await") {
@@ -103,6 +174,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             step.direction = command->direction;
             step.packet.identifier = command->packet.identifier;
             step.await_ms = milliseconds;
+            matched_packet = true;
             script.duration_ms += milliseconds;
         } else if (action == "wait") {
             std::istringstream tokens(argument);
@@ -118,6 +190,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             if (!(tokens >> extra)) {
                 const auto found = templates.find(name);
                 if (found == templates.end()) return error("Unknown template: " + name);
+                step.name = name;
                 step.direction = found->second.direction;
                 step.packet = found->second.packet;
             } else {
@@ -128,7 +201,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             }
             if (++script.sends > 64) return error("Script exceeds 64 sends.");
             script.duration_ms += 100;
-        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value].");
+        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, or set-value <template> <path> <expression>.");
         if (script.duration_ms > 60000) return error("Scheduled waits and send spacing exceed 60 seconds.");
         if (script.steps.size() == 256) return error("Script exceeds 256 steps.");
         script.steps.push_back(std::move(step));

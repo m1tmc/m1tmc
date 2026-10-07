@@ -1,4 +1,8 @@
 #include "control/ExperimentRunner.hpp"
+#include "control/ExperimentValue.hpp"
+#include "control/ExperimentFlow.hpp"
+#include <bit>
+#include <limits>
 
 #include <chrono>
 #include <fstream>
@@ -41,13 +45,13 @@ void test_parser() {
 
 void test_templates() {
     const auto script = parse_experiment_script("packet slot c2s 0x34 0000\nset slot slotId=5\nsend slot\nwait 1\nset slot slotId=0\nsend slot\n");
-    require(script && script->steps.size() == 3 && script->sends == 2, "Template declarations and edits must compile into send/wait steps only.");
-    require(script->steps[0].packet.payload[1] == std::byte{5} && script->steps[2].packet.payload[1] == std::byte{0}, "Each send must retain its own template snapshot.");
-    require(script->steps[0].line == 3 && script->steps[2].line == 6, "Compiled sends must retain source line numbers.");
+    require(script && script->steps.size() == 6 && script->sends == 2, "Template declarations and edits must retain their runtime order.");
+    require(script->steps[2].packet.payload[1] == std::byte{5} && script->steps[5].packet.payload[1] == std::byte{0}, "Each send must retain its own template snapshot.");
+    require(script->steps[2].line == 3 && script->steps[5].line == 6, "Compiled sends must retain source line numbers.");
     const auto text = parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"hello = world\"\nsend title");
-    require(text && text->steps[0].packet.payload[0] == std::byte{13} && text->steps[0].packet.payload.size() == 14, "String expressions must retain spaces and equals signs and rebuild lengths.");
+    require(text && text->steps[2].packet.payload[0] == std::byte{13} && text->steps[2].packet.payload.size() == 14, "String expressions must retain spaces and equals signs and rebuild lengths.");
     const auto nbt = parse_experiment_script("packet message s2c 0x1c 08000161\nset message reason.value=\"\\u0000\"\nsend message");
-    require(nbt && nbt->steps[0].packet.payload == std::vector<std::byte>{std::byte{8}, std::byte{0}, std::byte{2}, std::byte{0xc0}, std::byte{0x80}}, "Templates must reuse validated NBT field encoders.");
+    require(nbt && nbt->steps[2].packet.payload == std::vector<std::byte>{std::byte{8}, std::byte{0}, std::byte{2}, std::byte{0xc0}, std::byte{0x80}}, "Templates must reuse validated NBT field encoders.");
     for (const auto& invalid : {"send missing", "set missing slotId=5", "packet slot c2s 0x34 0000\npacket slot c2s 0x34 0001\nsend slot", "packet 1bad c2s 0x34 0000\nsend 1bad", "packet c2s c2s 0x34 0000\nsend c2s", "packet slot c2s 0x34 0000\nset slot slotId=9\nsend slot", "packet slot c2s 0x34 0000\nsend slot\nset slot absent=1", "packet opaque c2s 0x7fff 00\nset opaque x=2\nsend opaque", "packet slot c2s 0x34 0000"}) require(!parse_experiment_script(invalid), "Invalid template operations must reject the entire script.");
     require(!parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"" + string(5000, 'x') + "\"\nsend title"), "Edits must preserve the 4 KiB script packet limit.");
     string many;
@@ -152,6 +156,122 @@ void test_await_timeout_and_stop() {
     require(sends == 1, "Observers must be safe after runner destruction.");
 }
 
+void test_values() {
+    using m1tmc::evaluate_experiment_value;
+    const m1tmc::ExperimentVariables variables{{"x", 5}, {"zero", 0}};
+    require(evaluate_experiment_value("-(x + 1) * 2 + 10 / 2", variables) == -7, "Expressions must honor precedence and unary signs.");
+    require(evaluate_experiment_value("1e-3 + .5", variables) == 0.501, "Decimal and scientific notation must parse.");
+    for (const auto& expression : {"x / zero", "unknown + 1", "1 2", "(1", "1)", "1 / 0", "1e309", "9007199254740991 * 2", "nan", "inf", "1 +", "1;send", "0x20"}) require(!evaluate_experiment_value(expression, variables), "Invalid or unbounded calculations must fail.");
+    require(!evaluate_experiment_value(string(20, '(') + "1" + string(20, ')'), variables), "Expression nesting must be bounded.");
+    require(!evaluate_experiment_value(string(513, ' '), variables), "Expression length must be bounded.");
+    for (double value : {0.0, -0.0, 5.0, 101.23456789012345, 1e-200, 9007199254740991.0}) require(evaluate_experiment_value(m1tmc::format_experiment_value(value), {}) == value, "Formatting must preserve numeric values.");
+    auto event = slot_event();
+    require(m1tmc::capture_experiment_value({52, event.original.payload}, event.original.context, "slotId") == 5, "Capture must read a decoded numeric field.");
+    require(!m1tmc::capture_experiment_value({52, {}}, event.original.context, "slotId"), "Malformed captures must fail.");
+    require(!m1tmc::capture_experiment_value({52, event.original.payload}, event.original.context, "absent"), "Missing capture paths must fail.");
+    require(!m1tmc::capture_experiment_value({0x1b, std::vector<std::byte>(8, std::byte{0x7f})}, event.original.context, "keepAliveId"), "Large integers must not silently lose precision.");
+    std::vector<std::byte> bytes;
+    const auto bits = std::bit_cast<std::uint64_t>(101.23456789012345);
+    for (int shift = 56; shift >= 0; shift -= 8) bytes.push_back(static_cast<std::byte>((bits >> shift) & 255));
+    bytes.resize(25);
+    require(m1tmc::capture_experiment_value({0x1d, bytes}, event.original.context, "x") == 101.23456789012345, "Coordinate capture must preserve full floating-point precision.");
+}
+
+void test_variable_scripts() {
+    for (const auto& invalid : {"capture n slotId\nsend c2s 0xc -", "let n = missing + 1\nsend c2s 0xc -", "let 1bad = 2\nsend c2s 0xc -", "let n = (1\nsend c2s 0xc -", "set-value missing slotId 1\nsend c2s 0xc -"}) require(!parse_experiment_script(invalid), "Invalid variable scripts must fail before execution.");
+    string many;
+    for (int index = 0; index < 33; ++index) many += "let v" + std::to_string(index) + " = 1\n";
+    require(!parse_experiment_script(many + "send c2s 0xc -"), "Variable count must be bounded.");
+    Fixture fixture;
+    fixture.write("packet slot c2s 0x34 0000\nawait c2s 0x34 1000 slotId=5\ncapture original slotId\nlet next = original + 1\nset-value slot slotId next\nsend slot\nset slot slotId=2\nsend slot\nset-value slot slotId original\nsend slot");
+    boost::asio::io_context context;
+    std::vector<unsigned> sent;
+    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto) -> std::expected<std::uint64_t, string> {
+        require(session == 7, "Runtime scripts must retain the selected session.");
+        sent.push_back(std::to_integer<unsigned>(packet.payload[1]));
+        return sent.size();
+    }, [](string) {});
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    runner.observer()(7, slot_event());
+    context.run();
+    require(sent == std::vector<unsigned>{6, 2, 5}, "Capture, arithmetic and mixed edits must affect sends in statement order.");
+    for (const auto& expression : {"9", "1 / 0", "2.5"}) {
+        fixture.write("packet slot c2s 0x34 0000\nlet n = " + string(expression) + "\nset-value slot slotId n\nsend slot");
+        context.restart();
+        runner.command("script-run 7 " + fixture.path.string());
+        context.run();
+        require(sent.size() == 3 && runner.command("script-status")->contains("failed at line"), "Range, division and type errors must stop sends.");
+    }
+    fixture.write("await c2s 0x34 1000\ncapture n missing\nsend c2s 0x34 0000");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    runner.observer()(7, slot_event());
+    context.run();
+    require(sent.size() == 3 && runner.command("script-status")->contains("failed at line 2"), "Missing runtime fields must stop the script.");
+}
+
+void test_conditions_and_repeat_parser() {
+    using m1tmc::evaluate_experiment_condition;
+    const m1tmc::ExperimentVariables values{{"x", 5}};
+    for (const auto& expression : {"x == 5", "x != 4", "x > 4", "x >= 5", "x < 6", "x <= 5", "(x + 1) * 2 == 12"}) require(evaluate_experiment_condition(expression, values) == true, "Comparisons must evaluate arithmetic operands.");
+    for (const auto& expression : {"x == 4", "x != 5", "x < 5", "x > 5", "x <= 4", "x >= 6"}) require(evaluate_experiment_condition(expression, values) == false, "False comparisons must remain false.");
+    for (const auto& expression : {"x", "x = 5", "x ! 5", "x == 5 == 5", "x && 5", "x < missing", "1/0 == 0"}) require(!evaluate_experiment_condition(expression, values), "Invalid comparisons must fail.");
+    for (const auto& text : {"else", "endif", "endrepeat", "if 1 == 1", "repeat 2", "repeat 0\nendrepeat", "repeat 17\nendrepeat", "repeat x\nendrepeat", "repeat 2 extra\nendrepeat", "if 1 == 1\nelse\nelse\nendif", "if 1 == 1\nrepeat 2\nendif\nendrepeat", "if 1 == 1\nlet n = 1\nendif", "repeat 1\npacket slot c2s 0x34 0000\nendrepeat", "if 1 == 1\nendif extra"}) require(!parse_experiment_script(string(text) + "\nsend c2s 0xc -"), "Invalid blocks and conditional declarations must fail.");
+    require(!parse_experiment_script("repeat 16\nrepeat 16\nsend c2s 0xc -\nendrepeat\nendrepeat"), "Expanded statements must be bounded.");
+    require(!parse_experiment_script("repeat 16\nrepeat 5\nsend c2s 0xc -\nendrepeat\nendrepeat"), "Expanded sends must be bounded.");
+    require(!parse_experiment_script("repeat 6\nwait 10000\nendrepeat\nsend c2s 0xc -"), "Expanded delays must be bounded.");
+    const auto expanded = parse_experiment_script("repeat 2\nsend c2s 0xc -\nendrepeat");
+    require(expanded && expanded->sends == 2 && expanded->steps[0].line == 2 && expanded->steps[1].line == 2, "Repeated statements must preserve source line numbers.");
+    string nested;
+    for (int index = 0; index < 8; ++index) nested += "repeat 16\n";
+    for (int index = 0; index < 8; ++index) nested += "endrepeat\n";
+    require(parse_experiment_script(nested + "send c2s 0xc -").has_value(), "Empty nested repeat blocks must expand without exponential work.");
+    require(!parse_experiment_script("repeat 1\n" + nested + "endrepeat\nsend c2s 0xc -"), "Combined block nesting must be bounded.");
+    require(!parse_experiment_script("if 1 == 1\nawait c2s 52 1\nendif\ncapture n slotId\nsend c2s 0xc -"), "Capture after a conditional wait must be available on every path.");
+    require(parse_experiment_script("if 1 == 1\nawait c2s 52 1\nelse\nawait c2s 52 1\nendif\ncapture n slotId\nsend c2s 0xc -").has_value(), "Waits in both branches must make capture available.");
+}
+
+void test_branch_execution() {
+    Fixture fixture;
+    fixture.write("packet slot c2s 0x34 0000\nlet n = 0\nrepeat 3\nlet n = n + 1\nif n == 2\nset-value slot slotId n\nelse\nif n < 2\nset slot slotId=5\nelse\nset slot slotId=7\nendif\nendif\nsend slot\nendrepeat\nif n == 0\nlet n = 1 / 0\nsend slot\nendif");
+    boost::asio::io_context context;
+    std::vector<unsigned> sent;
+    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> std::expected<std::uint64_t, string> { sent.push_back(std::to_integer<unsigned>(packet.payload[1])); return sent.size(); }, [](string) {});
+    const auto start = runner.command("script-run 7 " + fixture.path.string());
+    require(start && start->contains("started"), "Control-flow script must validate.");
+    context.run();
+    require(sent == std::vector<unsigned>{5, 2, 7} && runner.command("script-status")->contains("completed"), "Nested branches must select one path and repeat must reevaluate variables.");
+    fixture.write("if 1 / 0 == 2\nsend c2s 0x34 0000\nendif");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.run();
+    require(sent.size() == 3 && runner.command("script-status")->contains("failed at line 1"), "Condition evaluation errors must stop execution.");
+    fixture.write("repeat 16\nsend c2s 0x34 0000\nendrepeat");
+    context.restart();
+    runner.command("script-run 7 " + fixture.path.string());
+    context.run_for(std::chrono::milliseconds(5));
+    runner.command("script-stop");
+    context.restart();
+    context.run();
+    require(sent.size() == 4, "Stop must cancel remaining repeated sends.");
+}
+
+void test_branch_await() {
+    Fixture fixture;
+    fixture.write("let n = 0\nif 1 == 0\nawait c2s 0x34 1\nelse\nawait c2s 0x34 1000\ncapture n slotId\nendif\nif n == 5\nsend c2s 0x34 0000\nendif");
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
+    runner.command("script-run 7 " + fixture.path.string());
+    context.poll();
+    require(runner.command("script-status")->contains("waiting at line 5"), "Only the selected branch may arm an await.");
+    runner.observer()(7, slot_event());
+    context.run();
+    require(sends == 1 && runner.command("script-status")->contains("completed"), "A matched branch must resume at its correct continuation.");
+}
+
 void test_runner() {
     Fixture fixture;
     fixture.write("send c2s 0x34 0005\nwait 1\nsend c2s 0x34 0000\n");
@@ -213,6 +333,11 @@ void test_stop_restart_and_rejection() {
 
 int main() {
     test_parser();
+    test_conditions_and_repeat_parser();
+    test_branch_execution();
+    test_branch_await();
+    test_values();
+    test_variable_scripts();
     test_await_parser();
     test_await_matching();
     test_await_timeout_and_stop();

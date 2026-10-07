@@ -180,7 +180,7 @@ int main(int argument_count, char* argument_values[]) {
         if (argument_count != 3) { cerr << "Usage: m1tmc script-check <path>\n"; return 1; }
         const auto script = m1tmc::load_experiment_script(argument_values[2]);
         if (!script) { cerr << script.error() << '\n'; return 1; }
-        cout << "Script valid: " << script->steps.size() << " steps, " << script->sends << " sends, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. Nothing sent.\n";
+        cout << "Script syntax valid: " << script->steps.size() << " steps, " << script->sends << " sends, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.\n";
         return 0;
     }
     if (argument_count > 1 && string_view(argument_values[1]) == "protocol-coverage") {
