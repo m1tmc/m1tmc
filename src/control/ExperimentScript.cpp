@@ -8,6 +8,7 @@
 #include <charconv>
 #include <fstream>
 #include <map>
+#include <set>
 #include <algorithm>
 #include <sstream>
 
@@ -40,6 +41,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
     if (text.size() > 65536) return unexpected("Script exceeds 64 KiB.");
     ExperimentScript script;
     std::map<string, ConsoleCommand> templates;
+    std::set<string> captured_templates;
     std::size_t template_bytes = 0;
     std::size_t statements = 0;
     ExperimentVariables variables;
@@ -87,6 +89,25 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             script.steps[branch.alternative.value_or(branch.start)].jump = script.steps.size();
             matched_packet = matched_packet && (branch.alternative ? branch.matched_then : branch.matched_before);
             branches.pop_back();
+            continue;
+        }
+        if (action == "capture-packet") {
+            std::istringstream tokens(argument);
+            string extra;
+            tokens >> step.name;
+            if (!matched_packet || !template_name(step.name) || (tokens >> extra)) return error("Use capture-packet <template> after an await.");
+            const auto found = templates.find(step.name);
+            if (found == templates.end()) {
+                if (!branches.empty()) return error("Create a template before updating it inside a conditional block.");
+                if (templates.size() == 32) return error("Script exceeds 32 templates.");
+                templates.emplace(step.name, ConsoleCommand{});
+            } else {
+                template_bytes -= found->second.packet.payload.size();
+                found->second = ConsoleCommand{};
+            }
+            captured_templates.insert(step.name);
+            step.action = ExperimentAction::CapturePacket;
+            script.steps.push_back(std::move(step));
             continue;
         }
         if (action == "capture" || action == "let" || action == "set-value") {
@@ -143,6 +164,14 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
                 step.direction = command->direction;
             } else {
                 if (found == templates.end()) return error("Unknown template: " + name);
+                if (captured_templates.contains(name)) {
+                    if (!parse_console_command("set-field 1 1 " + value)) return error("Use set <template> <path>=<value>.");
+                    step.action = ExperimentAction::Set;
+                    step.name = name;
+                    step.expression = value;
+                    script.steps.push_back(std::move(step));
+                    continue;
+                }
                 auto& command = found->second;
                 const PacketContext context{772, ProtocolState::Play, command.direction};
                 const auto edited = edit_packet_field(command.packet, context, value);
@@ -210,7 +239,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             }
             if (++script.sends > 64) return error("Script exceeds 64 sends.");
             script.duration_ms += 100;
-        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, or set-value <template> <path> <expression>.");
+        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
         if (script.duration_ms > 60000) return error("Scheduled waits and send spacing exceed 60 seconds.");
         if (script.steps.size() == 256) return error("Script exceeds 256 steps.");
         script.steps.push_back(std::move(step));

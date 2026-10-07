@@ -12,7 +12,7 @@
 
 namespace m1tmc {
 
-enum class ExperimentAction { Send, Packet, Set, SetValue, Capture, Let, If, Else, Replace };
+enum class ExperimentAction { Send, Packet, Set, SetValue, Capture, Let, If, Else, Replace, CapturePacket };
 
 struct ExperimentStep {
     ExperimentAction action = ExperimentAction::Send;

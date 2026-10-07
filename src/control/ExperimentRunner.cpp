@@ -46,6 +46,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         matched_packet = packet.payload.size() <= 65536 ? std::optional<MinecraftPacket>{{packet.identifier, packet.payload}} : std::nullopt;
         matched_context = packet.context;
+        matched_sequence = event.sequence;
         awaiting = false;
         timer.cancel();
         status = "running";
@@ -109,6 +110,17 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         if (step.action == ExperimentAction::Else) {
             index = step.jump;
+            schedule(0);
+            return;
+        }
+        if (step.action == ExperimentAction::CapturePacket) {
+            if (!matched_packet) { fail(step, "No matched packet within the capture limit."); return; }
+            if (matched_packet->payload.size() > 4096) { fail(step, "Captured template exceeds 4 KiB."); return; }
+            std::size_t total = matched_packet->payload.size();
+            for (const auto& [name, packet] : templates) if (name != step.name) total += packet.first.payload.size();
+            if (total > 65536) { fail(step, "Template payload budget exceeded."); return; }
+            templates[step.name] = {*matched_packet, matched_context.direction};
+            output("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(matched_sequence) + ", " + to_string(matched_packet->payload.size()) + " payload bytes. Nothing sent.");
             schedule(0);
             return;
         }
@@ -194,6 +206,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     std::map<string, std::pair<MinecraftPacket, PacketDirection>> templates;
     std::optional<MinecraftPacket> matched_packet;
     PacketContext matched_context{};
+    uint64_t matched_sequence = 0;
     uint64_t session = 0;
     uint64_t generation = 0;
     std::size_t index = 0;
@@ -232,6 +245,7 @@ string ExperimentRunner::start(uint64_t session, const ExperimentScript& script)
     state->variables.clear();
     state->templates.clear();
     state->matched_packet.reset();
+    state->matched_sequence = 0;
     state->script = script;
     state->session = session;
     state->index = state->queued = state->replaced = 0;
@@ -248,7 +262,7 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     string action;
     input >> action;
     if (!action.starts_with("script-")) return std::nullopt;
-    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms> | await <c2s|s2c> <id> <1..10000 ms> [path=value]. One statement per line. if <expression> <comparison> <expression> / else / endif; repeat <1..16> / endrepeat. Comparisons: == != < <= > >=. No shell commands.\nLimits: 64 KiB file, 256 source/expanded statements, 8 control levels, 32 templates/64 KiB combined, 64 sends/replacements, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates execute in statement order; each send uses its current template. capture <variable> <path> reads the last await match (fully decoded, at most 64 KiB). let <variable> = <expression> calculates a value. set-value <template> <path> <expression> edits a numeric field. Expressions support decimal numbers, variables, + - * / and parentheses, with 32 variables and finite values within +/-9007199254740991. Runtime value errors stop execution. Initialize variables before conditional blocks; declare templates outside all control blocks. Repeat counts are literal; expanded branches share the send and delay budgets. Numeric comparisons use floating-point values; equality is exact. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends. Await consumes one future original packet; injected packets never match. Conditions use exact encoded-value equality for editable fields; unsupported conditions do not match. Timeout stops the run. replace-next <template> <100..10000 ms> waits for one future outgoing packet with the template direction/ID and substitutes its payload. Stop/timeout disarms; already staged replacements are not undone. Manual interception must be idle.";
+    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms> | await <c2s|s2c> <id> <1..10000 ms> [path=value]. One statement per line. if <expression> <comparison> <expression> / else / endif; repeat <1..16> / endrepeat. Comparisons: == != < <= > >=. No shell commands.\nLimits: 64 KiB file, 256 source/expanded statements, 8 control levels, 32 templates/64 KiB combined, 64 sends/replacements, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates execute in statement order; each send uses its current template. capture-packet <template> copies the last await match direction, ID and exact original payload (at most 4 KiB); no typed layout is required. Existing templates can be updated. Captured templates and edits are validated at runtime. Capturing sends nothing; send replays an additional packet. capture <variable> <path> reads the last await match (fully decoded, at most 64 KiB). let <variable> = <expression> calculates a value. set-value <template> <path> <expression> edits a numeric field. Expressions support decimal numbers, variables, + - * / and parentheses, with 32 variables and finite values within +/-9007199254740991. Runtime value errors stop execution. Initialize variables and captured template names before conditional blocks; declare static packet templates outside all control blocks. Repeat counts are literal; expanded branches share the send and delay budgets. Numeric comparisons use floating-point values; equality is exact. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends. Await consumes one future original packet; injected packets never match. Conditions use exact encoded-value equality for editable fields; unsupported conditions do not match. Timeout stops the run. replace-next <template> <100..10000 ms> waits for one future outgoing packet with the template direction/ID and substitutes its payload. Stop/timeout disarms; already staged replacements are not undone. Manual interception must be idle.";
     if (action == "script-status" || action == "script-stop") {
         string extra;
         if (input >> extra) return "This script command takes no arguments.";

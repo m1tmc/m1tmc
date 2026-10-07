@@ -357,6 +357,94 @@ void test_replacement_runner() {
     for (const auto& invalid : {"replace-next missing 100", "packet slot c2s 0x34 0000\nreplace-next slot 0", "packet slot c2s 0x34 0000\nreplace-next slot 10001", "packet slot c2s 0x34 0000\nreplace-next slot 100 extra"}) require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
 }
 
+
+void test_packet_capture_parser() {
+    for (const auto& source : {"capture-packet p\nsend p", "await c2s 52 100\ncapture-packet\nsend c2s 12 -", "await c2s 52 100\ncapture-packet c2s\nsend c2s 12 -", "await c2s 52 100\ncapture-packet p extra\nsend p", "await c2s 52 100\nif 1 == 1\ncapture-packet p\nendif\nsend p", "if 1 == 1\nawait c2s 52 100\nendif\ncapture-packet p\nsend p"}) require(!parse_experiment_script(source), "Capture requires a definite match and an unconditionally declared template.");
+    require(parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p slotId=0\nsend p").has_value(), "Captured layouts must be validated at runtime.");
+    require(!parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p broken\nsend p"), "Dynamic edits must still validate their syntax.");
+    string source = "await c2s 52 100\n";
+    for (int i = 0; i < 33; ++i) source += "capture-packet p" + std::to_string(i) + "\n";
+    require(!parse_experiment_script(source + "send p0"), "Captured templates must share the template count limit.");
+}
+
+void test_packet_capture_snapshot() {
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    string trace;
+    auto event = slot_event();
+    event.original.identifier = 17;
+    event.original.payload = {std::byte{1}, std::byte{1}, std::byte{0}, std::byte{16}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0}, std::byte{16}, std::byte{0}, std::byte{1}, std::byte{0x90}, std::byte{7}, std::byte{2}, std::byte{0}, std::byte{0}};
+    const auto payload = event.original.payload;
+    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
+        require(session == 7 && packet.identifier == 17 && packet.payload == payload && direction == m1tmc::PacketDirection::ClientToServer, "Fresh capture must preserve the entire original packet and session.");
+        return ++sends;
+    }, [&](string line) { trace += line + "\n"; });
+    require(runner.run(7, "await c2s 0x11 1000\ncapture-packet click\nsend click").contains("started"), "Fresh click capture must start.");
+    context.poll();
+    runner.observer()(7, event);
+    event.original.payload.clear();
+    require(sends == 0, "Capturing must never send inline.");
+    context.run();
+    require(sends == 1 && trace.contains("captured original packet 123, 16 payload bytes. Nothing sent."), "Capture trace must identify its independent snapshot.");
+}
+
+
+void test_packet_capture_multiple_matches() {
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    ExperimentRunner runner(context, [&](auto, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
+        if (sends == 0) require(packet.identifier == 52 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}} && direction == m1tmc::PacketDirection::ClientToServer, "A later await must not overwrite an earlier template.");
+        else require(packet.identifier == 32767 && packet.payload.empty() && direction == m1tmc::PacketDirection::ServerToClient, "A second capture must use its own match context.");
+        return ++sends;
+    }, [](string) {});
+    require(runner.run(7, "await c2s 52 1000\ncapture-packet first\nawait s2c 32767 1000\ncapture-packet second\nsend first\nsend second").contains("started"), "Multiple captures must start.");
+    context.poll();
+    runner.observer()(7, slot_event());
+    context.poll();
+    require(runner.command("script-status")->contains("waiting at line 3"), "First capture must not send before the second match.");
+    auto event = slot_event();
+    event.original.identifier = 32767;
+    event.original.context.direction = m1tmc::PacketDirection::ServerToClient;
+    event.original.payload.clear();
+    runner.observer()(7, event);
+    context.run();
+    require(sends == 2, "Independent templates must both replay.");
+}
+
+void test_packet_capture_edit_and_limits() {
+    const auto run = [](const string& source, std::size_t size, bool success, string_view failure, bool edited) {
+        boost::asio::io_context context;
+        unsigned sends = 0;
+        auto event = slot_event();
+        if (size != 2) {
+            event.original.identifier = 32767;
+            event.original.payload.assign(size, std::byte{0x42});
+            event.original.context.direction = m1tmc::PacketDirection::ServerToClient;
+        }
+        ExperimentRunner runner(context, [&](auto, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
+            require(packet.identifier == event.original.identifier && direction == event.original.context.direction, "Capture must replace template ID and direction.");
+            auto expected = event.original.payload;
+            if (edited) expected[1] = std::byte{0};
+            require(packet.payload == expected, "Edits must affect only the captured template.");
+            return ++sends;
+        }, [](string) {});
+        require(runner.run(7, source).contains("started"), "Capture test must parse.");
+        context.poll();
+        runner.observer()(7, event);
+        context.run();
+        require((sends == 1) == success && runner.command("script-status")->contains(success ? "completed" : failure), "Capture must enforce runtime limits before sending.");
+        if (edited) require(event.original.payload[1] == std::byte{5}, "Template edits must preserve the source event.");
+    };
+    run("await c2s 52 1000\ncapture-packet p\nset p slotId=0\nsend p", 2, true, "", true);
+    run("await c2s 52 1000\ncapture-packet p\nset p slotId=9\nsend p", 2, false, "failed at line 3", false);
+    run("packet p c2s 52 0000\nawait s2c 32767 1000\ncapture-packet p\nsend p", 0, true, "", false);
+    run("await s2c 32767 1000\ncapture-packet p\nsend p", 4097, false, "4 KiB", false);
+    string source = "await s2c 32767 1000\n";
+    for (int i = 0; i < 16; ++i) source += "capture-packet p" + std::to_string(i) + "\n";
+    run(source + "capture-packet p0\nsend p0", 4096, true, "", false);
+    run(source + "capture-packet overflow\nsend p0", 4096, false, "budget", false);
+}
+
 void test_buffer_run() {
     boost::asio::io_context context;
     unsigned sends = 0;
@@ -434,6 +522,10 @@ void test_stop_restart_and_rejection() {
 }
 
 int main() {
+    test_packet_capture_parser();
+    test_packet_capture_snapshot();
+    test_packet_capture_multiple_matches();
+    test_packet_capture_edit_and_limits();
     test_buffer_run();
     test_parser();
     test_packet_replacement();
