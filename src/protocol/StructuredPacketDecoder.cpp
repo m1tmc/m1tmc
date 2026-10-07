@@ -287,7 +287,7 @@ private:
         return result;
     }
 
-    PacketField nbt_string(string name, size_t depth) {
+    PacketField nbt_string(string name, size_t depth, bool editable = false) {
         PacketField result;
         result.name = move(name);
         result.type = "NBT string (modified UTF-8)";
@@ -320,6 +320,7 @@ private:
             result.value = text.str();
         }
         result.length = position - result.offset;
+        if (!stopped && editable) result.encoding = PacketFieldEncoding{"nbt_string", result.offset, result.length, 0, 0, {}};
         return result;
     }
 
@@ -352,8 +353,9 @@ private:
             static constexpr string_view kinds[]{"void", "i8", "i16", "i32", "i64", "f32", "f64"};
             auto value = nbt_scalar(kinds[tag], result.name, depth + 1);
             value.type = result.type;
+            if (!stopped) value.encoding = PacketFieldEncoding{string(kinds[tag]), value.offset, value.length, 0, 0, {}};
             return value;
-        } else if (tag == 8) return nbt_string(result.name, depth + 1);
+        } else if (tag == 8) return nbt_string(result.name, depth + 1, true);
         else if (tag == 10) {
             size_t entries = 0;
             while (!stopped) {

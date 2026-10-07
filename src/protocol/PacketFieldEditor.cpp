@@ -83,13 +83,34 @@ void append_varint(vector<byte>& bytes, uint64_t value) {
 expected<vector<byte>, string> encode_value(const PacketFieldEncoding& encoding, string_view value, const vector<byte>& payload) {
     vector<byte> bytes;
     const auto& kind = encoding.kind;
-    if (kind == "string") {
+    if (kind == "string" || kind == "nbt_string") {
         const auto decoded = json::parse(value, nullptr, false);
         if (decoded.is_discarded() || !decoded.is_string()) return unexpected("Strings require JSON quotes, for example text=\"hello\".");
         const auto text = decoded.get<string>();
         if (text.size() > 65536) return unexpected("String exceeds the draft payload limit.");
-        append_varint(bytes, text.size());
-        for (unsigned char character : text) bytes.push_back(static_cast<byte>(character));
+        if (kind == "string") {
+            append_varint(bytes, text.size());
+            for (unsigned char character : text) bytes.push_back(static_cast<byte>(character));
+        } else {
+            bytes.resize(2);
+            const auto unit = [&](uint32_t value) {
+                if (value && value < 128) bytes.push_back(static_cast<byte>(value));
+                else if (value < 2048) { bytes.push_back(static_cast<byte>(0xc0 | (value >> 6))); bytes.push_back(static_cast<byte>(0x80 | (value & 63))); }
+                else { bytes.push_back(static_cast<byte>(0xe0 | (value >> 12))); bytes.push_back(static_cast<byte>(0x80 | ((value >> 6) & 63))); bytes.push_back(static_cast<byte>(0x80 | (value & 63))); }
+            };
+            for (size_t index = 0; index < text.size();) {
+                const auto lead = static_cast<unsigned char>(text[index++]);
+                const size_t extra = lead < 128 ? 0 : lead < 224 ? 1 : lead < 240 ? 2 : 3;
+                uint32_t codepoint = extra ? lead & (0x7f >> extra) : lead;
+                for (size_t part = 0; part < extra; ++part) codepoint = (codepoint << 6) | (static_cast<unsigned char>(text[index++]) & 63);
+                if (codepoint <= 0xffff) unit(codepoint);
+                else { codepoint -= 0x10000; unit(0xd800 | (codepoint >> 10)); unit(0xdc00 | (codepoint & 1023)); }
+            }
+            const auto length = bytes.size() - 2;
+            if (length > 65535) return unexpected("NBT string exceeds the unsigned-short byte length.");
+            bytes[0] = static_cast<byte>(length >> 8);
+            bytes[1] = static_cast<byte>(length & 255);
+        }
         return bytes;
     }
     if (kind == "UUID") {

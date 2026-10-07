@@ -42,7 +42,7 @@ auto decode(const vector<byte>& bytes, string_view name = "kick_disconnect") {
 void ranges(const vector<PacketField>& fields, size_t size) {
     for (const auto& field : fields) {
         require(field.offset <= size && field.length <= size - field.offset, "NBT ranges must remain inside the payload.");
-        require(!field.encoding, "NBT inspection must not accidentally enable field editing.");
+        if (field.name == "tag" || field.name == "name" || field.name == "length" || field.name == "element_type") require(!field.encoding, "NBT structural fields must remain read-only.");
         ranges(field.children, size);
     }
 }

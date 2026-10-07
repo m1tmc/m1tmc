@@ -355,6 +355,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Nested paths: flags.onGround=true, location.x=-1, entityIds[0]=7.",
                 "Strings use JSON quotes; enum names or integers are accepted.",
                 "Typed edits require a fully decoded layout and keep its structure.",
+                "NBT: edit numeric/string value paths; names, tag types and counts stay read-only.",
                 "Drafts: e edits hex, Ctrl+U clears, Enter saves locally, Esc cancels.",
                 "Drafts: c compares, r resets, x deletes; s then Enter sends once.",
                 "A socket write does not confirm Minecraft accepted the packet.",
