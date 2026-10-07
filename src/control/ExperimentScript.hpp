@@ -4,6 +4,7 @@
 #include "protocol/PacketDirection.hpp"
 
 #include <expected>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -16,6 +17,8 @@ struct ExperimentStep {
     std::uint64_t wait_ms = 0;
     PacketDirection direction = PacketDirection::ClientToServer;
     MinecraftPacket packet{};
+    std::optional<std::uint64_t> await_ms;
+    std::string condition;
 };
 
 struct ExperimentScript {

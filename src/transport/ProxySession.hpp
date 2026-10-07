@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <expected>
 
 #include "codec/MinecraftFrameDecoder.hpp"
@@ -61,7 +63,10 @@ public:
     std::string draft_command(const DraftCommand& command);
     std::string execute_packet_command(const ConsoleCommand& command);
 
+    void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
+
 private:
+    std::function<void(const PlayPacketEvent&)> packet_observer;
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
     static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
     

@@ -159,6 +159,9 @@ void ProxyServer::accept_client() {
         prune_sessions();
         const auto number = next_session++;
         sessions.emplace(number, current_session);
+        current_session->set_packet_observer([observer = packet_observer, number](const PlayPacketEvent& event) {
+            if (*observer) (*observer)(number, event);
+        });
         osyncstream(cout) << "Session " << number << " opened.\n";
         if (history_enabled) {
             current_session->enable_history();
@@ -174,6 +177,10 @@ void ProxyServer::prune_sessions() {
         const auto session = entry.second.lock();
         return !session || session->is_closed();
     });
+}
+
+void ProxyServer::set_packet_observer(std::function<void(std::uint64_t, const PlayPacketEvent&)> observer) {
+    *packet_observer = std::move(observer);
 }
 
 std::expected<std::uint64_t, std::string> ProxyServer::script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction) {

@@ -768,7 +768,12 @@ void ProxySession::enable_history() {
     packet_history.emplace();
 }
 
+void ProxySession::set_packet_observer(std::function<void(const PlayPacketEvent&)> observer) {
+    packet_observer = std::move(observer);
+}
+
 void ProxySession::publish_event(PlayPacketEvent event) {
+    if (packet_observer) packet_observer(event);
     if (event.delivery && event.delivery->held_sequence) last_interception_write = event.delivery;
     if (event.interception) {
         last_interception_decision = event.interception;

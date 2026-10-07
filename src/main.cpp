@@ -180,7 +180,7 @@ int main(int argument_count, char* argument_values[]) {
         if (argument_count != 3) { cerr << "Usage: m1tmc script-check <path>\n"; return 1; }
         const auto script = m1tmc::load_experiment_script(argument_values[2]);
         if (!script) { cerr << script.error() << '\n'; return 1; }
-        cout << "Script valid: " << script->steps.size() << " steps, " << script->sends << " sends, " << script->duration_ms << " ms scheduled delay including send spacing. Nothing sent.\n";
+        cout << "Script valid: " << script->steps.size() << " steps, " << script->sends << " sends, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. Nothing sent.\n";
         return 0;
     }
     if (argument_count > 1 && string_view(argument_values[1]) == "protocol-coverage") {
@@ -454,6 +454,7 @@ int main(int argument_count, char* argument_values[]) {
         if (console_enabled) {
             proxy_server.enable_history();
             experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [](const string& line) { osyncstream(cout) << line << '\n'; });
+            proxy_server.set_packet_observer(experiment->observer());
             console = make_unique<ConsoleInput>(input_output_context, [&proxy_server, &experiment](const string& command) {
                 const auto result = experiment->command(command);
                 osyncstream(cout) << (result ? *result : proxy_server.execute_command(command)) << '\n';

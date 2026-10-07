@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/ExperimentScript.hpp"
+#include "events/PlayPacketEvent.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <functional>
@@ -17,6 +18,7 @@ public:
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;
     std::optional<std::string> command(std::string_view text);
+    std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
 
 private:
     struct State;

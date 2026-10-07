@@ -89,7 +89,22 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             }
             continue;
         }
-        if (action == "wait") {
+        if (action == "await") {
+            std::istringstream tokens(argument);
+            string direction, identifier, timeout;
+            tokens >> direction >> identifier >> timeout;
+            uint64_t milliseconds = 0;
+            const auto parsed = std::from_chars(timeout.data(), timeout.data() + timeout.size(), milliseconds);
+            if (parsed.ec != std::errc{} || parsed.ptr != timeout.data() + timeout.size() || !milliseconds || milliseconds > 10000) return error("await requires a direction, packet ID and 1..10000 millisecond timeout.");
+            const auto command = parse_console_command("send 1 " + direction + " " + identifier + " -");
+            if (!command) return error(command.error());
+            std::getline(tokens >> std::ws, step.condition);
+            if (!step.condition.empty() && !parse_console_command("set-field 1 1 " + step.condition)) return error("Condition requires path=value.");
+            step.direction = command->direction;
+            step.packet.identifier = command->packet.identifier;
+            step.await_ms = milliseconds;
+            script.duration_ms += milliseconds;
+        } else if (action == "wait") {
             std::istringstream tokens(argument);
             string value, extra;
             tokens >> value;
@@ -113,7 +128,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             }
             if (++script.sends > 64) return error("Script exceeds 64 sends.");
             script.duration_ms += 100;
-        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, or wait <milliseconds>.");
+        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value].");
         if (script.duration_ms > 60000) return error("Scheduled waits and send spacing exceed 60 seconds.");
         if (script.steps.size() == 256) return error("Script exceeds 256 steps.");
         script.steps.push_back(std::move(step));

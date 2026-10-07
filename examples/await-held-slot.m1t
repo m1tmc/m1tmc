@@ -1,0 +1,3 @@
+packet slot c2s 0x34 0000
+await c2s 0x34 10000 slotId=5
+send slot

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
@@ -49,7 +51,11 @@ public:
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 
+    void set_packet_observer(std::function<void(std::uint64_t, const PlayPacketEvent&)> observer);
+
 private:
+    using PacketObserver = std::function<void(std::uint64_t, const PlayPacketEvent&)>;
+    std::shared_ptr<PacketObserver> packet_observer = std::make_shared<PacketObserver>();
     void accept_client();
     bool history_enabled = false;
     bool stopping = false;
