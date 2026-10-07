@@ -1,0 +1,93 @@
+#include "protocol/CustomPayloadSchemas.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+
+#include <stdexcept>
+
+namespace {
+
+using m1tmc::MinecraftPacket;
+using m1tmc::PacketContext;
+using m1tmc::PacketDirection;
+using m1tmc::ProtocolState;
+using m1tmc::StructuredDecodeStatus;
+using m1tmc::decode_packet_structure;
+using m1tmc::edit_packet_field;
+using m1tmc::find_custom_payload_schema;
+using std::byte;
+using std::size_t;
+using std::string;
+using std::string_view;
+using std::vector;
+
+void require(bool condition, string_view message) {
+    if (!condition) throw std::runtime_error(string(message));
+}
+
+void text(vector<byte>& bytes, string_view value) {
+    auto length = value.size();
+    do { auto next = length & 127; length >>= 7; bytes.push_back(static_cast<byte>(next | (length ? 128 : 0))); } while (length);
+    for (unsigned char character : value) bytes.push_back(static_cast<byte>(character));
+}
+
+MinecraftPacket packet(PacketDirection direction, string_view channel, string_view value) {
+    const auto names = direction == PacketDirection::ClientToServer ? std::span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES) : std::span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
+    vector<byte> bytes;
+    text(bytes, channel); text(bytes, value);
+    for (size_t id = 0; id < names.size(); ++id) if (names[id] == "custom_payload") return {static_cast<std::int32_t>(id), bytes};
+    throw std::runtime_error("Missing Custom Payload packet");
+}
+
+void test_known_channels() {
+    for (auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+        const PacketContext context{772, ProtocolState::Play, direction};
+        const auto original = packet(direction, "minecraft:brand", "vanilla");
+        const auto saved = original.payload;
+        const auto decoded = decode_packet_structure(original, context);
+        require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == original.payload.size(), "Brand must decode completely in both Play directions.");
+        require(original.payload == saved, "Channel inspection must preserve input bytes.");
+        require(decoded.fields.size() == 2 && decoded.fields[0].name == "channel" && decoded.fields[1].name == "data", "Custom Payload envelope paths must stay stable.");
+        const auto& brand = decoded.fields[1].children.at(0);
+        require(brand.name == "brand" && brand.value == "\"vanilla\"" && brand.offset == 16 && brand.length == 8, "Channel fields must retain packet-relative ranges.");
+        require(!decoded.fields[0].encoding, "Channel discriminator must remain read-only.");
+        require(!edit_packet_field(original, context, "channel=\"other:channel\""), "Typed edits must not switch decoder schemas.");
+        const auto edited = edit_packet_field(original, context, "data.brand=\"test\"");
+        const auto expected = packet(direction, "minecraft:brand", "test");
+        require(edited && *edited == expected.payload, "Explicit brand edits must rebuild only the selected string.");
+        for (size_t size = 0; size < original.payload.size(); ++size) {
+            auto truncated = original; truncated.payload.resize(size);
+            require(decode_packet_structure(truncated, context).status == StructuredDecodeStatus::Malformed, "Truncated envelope or brand data must fail explicitly.");
+        }
+        auto trailing = original; trailing.payload.push_back(byte{0});
+        require(decode_packet_structure(trailing, context).status == StructuredDecodeStatus::Malformed, "Brand trailing data must not be silently consumed.");
+        auto invalid = original; invalid.payload.back() = byte{0xff};
+        require(decode_packet_structure(invalid, context).status == StructuredDecodeStatus::Malformed, "Brand strings require valid UTF-8.");
+    }
+}
+
+void test_opaque_and_contexts() {
+    const PacketContext context{772, ProtocolState::Play, PacketDirection::ClientToServer};
+    for (const auto& channel : vector<string>{"lab:test", "minecraft:brand_extra", "Minecraft:brand", string(130, 'x')}) {
+        const auto value = packet(context.direction, channel, "opaque");
+        const auto decoded = decode_packet_structure(value, context);
+        require(decoded.status == StructuredDecodeStatus::Partial && decoded.consumed == value.payload.size(), "Unknown channels must remain opaque, including long and lookalike names.");
+        require(!find_custom_payload_schema(context, channel), "Channel lookup must be exact.");
+        require(!edit_packet_field(value, context, "data.brand=\"test\""), "Opaque channels must not acquire typed fields.");
+    }
+    auto empty = packet(context.direction, "lab:test", "");
+    empty.payload.pop_back();
+    require(decode_packet_structure(empty, context).status == StructuredDecodeStatus::Partial, "Unknown empty channel data is still opaque.");
+    const auto brand = packet(context.direction, "minecraft:brand", "");
+    require(decode_packet_structure(brand, context).status == StructuredDecodeStatus::Complete, "Empty brand strings must remain distinct from missing data.");
+    for (auto other : {PacketContext{773, ProtocolState::Play, context.direction}, PacketContext{772, ProtocolState::Configuration, context.direction}, PacketContext{772, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
+        require(!find_custom_payload_schema(other, "minecraft:brand"), "Channel schemas must not leak to unsupported contexts.");
+        require(decode_packet_structure(brand, other).status == StructuredDecodeStatus::Unknown, "Unsupported contexts must remain opaque.");
+    }
+}
+
+}
+
+int main() {
+    test_known_channels();
+    test_opaque_and_contexts();
+}

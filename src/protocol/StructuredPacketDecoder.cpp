@@ -1,4 +1,5 @@
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 #include "PlayPacketSchemaData.hpp"
 
@@ -265,6 +266,31 @@ public:
         return field;
     }
 
+    PacketField read_custom_payload(const PacketContext& context) {
+        PacketField root;
+        root.name = "packet";
+        root.type = "container";
+        Symbols symbols;
+        auto channel = read("string", "channel", symbols, 1);
+        optional<string_view> definition;
+        if (!stopped) {
+            const auto length = static_cast<size_t>(*channel.children.front().integer);
+            const auto data = bytes.subspan(position - length, length);
+            const string name(reinterpret_cast<const char*>(data.data()), data.size());
+            definition = find_custom_payload_schema(context, name);
+        }
+        channel.encoding.reset();
+        root.children.push_back(move(channel));
+        if (!stopped) {
+            if (definition) {
+                root.children.push_back(read(json::parse(*definition), "data", symbols, 1));
+                if (!stopped) message = "Custom Payload channel decoder applied";
+            } else root.children.push_back(read("restBuffer", "data", symbols, 1));
+        }
+        root.length = position;
+        return root;
+    }
+
     size_t position = 0;
     bool stopped = false;
     StructuredDecodeStatus status = StructuredDecodeStatus::Complete;
@@ -443,7 +469,7 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
     if (packet.payload.size() > 65536) { result.status = StructuredDecodeStatus::Partial; result.message = "Payload exceeds 64 KiB inspection limit"; return result; }
     Decoder decoder(packet.payload, types, schema.at("types"));
     Symbols symbols;
-    auto root = decoder.read(packets.at(name), "packet", symbols);
+    auto root = name == "custom_payload" ? decoder.read_custom_payload(context) : decoder.read(packets.at(name), "packet", symbols);
     result.fields = move(root.children);
     result.consumed = decoder.position;
     result.status = decoder.status;
