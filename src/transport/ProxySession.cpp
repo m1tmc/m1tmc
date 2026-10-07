@@ -883,24 +883,29 @@ bool ProxySession::can_inject() const {
 }
 
 std::string ProxySession::inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of, std::optional<std::uint64_t> draft_id) {
+    const auto result = queue_injected_packet(packet, direction, replay_of, draft_id);
+    return result ? "Send " + to_string(*result) + " queued. Minecraft acceptance is not confirmed." : result.error();
+}
+
+std::expected<std::uint64_t, std::string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of, std::optional<std::uint64_t> draft_id) {
     if (!can_inject()) {
-        return "Injection requires an active encrypted protocol-772 Play session.";
+        return std::unexpected("Injection requires an active encrypted protocol-772 Play session.");
     }
-    if (interception.blocks(direction)) return "Injection blocked while a packet is held in this direction; forward or drop it first.";
+    if (interception.blocks(direction)) return std::unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
     const PacketContext context{*client_protocol_version, protocol_state, direction};
     auto frame = encode_injected_packet(packet, context, compression_threshold);
     if (!frame) {
-        return frame.error();
+        return std::unexpected(frame.error());
     }
     auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
     if (!queue.can_push(frame->size())) {
-        return "Injection rejected: output queue is full.";
+        return std::unexpected("Injection rejected: output queue is full.");
     }
     auto& cipher = direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
     auto encrypted = cipher->process(*frame);
     if (!encrypted) {
         close_connection();
-        return "Injection encryption failed; session closed.";
+        return std::unexpected("Injection encryption failed; session closed.");
     }
     auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
     event.injected = true;
@@ -913,7 +918,7 @@ std::string ProxySession::inject_packet(const MinecraftPacket& packet, PacketDir
         byte_count += count;
         publish_event(play_event_source.make_delivery_event(send_sequence, context, identifier, !error, error ? error.message() : ""));
     });
-    return "Send " + to_string(send_sequence) + " queued. Minecraft acceptance is not confirmed.";
+    return send_sequence;
 }
 
 void ProxySession::process_server_status_data(span<const std::byte> received_data) {

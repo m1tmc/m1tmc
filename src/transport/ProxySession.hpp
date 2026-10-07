@@ -1,5 +1,7 @@
 #pragma once
 
+#include <expected>
+
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "protocol/ProtocolState.hpp"
 #include "auth/MinecraftSession.hpp"
@@ -51,6 +53,7 @@ public:
     bool can_inject() const;
     SessionSnapshot snapshot(std::uint64_t number) const;
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
+    std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     void enable_history();
     DraftWorkspaceSnapshot draft_snapshot() const;

@@ -1,0 +1,26 @@
+#pragma once
+
+#include "control/ExperimentScript.hpp"
+
+#include <boost/asio/io_context.hpp>
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace m1tmc {
+
+class ExperimentRunner {
+public:
+    using Send = std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const MinecraftPacket&, PacketDirection)>;
+    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output);
+    ~ExperimentRunner();
+    ExperimentRunner(const ExperimentRunner&) = delete;
+    ExperimentRunner& operator=(const ExperimentRunner&) = delete;
+    std::optional<std::string> command(std::string_view text);
+
+private:
+    struct State;
+    std::shared_ptr<State> state;
+};
+
+}

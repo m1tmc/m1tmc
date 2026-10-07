@@ -46,6 +46,7 @@ public:
     std::string draft_command(std::uint64_t number, const DraftCommand& command);
     std::vector<SessionSnapshot> session_snapshots();
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter);
+    std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 
 private:

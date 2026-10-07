@@ -1,0 +1,30 @@
+#pragma once
+
+#include "protocol/MinecraftPacket.hpp"
+#include "protocol/PacketDirection.hpp"
+
+#include <expected>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace m1tmc {
+
+struct ExperimentStep {
+    std::size_t line = 0;
+    std::uint64_t wait_ms = 0;
+    PacketDirection direction = PacketDirection::ClientToServer;
+    MinecraftPacket packet{};
+};
+
+struct ExperimentScript {
+    std::vector<ExperimentStep> steps;
+    std::size_t sends = 0;
+    std::uint64_t duration_ms = 0;
+};
+
+std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
+std::expected<ExperimentScript, std::string> load_experiment_script(const std::filesystem::path& path);
+
+}

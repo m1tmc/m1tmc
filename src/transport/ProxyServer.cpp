@@ -176,6 +176,12 @@ void ProxyServer::prune_sessions() {
     });
 }
 
+std::expected<std::uint64_t, std::string> ProxyServer::script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock()) return session->queue_injected_packet(packet, direction);
+    return std::unexpected("Session is no longer active or does not exist.");
+}
+
 std::string ProxyServer::execute_command(std::string_view text) {
     const auto command = parse_console_command(text);
     if (!command) {

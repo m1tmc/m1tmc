@@ -1,3 +1,4 @@
+#include "control/ExperimentRunner.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "capture/CaptureComparison.hpp"
 #include "ui/CaptureBrowser.hpp"
@@ -175,6 +176,13 @@ optional<uint16_t> parse_held_item_slot(string_view slot_text) {
 }
 
 int main(int argument_count, char* argument_values[]) {
+    if (argument_count > 1 && string_view(argument_values[1]) == "script-check") {
+        if (argument_count != 3) { cerr << "Usage: m1tmc script-check <path>\n"; return 1; }
+        const auto script = m1tmc::load_experiment_script(argument_values[2]);
+        if (!script) { cerr << script.error() << '\n'; return 1; }
+        cout << "Script valid: " << script->steps.size() << " steps, " << script->sends << " sends, " << script->duration_ms << " ms scheduled delay including send spacing. Nothing sent.\n";
+        return 0;
+    }
     if (argument_count > 1 && string_view(argument_values[1]) == "protocol-coverage") {
         vector<string_view> arguments(argument_values + 2, argument_values + argument_count);
         return m1tmc::run_protocol_coverage(arguments, cout, cerr);
@@ -201,7 +209,7 @@ int main(int argument_count, char* argument_values[]) {
              << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
              << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n"
-             << "Schema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\nPacket comparison: m1tmc compare-packets --help\n";
+             << "Script validation: m1tmc script-check <path>\nSchema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\nPacket comparison: m1tmc compare-packets --help\n";
         return 1;
     }
 
@@ -441,14 +449,17 @@ int main(int argument_count, char* argument_values[]) {
           move(agent_key_store)
         );
         proxy_server.start();
+        unique_ptr<m1tmc::ExperimentRunner> experiment;
         unique_ptr<ConsoleInput> console;
         if (console_enabled) {
             proxy_server.enable_history();
-            console = make_unique<ConsoleInput>(input_output_context, [&proxy_server](const string& command) {
-                osyncstream(cout) << proxy_server.execute_command(command) << '\n';
+            experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [](const string& line) { osyncstream(cout) << line << '\n'; });
+            console = make_unique<ConsoleInput>(input_output_context, [&proxy_server, &experiment](const string& command) {
+                const auto result = experiment->command(command);
+                osyncstream(cout) << (result ? *result : proxy_server.execute_command(command)) << '\n';
             });
             console->start();
-            osyncstream(cout) << "Console enabled. Type help or sessions.\n";
+            osyncstream(cout) << "Console enabled. Type help, sessions or script-help.\n";
         }
         if (tui_enabled) {
             proxy_server.enable_history();

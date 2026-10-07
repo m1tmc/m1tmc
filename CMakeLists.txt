@@ -43,6 +43,8 @@ add_executable(
     src/control/PacketInspection.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHistory.cpp
+    src/control/ExperimentScript.cpp
+    src/control/ExperimentRunner.cpp
     src/control/ConsoleInput.cpp
     src/control/ConsoleCommand.cpp
     src/control/PacketInjection.cpp
@@ -927,4 +929,18 @@ if(BUILD_TESTING)
         target_compile_options(m1tmc_custom_payload_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     endif()
     add_test(NAME custom_payload_tests COMMAND m1tmc_custom_payload_tests)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(m1tmc_experiment_tests tests/ExperimentTests.cpp src/control/ExperimentRunner.cpp src/control/ExperimentScript.cpp src/control/ConsoleCommand.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
+    target_include_directories(m1tmc_experiment_tests PRIVATE src "${BOOST_INCLUDE_DIRECTORY}")
+    target_link_libraries(m1tmc_experiment_tests PRIVATE Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(m1tmc_experiment_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_experiment_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_experiment_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME experiment_tests COMMAND m1tmc_experiment_tests)
 endif()

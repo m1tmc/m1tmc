@@ -1,0 +1,3 @@
+send c2s 0x34 0005
+wait 500
+send c2s 0x34 0000
