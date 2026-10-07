@@ -38,6 +38,30 @@ void test_parser() {
     require(!parse_experiment_script("send c2s 1 " + string(8192, '0')), "Line length must be bounded.");
 }
 
+
+void test_templates() {
+    const auto script = parse_experiment_script("packet slot c2s 0x34 0000\nset slot slotId=5\nsend slot\nwait 1\nset slot slotId=0\nsend slot\n");
+    require(script && script->steps.size() == 3 && script->sends == 2, "Template declarations and edits must compile into send/wait steps only.");
+    require(script->steps[0].packet.payload[1] == std::byte{5} && script->steps[2].packet.payload[1] == std::byte{0}, "Each send must retain its own template snapshot.");
+    require(script->steps[0].line == 3 && script->steps[2].line == 6, "Compiled sends must retain source line numbers.");
+    const auto text = parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"hello = world\"\nsend title");
+    require(text && text->steps[0].packet.payload[0] == std::byte{13} && text->steps[0].packet.payload.size() == 14, "String expressions must retain spaces and equals signs and rebuild lengths.");
+    const auto nbt = parse_experiment_script("packet message s2c 0x1c 08000161\nset message reason.value=\"\\u0000\"\nsend message");
+    require(nbt && nbt->steps[0].packet.payload == std::vector<std::byte>{std::byte{8}, std::byte{0}, std::byte{2}, std::byte{0xc0}, std::byte{0x80}}, "Templates must reuse validated NBT field encoders.");
+    for (const auto& invalid : {"send missing", "set missing slotId=5", "packet slot c2s 0x34 0000\npacket slot c2s 0x34 0001\nsend slot", "packet 1bad c2s 0x34 0000\nsend 1bad", "packet c2s c2s 0x34 0000\nsend c2s", "packet slot c2s 0x34 0000\nset slot slotId=9\nsend slot", "packet slot c2s 0x34 0000\nsend slot\nset slot absent=1", "packet opaque c2s 0x7fff 00\nset opaque x=2\nsend opaque", "packet slot c2s 0x34 0000"}) require(!parse_experiment_script(invalid), "Invalid template operations must reject the entire script.");
+    require(!parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"" + string(5000, 'x') + "\"\nsend title"), "Edits must preserve the 4 KiB script packet limit.");
+    string many;
+    for (int index = 0; index < 33; ++index) many += "packet p" + std::to_string(index) + " c2s 0xc -\n";
+    many += "send p0";
+    require(!parse_experiment_script(many), "Template count must be bounded.");
+    string large, unicode;
+    for (int index = 0; index < 600; ++index) unicode += "\xf0\x9f\x98\x80";
+    for (int index = 0; index < 19; ++index) large += "packet p" + std::to_string(index) + " s2c 0x1c 080000\nset p" + std::to_string(index) + " reason.value=\"" + unicode + "\"\n";
+    large += "send p0";
+    const auto oversized = parse_experiment_script(large);
+    require(large.size() < 65536 && !oversized && oversized.error().contains("Template payloads"), "Aggregate template bytes must be bounded even when NBT encoding expands Unicode.");
+}
+
 void test_runner() {
     Fixture fixture;
     fixture.write("send c2s 0x34 0005\nwait 1\nsend c2s 0x34 0000\n");
@@ -99,6 +123,7 @@ void test_stop_restart_and_rejection() {
 
 int main() {
     test_parser();
+    test_templates();
     test_runner();
     test_stop_restart_and_rejection();
 }

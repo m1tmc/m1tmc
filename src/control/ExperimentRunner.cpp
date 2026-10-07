@@ -76,7 +76,7 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     string action;
     input >> action;
     if (!action.starts_with("script-")) return std::nullopt;
-    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: send <c2s|s2c> <id> <hex|-> or wait <1..10000 ms>, one per line. No shell commands or loops.\nLimits: 64 KiB file, 256 steps, 64 sends, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nOne run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends.";
+    if (action == "script-help") return "script-check <path> | script-run <session> <path> | script-status | script-stop\nFile: packet <name> <c2s|s2c> <id> <hex|-> | set <name> <path>=<value> | send <name> | send <c2s|s2c> <id> <hex|-> | wait <1..10000 ms>. One statement per line. No shell commands or loops.\nLimits: 64 KiB file, 256 statements, 32 templates/64 KiB combined, 64 sends, 4 KiB payload, 60 seconds scheduled delay. Sends have 100 ms spacing.\nTemplates and edits resolve before execution; each send snapshots its current template. One run at a time. Validation precedes execution; send rejection stops the run. Stop cannot undo queued sends.";
     if (action == "script-status" || action == "script-stop") {
         string extra;
         if (input >> extra) return "This script command takes no arguments.";

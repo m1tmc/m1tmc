@@ -1,9 +1,12 @@
 #include "control/ExperimentScript.hpp"
 #include "control/ConsoleCommand.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 
 #include <charconv>
 #include <fstream>
+#include <map>
+#include <algorithm>
 #include <sstream>
 
 namespace m1tmc {
@@ -14,9 +17,29 @@ using std::string_view;
 using std::unexpected;
 using std::uint64_t;
 
+namespace {
+
+bool template_name(string_view name) {
+    const auto letter = [](char value) { return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || value == '_'; };
+    return !name.empty() && name.size() <= 32 && letter(name.front()) && name != "c2s" && name != "s2c" && std::all_of(name.begin(), name.end(), [&](char value) { return letter(value) || (value >= '0' && value <= '9'); });
+}
+
+expected<ConsoleCommand, string> script_packet(string_view text) {
+    auto command = parse_console_command("send 1 " + string(text));
+    if (!command) return unexpected(command.error());
+    if (command->packet.payload.size() > 4096) return unexpected("Packet payload exceeds 4 KiB.");
+    if (!decode_typed_play_packet(command->packet, {772, ProtocolState::Play, command->direction})) return unexpected("Known packet payload failed validation.");
+    return command;
+}
+
+}
+
 expected<ExperimentScript, string> parse_experiment_script(string_view text) {
     if (text.size() > 65536) return unexpected("Script exceeds 64 KiB.");
     ExperimentScript script;
+    std::map<string, ConsoleCommand> templates;
+    std::size_t template_bytes = 0;
+    std::size_t statements = 0;
     std::istringstream input{string(text)};
     string line;
     std::size_t number = 0;
@@ -35,6 +58,37 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
         const auto action = line.substr(0, split);
         const auto argument = split == string::npos ? string{} : line.substr(split + 1);
         const auto error = [&](string reason) { return unexpected("Line " + std::to_string(number) + ": " + reason); };
+        if (++statements > 256) return error("Script exceeds 256 statements.");
+        if (action == "packet" || action == "set") {
+            std::istringstream tokens(argument);
+            string name, value;
+            tokens >> name;
+            std::getline(tokens >> std::ws, value);
+            if (!template_name(name)) return error("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            const auto found = templates.find(name);
+            if (action == "packet") {
+                if (found != templates.end()) return error("Template already exists: " + name);
+                if (templates.size() == 32) return error("Script exceeds 32 templates.");
+                const auto command = script_packet(value);
+                if (!command) return error(command.error());
+                if (template_bytes + command->packet.payload.size() > 65536) return error("Template payloads exceed 64 KiB.");
+                template_bytes += command->packet.payload.size();
+                templates.emplace(name, *command);
+            } else {
+                if (found == templates.end()) return error("Unknown template: " + name);
+                auto& command = found->second;
+                const PacketContext context{772, ProtocolState::Play, command.direction};
+                const auto edited = edit_packet_field(command.packet, context, value);
+                if (!edited) return error(edited.error());
+                if (edited->size() > 4096) return error("Edited template payload exceeds 4 KiB.");
+                if (!decode_typed_play_packet({command.packet.identifier, *edited}, context)) return error("Edited known packet payload failed validation.");
+                const auto size = template_bytes - command.packet.payload.size() + edited->size();
+                if (size > 65536) return error("Template payloads exceed 64 KiB.");
+                template_bytes = size;
+                command.packet.payload = *edited;
+            }
+            continue;
+        }
         if (action == "wait") {
             std::istringstream tokens(argument);
             string value, extra;
@@ -43,15 +97,23 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !step.wait_ms || step.wait_ms > 10000 || (tokens >> extra)) return error("wait requires 1..10000 milliseconds.");
             script.duration_ms += step.wait_ms;
         } else if (action == "send") {
-            const auto command = parse_console_command("send 1 " + argument);
-            if (!command) return error(command.error());
-            if (command->packet.payload.size() > 4096) return error("Packet payload exceeds 4 KiB.");
-            if (!decode_typed_play_packet(command->packet, {772, ProtocolState::Play, command->direction})) return error("Known packet payload failed validation.");
-            step.direction = command->direction;
-            step.packet = command->packet;
+            std::istringstream tokens(argument);
+            string name, extra;
+            tokens >> name;
+            if (!(tokens >> extra)) {
+                const auto found = templates.find(name);
+                if (found == templates.end()) return error("Unknown template: " + name);
+                step.direction = found->second.direction;
+                step.packet = found->second.packet;
+            } else {
+                const auto command = script_packet(argument);
+                if (!command) return error(command.error());
+                step.direction = command->direction;
+                step.packet = command->packet;
+            }
             if (++script.sends > 64) return error("Script exceeds 64 sends.");
             script.duration_ms += 100;
-        } else return error("Only send <c2s|s2c> <packet-id> <hex|-> and wait <milliseconds> are supported.");
+        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, or wait <milliseconds>.");
         if (script.duration_ms > 60000) return error("Scheduled waits and send spacing exceed 60 seconds.");
         if (script.steps.size() == 256) return error("Script exceeds 256 steps.");
         script.steps.push_back(std::move(step));
