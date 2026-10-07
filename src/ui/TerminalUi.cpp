@@ -63,7 +63,7 @@ void assign_duplicate(stream_descriptor& stream, int source) {
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
-    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), repeater(move(drafts)), intercept(move(interception)), status(move(status)) {}
+    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess script_access) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), repeater(move(drafts)), intercept(move(interception)), scripts(move(script_access)), status(move(status)) {}
 
     ~State() {
         stop();
@@ -131,6 +131,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     void back() {
         if (view.back) { view.back(); return; }
+        if (scripts.visible) { scripts.close(); if (model.bookmarks_only) model.toggle_bookmarks(); return; }
         if (editing_filter) {
             editing_filter = false;
             filter_text.clear();
@@ -179,6 +180,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (escape == "\x1b[200~") pasting = true;
                 else if (escape == "\x1b[201~") pasting = false;
                 else if (!pasting && view.escape) view.escape(escape);
+                else if (!pasting && scripts.visible) scripts.escape(escape);
                 else if (!pasting && inspector.visible) {
                     if (escape == "\x1b[A" || escape == "\x1bOA") inspector.key('k');
                     else if (escape == "\x1b[B" || escape == "\x1bOB") inspector.key('j');
@@ -209,6 +211,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (pasting) {
             if (view.paste) { view.paste(value); return; }
+            if (scripts.visible) { scripts.paste(value); return; }
             if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024 : 64)) filter_text.push_back(static_cast<char>(value));
             else if (intercept.input_active()) intercept.paste_character(value);
             else repeater.paste_character(value);
@@ -216,6 +219,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (view.key) {
             if (view.key(value)) context.stop();
+            return;
+        }
+        if (scripts.visible) {
+            if (value == 4) context.stop();
+            else scripts.key(value);
             return;
         }
         if (intercept.input_active()) {
@@ -264,6 +272,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             model.next_session();
             repeater.refresh(model.session);
             intercept.refresh(model.session);
+        }
+        else if (value == 'S') {
+            inspector.close();
+            repeater.visible = log_view.visible = status_view = help_view = false;
+            intercept.close();
+            scripts.open(model.session);
         }
         else if (value == 't') {
             if (intercept.visible && !log_view.visible && !status_view && !help_view) intercept.close();
@@ -372,6 +386,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "A hold blocks its direction, including later nonmatching packets.",
                 "Timeout or 4096-frame/1-MiB overflow forwards unchanged and disarms.",
                 "Esc returns to packets without disabling an active interception rule.",
+                "S opens saved scripts. Esc keeps edits and returns to packets.",
+                "Scripts: n new, e edit, Ctrl+E finish, Ctrl+S save, v validate, r run, x stop.",
                 "g opens logs; arrows or PgUp/PgDn scroll, Space resumes the tail.",
                 "i opens session/capture status; [ ] or arrows scroll this panel.",
                 "q or Ctrl+C stops the proxy and disconnects active sessions."
@@ -403,6 +419,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (!view.render) {
             model.refresh(sessions(), history);
+            scripts.refresh(model.session);
             repeater.refresh(model.session);
             intercept.refresh(model.session);
             if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
@@ -423,6 +440,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (log_view.visible) lines = log_view.render(move(lines), logs);
                 else if (status_view || help_view) lines = panel(move(lines), size.ws_col, capture);
                 if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
+                if (scripts.visible) lines = scripts.render(move(lines), size.ws_col);
                 if (editing_filter && lines.size() >= 2) {
                     const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
                     const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
@@ -460,6 +478,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     TuiModel model;
     TuiRepeater repeater;
     TuiInterception intercept;
+    TuiScripts scripts;
     TuiByteInspector inspector;
     bool pasting = false;
     TerminalLog logs;
@@ -490,11 +509,11 @@ bool TerminalUi::supported() {
     return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && terminal && *terminal && string_view(terminal) != "dumb";
 }
 
-TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception) : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception))) {
+TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts) : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception), move(scripts))) {
     state->initialize();
 }
 
-TerminalUi::TerminalUi(io_context& context, TerminalView view) : state(make_shared<State>(context, SessionReader{}, HistorySnapshotReader{}, DraftWorkspaceAccess{}, StatusReader{}, InterceptionWorkspaceAccess{})) {
+TerminalUi::TerminalUi(io_context& context, TerminalView view) : state(make_shared<State>(context, SessionReader{}, HistorySnapshotReader{}, DraftWorkspaceAccess{}, StatusReader{}, InterceptionWorkspaceAccess{}, ScriptWorkspaceAccess{})) {
     state->view = move(view);
     state->initialize();
 }

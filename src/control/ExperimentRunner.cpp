@@ -220,6 +220,29 @@ std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer
     };
 }
 
+string ExperimentRunner::run(uint64_t session, string_view source) {
+    if (!session) return "A positive session number is required.";
+    if (state->running) return "A script is already running. Use script-stop first.";
+    const auto script = parse_experiment_script(source);
+    if (!script) return script.error();
+    return start(session, *script);
+}
+
+string ExperimentRunner::start(uint64_t session, const ExperimentScript& script) {
+    state->variables.clear();
+    state->templates.clear();
+    state->matched_packet.reset();
+    state->script = script;
+    state->session = session;
+    state->index = state->queued = state->replaced = 0;
+    state->running = true;
+    state->awaiting = false;
+    state->status = "running";
+    ++state->generation;
+    state->schedule(0);
+    return "Script started for session " + to_string(session) + ". Use script-stop to cancel future steps.";
+}
+
 std::optional<string> ExperimentRunner::command(string_view text) {
     std::istringstream input{string(text)};
     string action;
@@ -252,18 +275,7 @@ std::optional<string> ExperimentRunner::command(string_view text) {
     const auto script = load_experiment_script(path);
     if (!script) return script.error();
     if (action == "script-check") return "Script syntax valid: " + to_string(script->steps.size()) + " steps, " + to_string(script->sends) + " send/replacement steps, " + to_string(script->duration_ms) + " ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.";
-    state->variables.clear();
-    state->templates.clear();
-    state->matched_packet.reset();
-    state->script = *script;
-    state->session = session;
-    state->index = state->queued = state->replaced = 0;
-    state->running = true;
-    state->awaiting = false;
-    state->status = "running";
-    ++state->generation;
-    state->schedule(0);
-    return "Script started for session " + to_string(session) + ". Use script-stop to cancel future steps.";
+    return start(session, *script);
 }
 
 }

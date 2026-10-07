@@ -1,3 +1,6 @@
+#include "ui/TuiScripts.hpp"
+#include <filesystem>
+#include <fstream>
 #include "ui/TerminalUi.hpp"
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiByteInspector.hpp"
@@ -543,9 +546,100 @@ void run_terminal_fixture(bool disconnect) {
 
 }
 
+void test_script_workspace() {
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(getpid()));
+    std::filesystem::create_directories(directory);
+    unsigned runs = 0, checks = 0, stops = 0;
+    std::string executed;
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory;
+    access.check = [&](std::string_view source) { ++checks; return source.empty() ? "Empty" : "Valid"; };
+    access.run = [&](auto session, std::string_view source) { require(session == 7, "TUI run must target the selected session."); ++runs; executed = source; return "Started"; };
+    access.stop = [&] { ++stops; return "Stopped"; };
+    access.status = [] { return "idle"; };
+    access.trace = [] { return std::vector<std::string>{"Script line 1: test trace"}; };
+    {
+        m1tmc::TuiScripts scripts(access);
+        scripts.open(7);
+        scripts.key('n');
+        for (const auto value : std::string("send c2s 0x34 0000\n")) scripts.paste(value);
+        scripts.key(5);
+        scripts.key('v');
+        require(checks == 1 && runs == 0, "Validation must not run scripts.");
+        scripts.key('r');
+        require(runs == 0, "Unsaved scripts must not run.");
+        scripts.key(19);
+        for (const auto value : std::string("example")) scripts.paste(value);
+        scripts.key('\r');
+        require(std::filesystem::is_regular_file(directory / "example.m1t"), "Save must persist the script.");
+        scripts.key('r');
+        require(runs == 1 && executed == "send c2s 0x34 0000\n", "Run must use exactly the visible saved buffer.");
+        scripts.key('e');
+        scripts.escape("\x1b[H");
+        scripts.paste(' ');
+        scripts.close();
+        require(stops == 0, "Leaving scripts must not stop an active run.");
+        scripts.open(7);
+        scripts.key('r');
+        require(runs == 1, "Dirty state must survive leaving the workspace.");
+        scripts.key('d');
+        scripts.key('y');
+        scripts.key('r');
+        require(runs == 2, "Discard must restore the saved buffer.");
+        scripts.key('x');
+        require(stops == 1, "Stop must call the runner explicitly.");
+        scripts.key('t');
+        const auto screen = scripts.render(std::vector<std::string>(24));
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("test trace") != std::string::npos; }), "Trace view must show execution messages.");
+    }
+    {
+        m1tmc::TuiScripts reopened(access);
+        reopened.open(7);
+        reopened.key('\r');
+        reopened.key('r');
+        require(runs == 3, "Saved scripts must reload in a new workspace.");
+        std::ofstream external(directory / "example.m1t");
+        external << "invalid externally changed file";
+        external.close();
+        reopened.key('r');
+        require(runs == 4 && executed == "send c2s 0x34 0000\n", "External edits must not silently change the visible run snapshot.");
+        reopened.key('s');
+        reopened.key(21);
+        for (const auto value : std::string("../escape")) reopened.paste(value);
+        reopened.key('\r');
+        const auto screen = reopened.render(std::vector<std::string>(24));
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Name: 1..64") != std::string::npos; }), "Save must reject path traversal.");
+        reopened.close();
+        reopened.open(std::nullopt);
+        reopened.key('r');
+        require(runs == 4, "Running requires an explicit active session.");
+    }
+    {
+        m1tmc::TuiScripts scripts(access);
+        scripts.open(7);
+        scripts.key('n');
+        for (unsigned index = 0; index < 300; ++index) scripts.paste('a');
+        scripts.escape("\x1b[H");
+        scripts.escape("\x1b[3~");
+        scripts.paste('b');
+        scripts.escape("\x1b[F");
+        const auto screen = scripts.render(std::vector<std::string>(24), 60);
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.starts_with("1 ...") && line.find('|') != std::string::npos; }), "Long-line editing must keep the cursor visible.");
+        scripts.key(19);
+        for (const auto value : std::string("example")) scripts.paste(value);
+        scripts.key('\r');
+        std::ifstream original(directory / "example.m1t");
+        std::string contents;
+        std::getline(original, contents);
+        require(contents == "invalid externally changed file", "Save-as must not overwrite an existing named script.");
+    }
+    std::filesystem::remove_all(directory);
+}
+
 int main(int count, char** arguments) {
     if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
     else {
+        test_script_workspace();
         test_history_snapshots();
         test_model();
         test_repeater();

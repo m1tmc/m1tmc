@@ -357,6 +357,23 @@ void test_replacement_runner() {
     for (const auto& invalid : {"replace-next missing 100", "packet slot c2s 0x34 0000\nreplace-next slot 0", "packet slot c2s 0x34 0000\nreplace-next slot 10001", "packet slot c2s 0x34 0000\nreplace-next slot 100 extra"}) require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
 }
 
+void test_buffer_run() {
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto) -> std::expected<std::uint64_t, string> {
+        require(session == 7 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}}, "Buffer execution must preserve the submitted packet and target session.");
+        return ++sends;
+    }, [](string) {});
+    require(runner.run(0, "send c2s 0x34 0005").contains("positive"), "Buffer runs must require a session.");
+    require(runner.run(7, "invalid").contains("Line 1"), "Buffer syntax errors must be rejected without sending.");
+    string source = "send c2s 0x34 0005";
+    require(runner.run(7, source).contains("started"), "Valid buffer must start.");
+    source = "send c2s 0x34 0000";
+    require(runner.run(8, source).contains("already running"), "A buffer run must not retarget an active script.");
+    context.run();
+    require(sends == 1 && runner.command("script-status")->contains("completed"), "Buffer run must finish once.");
+}
+
 void test_runner() {
     Fixture fixture;
     fixture.write("send c2s 0x34 0005\nwait 1\nsend c2s 0x34 0000\n");
@@ -417,6 +434,7 @@ void test_stop_restart_and_rejection() {
 }
 
 int main() {
+    test_buffer_run();
     test_parser();
     test_packet_replacement();
     test_replacement_runner();

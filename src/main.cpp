@@ -451,10 +451,13 @@ int main(int argument_count, char* argument_values[]) {
         proxy_server.start();
         unique_ptr<m1tmc::ExperimentRunner> experiment;
         unique_ptr<ConsoleInput> console;
-        if (console_enabled) {
+        auto script_trace = make_shared<std::vector<string>>();
+        if (console_enabled || tui_enabled) {
             proxy_server.enable_history();
-            experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [](const string& line) { osyncstream(cout) << line << '\n'; }, [&proxy_server](auto session, const auto& packet, auto direction, auto timeout, auto completion) { return proxy_server.script_replace(session, packet, direction, timeout, std::move(completion)); }, [&proxy_server](auto session) { proxy_server.cancel_script_replacement(session); });
+            experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [script_trace](const string& line) { if (script_trace->size() == 128) script_trace->erase(script_trace->begin()); script_trace->push_back(line.substr(0, 1024)); osyncstream(cout) << line << '\n'; }, [&proxy_server](auto session, const auto& packet, auto direction, auto timeout, auto completion) { return proxy_server.script_replace(session, packet, direction, timeout, std::move(completion)); }, [&proxy_server](auto session) { proxy_server.cancel_script_replacement(session); });
             proxy_server.set_packet_observer(experiment->observer());
+        }
+        if (console_enabled) {
             console = make_unique<ConsoleInput>(input_output_context, [&proxy_server, &experiment](const string& command) {
                 const auto result = experiment->command(command);
                 osyncstream(cout) << (result ? *result : proxy_server.execute_command(command)) << '\n';
@@ -464,6 +467,16 @@ int main(int argument_count, char* argument_values[]) {
         }
         if (tui_enabled) {
             proxy_server.enable_history();
+            m1tmc::ScriptWorkspaceAccess scripts;
+            scripts.directory = m1tmc::default_script_directory();
+            scripts.check = [](std::string_view source) {
+                const auto checked = m1tmc::parse_experiment_script(source);
+                return checked ? string("Syntax valid; runtime values checked during execution. Nothing sent.") : checked.error();
+            };
+            scripts.run = [&experiment](auto session, std::string_view source) { return experiment->run(session, source); };
+            scripts.stop = [&experiment] { return *experiment->command("script-stop"); };
+            scripts.status = [&experiment] { return *experiment->command("script-status"); };
+            scripts.trace = [script_trace] { return *script_trace; };
             InterceptionWorkspaceAccess interception;
             interception.snapshot = [&proxy_server](auto number) { return proxy_server.interception_snapshot(number); };
             interception.command = [&proxy_server](auto number, const auto& command) { return proxy_server.interception_command(number, command); };
@@ -494,7 +507,7 @@ int main(int argument_count, char* argument_values[]) {
                 lines.push_back("Target: " + target + ":" + to_string(port));
                 return lines;
             };
-            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status), move(interception));
+            tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status), move(interception), move(scripts));
             tui->start();
         }
         input_output_context.run();
