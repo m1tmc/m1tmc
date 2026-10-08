@@ -15,6 +15,7 @@ public:
     void key(unsigned char value);
     std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
     std::optional<PacketHistoryEntry> inspection_packet() const;
+    std::optional<PacketDraft> inspection_draft() const;
     bool input_active() const;
     void cancel_input();
     void paste_character(unsigned char value);

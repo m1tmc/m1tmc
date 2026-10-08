@@ -63,7 +63,7 @@ void assign_duplicate(stream_descriptor& stream, int source) {
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
-    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess script_access) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), repeater(move(drafts)), intercept(move(interception)), scripts(move(script_access)), status(move(status)) {}
+    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess script_access) : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), drafts(drafts), repeater(move(drafts)), intercept(move(interception)), scripts(move(script_access)), status(move(status)) {}
 
     ~State() {
         stop();
@@ -111,6 +111,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             static_cast<void>(ignored_write);
         }
         repeater.close();
+        inspector.close();
+        drafts = {};
         intercept.close();
         sessions = {};
         history = {};
@@ -131,6 +133,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     void back() {
         if (view.back) { view.back(); return; }
+        if (inspector.input_active()) { inspector.key(27); return; }
         if (scripts.visible) { scripts.close(); if (model.bookmarks_only) model.toggle_bookmarks(); return; }
         if (editing_filter) {
             editing_filter = false;
@@ -159,7 +162,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     void navigate(int offset) {
         if (view.navigate) { view.navigate(offset); return; }
-        if (editing_filter || repeater.input_active() || intercept.input_active()) return;
+        if (editing_filter || repeater.input_active() || intercept.input_active() || inspector.input_active()) return;
         if (log_view.visible) log_view.navigate(offset, logs);
         else if (status_view || help_view) panel_offset = static_cast<size_t>(std::clamp(static_cast<int>(panel_offset) + offset, 0, 256));
         else if (intercept.visible) intercept.scroll(offset);
@@ -181,6 +184,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 else if (escape == "\x1b[201~") pasting = false;
                 else if (!pasting && view.escape) view.escape(escape);
                 else if (!pasting && scripts.visible) scripts.escape(escape);
+                else if (!pasting && inspector.input_active()) inspector.escape(escape);
                 else if (!pasting && repeater.input_active()) repeater.escape(escape);
                 else if (!pasting && inspector.visible) inspector.escape(escape);
                 else if (!pasting) {
@@ -204,6 +208,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (pasting) {
             if (view.paste) { view.paste(value); return; }
             if (scripts.visible) { scripts.paste(value); return; }
+            if (inspector.visible) { inspector.paste_character(value); return; }
             if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024 : 64)) filter_text.push_back(static_cast<char>(value));
             else if (intercept.input_active()) intercept.paste_character(value);
             else repeater.paste_character(value);
@@ -218,6 +223,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             else scripts.key(value);
             return;
         }
+        if (inspector.input_active()) { inspector.key(value); return; }
         if (intercept.input_active()) {
             intercept.key(value);
             return;
@@ -252,8 +258,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 const auto packet = intercept.inspection_packet();
                 if (packet) inspector.open(*model.session, *packet, "held working copy " + std::to_string(packet->sequence) + " snapshot");
             } else if (repeater.visible) {
-                const auto packet = repeater.inspection_packet();
-                if (packet) inspector.open(*model.session, *packet, "edited draft snapshot");
+                const auto draft = repeater.inspection_draft();
+                if (draft) inspector.open_draft(*model.session, *draft, drafts);
             } else if (!model.history.entries.empty()) {
                 const auto& packet = model.history.entries[model.selected];
                 inspector.open(*model.session, packet, "sequence " + std::to_string(packet.sequence));
@@ -346,6 +352,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Byte selection lists overlapping fields; n/p cycles them, including shared packed bytes.",
                 "[xx] marks a whole byte; {xx} marks packed bits. Masks/Bits show the exact ownership.",
                 "Inspector: i toggles numeric candidates; t changes candidate endian, not decoded fields.",
+                "Draft inspector: e edits selected hex; arrows/Home/End/Delete move the text cursor.",
+                "Enter or Ctrl+S saves locally; Ctrl+U clears; Ctrl+R restores; Esc cancels.",
+                "Field mode preserves neighboring packed bits and the decoded field layout.",
+                "Byte mode replaces raw selected bytes, including changes in length.",
+                "c compares original/edited bytes at identical offsets; * differs, -- is missing.",
+                "Variable-length edits shift later bytes; comparison does not infer alignment.",
                 "Numeric interpretations are candidates, not decoded packet fields.",
                 "Tab switches active sessions. [ ] scroll packet fields/hex.",
                 "/ searches packet names (case-insensitive substring). Blank clears.",
@@ -474,6 +486,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     steady_timer timer;
     SessionReader sessions;
     HistorySnapshotReader history;
+    DraftWorkspaceAccess drafts;
     TuiModel model;
     TuiRepeater repeater;
     TuiInterception intercept;

@@ -78,6 +78,11 @@ std::optional<PacketHistoryEntry> TuiRepeater::inspection_packet() const {
     return PacketHistoryEntry{draft->source_sequence, draft->context, draft->packet, false};
 }
 
+std::optional<PacketDraft> TuiRepeater::inspection_draft() const {
+    const auto* draft = selected_draft();
+    return draft ? std::optional<PacketDraft>(*draft) : nullopt;
+}
+
 bool TuiRepeater::input_active() const {
     return editing || confirming || document.active;
 }
