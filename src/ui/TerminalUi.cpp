@@ -182,16 +182,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 else if (!pasting && view.escape) view.escape(escape);
                 else if (!pasting && scripts.visible) scripts.escape(escape);
                 else if (!pasting && repeater.input_active()) repeater.escape(escape);
-                else if (!pasting && inspector.visible) {
-                    if (escape == "\x1b[A" || escape == "\x1bOA") inspector.key('k');
-                    else if (escape == "\x1b[B" || escape == "\x1bOB") inspector.key('j');
-                    else if (escape == "\x1b[C" || escape == "\x1bOC") inspector.key('l');
-                    else if (escape == "\x1b[D" || escape == "\x1bOD") inspector.key('h');
-                    else if (escape == "\x1b[5~") inspector.key('[');
-                    else if (escape == "\x1b[6~") inspector.key(']');
-                    else if (escape == "\x1b[H" || escape == "\x1b[1~") inspector.key('0');
-                    else if (escape == "\x1b[F" || escape == "\x1b[4~") inspector.key('$');
-                }
+                else if (!pasting && inspector.visible) inspector.escape(escape);
                 else if (!pasting) {
                     if (escape == "\x1b[A" || escape == "\x1bOA") navigate(-1);
                     if (escape == "\x1b[B" || escape == "\x1bOB") navigate(1);
@@ -351,6 +342,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "u opens the universal byte inspector for a packet or edited draft.",
                 "Inspector: arrows/hjkl move; +/- selects 1..64 bytes; t toggles endian.",
                 "Inspector: PgUp/PgDn moves 256 bytes; 0/$ jumps to start/end.",
+                "Inspector: f switches byte/field selection; j/k selects fields and highlights their bytes.",
+                "Byte selection lists overlapping fields; n/p cycles them, including shared packed bytes.",
+                "[xx] marks a whole byte; {xx} marks packed bits. Masks/Bits show the exact ownership.",
+                "Inspector: i toggles numeric candidates; t changes candidate endian, not decoded fields.",
                 "Numeric interpretations are candidates, not decoded packet fields.",
                 "Tab switches active sessions. [ ] scroll packet fields/hex.",
                 "/ searches packet names (case-insensitive substring). Blank clears.",

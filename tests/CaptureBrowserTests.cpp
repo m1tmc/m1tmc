@@ -161,6 +161,34 @@ void test_input_and_limits() {
     require(!m1tmc::parse_capture_inspection_options(invalid), "Conflicting text-output options must be rejected.");
 }
 
+void test_semantic_byte_view() {
+    Fixture file;
+    auto record = packet("first", 1);
+    record["original"] = {{"id", 40}, {"payload_size", 11}, {"payload_hex", "000000e4c0001a30720101"}};
+    file.write(record.dump());
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "Offline semantic fixture must open.");
+    CaptureBrowser browser(index, {});
+    const auto view = browser.view();
+    browser.key('u');
+    browser.key('f');
+    view.escape("\x1b[B");
+    auto screen = browser.render(80, 24);
+    require(contains(screen, "FIELDS") && contains(screen, "location.x = 915") && contains(screen, "@4=c0") && contains(screen, "{c0}"), "Offline captures must share field selection and packed-bit highlighting with live packets.");
+    view.escape("\x1b[F");
+    require(contains(browser.render(80, 24), "Field: sequence"), "Offline End navigation must reach the final field.");
+    view.escape("\x1b[H");
+    require(contains(browser.render(80, 24), "Field: status"), "Offline Home navigation must return to the first field.");
+    browser.key('f');
+    for (int index = 0; index < 4; ++index) view.escape("\x1b[C");
+    screen = browser.render(80, 24);
+    require(contains(screen, "Fields overlapping selection: 2") && contains(screen, "location.x") && contains(screen, "location.z"), "An offline shared byte must list all overlapping coordinate fields.");
+    browser.key('n');
+    require(contains(browser.render(80, 24), "Field: location.z"), "Offline overlap navigation must select a different owner without changing the bytes.");
+    browser.back();
+    require(contains(browser.render(80, 24), "OFFLINE CAPTURE") && index.load(0)->fields["original"]["payload_hex"] == "000000e4c0001a30720101", "Leaving semantic inspection must return to captures without modifying the record.");
+}
+
 }
 
 int main() {
@@ -169,4 +197,5 @@ int main() {
     test_input_and_limits();
     test_analysis_views();
     test_pinned_comparison();
+    test_semantic_byte_view();
 }

@@ -637,6 +637,64 @@ void test_byte_inspector() {
     require(!inspector.visible, "Close must release the snapshot view.");
 }
 
+void test_semantic_byte_inspector() {
+    const vector<byte> bytes{byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
+    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
+    const m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false};
+    m1tmc::TuiByteInspector inspector;
+    require(inspector.open(1, entry, "edited draft snapshot"), "A decoded draft snapshot must open in the semantic byte inspector.");
+    require(contains_line(inspector.render(vector<string>(24), 80), "Fields overlapping selection:"), "Byte selection must list actual decoded fields, separate from numeric guesses.");
+    inspector.key('f');
+    inspector.escape("\x1b[B");
+    auto screen = inspector.render(vector<string>(24), 80);
+    require(inspector.field_mode && inspector.offset == 1 && inspector.length == 4 && contains_line(screen, "location.x = 915"), "Selecting X must move the byte selection to X's four covered bytes.");
+    require(contains_line(screen, "{c0}") && contains_line(screen, "@4=c0") && contains_line(screen, "@4=[11]000000"), "Packed X must show its exact two-bit boundary mask and highlighted bits.");
+    inspector.key('t');
+    require(inspector.little_endian && contains_line(inspector.render(vector<string>(24), 80), "@4=c0"), "Changing candidate endian must not change schema-defined field masks.");
+    inspector.key('j');
+    screen = inspector.render(vector<string>(24), 80);
+    require(inspector.offset == 4 && inspector.length == 4 && contains_line(screen, "location.z = 419") && contains_line(screen, "@4=3f") && contains_line(screen, "@7=f0"), "Z must highlight both shared boundaries, including bytes shared with X and Y.");
+    require(contains_line(screen, "@4=11[000000]") && contains_line(screen, "@7=[0011]0000"), "The visual bit groups must show Z's actual six-bit and four-bit ownership.");
+    inspector.key('j');
+    screen = inspector.render(vector<string>(24), 80);
+    require(inspector.offset == 7 && inspector.length == 2 && contains_line(screen, "@7=0f") && contains_line(screen, "[72]"), "Y must highlight four bits in its first byte and all bits in its second.");
+    for (const auto& line : screen) require(line.size() <= 79, "Semantic inspection must fit a minimum-width terminal.");
+    inspector.escape("\x1b[F");
+    require(inspector.offset == 10 && inspector.length == 1, "End in field mode must select the final field.");
+    inspector.escape("\x1b[H");
+    inspector.key('k');
+    require(inspector.offset == 0 && inspector.length == 1, "Field navigation must clamp at the first field.");
+    inspector.escape("\x1b[6~");
+    require(inspector.offset == 10, "Field page navigation must clamp at the last field.");
+    inspector.key('f');
+    inspector.key('0');
+    for (int index = 0; index < 4; ++index) inspector.key('l');
+    screen = inspector.render(vector<string>(24), 80);
+    require(!inspector.field_mode && inspector.offset == 4 && contains_line(screen, "Fields overlapping selection: 2") && contains_line(screen, "location.x = 915") && contains_line(screen, "location.z = 419"), "Selecting a shared byte must show both X and Z.");
+    inspector.key('n');
+    require(contains_line(inspector.render(vector<string>(24), 80), "Field: location.z"), "Overlap navigation must expose another field without moving the bytes.");
+    inspector.key('p');
+    inspector.key('f');
+    require(inspector.field_mode && inspector.offset == 1 && inspector.length == 4, "The chosen byte overlap must become the field selected by f.");
+    inspector.key('i');
+    screen = inspector.render(vector<string>(24), 80);
+    require(contains_line(screen, "Candidate interpretations") && contains_line(screen, "VarInt:"), "Numeric candidates must remain available explicitly.");
+    inspector.key('i');
+    require(contains_line(inspector.render(vector<string>(24), 80), "Field: location.x"), "Leaving candidate interpretations must restore the semantic field panel.");
+    inspector.key('+');
+    require(!inspector.field_mode && inspector.length == 5, "Changing byte selection length must leave field mode.");
+    require(entry.packet.payload == bytes, "Semantic inspection and navigation must never edit the packet snapshot.");
+    inspector.open(1, {10, entry.context, {32767, bytes}, false}, "unknown");
+    inspector.key('f');
+    require(!inspector.field_mode && contains_line(inspector.render(vector<string>(24), 80), "No mapped field") && contains_line(inspector.render(vector<string>(24), 80), "Layout: unknown"), "Unknown packets must retain raw byte inspection without fabricated semantic fields.");
+    inspector.open(1, {11, entry.context, {id, {byte{0}, byte{1}}}, false}, "malformed");
+    inspector.key('$');
+    screen = inspector.render(vector<string>(24), 80);
+    require(contains_line(screen, "Layout: malformed") && contains_line(screen, "No mapped field"), "Undecoded suffix bytes must not inherit fields from a malformed prefix.");
+    inspector.close();
+    require(!inspector.visible && !inspector.field_mode, "Closing the view must clear semantic selection state.");
+}
+
 struct InterceptFixture {
     m1tmc::PacketInterception queue;
 
@@ -814,6 +872,7 @@ int main(int count, char** arguments) {
         test_log_view();
         test_exclusions();
         test_byte_inspector();
+        test_semantic_byte_inspector();
         test_structured_inspection_view();
         test_typed_repeater_edit();
         test_document_repeater();

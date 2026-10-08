@@ -153,12 +153,11 @@ void CaptureBrowser::navigate(int amount) {
 }
 
 void CaptureBrowser::escape(string_view sequence) {
+    if (inspector.visible) { inspector.escape(sequence); return; }
     if (sequence == "\x1b[A" || sequence == "\x1bOA") navigate(-1);
     else if (sequence == "\x1b[B" || sequence == "\x1bOB") navigate(1);
     else if (sequence == "\x1b[5~") navigate(-10);
     else if (sequence == "\x1b[6~") navigate(10);
-    else if (inspector.visible && (sequence == "\x1b[C" || sequence == "\x1bOC")) inspector.key('l');
-    else if (inspector.visible && (sequence == "\x1b[D" || sequence == "\x1bOD")) inspector.key('h');
 }
 
 void CaptureBrowser::paste(unsigned char value) {
@@ -323,6 +322,8 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
             "Comparison: byte offsets are positional, not insertion/deletion alignment.",
             "Named fields are compared only for matching context/ID and complete layouts.",
             "Byte inspector: arrows/hjkl move, +/- selection length, t toggles endian.",
+            "Byte inspector: f selects decoded fields, n/p cycles byte overlaps, i shows candidates.",
+            "[xx] highlights full bytes; {xx} highlights packed bits with exact Masks/Bits below.",
             "Bytes above 64 KiB remain decodable but cannot open in the byte inspector.",
             "Metadata captures have no recoverable bytes. Lifecycle records may have none.",
             "Socket write receipts do not confirm Minecraft acceptance.",
