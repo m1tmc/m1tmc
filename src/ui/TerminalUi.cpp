@@ -181,6 +181,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 else if (escape == "\x1b[201~") pasting = false;
                 else if (!pasting && view.escape) view.escape(escape);
                 else if (!pasting && scripts.visible) scripts.escape(escape);
+                else if (!pasting && repeater.input_active()) repeater.escape(escape);
                 else if (!pasting && inspector.visible) {
                     if (escape == "\x1b[A" || escape == "\x1bOA") inspector.key('k');
                     else if (escape == "\x1b[B" || escape == "\x1bOB") inspector.key('j');
@@ -372,6 +373,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "NBT: edit numeric/string value paths; names, tag types and counts stay read-only.",
                 "Play Custom Payload: minecraft:brand exposes data.brand; unknown channel data stays opaque.",
                 "Drafts: e edits hex, Ctrl+U clears, Enter saves locally, Esc cancels.",
+                "Drafts: J opens NBT/text documents or decoded packet JSON; multiple documents show a selection list.",
+                "Documents: arrows/Home/End/Delete edit; Ctrl+S applies locally; Esc cancels.",
+                "NBT uses typed JSON to preserve widths, names, ordered entries and list element types.",
                 "Drafts: c compares, r resets, x deletes; s then Enter sends once.",
                 "A socket write does not confirm Minecraft accepted the packet.",
                 "t opens Intercept; the selected packet prefills direction and ID.",

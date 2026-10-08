@@ -177,6 +177,11 @@ expected<vector<byte>, string> encode_value(const PacketFieldEncoding& encoding,
 
 }
 
+expected<vector<byte>, string> encode_packet_field_value(const PacketFieldEncoding& encoding, string_view value, const vector<byte>& payload) {
+    if (encoding.offset > payload.size() || encoding.length > payload.size() - encoding.offset) return unexpected("Invalid field byte range.");
+    return encode_value(encoding, value, payload);
+}
+
 expected<vector<byte>, string> edit_packet_field(const MinecraftPacket& packet, const PacketContext& context, string_view expression) {
     if (expression.size() > 8192) return unexpected("Field edit exceeds 8192 characters.");
     const auto equals = expression.find('=');
@@ -193,7 +198,7 @@ expected<vector<byte>, string> edit_packet_field(const MinecraftPacket& packet, 
     if (!field->encoding) return unexpected("This field is structural or opaque and cannot be edited directly.");
     const auto& encoding = *field->encoding;
     if (encoding.offset > packet.payload.size() || encoding.length > packet.payload.size() - encoding.offset) return unexpected("Invalid field byte range.");
-    const auto replacement = encode_value(encoding, value, packet.payload);
+    const auto replacement = encode_packet_field_value(encoding, value, packet.payload);
     if (!replacement) return unexpected(replacement.error());
     const size_t size = packet.payload.size() - encoding.length + replacement->size();
     if (size > 65536) return unexpected("Edited packet exceeds the 64 KiB draft limit.");

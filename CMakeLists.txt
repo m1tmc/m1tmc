@@ -17,7 +17,7 @@ option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSan
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v772/PlayPacketSchema.json" M1TMC_PLAY_PACKET_SCHEMA)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v772/PlayPacketSchema.json")
 configure_file(src/protocol/versions/v772/PlayPacketSchemaData.hpp.in generated/PlayPacketSchemaData.hpp @ONLY)
-add_library(m1tmc_packet_structure STATIC src/protocol/CustomPayloadSchemas.cpp src/protocol/ProtocolCoverage.cpp src/protocol/StructuredPacketDecoder.cpp src/protocol/PacketFieldEditor.cpp)
+add_library(m1tmc_packet_structure STATIC src/protocol/CustomPayloadSchemas.cpp src/protocol/ProtocolCoverage.cpp src/protocol/StructuredPacketDecoder.cpp src/protocol/PacketFieldEditor.cpp src/protocol/PacketDocumentEditor.cpp src/protocol/PacketJsonEditor.cpp)
 target_include_directories(m1tmc_packet_structure PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(m1tmc_packet_structure PRIVATE nlohmann_json::nlohmann_json)
 if(MSVC)
@@ -36,7 +36,7 @@ add_executable(
     src/control/PacketInterception.cpp
     src/control/DraftWorkspace.cpp
     src/ui/TuiInterception.cpp
-    src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp
+    src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp src/ui/TuiDocumentEditor.cpp
     src/ui/TerminalLog.cpp
     src/ui/TuiModel.cpp
     src/ui/TuiScripts.cpp
@@ -799,7 +799,7 @@ if(BUILD_TESTING)
     target_sources(m1tmc_play_packet_capture_writer_tests PRIVATE src/capture/PlayPacketCaptureOptions.cpp)
     add_executable(m1tmc_tui_tests tests/TuiTests.cpp src/ui/TuiScripts.cpp src/ui/TuiModel.cpp src/ui/TerminalUi.cpp src/control/PacketHistory.cpp src/control/PacketInspection.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
     target_include_directories(m1tmc_tui_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
-    target_sources(m1tmc_tui_tests PRIVATE src/control/PacketInterception.cpp src/control/PacketHex.cpp src/ui/TuiInterception.cpp src/control/ConsoleCommand.cpp src/ui/TerminalLog.cpp src/control/DraftWorkspace.cpp src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp src/control/PacketDraftStore.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
+    target_sources(m1tmc_tui_tests PRIVATE src/control/PacketInterception.cpp src/control/PacketHex.cpp src/ui/TuiInterception.cpp src/control/ConsoleCommand.cpp src/ui/TerminalLog.cpp src/control/DraftWorkspace.cpp src/ui/TuiByteInspector.cpp src/ui/TuiRepeater.cpp src/ui/TuiDocumentEditor.cpp src/control/PacketDraftStore.cpp src/control/PacketInjection.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
     target_link_libraries(m1tmc_tui_tests PRIVATE Threads::Threads ZLIB::ZLIB)
     target_compile_definitions(m1tmc_tui_tests PRIVATE BOOST_ASIO_NO_DEPRECATED)
     if(NOT MSVC)
@@ -864,7 +864,7 @@ if(BUILD_TESTING)
     endif()
     target_sources(m1tmc_capture_reader_tests PRIVATE src/capture/CaptureAnalysis.cpp src/capture/CaptureComparison.cpp)
     add_test(NAME capture_reader_tests COMMAND m1tmc_capture_reader_tests)
-    add_executable(m1tmc_capture_browser_tests tests/CaptureBrowserTests.cpp src/capture/CaptureIndex.cpp src/capture/CaptureReader.cpp src/capture/CaptureInspection.cpp src/ui/CaptureBrowser.cpp src/ui/TuiScripts.cpp src/ui/TerminalUi.cpp src/ui/TuiModel.cpp src/ui/TuiRepeater.cpp src/ui/TuiInterception.cpp src/ui/TuiByteInspector.cpp src/ui/TerminalLog.cpp src/control/PacketInspection.cpp src/control/PacketHistory.cpp src/control/PacketDraftStore.cpp src/control/DraftWorkspace.cpp src/control/ConsoleCommand.cpp src/control/PacketInterception.cpp src/control/PacketInjection.cpp src/control/PacketHex.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
+    add_executable(m1tmc_capture_browser_tests tests/CaptureBrowserTests.cpp src/capture/CaptureIndex.cpp src/capture/CaptureReader.cpp src/capture/CaptureInspection.cpp src/ui/CaptureBrowser.cpp src/ui/TuiScripts.cpp src/ui/TerminalUi.cpp src/ui/TuiModel.cpp src/ui/TuiRepeater.cpp src/ui/TuiDocumentEditor.cpp src/ui/TuiInterception.cpp src/ui/TuiByteInspector.cpp src/ui/TerminalLog.cpp src/control/PacketInspection.cpp src/control/PacketHistory.cpp src/control/PacketDraftStore.cpp src/control/DraftWorkspace.cpp src/control/ConsoleCommand.cpp src/control/PacketInterception.cpp src/control/PacketInjection.cpp src/control/PacketHex.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
     target_include_directories(m1tmc_capture_browser_tests PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
     target_link_libraries(m1tmc_capture_browser_tests PRIVATE m1tmc_packet_structure nlohmann_json::nlohmann_json ZLIB::ZLIB Threads::Threads)
     target_compile_definitions(m1tmc_capture_browser_tests PRIVATE BOOST_ASIO_NO_DEPRECATED)
@@ -912,6 +912,13 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(m1tmc_packet_document_tests tests/PacketDocumentTests.cpp)
+    target_link_libraries(m1tmc_packet_document_tests PRIVATE m1tmc_packet_structure nlohmann_json::nlohmann_json)
+    if(NOT MSVC)
+        target_compile_options(m1tmc_packet_document_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME packet_document_tests COMMAND m1tmc_packet_document_tests)
+
     add_executable(m1tmc_nbt_field_tests tests/NbtFieldEditorTests.cpp)
     target_link_libraries(m1tmc_nbt_field_tests PRIVATE m1tmc_packet_structure)
     if(NOT MSVC)

@@ -39,7 +39,13 @@ struct StructuredPacket {
     std::string message;
 };
 
-StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context);
+struct StructuredDecodeLimits {
+    std::size_t nodes = 512;
+    std::size_t depth = 32;
+    std::size_t entries = 128;
+};
+
+StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits = {});
 std::string describe_packet_structure(const StructuredPacket& decoded, std::size_t payload_size);
 
 }

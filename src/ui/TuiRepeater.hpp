@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/DraftWorkspace.hpp"
+#include "ui/TuiDocumentEditor.hpp"
 
 namespace m1tmc {
 
@@ -17,6 +18,7 @@ public:
     bool input_active() const;
     void cancel_input();
     void paste_character(unsigned char value);
+    void escape(std::string_view sequence);
     void close();
 
     bool visible = false;
@@ -27,6 +29,7 @@ private:
     void execute(DraftAction action, std::vector<std::byte> payload = {}, std::string expression = {});
     void reload();
 
+    TuiDocumentEditor document;
     DraftWorkspaceAccess access;
     std::optional<std::uint64_t> session;
     DraftWorkspaceSnapshot workspace;

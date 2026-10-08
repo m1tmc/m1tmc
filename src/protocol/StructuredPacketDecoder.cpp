@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -72,14 +73,14 @@ bool valid_utf8(span<const byte> bytes) {
 
 class Decoder {
 public:
-    Decoder(span<const byte> bytes, const json& types, const json& common) : bytes(bytes), types(types), common(common) {}
+    Decoder(span<const byte> bytes, const json& types, const json& common, StructuredDecodeLimits limits) : bytes(bytes), types(types), common(common), limits(limits) {}
 
     PacketField read(const json& definition, string name, Symbols& symbols, size_t depth = 0) {
         PacketField field;
         field.name = move(name);
         field.offset = position;
         if (stopped) return field;
-        if (++nodes > 512 || depth > 32) {
+        if (++nodes > limits.nodes || depth > limits.depth) {
             fail(StructuredDecodeStatus::Partial, "Inspection node/depth limit reached");
             return field;
         }
@@ -146,11 +147,22 @@ public:
                 field.children.push_back(move(length));
             } else if (parameters->contains("count") && parameters->at("count").is_number_unsigned()) count = parameters->at("count").get<size_t>();
             else if (parameters->contains("count") && parameters->at("count").is_number_integer() && parameters->at("count").get<int64_t>() >= 0) count = parameters->at("count").get<size_t>();
+            else if (parameters->contains("count") && parameters->at("count").is_string()) {
+                const auto& name = parameters->at("count").get_ref<const string&>();
+                const auto found = symbols.find(name);
+                if (found == symbols.end()) fail(StructuredDecodeStatus::Partial, "Unresolved dependent length: " + name);
+                else {
+                    size_t length = 0;
+                    const auto parsed = std::from_chars(found->second.data(), found->second.data() + found->second.size(), length);
+                    if (parsed.ec != std::errc{} || parsed.ptr != found->second.data() + found->second.size()) fail(StructuredDecodeStatus::Malformed, "Negative or invalid dependent length: " + name);
+                    else count = length;
+                }
+            }
             else fail(StructuredDecodeStatus::Partial, "Unsupported dependent length");
             if (count && !stopped) {
                 field.value = to_string(*count) + (kind == "array" ? " entries" : " bytes");
                 if (kind == "array") {
-                    if (*count > 128) fail(StructuredDecodeStatus::Partial, "Array inspection limit (128 entries)");
+                    if (*count > limits.entries) fail(StructuredDecodeStatus::Partial, "Array inspection limit (" + to_string(limits.entries) + " entries)");
                     else for (size_t index = 0; index < *count && !stopped; ++index) field.children.push_back(read(parameters->at("type"), "[" + to_string(index) + "]", symbols, depth + 1));
                 } else if (available(*count)) {
                     const auto data = bytes.subspan(position, *count);
@@ -173,7 +185,7 @@ public:
             const auto& flags = parameters->at("flags");
             if (!stopped && flags.is_array() && flags.size() <= length * 8) {
                 for (size_t index = 0; index < flags.size(); ++index) {
-                    if (++nodes > 512) { fail(StructuredDecodeStatus::Partial, "Inspection node limit reached"); break; }
+                    if (++nodes > limits.nodes) { fail(StructuredDecodeStatus::Partial, "Inspection node limit reached"); break; }
                     PacketField flag;
                     flag.name = flags[index].get<string>();
                     flag.type = "bit " + to_string(index);
@@ -193,7 +205,7 @@ public:
                 const auto raw = fixed(total / 8);
                 size_t remaining = total;
                 for (const auto& part : *parameters) {
-                    if (++nodes > 512) { fail(StructuredDecodeStatus::Partial, "Inspection node limit reached"); break; }
+                    if (++nodes > limits.nodes) { fail(StructuredDecodeStatus::Partial, "Inspection node limit reached"); break; }
                     const auto size = part.at("size").get<size_t>();
                     if (!size || size > remaining) { fail(StructuredDecodeStatus::Partial, "Invalid packed field schema"); break; }
                     remaining -= size;
@@ -299,7 +311,7 @@ public:
 private:
     bool nbt_budget(size_t depth) {
         if (stopped) return false;
-        if (++nodes > 512 || depth > 32) {
+        if (++nodes > limits.nodes || depth > limits.depth) {
             fail(StructuredDecodeStatus::Partial, "NBT inspection node/depth limit reached");
             return false;
         }
@@ -386,7 +398,7 @@ private:
             size_t entries = 0;
             while (!stopped) {
                 if (!available(1)) break;
-                if (entries >= 128 && bytes[position] != byte{0}) { fail(StructuredDecodeStatus::Partial, "NBT compound inspection limit (128 entries)"); break; }
+                if (entries >= limits.entries && bytes[position] != byte{0}) { fail(StructuredDecodeStatus::Partial, "NBT compound inspection limit (" + to_string(limits.entries) + " entries)"); break; }
                 const bool end = bytes[position] == byte{0};
                 result.children.push_back(nbt_tag(end ? "end" : "[" + to_string(entries) + "]", true, depth + 1));
                 if (end) break;
@@ -404,7 +416,7 @@ private:
             const auto length = count.integer.value_or(0);
             result.children.push_back(move(count));
             if (!stopped && (length < 0 || element > 12 || (element == 0 && length != 0))) fail(StructuredDecodeStatus::Malformed, "Invalid NBT array/list length or element tag");
-            if (!stopped && length > 128) fail(StructuredDecodeStatus::Partial, "NBT array/list inspection limit (128 entries)");
+            if (!stopped && static_cast<uint64_t>(length) > limits.entries) fail(StructuredDecodeStatus::Partial, "NBT array/list inspection limit (" + to_string(limits.entries) + " entries)");
             if (!stopped) {
                 result.value = to_string(length) + " entries";
                 for (int64_t index = 0; index < length && !stopped; ++index) result.children.push_back(nbt_value(element, "[" + to_string(index) + "]", depth + 1));
@@ -442,6 +454,7 @@ private:
     span<const byte> bytes;
     const json& types;
     const json& common;
+    StructuredDecodeLimits limits;
     size_t nodes = 0;
     unordered_map<size_t, string> enum_values;
 };
@@ -456,7 +469,7 @@ void format_fields(ostringstream& text, const vector<PacketField>& fields, size_
 
 }
 
-StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context) {
+StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits) {
     StructuredPacket result;
     if (!v772::supports_play_context(context)) { result.message = "No schema for this protocol/state/direction"; return result; }
     const auto names = context.direction == PacketDirection::ClientToServer ? span<const string_view>(v772::SERVERBOUND_PLAY_PACKET_NAMES) : span<const string_view>(v772::CLIENTBOUND_PLAY_PACKET_NAMES);
@@ -467,7 +480,7 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
     const string name(names[packet.identifier]);
     if (!packets.contains(name)) { result.message = "No packet schema"; return result; }
     if (packet.payload.size() > 65536) { result.status = StructuredDecodeStatus::Partial; result.message = "Payload exceeds 64 KiB inspection limit"; return result; }
-    Decoder decoder(packet.payload, types, schema.at("types"));
+    Decoder decoder(packet.payload, types, schema.at("types"), limits);
     Symbols symbols;
     auto root = name == "custom_payload" ? decoder.read_custom_payload(context) : decoder.read(packets.at(name), "packet", symbols);
     result.fields = move(root.children);

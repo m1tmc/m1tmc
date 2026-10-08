@@ -65,6 +65,7 @@ const PacketDraft* TuiRepeater::selected_draft() const {
 }
 
 void TuiRepeater::cancel_input() {
+    document.cancel();
     editing = false;
     editing_field = false;
     confirming = false;
@@ -78,7 +79,7 @@ std::optional<PacketHistoryEntry> TuiRepeater::inspection_packet() const {
 }
 
 bool TuiRepeater::input_active() const {
-    return editing || confirming;
+    return editing || confirming || document.active;
 }
 
 void TuiRepeater::close() {
@@ -150,11 +151,27 @@ void TuiRepeater::execute(DraftAction action, vector<byte> payload, string expre
     reload();
 }
 
+void TuiRepeater::escape(string_view sequence) { document.escape(sequence); }
+
 void TuiRepeater::paste_character(unsigned char value) {
+    if (document.active) { document.paste(value); return; }
     if (editing && value >= 32 && value <= 126) key(value);
 }
 
 void TuiRepeater::key(unsigned char value) {
+    if (document.active) {
+        if (value == 19 && document.editing) {
+            const auto* draft = selected_draft();
+            if (!draft || !document.matches(*draft)) { document.message = "Draft changed while editing; cancel and reopen its current value."; return; }
+            const auto payload = document.apply();
+            if (!payload) { document.message = payload.error(); return; }
+            execute(DraftAction::Edit, *payload);
+            const auto* updated = selected_draft();
+            if (updated && updated->packet.payload == *payload) document.cancel();
+            else document.message = message;
+        } else document.key(value);
+        return;
+    }
     if (value == 27) {
         cancel_input();
         return;
@@ -189,7 +206,8 @@ void TuiRepeater::key(unsigned char value) {
         message = "No draft selected. Press v, select a packet, then n.";
         return;
     }
-    if (value == 'E') {
+    if (value == 'J') document.open(*draft);
+    else if (value == 'E') {
         input.clear();
         editing = editing_field = true;
     } else if (value == 'e') {
@@ -204,6 +222,7 @@ void TuiRepeater::key(unsigned char value) {
 }
 
 vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const {
+    if (document.active) return document.render(move(screen), columns);
     if (columns < 80 || screen.size() < 24) return screen;
     const size_t width = min(columns - 1, size_t{199});
     const size_t left_width = width / 2;
@@ -243,7 +262,7 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
         screen[5 + row] = pane(left, start + row < details.size() ? details[start + row] : "");
     }
     screen[screen.size() - 2] = message;
-    screen.back() = "E field | e hex | c compare | r reset | s send | u bytes | Esc packets | ? help";
+    screen.back() = "J NBT/JSON | E field | e hex | c compare | r reset | s send | u bytes | Esc packets | ? help";
     if (editing) {
         const string prefix = editing_field ? "Field path=value: " : "Hex (Ctrl+U clear): ";
         const size_t available = width - prefix.size();

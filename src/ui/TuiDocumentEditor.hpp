@@ -1,0 +1,35 @@
+#pragma once
+
+#include "control/PacketDraftStore.hpp"
+#include "protocol/PacketDocumentEditor.hpp"
+
+namespace m1tmc {
+
+class TuiDocumentEditor {
+public:
+    void open(const PacketDraft& draft);
+    void cancel();
+    void key(unsigned char value);
+    void paste(unsigned char value);
+    void escape(std::string_view sequence);
+    std::expected<std::vector<std::byte>, std::string> apply() const;
+    bool matches(const PacketDraft& draft) const;
+    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
+    bool active = false;
+    bool editing = false;
+    std::string message;
+
+private:
+    void insert(unsigned char value);
+    void load();
+    std::vector<std::string> paths;
+    std::vector<std::string> details;
+    std::size_t selected = 0;
+    PacketDraft source{};
+    std::string path, text, original;
+    std::size_t cursor = 0;
+    bool whole_packet = false;
+    PacketDocumentFormat format = PacketDocumentFormat::Nbt;
+};
+
+}

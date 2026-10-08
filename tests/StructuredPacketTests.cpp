@@ -112,6 +112,31 @@ void test_other_layouts() {
     require(result.status == StructuredDecodeStatus::Complete, "Known empty packet must be fully decoded.");
 }
 
+void test_item_component_counts() {
+    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
+    const vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{2}, byte{0}};
+    auto result = decode_packet_structure({id, bytes}, S2C);
+    require(result.status == StructuredDecodeStatus::Complete && result.consumed == bytes.size(), "Item components must resolve counts from the preceding fields.");
+    const auto& item = field(field(result.fields, "items").children, "[0]");
+    const auto& contents = field(item.children, "anonymous");
+    const auto& components = field(contents.children, "components");
+    const auto& removed = field(contents.children, "removeComponents");
+    require(components.children.size() == 1 && removed.children.size() == 1, "Dependent arrays must contain only their entries, with no invented length prefix.");
+    require(field(field(components.children, "[0]").children, "data").type == "NBT anonymous tag", "A custom item name must expose its complete NBT tag.");
+    require(field(field(removed.children, "[0]").children, "type").value.contains("max_damage"), "Removed components must use their own declared count.");
+    ranges(result.fields, bytes.size());
+    for (size_t size = 0; size < bytes.size(); ++size) {
+        result = decode_packet_structure({id, vector<byte>(bytes.begin(), bytes.begin() + size)}, S2C);
+        require(result.status == StructuredDecodeStatus::Malformed, "Truncated dependent component arrays must be rejected.");
+        ranges(result.fields, size);
+    }
+    require(decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0}, byte{0}, byte{0}}}, S2C).status == StructuredDecodeStatus::Complete, "Empty component arrays must consume no entries.");
+    result = decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}, byte{0}}}, S2C);
+    require(result.status == StructuredDecodeStatus::Malformed && result.message.contains("dependent length"), "Negative dependent counts must be rejected.");
+    result = decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0x81}, byte{1}, byte{0}}}, S2C);
+    require(result.status == StructuredDecodeStatus::Partial && result.message.contains("128"), "Dependent counts must obey the inspection budget.");
+}
+
 void test_custom_payload_and_unknown() {
     const string channel = "lab:test";
     vector<byte> bytes{static_cast<byte>(channel.size())};
@@ -158,6 +183,7 @@ void test_schema_bounds() {
 int main() {
     test_movement();
     test_other_layouts();
+    test_item_component_counts();
     test_custom_payload_and_unknown();
     test_schema_bounds();
     std::cout << "Structured packet tests passed.\n";
