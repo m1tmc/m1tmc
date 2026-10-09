@@ -1,6 +1,8 @@
 #include "control/ConsoleCommand.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <iomanip>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -114,6 +116,18 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
     }
     if (action == "set-field" || action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
+    }
+    if (action == "fingerprint-export" || action == "fingerprint-compare") {
+        ConsoleCommand command{action == "fingerprint-export" ? ConsoleAction::FingerprintExport : ConsoleAction::FingerprintCompare};
+        const string usage = action == "fingerprint-export" ? "Use: fingerprint-export <session|all> <path>" : "Use: fingerprint-compare <baseline-path> <session> [baseline-session]";
+        if (command.action == ConsoleAction::FingerprintExport) {
+            if (!(input >> session >> std::quoted(command.file_path)) || (session != "all" && !parse_positive_number(session, command.session))) return unexpected(usage);
+        } else {
+            if (!(input >> std::quoted(command.file_path) >> session) || !parse_positive_number(session, command.session)) return unexpected(usage);
+            if (input >> identifier) if (!parse_positive_number(identifier, command.baseline_session)) return unexpected(usage);
+        }
+        if (command.file_path.empty() || command.file_path.size() > 1024 || (input >> extra) || std::ranges::any_of(command.file_path, [](unsigned char value) { return value < 32 || value == 127; })) return unexpected(usage);
+        return command;
     }
     if (action == "fingerprint-packet") {
         ConsoleCommand command{ConsoleAction::FingerprintPacket};

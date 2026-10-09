@@ -1,6 +1,6 @@
 #pragma once
 
-#include "research/FingerprintAnalysis.hpp"
+#include "research/FingerprintComparison.hpp"
 #include "ui/TuiByteInspector.hpp"
 
 #include <functional>
@@ -9,6 +9,7 @@ namespace m1tmc {
 
 struct FingerprintWorkspaceAccess {
     std::function<FingerprintSnapshot()> snapshot = {};
+    std::string target = {};
 };
 
 class TuiFingerprint {
@@ -30,6 +31,7 @@ public:
 
 private:
     enum class View { Findings, Evidence, Packet };
+    enum class Input { None, Filter, Export, Open, Compare, BaselineSession };
     void reload();
     void rebuild();
     void cycle_session();
@@ -37,10 +39,24 @@ private:
     void open_packet(bool bytes);
     void clear_packet();
     void back();
+    void begin_file(Input purpose);
+    void finish_file_input();
+    void open_comparison();
+    void change_comparison_side();
+    const FingerprintSnapshot& evidence_snapshot() const;
+    std::vector<std::string> render_comparison(std::vector<std::string> screen, std::size_t columns);
     std::vector<std::string> details() const;
     FingerprintWorkspaceAccess access;
     FingerprintSnapshot snapshot;
     FingerprintReport findings;
+    std::optional<FingerprintArchive> archive;
+    std::optional<FingerprintArchive> pending_current;
+    std::optional<FingerprintArchive> pending_baseline;
+    std::optional<FingerprintComparison> comparison;
+    std::size_t comparison_selected = 0;
+    bool comparing = false;
+    bool comparison_evidence = false;
+    bool comparison_after = true;
     std::vector<std::size_t> finding_rows;
     std::vector<std::size_t> evidence_rows;
     std::vector<std::uint64_t> sessions;
@@ -56,7 +72,7 @@ private:
     std::string input;
     std::string message;
     bool paused = false;
-    bool editing_filter = false;
+    Input input_purpose = Input::None;
     bool input_overflow = false;
 };
 

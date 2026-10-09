@@ -416,6 +416,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Fingerprints: Enter supporting evidence, Enter original packet; u read-only bytes.",
                 "Fingerprints: Tab cycles retained sessions/all; / filters; e shows all evidence.",
                 "Fingerprints: b previous view, Space live/pause, [ ] details, Esc packet list.",
+                "Fingerprints: s export session/all, o open saved, c compare baseline, l live.",
+                "Comparison: select one current session; Enter originals, Tab before/after.",
                 "Confidence describes inference strength; channels do not prove plugin installation.",
                 "/ searches packet names (case-insensitive substring). Blank clears.",
                 "f filters one packet ID (decimal or 0x-prefixed hex). Blank clears.",

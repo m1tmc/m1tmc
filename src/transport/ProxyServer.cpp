@@ -2,6 +2,7 @@
 #include "transport/ProxySession.hpp"
 #include "control/ConsoleCommand.hpp"
 #include "control/FingerprintInspection.hpp"
+#include "research/FingerprintComparison.hpp"
 #include <sstream>
 
 #include <iostream>
@@ -249,6 +250,18 @@ std::string ProxyServer::execute_command(std::string_view text) {
         return command.error();
     }
     prune_sessions();
+    if (command->action == ConsoleAction::FingerprintExport || command->action == ConsoleAction::FingerprintCompare) {
+        const auto current = make_fingerprint_archive(fingerprint_snapshot(), command->session, upstream_target.host + ':' + to_string(upstream_target.port));
+        if (!current) return current.error();
+        if (command->action == ConsoleAction::FingerprintExport) {
+            const auto saved = save_fingerprint_archive(command->file_path, *current);
+            return saved ? "Saved fingerprint: " + to_string(current->snapshot.entries.size()) + " evidence rows and original packet samples. Nothing sent." : saved.error();
+        }
+        const auto baseline = load_fingerprint_archive(command->file_path);
+        if (!baseline) return baseline.error();
+        const auto comparison = compare_fingerprint_archives(*baseline, *current, command->baseline_session, command->session);
+        return comparison ? describe_fingerprint_comparison(*comparison) : comparison.error();
+    }
     if (command->action == ConsoleAction::FingerprintPacket) {
         const auto evidence = fingerprint_evidence(command->evidence_id);
         return evidence ? describe_fingerprint_packet(*evidence) : evidence.error();
@@ -258,7 +271,7 @@ std::string ProxyServer::execute_command(std::string_view text) {
         return "Upstream: " + upstream_target.host + ':' + to_string(upstream_target.port) + '\n' + description;
     }
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (passive findings, confidence and conflicts) | fingerprint-evidence [session] (retained original evidence, including closed Status sessions) | fingerprint-packet <evidence-id> (inspect its first original packet sample)";
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (passive findings, confidence and conflicts) | fingerprint-evidence [session] (retained original evidence, including closed Status sessions) | fingerprint-packet <evidence-id> (inspect its first original packet sample)\nfingerprint-export <session|all> <path> | fingerprint-compare <baseline-path> <session> [baseline-session] (quoted paths support spaces)";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

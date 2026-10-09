@@ -13,6 +13,7 @@
 #include <boost/asio/steady_timer.hpp>
 #include <csignal>
 #include <fcntl.h>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <termios.h>
@@ -317,6 +318,76 @@ void test_malformed_and_large_packet_display() {
     require(describe_fingerprint_packet(status).contains("128 KiB evidence inspection limit"), "Oversized packet lookup results must be rejected before decoding.");
 }
 
+void test_saved_snapshots_and_comparison() {
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-tui-fingerprint-" + to_string(getpid()));
+    std::filesystem::create_directory(directory);
+    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); } } cleanup{directory};
+    const auto baseline = (directory / "baseline sample.json").string();
+    Fixture fixture;
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    browser.key('c');
+    require(!browser.input_active() && contains(browser.render(vector<string>(40), 180), "Select one current session"), "Comparisons must require one current session rather than pool Status and Play connections.");
+    browser.key('s');
+    type(browser, baseline + '\n');
+    require(!browser.input_active() && m1tmc::load_fingerprint_archive(baseline).has_value(), "TUI export must accept paths with spaces and retain all selected sessions.");
+    browser.key('s');
+    type(browser, baseline + '\n');
+    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "never overwritten"), "Failed export must retain the prompt and preserve the existing file.");
+    browser.cancel_input();
+    browser.key('o');
+    type(browser, baseline + '\n');
+    auto screen = browser.render(vector<string>(40), 180);
+    require(contains(screen, "SAVED SNAPSHOT") && !browser.input_active(), "TUI import must show a frozen saved snapshot.");
+    const auto reads = fixture.reads;
+    fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
+    browser.refresh();
+    browser.key(' ');
+    require(fixture.reads == reads && !contains(browser.render(vector<string>(40), 180), "multiple candidates"), "Saved snapshots must not silently resume live collection or acquire later claims.");
+    browser.key('e');
+    select_evidence(browser, ProtocolState::Status);
+    browser.key('\r');
+    require(contains(browser.render(vector<string>(40), 180), "original description"), "Imported first original samples must remain inspectable.");
+    browser.key('u');
+    browser.key('l');
+    require(contains(browser.render(vector<string>(40), 180), "BYTE INSPECTOR"), "Byte navigation must retain its l key rather than unexpectedly jump to live findings.");
+    browser.key('u');
+    browser.key('l');
+    browser.key('\t');
+    browser.key('\t');
+    browser.key('c');
+    type(browser, baseline + '\n');
+    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "Baseline sessions: 1 2"), "A multi-session baseline must prompt for an independent source session.");
+    type(browser, "999\n");
+    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "No retained evidence"), "Unavailable baseline session choices must remain editable.");
+    browser.key(21);
+    type(browser, "2\n");
+    screen = browser.render(vector<string>(40), 180);
+    require(!browser.input_active() && contains(screen, "FINGERPRINT COMPARISON") && contains(screen, "changed"), "Choosing a baseline session must open a frozen comparison against current evidence.");
+    browser.key('\r');
+    const auto* after = browser.selected_evidence();
+    require(after && after->first.session == 2, "Comparison Enter must expose supporting originals from the selected side.");
+    browser.key('\r');
+    require(contains(browser.render(vector<string>(40), 180), "AFTER SNAPSHOT"), "Comparison packet detail must identify its source side.");
+    browser.key('\t');
+    const auto* before = browser.selected_evidence();
+    require(before && before->first.session == 2 && contains(browser.render(vector<string>(40), 180), "BEFORE SNAPSHOT"), "Tab must select independent before-side samples, not the live session list.");
+    browser.key('u');
+    browser.key('e');
+    require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot"), "Comparison evidence bytes must reject editing.");
+    browser.key('b');
+    browser.key('b');
+    browser.key('b');
+    require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT COMPARISON"), "Back must return from comparison evidence to its finding groups.");
+    browser.key('o');
+    type(browser, (directory / "missing.json").string() + '\n');
+    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "readable regular file"), "Import errors must preserve the current comparison and allow retry.");
+    browser.cancel_input();
+    require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT COMPARISON"), "Cancelling import must return to the existing comparison.");
+    browser.key('l');
+    require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT FINDINGS"), "Live action must discard saved/comparison overlays and restore current collection.");
+}
+
 void run_terminal_fixture(bool disconnect) {
     Fixture fixture;
     io_context context;
@@ -356,6 +427,7 @@ int main(int count, char** arguments) {
             test_collector_lookup_and_cli_inspection();
             test_limits_and_safe_rendering();
             test_malformed_and_large_packet_display();
+            test_saved_snapshots_and_comparison();
             cout << "Fingerprint browser tests passed.\n";
         }
         return 0;

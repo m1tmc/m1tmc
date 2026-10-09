@@ -1,4 +1,5 @@
 #include "control/ExperimentRunner.hpp"
+#include "control/FingerprintFiles.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "capture/CaptureComparison.hpp"
 #include "ui/CaptureBrowser.hpp"
@@ -177,6 +178,10 @@ optional<uint16_t> parse_held_item_slot(string_view slot_text) {
 }
 
 int main(int argument_count, char* argument_values[]) {
+    if (argument_count > 1 && (string_view(argument_values[1]) == "inspect-fingerprint" || string_view(argument_values[1]) == "compare-fingerprints")) {
+        vector<string_view> arguments(argument_values + 2, argument_values + argument_count);
+        return string_view(argument_values[1]) == "inspect-fingerprint" ? m1tmc::run_fingerprint_inspection(arguments, cout, cerr) : m1tmc::run_fingerprint_comparison(arguments, cout, cerr);
+    }
     if (argument_count > 1 && string_view(argument_values[1]) == "script-check") {
         if (argument_count != 3) { cerr << "Usage: m1tmc script-check <path>\n"; return 1; }
         const auto script = m1tmc::load_experiment_script(argument_values[2]);
@@ -210,7 +215,7 @@ int main(int argument_count, char* argument_values[]) {
              << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
              << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n"
-             << "Script validation: m1tmc script-check <path>\nSchema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\nPacket comparison: m1tmc compare-packets --help\n";
+             << "Script validation: m1tmc script-check <path>\nSchema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\nPacket comparison: m1tmc compare-packets --help\nSaved fingerprints: m1tmc inspect-fingerprint --help | m1tmc compare-fingerprints --help\n";
         return 1;
     }
 
@@ -514,7 +519,7 @@ int main(int argument_count, char* argument_values[]) {
             entities.history = [&proxy_server](auto number, std::int32_t id, std::uint64_t generation) { return proxy_server.entity_history_snapshot(number, id, generation); };
             entities.packet = [&proxy_server](auto number, std::uint64_t sequence) { return proxy_server.packet_snapshot(number, sequence); };
             tui->set_entity_workspace(move(entities));
-            tui->set_fingerprint_workspace(FingerprintWorkspaceAccess{[&proxy_server] { return proxy_server.fingerprint_snapshot(); }});
+            tui->set_fingerprint_workspace(FingerprintWorkspaceAccess{[&proxy_server] { return proxy_server.fingerprint_snapshot(); }, string(target_address_text) + ':' + to_string(*target_port)});
             tui->start();
         }
         input_output_context.run();
