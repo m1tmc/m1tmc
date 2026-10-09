@@ -16,6 +16,7 @@
 #include "control/DraftWorkspace.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketHistory.hpp"
+#include "research/EntityTracker.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
 #include <memory>
@@ -50,6 +51,8 @@ public:
     std::string draft_command(std::uint64_t number, const DraftCommand& command);
     std::vector<SessionSnapshot> session_snapshots();
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter);
+    EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false);
+    EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0);
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 

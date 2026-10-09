@@ -1,0 +1,122 @@
+#pragma once
+
+#include "events/PlayPacketEvent.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace m1tmc {
+
+enum class EntityState { ReferenceOnly, Spawned, Removed, Superseded, WorldReset };
+
+struct EntityRecord {
+    std::int32_t id = 0;
+    std::uint64_t generation = 0;
+    std::uint64_t world = 0;
+    EntityState state = EntityState::ReferenceOnly;
+    std::optional<std::string> uuid;
+    std::optional<std::string> name;
+    std::optional<std::int32_t> type_id;
+    std::string name_source;
+    std::uint64_t name_sequence = 0;
+    std::uint64_t first_sequence = 0;
+    std::uint64_t last_sequence = 0;
+    bool local_player = false;
+};
+
+struct EntityHistoryEntry {
+    std::int32_t id = 0;
+    std::uint64_t generation = 0;
+    std::uint64_t world = 0;
+    std::uint64_t sequence = 0;
+    std::int64_t elapsed_us = 0;
+    PacketDirection direction = PacketDirection::ServerToClient;
+    std::int32_t packet_id = 0;
+    std::string packet_name;
+    std::string action;
+    std::string detail;
+    std::optional<std::string> uuid;
+    std::optional<std::string> name;
+};
+
+struct EntityTrackerLimits {
+    std::size_t entities = 4096;
+    std::size_t profiles = 2048;
+    std::size_t history = 8192;
+    std::size_t packet_bytes = 64 * 1024;
+};
+
+struct EntityTrackerStats {
+    std::size_t entities = 0;
+    std::size_t profiles = 0;
+    std::size_t history = 0;
+    std::uint64_t evicted_entities = 0;
+    std::uint64_t evicted_profiles = 0;
+    std::uint64_t evicted_history = 0;
+    std::uint64_t skipped_packets = 0;
+    std::uint64_t partial_references = 0;
+};
+
+struct EntitySnapshot {
+    bool enabled = false;
+    EntityTrackerStats stats;
+    std::size_t matches = 0;
+    std::vector<EntityRecord> entries;
+};
+
+struct EntityHistorySnapshot {
+    bool enabled = false;
+    EntityTrackerStats stats;
+    std::size_t matching_lifetimes = 0;
+    std::size_t matching_events = 0;
+    std::vector<EntityRecord> lifetimes;
+    std::vector<EntityHistoryEntry> entries;
+};
+
+std::string_view entity_state_name(EntityState state);
+
+class EntityTracker {
+public:
+    explicit EntityTracker(EntityTrackerLimits limits = {});
+    void set_local_profile(std::string name, const std::array<std::byte, 16>& uuid);
+    void record(const PlayPacketEvent& event);
+    EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false) const;
+    EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
+
+private:
+    struct Profile {
+        std::string name;
+        std::uint64_t sequence = 0;
+    };
+
+    EntityRecord* find_current(std::int32_t id);
+    EntityRecord* create(std::int32_t id, const PlayPacketEvent& event);
+    EntityRecord* reference(std::int32_t id, const PlayPacketEvent& event);
+    void append(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, std::string action, std::string detail);
+    void apply_profile(EntityRecord& entity);
+    void remember_profile(const std::string& uuid, const std::string& name, const PlayPacketEvent& event);
+    void reset_world(const PlayPacketEvent& event, std::string_view packet_name);
+    EntityTrackerStats stats() const;
+
+    EntityTrackerLimits limits;
+    EntityTrackerStats counters;
+    std::map<std::uint64_t, EntityRecord> entities;
+    std::map<std::int32_t, std::uint64_t> current;
+    std::map<std::string, Profile> profiles;
+    std::deque<std::string> profile_order;
+    std::deque<EntityHistoryEntry> timeline;
+    std::uint64_t next_generation = 1;
+    std::uint64_t world = 0;
+    std::optional<std::int32_t> local_id;
+    std::optional<std::string> local_uuid;
+    std::optional<std::string> local_name;
+};
+
+}

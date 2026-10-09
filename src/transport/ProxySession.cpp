@@ -1,4 +1,5 @@
 #include "transport/ProxySession.hpp"
+#include "control/EntityInspection.hpp"
 #include "control/PacketInjection.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
@@ -742,6 +743,14 @@ PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& 
     return packet_history ? packet_history->snapshot(filter) : PacketHistorySnapshot{};
 }
 
+EntitySnapshot ProxySession::entity_snapshot(std::string_view filter, bool include_removed) const {
+    return entity_tracker ? entity_tracker->snapshot(filter, include_removed) : EntitySnapshot{};
+}
+
+EntityHistorySnapshot ProxySession::entity_history_snapshot(std::int32_t id, std::uint64_t generation) const {
+    return entity_tracker ? entity_tracker->history(id, generation) : EntityHistorySnapshot{};
+}
+
 DraftWorkspaceSnapshot ProxySession::draft_snapshot() const {
     return {packet_drafts.snapshot(), draft_sends};
 }
@@ -771,6 +780,7 @@ std::string ProxySession::draft_command(const DraftCommand& request) {
 
 void ProxySession::enable_history() {
     packet_history.emplace();
+    entity_tracker.emplace();
 }
 
 void ProxySession::set_packet_observer(std::function<void(const PlayPacketEvent&)> observer) {
@@ -778,6 +788,7 @@ void ProxySession::set_packet_observer(std::function<void(const PlayPacketEvent&
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
+    if (entity_tracker) entity_tracker->record(event);
     if (packet_observer) packet_observer(event);
     if (event.delivery && event.delivery->held_sequence) last_interception_write = event.delivery;
     if (event.interception) {
@@ -794,6 +805,8 @@ void ProxySession::publish_event(PlayPacketEvent event) {
 }
 
 std::string ProxySession::execute_packet_command(const ConsoleCommand& command) {
+    if (command.action == ConsoleAction::Entities) return describe_entities(entity_snapshot(command.expression, command.include_removed_entities));
+    if (command.action == ConsoleAction::EntityHistory) return describe_entity_history(entity_history_snapshot(command.entity_id, command.entity_generation));
     switch (command.action) {
         case ConsoleAction::InterceptArm:
         case ConsoleAction::InterceptInspect:
@@ -1050,6 +1063,8 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
             handle_inspection_failure();
             return;
         }
+
+        if (entity_tracker) entity_tracker->set_local_profile(login_start->username, login_start->player_uuid);
 
         if (proxy_mode == ProxyMode::OnlineIntercept) {
             if (!minecraft_session) {

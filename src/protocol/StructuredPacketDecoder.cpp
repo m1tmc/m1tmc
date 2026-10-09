@@ -105,6 +105,7 @@ public:
         }
         if (kind == "container" && parameters) {
             Symbols local;
+            for (const auto& [path, value] : symbols) local["../" + path] = value;
             for (const auto& child : *parameters) {
                 auto value = read(child.at("type"), child.value("name", string{"anonymous"}), local, depth + 1);
                 bind(local, value.name, value);

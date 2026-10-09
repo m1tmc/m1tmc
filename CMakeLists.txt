@@ -104,6 +104,7 @@ add_executable(
     src/protocol/play/PlayPacketTransformApplier.cpp
 )
 
+target_sources(m1tmc PRIVATE src/research/EntityTracker.cpp src/control/EntityInspection.cpp)
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
 target_link_libraries(
     m1tmc
@@ -128,6 +129,20 @@ if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 include(CTest)
+
+if(BUILD_TESTING)
+    add_executable(m1tmc_entity_tracker_tests tests/EntityTrackerTests.cpp src/research/EntityTracker.cpp src/control/EntityInspection.cpp src/control/ConsoleCommand.cpp src/protocol/play/PlayPacketName.cpp)
+    target_link_libraries(m1tmc_entity_tracker_tests PRIVATE m1tmc_packet_structure)
+    if(MSVC)
+        target_compile_options(m1tmc_entity_tracker_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_entity_tracker_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_entity_tracker_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    endif()
+    add_test(NAME entity_tracker_tests COMMAND m1tmc_entity_tracker_tests)
+endif()
 
 if(BUILD_TESTING)
     add_executable(

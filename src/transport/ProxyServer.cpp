@@ -53,6 +53,18 @@ PacketHistorySnapshot ProxyServer::history_snapshot(std::uint64_t number, const 
     return {};
 }
 
+EntitySnapshot ProxyServer::entity_snapshot(std::uint64_t number, std::string_view filter, bool include_removed) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock(); session && !session->is_closed()) return session->entity_snapshot(filter, include_removed);
+    return {};
+}
+
+EntityHistorySnapshot ProxyServer::entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock(); session && !session->is_closed()) return session->entity_history_snapshot(id, generation);
+    return {};
+}
+
 InterceptionSnapshot ProxyServer::interception_snapshot(std::uint64_t number) {
     const auto found = sessions.find(number);
     if (found != sessions.end()) {
@@ -207,7 +219,7 @@ std::string ProxyServer::execute_command(std::string_view text) {
     }
     prune_sessions();
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>";
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

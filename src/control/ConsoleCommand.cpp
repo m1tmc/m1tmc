@@ -115,6 +115,26 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
     if (action == "set-field" || action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
     }
+    if (action == "entities" || action == "entity-history") {
+        ConsoleCommand command{action == "entities" ? ConsoleAction::Entities : ConsoleAction::EntityHistory};
+        if (!(input >> session) || !parse_positive_number(session, command.session)) return unexpected("Session must be a positive integer.");
+        if (command.action == ConsoleAction::Entities) {
+            if (input >> command.expression) {
+                command.include_removed_entities = command.expression == "all";
+                if (command.include_removed_entities) command.expression.clear();
+                if (command.expression.size() > 128 || (input >> extra)) return unexpected("Use: entities <session> [all|name-or-uuid-or-id]");
+            }
+        } else {
+            if (!(input >> identifier)) return unexpected("Use: entity-history <session> <entity-id> [generation]");
+            const auto parsed = from_chars(identifier.data(), identifier.data() + identifier.size(), command.entity_id);
+            if (parsed.ec != errc{} || parsed.ptr != identifier.data() + identifier.size() || command.entity_id < 0) return unexpected("Entity ID must be a nonnegative 32-bit integer.");
+            string generation;
+            if (input >> generation) {
+                if (!parse_positive_number(generation, command.entity_generation) || (input >> extra)) return unexpected("Generation must be a positive integer.");
+            }
+        }
+        return command;
+    }
     if (action == "edit-held" || action == "set-held-field" || action == "reset-held" || action == "compare-held") {
         ConsoleCommand command{action == "edit-held" ? ConsoleAction::InterceptEdit : action == "set-held-field" ? ConsoleAction::InterceptEditField : action == "reset-held" ? ConsoleAction::InterceptReset : ConsoleAction::InterceptCompare};
         string sequence;

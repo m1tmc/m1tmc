@@ -13,6 +13,7 @@
 #include "transport/ProxyMode.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include "control/PacketHistory.hpp"
+#include "research/EntityTracker.hpp"
 #include "control/PacketInterception.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include <boost/asio/steady_timer.hpp>
@@ -57,6 +58,8 @@ public:
     bool can_inject() const;
     SessionSnapshot snapshot(std::uint64_t number) const;
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
+    EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false) const;
+    EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     std::expected<void, std::string> arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion);
@@ -87,6 +90,7 @@ private:
     void start_relay();
     void publish_event(PlayPacketEvent event);
     std::optional<PacketHistory> packet_history;
+    std::optional<EntityTracker> entity_tracker;
     PacketDraftStore packet_drafts;
     std::deque<DraftSendStatus> draft_sends;
     std::string execute_draft_command(const ConsoleCommand& command);
