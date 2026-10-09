@@ -1,5 +1,6 @@
 #include "research/FingerprintAnalysis.hpp"
 #include "research/CommandEvidence.hpp"
+#include "research/FingerprintSignatures.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
@@ -139,8 +140,10 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
     report.enabled = snapshot.enabled;
     report.stats = snapshot.stats;
     if (!report.enabled) return report;
+    if (limits.signatures) report.signature_catalog = FINGERPRINT_SIGNATURE_CATALOG;
     map<pair<uint64_t, FingerprintSignal>, vector<const FingerprintEvidence*>> claims;
-    vector<pair<const FingerprintEvidence*, CommandEvidence>> command_trees;
+    vector<FingerprintCommandTree> command_trees;
+    vector<const FingerprintEvidence*> analyzed;
     set<uint64_t> seen;
     const size_t count = std::min(snapshot.entries.size(), limits.evidence);
     report.omitted_evidence = snapshot.entries.size() - count;
@@ -157,8 +160,9 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
             if (commands->status != CommandEvidenceStatus::Complete || commands->summary != entry.value) { ++report.omitted_evidence; continue; }
         }
         ++report.analyzed_evidence;
+        analyzed.push_back(&entry);
         add_finding(report, limits.findings, entry, description->kind, fingerprint_signal_name(entry.signal), entry.value, description->reason);
-        if (commands) command_trees.emplace_back(&entry, move(*commands));
+        if (commands) command_trees.push_back({&entry, move(*commands)});
         if (single_claim(entry.signal)) claims[{entry.first.session, entry.signal}].push_back(&entry);
         if (entry.signal == FingerprintSignal::ServerBrand || entry.signal == FingerprintSignal::StatusVersion) {
             const auto family = software_family(entry.value);
@@ -178,6 +182,7 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
         for (const auto* entry : entries) add_finding(report, limits.findings, *entry, FingerprintFindingKind::Conflict, fingerprint_signal_name(key.second), "multiple advertised values", "Advertised values changed within this session; all alternatives are retained, and no single value is treated as authoritative.");
     }
     detect_family_conflicts(report, limits.findings);
+    if (limits.signatures) append_fingerprint_signatures(report, analyzed, command_trees, limits);
     for (const auto& [entry, commands] : command_trees) {
         for (const auto& root : commands.roots) {
             if (root.empty() || root.size() > limits.value_bytes) { ++report.omitted_findings; continue; }

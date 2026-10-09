@@ -287,7 +287,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             }
             return;
         }
-        if (value == 4) context.stop();
+        if (value == 4 || value == 'q') context.stop();
         else if (inspector.visible) {
             if (value == 'u') inspector.close();
             else inspector.key(value);

@@ -93,6 +93,7 @@ string describe_fingerprint_report(const FingerprintReport& report) {
     if (!report.enabled) return "Fingerprint collection is disabled. Enable the console or TUI before connecting.";
     ostringstream output;
     output << "Passive fingerprint findings; confidence describes inference strength, not verified installation.\n";
+    if (!report.signature_catalog.empty()) output << "Signature catalog: " << report.signature_catalog << ". Exact matches only; repeats do not raise confidence. No plugin versions or vulnerabilities are inferred.\n";
     output << report.findings.size() << " findings from " << report.analyzed_evidence << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
     output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets << " skipped=" << report.stats.skipped_packets << " evicted=" << report.stats.evicted_evidence << " rejected signals=" << report.stats.rejected_signals << ".\n";
     if (report.omitted_evidence || report.omitted_findings || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence || report.stats.rejected_signals) {
@@ -104,6 +105,11 @@ string describe_fingerprint_report(const FingerprintReport& report) {
         output << " evidence=";
         for (size_t index = 0; index < finding.evidence_ids.size(); ++index) output << (index ? "," : "") << finding.evidence_ids[index];
         output << '\n' << "  " << finding.reason << '\n';
+        for (const auto& match : finding.signature_matches) {
+            output << "  Signature " << match.signature << ": " << match.signal << '=' << escaped_value(match.value) << " evidence=";
+            for (size_t index = 0; index < match.evidence_ids.size(); ++index) output << (index ? "," : "") << match.evidence_ids[index];
+            output << '\n' << "  Reference: " << match.source << '\n';
+        }
     }
     if (report.findings.empty()) output << "No retained evidence matches. Status evidence requires a server-list ping through this proxy.\n";
     output << "Use fingerprint-evidence [session] for the original claims and packet provenance.\n";

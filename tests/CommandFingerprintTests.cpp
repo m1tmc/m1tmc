@@ -127,7 +127,7 @@ void test_root_graph_and_provenance() {
     require(evidence.first.play_sequence == 12 && evidence.last.play_sequence == 19 && evidence.sample.payload == packet.payload, "Tree evidence must preserve first original and last sequence provenance.");
     const auto report = analyze_fingerprint(snapshot);
     require(finding(report, "command.root", "essentials:home") && finding(report, "command.namespace", "essentials") && !finding(report, "command.root", "vulcan"), "Namespaces must come from root literals, not argument labels or orphan nodes.");
-    require(std::ranges::all_of(report.findings, [](const auto& row) { return row.evidence_ids == vector<uint64_t>{1} && row.session == 4 && !row.confidence && row.kind != FingerprintFindingKind::Inferred; }), "Command exposure must link to the original tree without inventing plugin identity or confidence.");
+    require(std::ranges::all_of(report.findings, [](const auto& row) { return row.evidence_ids == vector<uint64_t>{1} && row.session == 4 && (row.key == "plugin.candidate" ? row.value == "Essentials family" && row.confidence == m1tmc::FingerprintConfidence::Medium : !row.confidence && row.kind != FingerprintFindingKind::Inferred); }), "Root exposure must preserve its provenance and keep catalog candidates separate from advertised facts.");
     const auto description = describe_fingerprint_packet(evidence);
     require(description.contains("Name: declare_commands") && description.contains("root index: 3") && description.contains("essentials:home") && !description.contains("Name: custom_payload"), "Tree inspection must identify the actual packet type.");
     record(collector, tree({root({1}), literal("essentials:home")}), 5, 1);
@@ -238,7 +238,7 @@ void test_archives_and_comparison() {
     FingerprintCollector legacy; vector<byte> status; text(status, R"({"version":{"name":"Paper","protocol":772}})");
     legacy.record(status, {2, {772, ProtocolState::Status, PacketDirection::ServerToClient}, 0, {}, 100});
     auto old = json::parse(*encode_fingerprint_archive(*make_fingerprint_archive(legacy.snapshot(), 2)));
-    old["analysis_version"] = 1; old["report"].erase("omitted_findings");
+    old["analysis_version"] = 1; old["report"].erase("omitted_findings"); old["report"].erase("signature_catalog");
     const auto old_loaded = decode_fingerprint_archive(old.dump());
     require(old_loaded && finding(analyze_fingerprint(old_loaded->snapshot), "software.family", "Paper"), "M18.4 files must stay readable with the same original findings.");
     record(legacy, suggestions({"vulcan", "Alice"}), 2);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -18,6 +19,7 @@ using std::istringstream;
 using std::min;
 using std::move;
 using std::optional;
+using std::set;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -121,10 +123,13 @@ void TuiFingerprint::rebuild() {
     const auto query = folded(filter);
     for (size_t index = 0; index < findings.findings.size(); ++index) {
         const auto& finding = findings.findings[index];
-        const auto text = folded(finding.key + " " + finding.value + " " + string(fingerprint_finding_kind_name(finding.kind)) + " " + (finding.confidence ? string(fingerprint_confidence_name(*finding.confidence)) : ""));
+        auto text = folded(finding.key + " " + finding.value + " " + string(fingerprint_finding_kind_name(finding.kind)) + " " + (finding.confidence ? string(fingerprint_confidence_name(*finding.confidence)) : ""));
+        for (const auto& match : finding.signature_matches) text += " " + folded(match.signature + " " + match.signal + " " + match.value);
         if ((!session || finding.session == session) && (query.empty() || text.contains(query))) finding_rows.push_back(index);
     }
     std::stable_sort(finding_rows.begin(), finding_rows.end(), [&](size_t left, size_t right) { return finding_order(findings.findings[left].kind) < finding_order(findings.findings[right].kind); });
+    set<uint64_t> supporting;
+    for (const auto index : finding_rows) supporting.insert(findings.findings[index].evidence_ids.begin(), findings.findings[index].evidence_ids.end());
     const auto& source = evidence_snapshot();
     for (size_t index = 0; index < min(source.entries.size(), size_t{128}); ++index) {
         const auto& evidence = source.entries[index];
@@ -138,7 +143,7 @@ void TuiFingerprint::rebuild() {
         if (session && evidence.first.session != session) continue;
         if (parent) {
             if (evidence.first.session != parent->session || std::ranges::find(parent->evidence_ids, evidence.id) == parent->evidence_ids.end()) continue;
-        } else if (!query.empty() && !folded(string(fingerprint_signal_name(evidence.signal)) + " " + evidence.value).contains(query)) continue;
+        } else if (!query.empty() && !supporting.contains(evidence.id) && !folded(string(fingerprint_signal_name(evidence.signal)) + " " + evidence.value).contains(query)) continue;
         evidence_rows.push_back(index);
     }
     const size_t count = view == View::Findings ? finding_rows.size() : evidence_rows.size();
@@ -418,6 +423,12 @@ vector<string> TuiFingerprint::details() const {
     vector<string> result{"Session: " + to_string(finding->session), "Kind: " + string(fingerprint_finding_kind_name(finding->kind)), "Key: " + finding->key, "Value: " + escaped_value(finding->value)};
     if (finding->confidence) result.push_back("Confidence: " + string(fingerprint_confidence_name(*finding->confidence)) + " (inference strength; installation is unverified)");
     result.push_back("Reason: " + finding->reason);
+    if (!finding->signature_matches.empty()) result.push_back("Signature catalog: " + findings.signature_catalog);
+    for (const auto& match : finding->signature_matches) {
+        result.push_back("Signature: " + match.signature);
+        result.push_back("Matched: " + match.signal + "=" + escaped_value(match.value));
+        result.push_back("Reference: " + match.source);
+    }
     string ids = "Evidence IDs: ";
     for (const auto id : finding->evidence_ids) ids += (ids.back() == ' ' ? "" : ", ") + to_string(id);
     result.push_back(move(ids));

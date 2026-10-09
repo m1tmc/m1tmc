@@ -117,12 +117,22 @@ FingerprintStats read_stats(const json& value) {
     return {static_cast<size_t>(unsigned_number(value.at("evidence"), 128)), static_cast<size_t>(unsigned_number(value.at("payload_bytes"), 1024 * 1024)), unsigned_number(value.at("relevant_packets")), unsigned_number(value.at("malformed_packets")), unsigned_number(value.at("skipped_packets")), unsigned_number(value.at("evicted_evidence")), unsigned_number(value.at("rejected_signals"))};
 }
 
-json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 2) {
-    const auto report = analyze_fingerprint(snapshot);
+json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 3) {
+    FingerprintAnalysisLimits limits;
+    limits.signatures = version >= 3;
+    const auto report = analyze_fingerprint(snapshot, limits);
     json findings = json::array();
-    for (const auto& finding : report.findings) findings.push_back({{"session", finding.session}, {"kind", fingerprint_finding_kind_name(finding.kind)}, {"key", finding.key}, {"value", finding.value}, {"reason", finding.reason}, {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)}, {"evidence_ids", finding.evidence_ids}});
+    for (const auto& finding : report.findings) {
+        json row{{"session", finding.session}, {"kind", fingerprint_finding_kind_name(finding.kind)}, {"key", finding.key}, {"value", finding.value}, {"reason", finding.reason}, {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)}, {"evidence_ids", finding.evidence_ids}};
+        if (version >= 3 && !finding.signature_matches.empty()) {
+            row["signature_matches"] = json::array();
+            for (const auto& match : finding.signature_matches) row["signature_matches"].push_back({{"signature", match.signature}, {"signal", match.signal}, {"value", match.value}, {"source", match.source}, {"evidence_ids", match.evidence_ids}});
+        }
+        findings.push_back(move(row));
+    }
     json result{{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"findings", move(findings)}};
     if (version >= 2) result["omitted_findings"] = report.omitted_findings;
+    if (version >= 3) result["signature_catalog"] = report.signature_catalog;
     return result;
 }
 
@@ -196,7 +206,7 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
         validate(archive);
         json evidence = json::array();
         for (const auto& entry : archive.snapshot.entries) evidence.push_back({{"id", entry.id}, {"signal", fingerprint_signal_name(entry.signal)}, {"value", entry.value}, {"observations", entry.observations}, {"first", source_json(entry.first)}, {"last", source_json(entry.last)}, {"original", {{"packet_id", entry.sample.identifier}, {"payload_hex", payload_hex(entry.sample.payload)}}}});
-        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 2}, {"saved_at_unix_us", archive.saved_at_unix_us}, {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)}, {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
+        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 3}, {"saved_at_unix_us", archive.saved_at_unix_us}, {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)}, {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
         auto result = document.dump(2, ' ', true) + '\n';
         check(result.size() <= MAXIMUM_FILE_BYTES, "Fingerprint export exceeds the 4 MiB file limit.");
         return result;
@@ -216,7 +226,7 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
         });
         check(!duplicate, "Duplicate JSON keys are not allowed.");
         const auto analysis_version = unsigned_number(document.at("analysis_version"));
-        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && (analysis_version == 1 || analysis_version == 2), "Unsupported fingerprint schema or analysis version.");
+        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && analysis_version >= 1 && analysis_version <= 3, "Unsupported fingerprint schema or analysis version.");
         FingerprintArchive archive;
         archive.snapshot.enabled = true;
         archive.target = text_value(document.at("target"), 512);

@@ -200,6 +200,31 @@ void test_command_evidence_navigation() {
     require(!browser.visible && !fixture.draft_commands, "Closing command inspection must preserve read-only browsing without creating drafts or sending packets.");
 }
 
+void test_signature_evidence_navigation() {
+    Fixture fixture;
+    add_command_fixture(fixture);
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    browser.key('/');
+    type(browser, "vulcan.command\n");
+    const auto* candidate = browser.selected_finding();
+    require(candidate && candidate->key == "anticheat.candidate" && candidate->value == "Vulcan" && candidate->kind == FingerprintFindingKind::Inferred, "Signature identifiers must be searchable without turning candidates into advertised installation facts.");
+    auto screen = browser.render(vector<string>(50), 200);
+    require(contains(screen, "Confidence: low") && contains(screen, "Signature: vulcan.command") && contains(screen, "Matched: command.root=") && contains(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") && contains(screen, "findings 1 | evidence 1"), "Signature details must expose confidence, exact input, primary reference and the matching original evidence count.");
+    browser.key('\r'); browser.key('\r');
+    screen = browser.render(vector<string>(40), 180);
+    require(contains(screen, "Name: declare_commands") && contains(screen, "play-sequence=950"), "Signature navigation must open the same owning received packet with its sequence provenance.");
+    browser.key('u'); browser.key('e');
+    require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot") && !fixture.draft_commands, "Identity evidence inspection must not create drafts or send probes.");
+    browser.key('b'); browser.key('b'); browser.key('b');
+    browser.key('/'); browser.key(21); type(browser, "plugin.candidate\n");
+    require(browser.selected_finding() && browser.selected_finding()->value == "Essentials family", "Plugin-family candidates must remain available in their own filter group.");
+    fixture.sessions.clear();
+    browser.refresh();
+    require(browser.selected_finding() && browser.selected_finding()->evidence_ids.size() == 1, "Signature evidence must remain inspectable after the source session closes.");
+    browser.close();
+}
+
 void test_findings_and_closed_sessions() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
@@ -479,6 +504,7 @@ int main(int count, char** arguments) {
             test_malformed_and_large_packet_display();
             test_saved_snapshots_and_comparison();
             test_command_evidence_navigation();
+            test_signature_evidence_navigation();
             cout << "Fingerprint browser tests passed.\n";
         }
         return 0;

@@ -14,6 +14,14 @@ namespace m1tmc {
 enum class FingerprintFindingKind { Advertised, Observed, Inferred, Conflict };
 enum class FingerprintConfidence { Low, Medium };
 
+struct FingerprintSignatureMatch {
+    std::string signature;
+    std::string signal;
+    std::string value;
+    std::string source;
+    std::vector<std::uint64_t> evidence_ids;
+};
+
 struct FingerprintFinding {
     std::uint64_t session = 0;
     FingerprintFindingKind kind = FingerprintFindingKind::Observed;
@@ -22,12 +30,14 @@ struct FingerprintFinding {
     std::string reason;
     std::optional<FingerprintConfidence> confidence;
     std::vector<std::uint64_t> evidence_ids;
+    std::vector<FingerprintSignatureMatch> signature_matches = {};
 };
 
 struct FingerprintAnalysisLimits {
     std::size_t evidence = 128;
     std::size_t value_bytes = 512;
     std::size_t findings = 1024;
+    bool signatures = true;
 };
 
 struct FingerprintReport {
@@ -37,6 +47,7 @@ struct FingerprintReport {
     std::size_t omitted_evidence = 0;
     std::size_t omitted_findings = 0;
     std::vector<FingerprintFinding> findings;
+    std::string signature_catalog;
 };
 
 std::string_view fingerprint_finding_kind_name(FingerprintFindingKind kind);

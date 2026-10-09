@@ -38,7 +38,11 @@ expected<FingerprintArchive, string> select_session(const FingerprintArchive& ar
 
 vector<string> semantic_values(const vector<FingerprintFinding>& findings) {
     vector<string> values;
-    for (const auto& finding : findings) values.push_back(json{{"value", finding.value}, {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)}, {"reason", finding.reason}}.dump());
+    for (const auto& finding : findings) {
+        json matches = json::array();
+        for (const auto& match : finding.signature_matches) matches.push_back({{"signature", match.signature}, {"signal", match.signal}, {"value", match.value}, {"source", match.source}});
+        values.push_back(json{{"value", finding.value}, {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)}, {"reason", finding.reason}, {"signature_matches", move(matches)}}.dump());
+    }
     std::ranges::sort(values);
     return values;
 }
@@ -54,6 +58,7 @@ void describe_side(ostringstream& output, string_view name, const FingerprintArc
         output << " evidence=";
         for (size_t index = 0; index < finding.evidence_ids.size(); ++index) output << (index ? "," : "") << finding.evidence_ids[index];
         output << '\n' << "  " << finding.reason << '\n';
+        for (const auto& match : finding.signature_matches) output << "  Signature " << match.signature << ": " << match.signal << '=' << escaped_value(match.value) << '\n' << "  Reference: " << match.source << '\n';
     }
 }
 
