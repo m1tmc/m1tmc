@@ -14,6 +14,7 @@
 #include "transport/PacketWriteQueue.hpp"
 #include "control/PacketHistory.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/FingerprintCollector.hpp"
 #include "control/PacketInterception.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include <boost/asio/steady_timer.hpp>
@@ -72,11 +73,15 @@ public:
     std::string execute_packet_command(const ConsoleCommand& command);
 
     void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
+    void set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, std::uint64_t session);
 
 private:
     PacketReplacement script_replacement;
     ReplacementCompletion replacement_completion;
     std::function<void(const PlayPacketEvent&)> packet_observer;
+    std::shared_ptr<FingerprintCollector> fingerprint_collector;
+    std::uint64_t fingerprint_session = 0;
+    void observe_fingerprint(const MinecraftFrame& frame);
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
     static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
     

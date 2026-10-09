@@ -17,6 +17,7 @@
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketHistory.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/FingerprintCollector.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
 #include <memory>
@@ -54,6 +55,7 @@ public:
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter);
     EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false);
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0);
+    FingerprintSnapshot fingerprint_snapshot(std::uint64_t number = 0) const;
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 
@@ -66,6 +68,7 @@ private:
     std::shared_ptr<PacketObserver> packet_observer = std::make_shared<PacketObserver>();
     void accept_client();
     bool history_enabled = false;
+    std::shared_ptr<FingerprintCollector> fingerprint_collector;
     bool stopping = false;
     void prune_sessions();
 

@@ -105,6 +105,7 @@ add_executable(
 )
 
 target_sources(m1tmc PRIVATE src/research/EntityTracker.cpp src/control/EntityInspection.cpp)
+target_sources(m1tmc PRIVATE src/research/FingerprintCollector.cpp src/control/FingerprintInspection.cpp)
 target_sources(m1tmc PRIVATE src/ui/TuiEntities.cpp)
 target_include_directories(m1tmc PRIVATE src ${BOOST_INCLUDE_DIRECTORY})
 target_link_libraries(
@@ -130,6 +131,22 @@ if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 include(CTest)
+
+if(BUILD_TESTING)
+    add_executable(m1tmc_fingerprint_tests tests/FingerprintTests.cpp src/research/FingerprintCollector.cpp src/control/FingerprintInspection.cpp src/control/ConsoleCommand.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameDecoder.cpp src/codec/MinecraftFrameEncoder.cpp src/crypto/AesCfb8Cipher.cpp)
+    target_include_directories(m1tmc_fingerprint_tests PRIVATE src)
+    target_link_libraries(m1tmc_fingerprint_tests PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto ZLIB::ZLIB)
+    if(MSVC)
+        target_compile_options(m1tmc_fingerprint_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_fingerprint_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_fingerprint_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_fingerprint_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME fingerprint_tests COMMAND m1tmc_fingerprint_tests)
+endif()
 
 if(BUILD_TESTING)
     add_executable(m1tmc_entity_tracker_tests tests/EntityTrackerTests.cpp src/research/EntityTracker.cpp src/control/EntityInspection.cpp src/control/ConsoleCommand.cpp src/protocol/play/PlayPacketName.cpp)

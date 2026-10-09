@@ -18,13 +18,6 @@ using std::move;
 using std::span;
 using std::unexpected;
 
-namespace {
-
-constexpr int32_t STATUS_INFORMATION_PACKET_IDENTIFIER = 0x00;
-constexpr int32_t STATUS_PING_PACKET_IDENTIFIER = 0x01;
-
-}
-
 expected<StatusPacketType, StatusPacketDecodeError> decode_status_packet_type(span<const byte> packet_data) {
     PacketReader packet_reader(packet_data);
     const auto packet_identifier = packet_reader.read_varint();

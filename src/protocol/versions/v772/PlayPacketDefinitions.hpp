@@ -236,6 +236,7 @@ consteval int32_t find_play_packet_identifier(span<const string_view> names, str
 inline constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "difficulty");
 inline constexpr int32_t SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "held_item_slot");
 inline constexpr int32_t CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "keep_alive");
+inline constexpr int32_t CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "custom_payload");
 inline constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "keep_alive");
 
 constexpr bool supports_play_context(const PacketContext& context) {

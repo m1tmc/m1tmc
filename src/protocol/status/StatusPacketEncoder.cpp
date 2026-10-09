@@ -16,12 +16,6 @@ using std::int32_t;
 using std::unexpected;
 using std::vector;
 
-namespace {
-
-constexpr int32_t STATUS_INFORMATION_PACKET_IDENTIFIER = 0x00;
-
-}
-
 expected<vector<byte>, StatusPacketEncodeError> encode_status_response_packet(const StatusResponsePacket& status_response_packet) {
     if (status_response_packet.response_json.size() > MAXIMUM_STATUS_RESPONSE_BYTE_COUNT) {
         return unexpected(StatusPacketEncodeError::ResponseTooLarge);

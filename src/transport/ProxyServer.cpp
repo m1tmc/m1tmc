@@ -1,6 +1,7 @@
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxySession.hpp"
 #include "control/ConsoleCommand.hpp"
+#include "control/FingerprintInspection.hpp"
 #include <sstream>
 
 #include <iostream>
@@ -16,6 +17,7 @@ using boost::system::error_code;
 using std::cout;
 using std::expected;
 using std::string;
+using std::to_string;
 using std::uint64_t;
 using std::unexpected;
 using std::make_shared;
@@ -67,6 +69,10 @@ EntityHistorySnapshot ProxyServer::entity_history_snapshot(std::uint64_t number,
     const auto found = sessions.find(number);
     if (found != sessions.end()) if (const auto session = found->second.lock(); session && !session->is_closed()) return session->entity_history_snapshot(id, generation);
     return {};
+}
+
+FingerprintSnapshot ProxyServer::fingerprint_snapshot(uint64_t number) const {
+    return fingerprint_collector ? fingerprint_collector->snapshot(number) : FingerprintSnapshot{};
 }
 
 InterceptionSnapshot ProxyServer::interception_snapshot(std::uint64_t number) {
@@ -132,6 +138,7 @@ std::string ProxyServer::draft_command(std::uint64_t number, const DraftCommand&
 
 void ProxyServer::enable_history() {
     history_enabled = true;
+    if (!fingerprint_collector) fingerprint_collector = make_shared<FingerprintCollector>();
 }
 
 void ProxyServer::start() {
@@ -183,6 +190,7 @@ void ProxyServer::accept_client() {
         prune_sessions();
         const auto number = next_session++;
         sessions.emplace(number, current_session);
+        current_session->set_fingerprint_collector(fingerprint_collector, number);
         current_session->set_packet_observer([observer = packet_observer, number](const PlayPacketEvent& event) {
             if (*observer) (*observer)(number, event);
         });
@@ -230,8 +238,11 @@ std::string ProxyServer::execute_command(std::string_view text) {
         return command.error();
     }
     prune_sessions();
+    if (command->action == ConsoleAction::Fingerprint) {
+        return "Upstream: " + upstream_target.host + ':' + to_string(upstream_target.port) + '\n' + describe_fingerprint(fingerprint_snapshot(command->session));
+    }
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]";
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (retained passive server evidence, including closed Status sessions)";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

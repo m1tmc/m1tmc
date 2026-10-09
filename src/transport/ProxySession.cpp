@@ -798,7 +798,21 @@ void ProxySession::set_packet_observer(std::function<void(const PlayPacketEvent&
     packet_observer = std::move(observer);
 }
 
+void ProxySession::set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, uint64_t session) {
+    fingerprint_collector = move(collector);
+    fingerprint_session = session;
+}
+
+void ProxySession::observe_fingerprint(const MinecraftFrame& frame) {
+    if (!fingerprint_collector) return;
+    FingerprintSource source;
+    source.session = fingerprint_session;
+    source.context = {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient};
+    fingerprint_collector->record_frame(frame.packet_data, source);
+}
+
 void ProxySession::publish_event(PlayPacketEvent event) {
+    if (fingerprint_collector) fingerprint_collector->record_play(event, fingerprint_session);
     if (entity_tracker) entity_tracker->record(event);
     if (packet_observer) packet_observer(event);
     if (event.delivery && event.delivery->held_sequence) last_interception_write = event.delivery;
@@ -1004,6 +1018,7 @@ void ProxySession::process_server_status_data(span<const std::byte> received_dat
 }
 
 optional<vector<std::byte>> ProxySession::process_server_status_frame(const MinecraftFrame& frame) {
+    observe_fingerprint(frame);
     const auto packet_type_result = decode_status_packet_type(frame.packet_data);
 
     if (!packet_type_result) {
@@ -1418,6 +1433,7 @@ void ProxySession::process_server_configuration_data(span<const std::byte> recei
         }
 
         const MinecraftFrame decoded_packet_frame{move(decoded_packet_data)};
+        observe_fingerprint(decoded_packet_frame);
         const auto packet_identifier = decode_configuration_packet_identifier(decoded_packet_frame.packet_data);
 
         if (!packet_identifier) {
@@ -1669,6 +1685,7 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
 }
 
 void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& frame) {
+    observe_fingerprint(frame);
     const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
 
     if (!packet_identifier) {
@@ -1700,6 +1717,7 @@ void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& fram
 }
 
 void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
+    observe_fingerprint(frame);
     const auto packet_type_result = decode_status_packet_type(frame.packet_data);
 
     if (!packet_type_result) {

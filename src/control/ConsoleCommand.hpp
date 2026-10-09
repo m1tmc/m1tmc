@@ -10,7 +10,7 @@
 
 namespace m1tmc {
 
-enum class ConsoleAction { Help, Sessions, Send, History, Inspect, Replay, DraftCreate, DraftList, DraftInspect, DraftEdit, DraftEditField, DraftSend, DraftDelete, DraftCompare, DraftReset, InterceptArm, InterceptInspect, InterceptForward, InterceptDrop, InterceptOff, InterceptEdit, InterceptEditField, InterceptReset, InterceptCompare, Entities, EntityHistory };
+enum class ConsoleAction { Help, Sessions, Send, History, Inspect, Replay, DraftCreate, DraftList, DraftInspect, DraftEdit, DraftEditField, DraftSend, DraftDelete, DraftCompare, DraftReset, InterceptArm, InterceptInspect, InterceptForward, InterceptDrop, InterceptOff, InterceptEdit, InterceptEditField, InterceptReset, InterceptCompare, Entities, EntityHistory, Fingerprint };
 
 struct ConsoleCommand {
     ConsoleAction action;

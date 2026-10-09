@@ -115,6 +115,13 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
     if (action == "set-field" || action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
     }
+    if (action == "fingerprint") {
+        ConsoleCommand command{ConsoleAction::Fingerprint};
+        if (input >> session) {
+            if (!parse_positive_number(session, command.session) || (input >> extra)) return unexpected("Use: fingerprint [session]");
+        }
+        return command;
+    }
     if (action == "entities" || action == "entity-history") {
         ConsoleCommand command{action == "entities" ? ConsoleAction::Entities : ConsoleAction::EntityHistory};
         if (!(input >> session) || !parse_positive_number(session, command.session)) return unexpected("Session must be a positive integer.");
