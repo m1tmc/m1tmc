@@ -1,14 +1,17 @@
 #pragma once
 
 #include "research/EntityTracker.hpp"
+#include "ui/TuiByteInspector.hpp"
 
+#include <expected>
 #include <functional>
 
 namespace m1tmc {
 
 struct EntityWorkspaceAccess {
-    std::function<EntitySnapshot(std::uint64_t, std::string_view, bool)> snapshot;
-    std::function<EntityHistorySnapshot(std::uint64_t, std::int32_t, std::uint64_t)> history;
+    std::function<EntitySnapshot(std::uint64_t, std::string_view, bool)> snapshot = {};
+    std::function<EntityHistorySnapshot(std::uint64_t, std::int32_t, std::uint64_t)> history = {};
+    std::function<std::expected<PacketHistoryEntry, std::string>(std::uint64_t, std::uint64_t)> packet = {};
 };
 
 class TuiEntities {
@@ -25,7 +28,9 @@ public:
     bool input_active() const;
     const EntityRecord* selected_entity() const;
     const EntityHistoryEntry* selected_event() const;
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
+    std::optional<PacketHistoryEntry> packet_for_draft();
+    void report(std::string message);
+    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns);
     bool visible = false;
 
 private:
@@ -34,8 +39,15 @@ private:
     void open_history();
     void change_lifetime(int offset);
     void clear_selection();
+    void clear_packet();
+    bool retain_packet();
+    void open_packet(bool bytes);
     std::vector<std::string> details() const;
 
+    TuiByteInspector inspector;
+    std::optional<PacketHistoryEntry> packet;
+    std::vector<std::string> packet_description;
+    bool packet_view = false;
     EntityWorkspaceAccess access;
     std::optional<std::uint64_t> session;
     EntitySnapshot entities;

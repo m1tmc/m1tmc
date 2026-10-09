@@ -511,6 +511,7 @@ int main(int argument_count, char* argument_values[]) {
             m1tmc::EntityWorkspaceAccess entities;
             entities.snapshot = [&proxy_server](auto number, std::string_view filter, bool include_closed) { return proxy_server.entity_snapshot(number, filter, include_closed); };
             entities.history = [&proxy_server](auto number, std::int32_t id, std::uint64_t generation) { return proxy_server.entity_history_snapshot(number, id, generation); };
+            entities.packet = [&proxy_server](auto number, std::uint64_t sequence) { return proxy_server.packet_snapshot(number, sequence); };
             tui->set_entity_workspace(move(entities));
             tui->start();
         }

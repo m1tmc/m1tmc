@@ -42,6 +42,10 @@ using boost::asio::io_context;
 using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::cout;
+using std::expected;
+using std::string;
+using std::uint64_t;
+using std::unexpected;
 using std::move;
 using std::osyncstream;
 using std::size_t;
@@ -753,6 +757,13 @@ EntityHistorySnapshot ProxySession::entity_history_snapshot(std::int32_t id, std
 
 DraftWorkspaceSnapshot ProxySession::draft_snapshot() const {
     return {packet_drafts.snapshot(), draft_sends};
+}
+
+expected<PacketHistoryEntry, string> ProxySession::packet_snapshot(uint64_t sequence) const {
+    if (connection_closed) return unexpected("Session is no longer active.");
+    const auto packet = packet_history ? packet_history->find(sequence) : nullopt;
+    if (!packet) return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+    return *packet;
 }
 
 std::expected<std::uint64_t, std::string> ProxySession::create_draft(const PacketHistoryEntry& entry) {

@@ -231,6 +231,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (entities.visible) {
             if (value == 4 || (value == 'q' && !entities.input_active())) context.stop();
             else if (value == '\t' && !entities.input_active()) { model.next_session(); entities.refresh(model.session); }
+            else if (value == 'n' && !entities.input_active()) {
+                const auto packet = entities.packet_for_draft();
+                if (packet) {
+                    repeater.refresh(model.session);
+                    repeater.create(*packet);
+                    if (repeater.visible) entities.close();
+                    else entities.report(repeater.message);
+                }
+            }
             else entities.key(value);
             return;
         }

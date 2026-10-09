@@ -1,5 +1,7 @@
 #include "ui/TuiEntities.hpp"
 #include "ui/TuiModel.hpp"
+#include "control/PacketInspection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -10,6 +12,8 @@ namespace m1tmc {
 
 using std::clamp;
 using std::int32_t;
+using std::istringstream;
+using std::getline;
 using std::min;
 using std::move;
 using std::optional;
@@ -45,6 +49,7 @@ size_t shifted(size_t index, int offset, size_t count) {
 TuiEntities::TuiEntities(EntityWorkspaceAccess access) : access(move(access)) {}
 
 void TuiEntities::clear_selection() {
+    clear_packet();
     selected = lifetime_index = event_index = detail_offset = matching_lifetimes = 0;
     history_id.reset();
     history_generation = 0;
@@ -52,6 +57,50 @@ void TuiEntities::clear_selection() {
     timeline = {};
     lifetimes.clear();
 }
+
+void TuiEntities::clear_packet() {
+    inspector.close();
+    packet.reset();
+    packet_description.clear();
+    packet_view = false;
+}
+
+bool TuiEntities::retain_packet() {
+    const auto* event = selected_event();
+    if (!session || !event) { message = "Select a retained entity event first."; return false; }
+    if (packet && packet->sequence == event->sequence) return true;
+    clear_packet();
+    if (!access.packet) { message = "Raw packet lookup is unavailable for this session."; return false; }
+    auto retained = access.packet(*session, event->sequence);
+    if (!retained) { message = retained.error(); return false; }
+    if (retained->sequence != event->sequence || retained->injected || retained->context.state != ProtocolState::Play || !is_supported_interception_protocol(retained->context.protocol_version) || retained->context.direction != event->direction || retained->packet.identifier != event->packet_id) {
+        message = "Retained packet does not match this entity event. Nothing opened or sent.";
+        return false;
+    }
+    if (retained->packet.payload.size() > 65536) { message = "Packet exceeds the 64 KiB inspection limit. Timeline metadata remains available."; return false; }
+    packet = move(*retained);
+    paused = true;
+    message.clear();
+    return true;
+}
+
+void TuiEntities::open_packet(bool bytes) {
+    if (!retain_packet()) return;
+    packet_view = true;
+    detail_offset = 0;
+    if (packet_description.empty()) {
+        istringstream description(describe_packet(packet->packet, packet->context));
+        for (string line; getline(description, line);) packet_description.push_back(move(line));
+    }
+    if (bytes) inspector.open(*session, *packet, "entity event " + to_string(packet->sequence) + " original");
+    else inspector.close();
+}
+
+optional<PacketHistoryEntry> TuiEntities::packet_for_draft() {
+    return retain_packet() ? packet : optional<PacketHistoryEntry>{};
+}
+
+void TuiEntities::report(string text) { message = move(text); }
 
 void TuiEntities::open(optional<uint64_t> next_session) {
     close();
@@ -131,6 +180,7 @@ void TuiEntities::change_lifetime(int offset) {
     if (!history_id || lifetimes.empty()) return;
     lifetime_index = shifted(lifetime_index, offset, lifetimes.size());
     history_generation = lifetimes[lifetime_index].generation;
+    clear_packet();
     event_index = detail_offset = 0;
     timeline = {};
     reload_history();
@@ -149,6 +199,9 @@ const EntityHistoryEntry* TuiEntities::selected_event() const {
 
 void TuiEntities::navigate(int offset) {
     if (editing_filter) return;
+    if (inspector.visible) { inspector.key(offset < 0 ? 'k' : 'j'); return; }
+    if (packet_view) { detail_offset = shifted(detail_offset, offset, 8192); return; }
+    clear_packet();
     if (history_id) event_index = shifted(event_index, offset, timeline.entries.size());
     else selected = shifted(selected, offset, entities.entries.size());
     detail_offset = 0;
@@ -170,6 +223,18 @@ void TuiEntities::paste_character(unsigned char value) {
 
 void TuiEntities::escape(string_view sequence) {
     if (editing_filter) return;
+    if (inspector.visible) {
+        if (sequence == "\x1b[A" || sequence == "\x1bOA") inspector.key('k');
+        else if (sequence == "\x1b[B" || sequence == "\x1bOB") inspector.key('j');
+        else if (sequence == "\x1b[D" || sequence == "\x1bOD") inspector.key('h');
+        else if (sequence == "\x1b[C" || sequence == "\x1bOC") inspector.key('l');
+        else if (sequence == "\x1b[5~") inspector.key('[');
+        else if (sequence == "\x1b[6~") inspector.key(']');
+        else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") inspector.key('0');
+        else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") inspector.key('$');
+        return;
+    }
+    if (packet_view && (sequence == "\x1b[D" || sequence == "\x1bOD" || sequence == "\x1b[C" || sequence == "\x1bOC")) return;
     if (sequence == "\x1b[A" || sequence == "\x1bOA") navigate(-1);
     else if (sequence == "\x1b[B" || sequence == "\x1bOB") navigate(1);
     else if (sequence == "\x1b[5~") navigate(-10);
@@ -195,6 +260,18 @@ void TuiEntities::key(unsigned char value) {
         else paste_character(value);
         return;
     }
+    if (inspector.visible) {
+        if (value == 'u' || value == 'b') inspector.close();
+        else inspector.key(value);
+        return;
+    }
+    if (packet_view) {
+        if (value == 'b') { clear_packet(); detail_offset = 0; message.clear(); }
+        else if (value == 'u') open_packet(true);
+        else if (value == 'j' || value == 'k') navigate(value == 'j' ? 1 : -1);
+        else if (value == '{' || value == '}') detail_offset = shifted(detail_offset, value == '{' ? -5 : 5, 8192);
+        return;
+    }
     if (value == 'j') navigate(1);
     else if (value == 'k') navigate(-1);
     else if (value == '[') change_lifetime(-1);
@@ -204,6 +281,9 @@ void TuiEntities::key(unsigned char value) {
         paused = true;
     } else if (value == '\r' || value == '\n') {
         if (!history_id) open_history();
+        else open_packet(false);
+    } else if (value == 'u' && history_id) {
+        open_packet(true);
     } else if (value == 'b' && history_id) {
         history_id.reset();
         timeline = {};
@@ -238,6 +318,20 @@ void TuiEntities::key(unsigned char value) {
 
 vector<string> TuiEntities::details() const {
     vector<string> lines;
+    if (packet_view && packet) {
+        const auto* event = selected_event();
+        lines.push_back("Original received packet | sequence " + to_string(packet->sequence));
+        lines.push_back(string(packet->context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | protocol " + to_string(packet->context.protocol_version) + " | " + packet_id(packet->packet.identifier) + " | " + to_string(packet->packet.payload.size()) + " payload bytes");
+        if (event) {
+            lines.push_back("Entity " + to_string(event->id) + " | lifetime " + to_string(event->generation) + " | world " + to_string(event->world));
+            lines.push_back("Name at event: " + event->name.value_or("unknown"));
+            lines.push_back("UUID at event: " + event->uuid.value_or("unknown"));
+        }
+        lines.emplace_back("Pinned original snapshot; automatic transform results are not shown here.");
+        lines.emplace_back("");
+        lines.insert(lines.end(), packet_description.begin(), packet_description.end());
+        return lines;
+    }
     const auto* entity = selected_entity();
     if (entity) {
         lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
@@ -263,12 +357,19 @@ vector<string> TuiEntities::details() const {
     return lines;
 }
 
-vector<string> TuiEntities::render(vector<string> screen, size_t columns) const {
+vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
     if (screen.size() < 24 || columns < 80) return {"Entity browser requires at least 80 columns and 24 rows."};
     const auto capture = screen[screen.size() - 6];
+    if (inspector.visible) {
+        screen = inspector.render(move(screen), columns);
+        screen.back() = "u/b: packet details | n: create draft | Esc packets | Read-only original | q quit";
+        if (!message.empty()) screen[screen.size() - 3] = message;
+        for (auto& line : screen) line = terminal_text(line, columns - 1);
+        return screen;
+    }
     std::ranges::fill(screen, "");
     const size_t width = columns - 1;
-    screen[0] = "m1tmc | ENTITIES | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
+    screen[0] = "m1tmc | " + string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
     screen[1] = "Received originals only; injected sends excluded. Identity reflects observations.";
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
@@ -305,14 +406,14 @@ vector<string> TuiEntities::render(vector<string> screen, size_t columns) const 
     screen[screen.size() - 6] = capture;
     screen[screen.size() - 5] = "Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + "/" + to_string(stats.evicted_history);
     screen[screen.size() - 4] = "Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles);
-    screen[screen.size() - 3] = history_id ? "[ ] or Left/Right: lifetime | b: entities | { }: detail scroll" : "Enter: lifetime timeline | /: name/UUID/ID | a: open/all | x: clear";
+    screen[screen.size() - 3] = packet_view ? "u: byte inspector | n: create draft | b: timeline | { }: detail scroll" : history_id ? "Enter: packet | u: bytes | n: draft | [ ] lifetime | b: entities | { } scroll" : "Enter: lifetime timeline | /: name/UUID/ID | a: open/all | x: clear";
     if (editing_filter) {
         const string prefix = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";
         const size_t available = width > prefix.size() ? width - prefix.size() : 0;
         screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
         if (!message.empty()) screen[screen.size() - 3] = message;
     } else screen[screen.size() - 2] = message;
-    screen.back() = "Arrows/j/k PgUp/PgDn select | Space live/pause | Tab session | Esc packets";
+    screen.back() = packet_view ? "Arrows/j/k PgUp/PgDn scroll | Tab session | Esc packets | Nothing sent" : "Arrows/j/k PgUp/PgDn select | Space live/pause | Tab session | Esc packets";
     for (auto& line : screen) line = terminal_text(line, width);
     return screen;
 }

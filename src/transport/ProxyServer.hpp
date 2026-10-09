@@ -43,6 +43,7 @@ public:
 );
     InterceptionSnapshot interception_snapshot(std::uint64_t number);
     std::string interception_command(std::uint64_t number, const ConsoleCommand& command);
+    std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence);
     void start();
     void stop();
     void enable_history();

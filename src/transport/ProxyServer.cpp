@@ -14,6 +14,10 @@ using boost::asio::io_context;
 using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::cout;
+using std::expected;
+using std::string;
+using std::uint64_t;
+using std::unexpected;
 using std::make_shared;
 using std::move;
 using std::osyncstream;
@@ -100,6 +104,14 @@ DraftWorkspaceSnapshot ProxyServer::draft_snapshot(std::uint64_t number) {
         if (const auto session = found->second.lock(); session && !session->is_closed()) return session->draft_snapshot();
     }
     return {};
+}
+
+expected<PacketHistoryEntry, string> ProxyServer::packet_snapshot(uint64_t number, uint64_t sequence) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) {
+        if (const auto session = found->second.lock(); session && !session->is_closed()) return session->packet_snapshot(sequence);
+    }
+    return unexpected("Session is no longer active. Timeline metadata cannot supply packet bytes.");
 }
 
 std::expected<std::uint64_t, std::string> ProxyServer::create_draft(std::uint64_t number, const PacketHistoryEntry& entry) {

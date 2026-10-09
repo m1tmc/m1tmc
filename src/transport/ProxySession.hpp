@@ -54,6 +54,7 @@ public:
     InterceptionSnapshot interception_snapshot();
     void connect_to_server();
     void stop();
+    std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t sequence) const;
     bool is_closed() const;
     bool can_inject() const;
     SessionSnapshot snapshot(std::uint64_t number) const;
