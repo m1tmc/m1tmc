@@ -4,6 +4,7 @@
 #include "ui/TuiRepeater.hpp"
 #include "ui/TuiInterception.hpp"
 #include "ui/TuiScripts.hpp"
+#include "ui/TuiEntities.hpp"
 #include <boost/asio/io_context.hpp>
 
 #include <memory>
@@ -26,6 +27,7 @@ public:
     TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {}, StatusReader status = {}, InterceptionWorkspaceAccess interception = {}, ScriptWorkspaceAccess scripts = {});
     TerminalUi(boost::asio::io_context& context, TerminalView view);
     ~TerminalUi();
+    void set_entity_workspace(EntityWorkspaceAccess access);
     void start();
     void stop();
     static bool supported();

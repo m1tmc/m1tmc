@@ -508,6 +508,10 @@ int main(int argument_count, char* argument_values[]) {
                 return lines;
             };
             tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status), move(interception), move(scripts));
+            m1tmc::EntityWorkspaceAccess entities;
+            entities.snapshot = [&proxy_server](auto number, std::string_view filter, bool include_closed) { return proxy_server.entity_snapshot(number, filter, include_closed); };
+            entities.history = [&proxy_server](auto number, std::int32_t id, std::uint64_t generation) { return proxy_server.entity_history_snapshot(number, id, generation); };
+            tui->set_entity_workspace(move(entities));
             tui->start();
         }
         input_output_context.run();

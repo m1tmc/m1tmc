@@ -117,6 +117,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         sessions = {};
         history = {};
         status = {};
+        entities.close();
     }
 
     void read() {
@@ -132,6 +133,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void back() {
+        if (entities.visible) {
+            if (entities.input_active()) { entities.cancel_input(); return; }
+            entities.close();
+            if (model.bookmarks_only) model.toggle_bookmarks();
+            return;
+        }
         if (view.back) { view.back(); return; }
         if (inspector.input_active()) { inspector.key(27); return; }
         if (scripts.visible) { scripts.close(); if (model.bookmarks_only) model.toggle_bookmarks(); return; }
@@ -161,6 +168,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void navigate(int offset) {
+        if (entities.visible) { entities.navigate(offset); return; }
         if (view.navigate) { view.navigate(offset); return; }
         if (editing_filter || repeater.input_active() || intercept.input_active() || inspector.input_active()) return;
         if (log_view.visible) log_view.navigate(offset, logs);
@@ -183,6 +191,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (escape == "\x1b[200~") pasting = true;
                 else if (escape == "\x1b[201~") pasting = false;
                 else if (!pasting && view.escape) view.escape(escape);
+                else if (!pasting && entities.visible) entities.escape(escape);
                 else if (!pasting && scripts.visible) scripts.escape(escape);
                 else if (!pasting && inspector.input_active()) inspector.escape(escape);
                 else if (!pasting && repeater.input_active()) repeater.escape(escape);
@@ -207,6 +216,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (pasting) {
             if (view.paste) { view.paste(value); return; }
+            if (entities.visible) { entities.paste_character(value); return; }
             if (scripts.visible) { scripts.paste(value); return; }
             if (inspector.visible) { inspector.paste_character(value); return; }
             if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024 : 64)) filter_text.push_back(static_cast<char>(value));
@@ -216,6 +226,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (view.key) {
             if (view.key(value)) context.stop();
+            return;
+        }
+        if (entities.visible) {
+            if (value == 4 || (value == 'q' && !entities.input_active())) context.stop();
+            else if (value == '\t' && !entities.input_active()) { model.next_session(); entities.refresh(model.session); }
+            else entities.key(value);
             return;
         }
         if (scripts.visible) {
@@ -276,6 +292,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             repeater.visible = log_view.visible = status_view = help_view = false;
             intercept.close();
             scripts.open(model.session);
+        }
+        else if (value == 'E' && !repeater.visible && !intercept.visible && !log_view.visible && !status_view && !help_view) {
+            entities.open(model.session);
+            model.paused = true;
         }
         else if (value == 't') {
             if (intercept.visible && !log_view.visible && !status_view && !help_view) intercept.close();
@@ -360,6 +380,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Variable-length edits shift later bytes; comparison does not infer alignment.",
                 "Numeric interpretations are candidates, not decoded packet fields.",
                 "Tab switches active sessions. [ ] scroll packet fields/hex.",
+                "E opens entity identities and lifetimes; / filters name, UUID or exact ID.",
+                "Entity filters: 42 means exact ID; name:42 or uuid:42 matches those values.",
+                "Entities: Enter timeline, a open/all, [ ] lifetime, Space live/pause.",
+                "Entity timelines: { } scroll details; b entities; Esc packet list.",
                 "/ searches packet names (case-insensitive substring). Blank clears.",
                 "f filters one packet ID (decimal or 0x-prefixed hex). Blank clears.",
                 "h hides the selected packet type in its direction; x edits exclusions.",
@@ -433,6 +457,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             scripts.refresh(model.session);
             repeater.refresh(model.session);
             intercept.refresh(model.session);
+            entities.refresh(model.session);
             if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
         }
         if (!writing) {
@@ -452,6 +477,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 else if (status_view || help_view) lines = panel(move(lines), size.ws_col, capture);
                 if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
                 if (scripts.visible) lines = scripts.render(move(lines), size.ws_col);
+                if (entities.visible) lines = entities.render(move(lines), size.ws_col);
                 if (editing_filter && lines.size() >= 2) {
                     const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
                     const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
@@ -488,6 +514,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     HistorySnapshotReader history;
     DraftWorkspaceAccess drafts;
     TuiModel model;
+    TuiEntities entities;
     TuiRepeater repeater;
     TuiInterception intercept;
     TuiScripts scripts;
@@ -537,6 +564,10 @@ TerminalUi::~TerminalUi() {
 void TerminalUi::start() {
     state->read();
     state->tick();
+}
+
+void TerminalUi::set_entity_workspace(EntityWorkspaceAccess access) {
+    state->entities = TuiEntities(move(access));
 }
 
 void TerminalUi::stop() {

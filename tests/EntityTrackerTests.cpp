@@ -302,7 +302,7 @@ void test_bounds_and_commands() {
     const auto snapshot = tracker.snapshot();
     require(snapshot.stats.entities == 2 && snapshot.stats.profiles == 2 && snapshot.stats.history == 3 && snapshot.stats.evicted_entities == 1 && snapshot.stats.evicted_profiles == 1 && snapshot.stats.evicted_history == 1, "Identity, profile and history budgets must all remain bounded and report eviction.");
     require(tracker.snapshot("bOb").entries.front().name == "Bob", "Name filtering must ignore ASCII case.");
-    require(tracker.snapshot("000000000003").matches == 1, "UUID filtering must resolve observed profiles.");
+    require(tracker.snapshot("uuid:000000000003").matches == 1, "Explicit UUID filtering must resolve observed profiles.");
     EntityTracker small(EntityTrackerLimits{10, 10, 10, 1});
     small.record(spawn(1, 1, 1));
     require(small.snapshot().matches == 0 && small.snapshot().stats.skipped_packets == 1, "Oversized selected packets must not consume retention budgets.");

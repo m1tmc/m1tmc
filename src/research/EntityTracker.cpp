@@ -3,6 +3,7 @@
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -306,10 +307,29 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed)
     result.enabled = true;
     result.stats = stats();
     const auto match = folded(filter);
+    string_view query = match;
+    enum class Search { Any, Id, Name, Uuid };
+    Search search = Search::Any;
+    if (query.starts_with("id:")) { search = Search::Id; query.remove_prefix(3); }
+    else if (query.starts_with("name:")) { search = Search::Name; query.remove_prefix(5); }
+    else if (query.starts_with("uuid:")) { search = Search::Uuid; query.remove_prefix(5); }
+    else if (!query.empty()) {
+        auto digits = query;
+        if (digits.starts_with('-')) digits.remove_prefix(1);
+        if (!digits.empty() && std::ranges::all_of(digits, [](unsigned char value) { return value >= '0' && value <= '9'; })) search = Search::Id;
+    }
+    int32_t requested_id = 0;
+    if (search == Search::Id) {
+        const auto parsed = std::from_chars(query.data(), query.data() + query.size(), requested_id);
+        if (parsed.ec != std::errc{} || parsed.ptr != query.data() + query.size()) return result;
+    }
     vector<const EntityRecord*> selected;
     for (const auto& [generation, entity] : entities) {
         if (!include_removed && !open(entity.state)) continue;
-        if (!match.empty() && folded(entity.name.value_or("")).find(match) == string::npos && entity.uuid.value_or("").find(match) == string::npos && std::to_string(entity.id) != match) continue;
+        if (search == Search::Id && entity.id != requested_id) continue;
+        if (search == Search::Name && (!entity.name || folded(*entity.name).find(query) == string::npos)) continue;
+        if (search == Search::Uuid && (!entity.uuid || entity.uuid->find(query) == string::npos)) continue;
+        if (search == Search::Any && !query.empty() && folded(entity.name.value_or("")).find(query) == string::npos && entity.uuid.value_or("").find(query) == string::npos) continue;
         selected.push_back(&entity);
     }
     result.matches = selected.size();
