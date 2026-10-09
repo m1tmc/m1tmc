@@ -1,6 +1,7 @@
 #include "research/FingerprintAnalysis.hpp"
 #include "research/CommandEvidence.hpp"
 #include "research/FingerprintSignatures.hpp"
+#include "research/FingerprintContext.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
@@ -44,6 +45,8 @@ optional<ClaimDescription> claim_description(FingerprintSignal signal) {
         case FingerprintSignal::RegisteredChannel: return ClaimDescription{FingerprintFindingKind::Advertised, "Server advertised this channel in minecraft:register; registration does not prove use or plugin identity."};
         case FingerprintSignal::CommandTree: return ClaimDescription{FingerprintFindingKind::Observed, "Original command tree received for this session; its SHA-256 identifies these bytes, not the server implementation."};
         case FingerprintSignal::CommandSuggestion: return ClaimDescription{FingerprintFindingKind::Observed, "Original autocomplete response contained this text; it may be a command, argument or player name. The input context and plugin owner are undetermined."};
+        case FingerprintSignal::SystemMessage: return ClaimDescription{FingerprintFindingKind::Observed, "Literal system-message text or untranslated component keys received during gameplay; wording is customizable and does not establish plugin ownership."};
+        case FingerprintSignal::MenuTitle: return ClaimDescription{FingerprintFindingKind::Observed, "Literal menu-title text or untranslated component keys received during gameplay; this does not establish a plugin or associate the menu with a particular preceding action."};
     }
     return nullopt;
 }
@@ -54,7 +57,7 @@ bool valid_source(const FingerprintEvidence& entry) {
     if (entry.first.context.state != entry.last.context.state || entry.first.context.protocol_version != entry.last.context.protocol_version) return false;
     if (entry.first.packet_id != entry.last.packet_id || entry.sample.identifier != entry.first.packet_id) return false;
     const bool status = entry.signal == FingerprintSignal::StatusVersion || entry.signal == FingerprintSignal::StatusProtocol || entry.signal == FingerprintSignal::SecureChat;
-    if (entry.signal == FingerprintSignal::CommandTree || entry.signal == FingerprintSignal::CommandSuggestion) return entry.first.context.state == ProtocolState::Play && entry.first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    if (entry.signal == FingerprintSignal::CommandTree || entry.signal == FingerprintSignal::CommandSuggestion || entry.signal == FingerprintSignal::SystemMessage || entry.signal == FingerprintSignal::MenuTitle) return entry.first.context.state == ProtocolState::Play && entry.first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     return status ? entry.first.context.state == ProtocolState::Status : entry.first.context.state == ProtocolState::Configuration || entry.first.context.state == ProtocolState::Play;
 }
 
@@ -140,7 +143,7 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
     report.enabled = snapshot.enabled;
     report.stats = snapshot.stats;
     if (!report.enabled) return report;
-    if (limits.signatures) report.signature_catalog = FINGERPRINT_SIGNATURE_CATALOG;
+    if (limits.signatures) report.signature_catalog = limits.contextual ? FINGERPRINT_SIGNATURE_CATALOG : "m18.6-1";
     map<pair<uint64_t, FingerprintSignal>, vector<const FingerprintEvidence*>> claims;
     vector<FingerprintCommandTree> command_trees;
     vector<const FingerprintEvidence*> analyzed;
@@ -155,13 +158,29 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
             continue;
         }
         optional<CommandEvidence> commands;
+        optional<CompletionContext> completion;
+        if (entry.request) {
+            completion = limits.contextual ? completion_context(entry) : nullopt;
+            if (!completion) { ++report.omitted_evidence; continue; }
+        }
+        if (entry.signal == FingerprintSignal::SystemMessage || entry.signal == FingerprintSignal::MenuTitle) {
+            const auto value = fingerprint_gameplay_value(entry.sample, entry.first.context, entry.signal, limits.value_bytes);
+            if (!limits.contextual || !value || *value != entry.value) { ++report.omitted_evidence; continue; }
+        }
         if (entry.signal == FingerprintSignal::CommandTree) {
             commands = entry.command_tree && command_evidence_matches(*entry.command_tree, entry.sample) ? *entry.command_tree : decode_command_evidence(entry.sample, entry.first.context);
             if (commands->status != CommandEvidenceStatus::Complete || commands->summary != entry.value) { ++report.omitted_evidence; continue; }
         }
         ++report.analyzed_evidence;
         analyzed.push_back(&entry);
-        add_finding(report, limits.findings, entry, description->kind, fingerprint_signal_name(entry.signal), entry.value, description->reason);
+        const auto reason = limits.contextual && entry.signal == FingerprintSignal::CommandSuggestion ? "Original autocomplete response contained this text. Retained transaction matches are described by command.completion findings; unmatched replies keep unknown input context. Plugin ownership is undetermined." : description->reason;
+        add_finding(report, limits.findings, entry, description->kind, fingerprint_signal_name(entry.signal), entry.value, reason);
+        if (completion && completion->target == CompletionTarget::Root) {
+            const auto root = completed_root(*completion, entry.value);
+            if (root) add_finding(report, limits.findings, entry, FingerprintFindingKind::Observed, "command.completion.root", *root, "Server autocomplete suggested this root for a retained input and matching transaction. This does not prove registration, execution or plugin ownership.");
+        } else if (completion && completion->target == CompletionTarget::Argument) {
+            add_finding(report, limits.findings, entry, FingerprintFindingKind::Observed, "command.completion.argument", entry.value, "Transaction-matched autocomplete replaces an argument in the retained input. This text is not a command root or plugin identity.");
+        }
         if (commands) command_trees.push_back({&entry, move(*commands)});
         if (single_claim(entry.signal)) claims[{entry.first.session, entry.signal}].push_back(&entry);
         if (entry.signal == FingerprintSignal::ServerBrand || entry.signal == FingerprintSignal::StatusVersion) {

@@ -559,6 +559,7 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    if (fingerprint_collector) fingerprint_collector->close_session(fingerprint_session);
     script_replacement.cancel();
     if (replacement_completion) {
         auto completion = std::move(replacement_completion);

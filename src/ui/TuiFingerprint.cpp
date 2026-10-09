@@ -1,4 +1,5 @@
 #include "ui/TuiFingerprint.hpp"
+#include "research/FingerprintContext.hpp"
 #include "ui/TuiModel.hpp"
 #include "control/FingerprintInspection.hpp"
 
@@ -143,7 +144,14 @@ void TuiFingerprint::rebuild() {
         if (session && evidence.first.session != session) continue;
         if (parent) {
             if (evidence.first.session != parent->session || std::ranges::find(parent->evidence_ids, evidence.id) == parent->evidence_ids.end()) continue;
-        } else if (!query.empty() && !supporting.contains(evidence.id) && !folded(string(fingerprint_signal_name(evidence.signal)) + " " + evidence.value).contains(query)) continue;
+        } else if (!query.empty() && !supporting.contains(evidence.id)) {
+            auto text = folded(string(fingerprint_signal_name(evidence.signal)) + " " + evidence.value);
+            if (evidence.request) {
+                const auto request = decode_completion_request(evidence.request->sample, evidence.request->source.context);
+                if (request) text += " " + folded(request->input);
+            }
+            if (!text.contains(query)) continue;
+        }
         evidence_rows.push_back(index);
     }
     const size_t count = view == View::Findings ? finding_rows.size() : evidence_rows.size();
@@ -219,6 +227,16 @@ void TuiFingerprint::open_packet(bool bytes) {
         const PacketHistoryEntry packet{pinned->first.play_sequence.value_or(0), pinned->first.context, pinned->sample, false};
         if (!inspector.open(pinned->first.session, packet, "evidence " + to_string(pinned->id) + " original")) message = "Byte inspection is limited to 64 KiB; the original evidence sample remains retained.";
     } else inspector.close();
+}
+
+void TuiFingerprint::open_request() {
+    const auto* evidence = selected_evidence();
+    if (!evidence || !evidence->request || !completion_context(*evidence)) { message = "No validated autocomplete request is retained for this evidence."; return; }
+    if (!pinned) { pinned = *evidence; packet_details = lines(describe_fingerprint_packet(*pinned)); }
+    const auto& request = *pinned->request;
+    const PacketHistoryEntry packet{request.source.play_sequence.value_or(0), request.source.context, request.sample, false};
+    if (inspector.open(request.source.session, packet, "evidence " + to_string(pinned->id) + " matched request")) { view = View::Packet; paused = true; detail_offset = 0; message.clear(); }
+    else message = "Could not inspect the retained request.";
 }
 
 void TuiFingerprint::back() {
@@ -373,6 +391,7 @@ void TuiFingerprint::key(unsigned char value) {
         else paste_character(value);
         return;
     }
+    if (value == 'r' && view != View::Findings && !comparing) { open_request(); return; }
     if (inspector.visible && value != 'b' && value != '\t' && !(comparison_evidence && (value == '<' || value == '>'))) { if (value == 'u') inspector.close(); else inspector.key(value); return; }
     if (value == 's' && !comparing && !comparison_evidence) { begin_file(Input::Export); return; }
     if (value == 'o') { begin_file(Input::Open); return; }
@@ -444,13 +463,13 @@ vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
     if (inspector.visible) {
         screen = inspector.render(move(screen), columns);
         if (pinned && pinned->first.context.state != ProtocolState::Play) screen[1] = "Name: " + string(pinned->first.context.state == ProtocolState::Status ? "status_response | state=status" : "custom_payload | state=configuration") + " | s2c | protocol " + to_string(pinned->first.context.protocol_version) + " | " + to_string(pinned->sample.payload.size()) + " payload bytes";
-        screen.back() = comparison_evidence ? "u/b details | Tab before/after | Esc packets | Read-only original | q quit" : "u/b details | Tab session | Esc packets | Read-only original | q quit";
+        screen.back() = comparison_evidence ? "u/b details | r request bytes | Tab before/after | Esc packets | Read-only | q quit" : "u/b details | r request bytes | Tab session | Esc packets | Read-only | q quit";
         for (auto& line : screen) line = terminal_text(line, width);
         return screen;
     }
     std::ranges::fill(screen, "");
     screen[0] = "m1tmc | FINGERPRINT " + string(view == View::Findings ? "FINDINGS" : view == View::Evidence ? "EVIDENCE" : "PACKET") + (comparison_evidence ? comparison_after ? " | AFTER SNAPSHOT" : " | BEFORE SNAPSHOT" : archive ? " | SAVED SNAPSHOT" : paused ? " | PAUSED SNAPSHOT" : " | LIVE");
-    screen[1] = "Passive received originals; claims can be customized. Exact plugin inventory and versions are undetermined.";
+    screen[1] = "Passive server originals with matched client requests; claims can be customized. Plugin inventory and versions are undetermined.";
     screen[2] = string(session ? "Session " + to_string(session) : "All retained sessions") + " | findings " + to_string(finding_rows.size()) + " | evidence " + to_string(evidence_rows.size()) + " | filter: " + (filter.empty() ? "any" : filter);
     if (comparison_evidence) screen[2] = string(comparison_after ? "After session " : "Before session ") + to_string((comparison_after ? comparison->after : comparison->before).session) + " | " + to_string(evidence_rows.size()) + " supporting evidence rows";
     screen[3] = comparison_evidence ? "Comparison evidence | " + comparison->changes[comparison_selected].key + " | Tab switches before/after" : parent ? "Supporting evidence for " + parent->key + "=" + escaped_value(parent->value) : archive ? "Saved target: " + escaped_value(archive->target) + " | saved_at_unix_us=" + to_string(archive->saved_at_unix_us) : "Findings stay scoped to their source session; repeated packets do not increase confidence.";
@@ -484,7 +503,7 @@ vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
     screen[screen.size() - 6] = capture;
     screen[screen.size() - 5] = string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed";
     screen[screen.size() - 4] = "s export scope | o open saved | c compare | l live | Original packets retained";
-    screen[screen.size() - 3] = view == View::Findings ? "Enter evidence | e all evidence | / filter | x clear | [ ] details" : view == View::Packet ? "u bytes | b evidence | [ ] details | Read-only original packet" : comparison_evidence ? "Enter packet | u bytes | b comparison | Tab before/after | [ ] details" : "Enter packet | u bytes | b findings | / filter | [ ] details";
+    screen[screen.size() - 3] = view == View::Findings ? "Enter evidence | e all evidence | / filter | x clear | [ ] details" : view == View::Packet ? "u reply bytes | r request bytes | b evidence | [ ] details | Read-only" : comparison_evidence ? "Enter packet | u reply | r request | b comparison | Tab before/after" : "Enter packet | u reply bytes | r request bytes | b findings | / filter";
     const string prompt = input_purpose == Input::Filter ? "Filter" : input_purpose == Input::Export ? "Export to new path" : input_purpose == Input::Open ? "Open saved path" : input_purpose == Input::BaselineSession ? "Baseline session" : "Compare with baseline path";
     screen[screen.size() - 2] = input_active() ? prompt + " (Enter apply, Ctrl+U clear, Esc cancel): " + input : message;
     if (input_active() && input_purpose != Input::Filter) {

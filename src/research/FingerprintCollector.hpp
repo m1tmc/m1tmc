@@ -14,7 +14,7 @@
 
 namespace m1tmc {
 
-enum class FingerprintSignal { StatusVersion, StatusProtocol, SecureChat, PayloadChannel, ServerBrand, RegisteredChannel, CommandTree, CommandSuggestion };
+enum class FingerprintSignal { StatusVersion, StatusProtocol, SecureChat, PayloadChannel, ServerBrand, RegisteredChannel, CommandTree, CommandSuggestion, SystemMessage, MenuTitle };
 
 struct CommandEvidence;
 
@@ -26,6 +26,11 @@ struct FingerprintSource {
     std::int64_t timestamp_unix_us = 0;
 };
 
+struct FingerprintRequest {
+    FingerprintSource source;
+    MinecraftPacket sample;
+};
+
 struct FingerprintEvidence {
     std::uint64_t id = 0;
     FingerprintSignal signal = FingerprintSignal::PayloadChannel;
@@ -35,6 +40,7 @@ struct FingerprintEvidence {
     FingerprintSource last;
     MinecraftPacket sample;
     std::shared_ptr<const CommandEvidence> command_tree = {};
+    std::optional<FingerprintRequest> request = {};
 };
 
 struct FingerprintLimits {
@@ -44,6 +50,7 @@ struct FingerprintLimits {
     std::size_t value_bytes = 512;
     std::size_t registered_channels = 128;
     std::size_t json_depth = 32;
+    std::size_t pending_requests = 64;
 };
 
 struct FingerprintStats {
@@ -54,6 +61,9 @@ struct FingerprintStats {
     std::uint64_t skipped_packets = 0;
     std::uint64_t evicted_evidence = 0;
     std::uint64_t rejected_signals = 0;
+    std::uint64_t requests_observed = 0;
+    std::uint64_t requests_evicted = 0;
+    std::uint64_t responses_unmatched = 0;
 };
 
 struct FingerprintSnapshot {
@@ -70,17 +80,22 @@ public:
     void record_frame(std::span<const std::byte> packet_data, FingerprintSource source);
     void record_play(const PlayPacketEvent& event, std::uint64_t session);
     void record(std::span<const std::byte> payload, FingerprintSource source);
+    void close_session(std::uint64_t session);
     FingerprintSnapshot snapshot(std::uint64_t session = 0) const;
     std::optional<FingerprintEvidence> find(std::uint64_t id) const;
 
 private:
-    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree = {});
+    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree = {}, std::optional<FingerprintRequest> request = {});
     void record_status(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_custom_payload(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_commands(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_request(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_gameplay(std::span<const std::byte> payload, const FingerprintSource& source);
+    struct PendingRequest { FingerprintRequest request; std::int32_t transaction; bool ambiguous = false; };
     FingerprintLimits limits;
     FingerprintStats counters;
     std::deque<FingerprintEvidence> evidence;
+    std::deque<PendingRequest> requests;
     std::size_t retained_bytes = 0;
     std::uint64_t next_id = 1;
 };

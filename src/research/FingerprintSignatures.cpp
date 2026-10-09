@@ -1,4 +1,5 @@
 #include "research/FingerprintSignatures.hpp"
+#include "research/FingerprintContext.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
@@ -14,6 +15,7 @@ namespace m1tmc {
 using std::array;
 using std::byte;
 using std::move;
+using std::nullopt;
 using std::size_t;
 using std::span;
 using std::string;
@@ -115,6 +117,19 @@ void append_fingerprint_signatures(FingerprintReport& report, span<const Fingerp
         }
     }
     for (const auto* entry : evidence) {
+        if (limits.contextual && entry->request) {
+            const auto context = completion_context(*entry);
+            const auto root = context ? completed_root(*context, entry->value) : nullopt;
+            if (root) {
+                const auto name_space = command_namespace(*root);
+                for (const auto& signature : SIGNATURES) {
+                    const bool namespaced = name_space == signature.name_space && command_namespace(entry->value) == signature.name_space;
+                    const bool branded = entry->value == signature.root && (*root == signature.root || name_space == signature.name_space);
+                    if (!branded && !namespaced) continue;
+                    add_match(candidates, *entry, signature.id, signature.key, signature.candidate, namespaced ? "command.completion.namespace" : "command.completion.root", namespaced ? name_space : string_view(entry->value), signature.source, FingerprintConfidence::Low);
+                }
+            }
+        }
         if (entry->value != "bungeecord:main" || !supported_channel(*entry)) continue;
         if (entry->signal != FingerprintSignal::PayloadChannel && entry->signal != FingerprintSignal::RegisteredChannel) continue;
         const bool used = entry->signal == FingerprintSignal::PayloadChannel;
@@ -124,7 +139,10 @@ void append_fingerprint_signatures(FingerprintReport& report, span<const Fingerp
     for (auto& candidate : candidates) {
         if (candidate.value.size() > limits.value_bytes || report.findings.size() >= limits.findings) { ++report.omitted_findings; continue; }
         if (candidate.key == "integration.candidate") candidate.reason += *candidate.confidence == FingerprintConfidence::Medium ? " Medium confidence reflects observed use of the outer channel; its data remains opaque." : " Low confidence reflects registration alone; actual channel use is unobserved.";
-        else candidate.reason += *candidate.confidence == FingerprintConfidence::Medium ? " Medium confidence reflects an exact advertised namespace match." : " Low confidence reflects only an exact branded root-command name.";
+        else {
+            const bool only_completions = std::ranges::all_of(candidate.signature_matches, [](const auto& match) { return match.signal.starts_with("command.completion."); });
+            candidate.reason += only_completions ? " Low confidence reflects an exact transaction-matched autocomplete root signature; registration and execution are unverified." : *candidate.confidence == FingerprintConfidence::Medium ? " Medium confidence reflects an exact advertised namespace match." : " Low confidence reflects only an exact branded root-command name.";
+        }
         std::ranges::sort(candidate.evidence_ids);
         std::ranges::sort(candidate.signature_matches, [](const auto& left, const auto& right) { return tie(left.signature, left.signal, left.value) < tie(right.signature, right.signal, right.value); });
         for (auto& match : candidate.signature_matches) std::ranges::sort(match.evidence_ids);

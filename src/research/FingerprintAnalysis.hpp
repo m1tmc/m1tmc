@@ -38,6 +38,7 @@ struct FingerprintAnalysisLimits {
     std::size_t value_bytes = 512;
     std::size_t findings = 1024;
     bool signatures = true;
+    bool contextual = true;
 };
 
 struct FingerprintReport {

@@ -116,7 +116,7 @@ void test_catalog_and_provenance() {
     roots(collector, {"essentials:home", "luckperms:lp", "worldedit:/wand", "worldguard:region", "viaversion:viaversion", "grimac:grim", "vulcan:vulcan", "nocheatplus:ncp"});
     const auto snapshot = collector.snapshot();
     const auto report = analyze_fingerprint(snapshot);
-    require(report.signature_catalog == "m18.6-1" && snapshot.entries.size() == 1, "The catalog must share the owning original tree instead of duplicating packet storage.");
+    require(report.signature_catalog == "m18.7-1" && snapshot.entries.size() == 1, "The catalog must share the owning original tree instead of duplicating packet storage.");
     for (const string_view name : {"Essentials family", "LuckPerms", "WorldEdit", "WorldGuard", "ViaVersion", "GrimAC", "Vulcan", "NoCheatPlus"}) {
         const bool anticheat = name == "GrimAC" || name == "Vulcan" || name == "NoCheatPlus";
         const auto& row = finding(report, anticheat ? "anticheat.candidate" : "plugin.candidate", name);
@@ -235,7 +235,7 @@ void test_archives_and_comparison() {
     const auto encoded = encode_fingerprint_archive(*archive);
     require(encoded && decode_fingerprint_archive(*encoded), "Signature metadata must round-trip through original-evidence validation.");
     const auto saved = json::parse(*encoded);
-    require(saved["analysis_version"] == 3 && saved["report"]["signature_catalog"] == "m18.6-1", "Signature findings need an explicit analysis and catalog version.");
+    require(saved["analysis_version"] == 4 && saved["report"]["signature_catalog"] == "m18.7-1", "Signature findings need an explicit analysis and catalog version.");
     size_t index = 0;
     while (!saved["report"]["findings"][index].contains("signature_matches")) ++index;
     for (const string_view field : {"signature", "signal", "value", "source", "evidence_ids"}) {

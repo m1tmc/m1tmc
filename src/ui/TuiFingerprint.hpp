@@ -37,6 +37,7 @@ private:
     void cycle_session();
     void open_evidence();
     void open_packet(bool bytes);
+    void open_request();
     void clear_packet();
     void back();
     void begin_file(Input purpose);

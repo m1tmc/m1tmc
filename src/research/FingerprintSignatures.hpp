@@ -8,7 +8,7 @@
 
 namespace m1tmc {
 
-inline constexpr std::string_view FINGERPRINT_SIGNATURE_CATALOG = "m18.6-1";
+inline constexpr std::string_view FINGERPRINT_SIGNATURE_CATALOG = "m18.7-1";
 
 struct FingerprintCommandTree {
     const FingerprintEvidence* evidence;

@@ -1,5 +1,6 @@
 #include "control/FingerprintInspection.hpp"
 #include "research/CommandEvidence.hpp"
+#include "research/FingerprintContext.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -34,7 +35,7 @@ string_view state_name(ProtocolState state) {
 }
 
 void describe_source(ostringstream& output, string_view label, const FingerprintSource& source) {
-    output << "  " << label << ": session=" << source.session << " state=" << state_name(source.context.state) << " s2c protocol=" << source.context.protocol_version;
+    output << "  " << label << ": session=" << source.session << " state=" << state_name(source.context.state) << (source.context.direction == PacketDirection::ClientToServer ? " c2s protocol=" : " s2c protocol=") << source.context.protocol_version;
     output << " id=0x" << hex << source.packet_id << dec << " timestamp_unix_us=" << source.timestamp_unix_us;
     if (source.play_sequence) output << " play-sequence=" << *source.play_sequence;
     output << '\n';
@@ -80,10 +81,12 @@ string describe_fingerprint(const FingerprintSnapshot& snapshot) {
     output << "Passive server evidence; advertised values, observed channels and commands are not verified plugin identities or versions.\n";
     output << snapshot.entries.size() << " matching rows; " << snapshot.stats.evidence << " retained, " << snapshot.stats.payload_bytes << " sample payload bytes, " << snapshot.stats.evicted_evidence << " evicted.\n";
     output << "Relevant packets=" << snapshot.stats.relevant_packets << " malformed=" << snapshot.stats.malformed_packets << " skipped=" << snapshot.stats.skipped_packets << " rejected signals=" << snapshot.stats.rejected_signals << " (collector totals).\n";
+    output << "Autocomplete requests=" << snapshot.stats.requests_observed << " expired/evicted=" << snapshot.stats.requests_evicted << " unmatched replies=" << snapshot.stats.responses_unmatched << ". Request samples count toward the retained byte budget.\n";
     for (const auto& entry : snapshot.entries) {
         output << entry.id << ' ' << fingerprint_signal_name(entry.signal) << '=' << json(entry.value).dump() << " observations=" << entry.observations << '\n';
         describe_source(output, "first", entry.first);
         if (entry.observations > 1) describe_source(output, "last", entry.last);
+        if (entry.request) describe_source(output, "first matched request", entry.request->source);
     }
     if (snapshot.entries.empty()) output << "No retained evidence matches. Status evidence requires a server-list ping through this proxy.\n";
     return output.str();
@@ -96,6 +99,7 @@ string describe_fingerprint_report(const FingerprintReport& report) {
     if (!report.signature_catalog.empty()) output << "Signature catalog: " << report.signature_catalog << ". Exact matches only; repeats do not raise confidence. No plugin versions or vulnerabilities are inferred.\n";
     output << report.findings.size() << " findings from " << report.analyzed_evidence << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
     output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets << " skipped=" << report.stats.skipped_packets << " evicted=" << report.stats.evicted_evidence << " rejected signals=" << report.stats.rejected_signals << ".\n";
+    output << "Autocomplete requests=" << report.stats.requests_observed << " expired/evicted=" << report.stats.requests_evicted << " unmatched replies=" << report.stats.responses_unmatched << ".\n";
     if (report.omitted_evidence || report.omitted_findings || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence || report.stats.rejected_signals) {
         output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows and " << report.omitted_findings << " findings. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
     }
@@ -122,6 +126,14 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
     output << fingerprint_signal_name(evidence.signal) << '=' << escaped_value(evidence.value) << " | observations=" << evidence.observations << '\n';
     describe_source(output, "first", evidence.first);
     if (evidence.observations > 1) describe_source(output, "last", evidence.last);
+    if (evidence.request) {
+        const auto context = completion_context(evidence);
+        if (context) {
+            describe_source(output, "first matched request", evidence.request->source);
+            output << "Input: " << escaped_value(context->input) << " | replacement target: " << completion_target_name(context->target) << '\n';
+            output << "Request payload: " << evidence.request->sample.payload.size() << " bytes, retained separately from the original server response.\n";
+        } else output << "Retained request context failed validation; no completion classification is available.\n";
+    }
     output << "Sample belongs to the first observation; later observations may have different payloads.\n";
     const auto& payload = evidence.sample.payload;
     output << "Payload: " << payload.size() << " bytes | packet ID 0x" << hex << evidence.sample.identifier << dec << '\n';
@@ -144,10 +156,16 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
             if (decoded.roots.size() > 64) output << "First 64 roots displayed; use command.root findings or the retained original packet.\n";
         } else {
             output << "Transaction: " << decoded.transaction_id << " | replacement start: " << decoded.start << " | length: " << decoded.length << '\n';
-            output << "Input context is undetermined; suggestions may be commands, arguments or player names. Tooltips remain in the original payload.\n";
+            output << (evidence.request ? "Replacement ranges use UTF-16 positions in the first matched input. Tooltips remain in the original payload.\n" : "Input context is undetermined; suggestions may be commands, arguments or player names. Tooltips remain in the original payload.\n");
             for (size_t index = 0; index < min(decoded.suggestions.size(), size_t{64}); ++index) output << "  " << escaped_value(decoded.suggestions[index]) << '\n';
             if (decoded.suggestions.size() > 64) output << "First 64 suggestions displayed; the complete original packet remains retained.\n";
         }
+    } else if (evidence.signal == FingerprintSignal::SystemMessage || evidence.signal == FingerprintSignal::MenuTitle) {
+        output << "Name: " << (evidence.signal == FingerprintSignal::SystemMessage ? "system_chat" : "open_window") << '\n';
+        const auto value = fingerprint_gameplay_value(evidence.sample, evidence.first.context, evidence.signal);
+        if (value) output << "Component text: " << escaped_value(*value) << '\n';
+        output << "Literal text and untranslated keys; hover/click metadata is not included in this observation.\n";
+        output << describe_packet_structure(decode_packet_structure(evidence.sample, evidence.first.context), payload.size());
     } else if (evidence.first.context.state == ProtocolState::Configuration || evidence.first.context.state == ProtocolState::Play) {
         const auto channel = reader.read_string(512);
         output << "Name: custom_payload\n";

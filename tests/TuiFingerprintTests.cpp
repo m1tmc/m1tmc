@@ -151,6 +151,46 @@ void type(TuiFingerprint& browser, string_view value) {
     for (const unsigned char character : value) browser.key(character);
 }
 
+void add_completion_fixture(Fixture& fixture) {
+    vector<byte> query{byte{7}};
+    const auto input = text("/vu"); query.insert(query.end(), input.begin(), input.end());
+    auto request = source(ProtocolState::Play, 2, 960);
+    request.context.direction = PacketDirection::ClientToServer;
+    request.packet_id = m1tmc::v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    fixture.collector.record(query, request);
+    vector<byte> reply{byte{7}, byte{1}, byte{2}, byte{1}};
+    const auto value = text("vulcan"); reply.insert(reply.end(), value.begin(), value.end()); reply.push_back(byte{0});
+    auto response = source(ProtocolState::Play, 2, 961);
+    response.packet_id = m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    fixture.collector.record(reply, response);
+}
+
+void test_completion_request_navigation() {
+    Fixture fixture;
+    add_completion_fixture(fixture);
+    TuiFingerprint browser(fixture.access());
+    browser.open(); browser.key('/'); type(browser, "command.completion.root\n");
+    select_finding(browser, 2, FingerprintFindingKind::Observed, "command.completion.root", "vulcan");
+    require(browser.selected_finding() && browser.selected_finding()->value == "vulcan", "A transaction-matched root must be discoverable through contextual finding filters.");
+    browser.key('\r');
+    const auto evidence = *browser.selected_evidence();
+    require(evidence.request && contains(browser.render(vector<string>(50), 200), "Input: \"/vu\""), "Evidence detail must expose the first matched input and request provenance.");
+    browser.key('r');
+    auto screen = browser.render(vector<string>(50), 200);
+    require(contains(screen, "BYTE INSPECTOR") && contains(screen, "matched request") && contains(screen, "c2s"), "Request inspection must open the retained client sample rather than the server reply.");
+    browser.key('e');
+    require(contains(browser.render(vector<string>(50), 200), "Read-only snapshot") && !fixture.draft_commands, "Request bytes must remain read-only and must not issue sends or drafts.");
+    fixture.sessions.clear(); fixture.collector.close_session(2);
+    browser.key('u');
+    require(contains(browser.render(vector<string>(50), 200), "Input: \"/vu\""), "The pinned request/reply pair must survive session closure.");
+    browser.key('u');
+    require(contains(browser.render(vector<string>(50), 200), "s2c"), "Reply inspection must keep its original server direction after inspecting the request.");
+    browser.key('b'); browser.key('b'); browser.key('b'); browser.key('e'); browser.key('/'); browser.key(21); type(browser, "/vu\n");
+    require(browser.selected_evidence() && browser.selected_evidence()->id == evidence.id, "Evidence search must include the retained input without converting client input into a server finding.");
+    browser.close();
+    require(!browser.visible && fixture.collector.find(evidence.id)->request->sample.payload == evidence.request->sample.payload && !fixture.draft_commands, "Closing the browser must preserve both samples without mutation.");
+}
+
 void add_command_fixture(Fixture& fixture) {
     vector<byte> tree{byte{3}, byte{0}, byte{2}, byte{1}, byte{2}, byte{1}, byte{0}};
     const auto vulcan = text("vulcan");
@@ -462,9 +502,10 @@ void test_saved_snapshots_and_comparison() {
     require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT FINDINGS"), "Live action must discard saved/comparison overlays and restore current collection.");
 }
 
-void run_terminal_fixture(bool disconnect, bool commands) {
+void run_terminal_fixture(bool disconnect, bool commands, bool completion = false) {
     Fixture fixture;
     if (commands) add_command_fixture(fixture);
+    if (completion) add_completion_fixture(fixture);
     io_context context;
     signal_set signals(context, SIGINT, SIGTERM);
     signals.async_wait([&](const auto&, int) { context.stop(); });
@@ -494,7 +535,7 @@ void run_terminal_fixture(bool disconnect, bool commands) {
 
 int main(int count, char** arguments) {
     try {
-        if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands");
+        if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands", string_view(arguments[1]) == "--terminal-context");
         else {
             test_findings_and_closed_sessions();
             test_owned_packets_and_read_only_bytes();
@@ -505,6 +546,7 @@ int main(int count, char** arguments) {
             test_saved_snapshots_and_comparison();
             test_command_evidence_navigation();
             test_signature_evidence_navigation();
+            test_completion_request_navigation();
             cout << "Fingerprint browser tests passed.\n";
         }
         return 0;

@@ -1,5 +1,6 @@
 #include "research/FingerprintArchive.hpp"
 #include "research/CommandEvidence.hpp"
+#include "research/FingerprintContext.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -69,18 +70,18 @@ string_view state_name(ProtocolState state) {
 }
 
 json source_json(const FingerprintSource& source) {
-    return {{"session", source.session}, {"protocol", source.context.protocol_version}, {"state", state_name(source.context.state)}, {"direction", "server_to_client"}, {"packet_id", source.packet_id}, {"play_sequence", source.play_sequence ? json(*source.play_sequence) : json(nullptr)}, {"timestamp_unix_us", source.timestamp_unix_us}};
+    return {{"session", source.session}, {"protocol", source.context.protocol_version}, {"state", state_name(source.context.state)}, {"direction", source.context.direction == PacketDirection::ClientToServer ? "client_to_server" : "server_to_client"}, {"packet_id", source.packet_id}, {"play_sequence", source.play_sequence ? json(*source.play_sequence) : json(nullptr)}, {"timestamp_unix_us", source.timestamp_unix_us}};
 }
 
-FingerprintSource read_source(const json& value) {
+FingerprintSource read_source(const json& value, bool request = false) {
     FingerprintSource source;
     source.session = unsigned_number(value.at("session"));
     source.context.protocol_version = protocol_number(value.at("protocol"));
     const auto state = text_value(value.at("state"), 32);
     check(state == "status" || state == "configuration" || state == "play", "Unknown fingerprint protocol state.");
     source.context.state = state == "status" ? ProtocolState::Status : state == "configuration" ? ProtocolState::Configuration : ProtocolState::Play;
-    check(value.at("direction") == "server_to_client", "Fingerprint evidence must come from the server.");
-    source.context.direction = PacketDirection::ServerToClient;
+    check(value.at("direction") == (request ? "client_to_server" : "server_to_client"), "Fingerprint packet direction disagrees with its provenance role.");
+    source.context.direction = request ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
     source.packet_id = static_cast<int32_t>(unsigned_number(value.at("packet_id"), std::numeric_limits<int32_t>::max()));
     if (!value.at("play_sequence").is_null()) source.play_sequence = unsigned_number(value.at("play_sequence"));
     source.timestamp_unix_us = static_cast<int64_t>(unsigned_number(value.at("timestamp_unix_us"), std::numeric_limits<int64_t>::max()));
@@ -110,16 +111,21 @@ vector<byte> read_payload(const json& value) {
 }
 
 json stats_json(const FingerprintStats& stats) {
-    return {{"evidence", stats.evidence}, {"payload_bytes", stats.payload_bytes}, {"relevant_packets", stats.relevant_packets}, {"malformed_packets", stats.malformed_packets}, {"skipped_packets", stats.skipped_packets}, {"evicted_evidence", stats.evicted_evidence}, {"rejected_signals", stats.rejected_signals}};
+    return {{"evidence", stats.evidence}, {"payload_bytes", stats.payload_bytes}, {"relevant_packets", stats.relevant_packets}, {"malformed_packets", stats.malformed_packets}, {"skipped_packets", stats.skipped_packets}, {"evicted_evidence", stats.evicted_evidence}, {"rejected_signals", stats.rejected_signals}, {"requests_observed", stats.requests_observed}, {"requests_evicted", stats.requests_evicted}, {"responses_unmatched", stats.responses_unmatched}};
 }
 
 FingerprintStats read_stats(const json& value) {
-    return {static_cast<size_t>(unsigned_number(value.at("evidence"), 128)), static_cast<size_t>(unsigned_number(value.at("payload_bytes"), 1024 * 1024)), unsigned_number(value.at("relevant_packets")), unsigned_number(value.at("malformed_packets")), unsigned_number(value.at("skipped_packets")), unsigned_number(value.at("evicted_evidence")), unsigned_number(value.at("rejected_signals"))};
+    FingerprintStats stats{static_cast<size_t>(unsigned_number(value.at("evidence"), 128)), static_cast<size_t>(unsigned_number(value.at("payload_bytes"), 1024 * 1024)), unsigned_number(value.at("relevant_packets")), unsigned_number(value.at("malformed_packets")), unsigned_number(value.at("skipped_packets")), unsigned_number(value.at("evicted_evidence")), unsigned_number(value.at("rejected_signals"))};
+    if (value.contains("requests_observed")) stats.requests_observed = unsigned_number(value.at("requests_observed"));
+    if (value.contains("requests_evicted")) stats.requests_evicted = unsigned_number(value.at("requests_evicted"));
+    if (value.contains("responses_unmatched")) stats.responses_unmatched = unsigned_number(value.at("responses_unmatched"));
+    return stats;
 }
 
-json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 3) {
+json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 4) {
     FingerprintAnalysisLimits limits;
     limits.signatures = version >= 3;
+    limits.contextual = version >= 4;
     const auto report = analyze_fingerprint(snapshot, limits);
     json findings = json::array();
     for (const auto& finding : report.findings) {
@@ -159,11 +165,16 @@ void validate(const FingerprintArchive& archive) {
         check(play ? first.play_sequence && *first.play_sequence && last.play_sequence && *last.play_sequence >= *first.play_sequence : !first.play_sequence && !last.play_sequence, "Invalid Play sequence provenance.");
         check(entry.observations != 1 || source_json(first) == source_json(last), "A single observation must have identical first and last provenance.");
         bytes += entry.sample.payload.size();
+        if (entry.request) {
+            check(completion_context(entry).has_value(), "Autocomplete request does not support its response context.");
+            bytes += entry.request->sample.payload.size();
+        }
         check(bytes <= snapshot.stats.payload_bytes, "Original samples exceed the recorded retained byte count.");
         FingerprintCollector validator;
+        if (entry.request) validator.record(entry.request->sample.payload, entry.request->source);
         validator.record(entry.sample.payload, first);
         const auto verified = validator.snapshot();
-        check(std::ranges::any_of(verified.entries, [&](const auto& sample) { return sample.signal == entry.signal && sample.value == entry.value; }), "Evidence claim is not supported by its original packet sample.");
+        check(std::ranges::any_of(verified.entries, [&](const auto& sample) { return sample.signal == entry.signal && sample.value == entry.value && sample.request.has_value() == entry.request.has_value(); }), "Evidence claim is not supported by its original packet sample.");
     }
     check(analyze_fingerprint(snapshot).omitted_evidence == 0, "Fingerprint evidence contains unsupported provenance.");
 }
@@ -205,8 +216,12 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
     try {
         validate(archive);
         json evidence = json::array();
-        for (const auto& entry : archive.snapshot.entries) evidence.push_back({{"id", entry.id}, {"signal", fingerprint_signal_name(entry.signal)}, {"value", entry.value}, {"observations", entry.observations}, {"first", source_json(entry.first)}, {"last", source_json(entry.last)}, {"original", {{"packet_id", entry.sample.identifier}, {"payload_hex", payload_hex(entry.sample.payload)}}}});
-        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 3}, {"saved_at_unix_us", archive.saved_at_unix_us}, {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)}, {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
+        for (const auto& entry : archive.snapshot.entries) {
+            json row{{"id", entry.id}, {"signal", fingerprint_signal_name(entry.signal)}, {"value", entry.value}, {"observations", entry.observations}, {"first", source_json(entry.first)}, {"last", source_json(entry.last)}, {"original", {{"packet_id", entry.sample.identifier}, {"payload_hex", payload_hex(entry.sample.payload)}}}};
+            if (entry.request) row["request"] = {{"source", source_json(entry.request->source)}, {"original", {{"packet_id", entry.request->sample.identifier}, {"payload_hex", payload_hex(entry.request->sample.payload)}}}};
+            evidence.push_back(move(row));
+        }
+        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 4}, {"saved_at_unix_us", archive.saved_at_unix_us}, {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)}, {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
         auto result = document.dump(2, ' ', true) + '\n';
         check(result.size() <= MAXIMUM_FILE_BYTES, "Fingerprint export exceeds the 4 MiB file limit.");
         return result;
@@ -226,7 +241,7 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
         });
         check(!duplicate, "Duplicate JSON keys are not allowed.");
         const auto analysis_version = unsigned_number(document.at("analysis_version"));
-        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && analysis_version >= 1 && analysis_version <= 3, "Unsupported fingerprint schema or analysis version.");
+        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && analysis_version >= 1 && analysis_version <= 4, "Unsupported fingerprint schema or analysis version.");
         FingerprintArchive archive;
         archive.snapshot.enabled = true;
         archive.target = text_value(document.at("target"), 512);
@@ -242,12 +257,17 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
             entry.observations = unsigned_number(row.at("observations"));
             const auto name = text_value(row.at("signal"), 64);
             bool recognized = false;
-            for (const auto signal : {FingerprintSignal::StatusVersion, FingerprintSignal::StatusProtocol, FingerprintSignal::SecureChat, FingerprintSignal::PayloadChannel, FingerprintSignal::ServerBrand, FingerprintSignal::RegisteredChannel, FingerprintSignal::CommandTree, FingerprintSignal::CommandSuggestion}) if (fingerprint_signal_name(signal) == name) { entry.signal = signal; recognized = true; break; }
+            for (const auto signal : {FingerprintSignal::StatusVersion, FingerprintSignal::StatusProtocol, FingerprintSignal::SecureChat, FingerprintSignal::PayloadChannel, FingerprintSignal::ServerBrand, FingerprintSignal::RegisteredChannel, FingerprintSignal::CommandTree, FingerprintSignal::CommandSuggestion, FingerprintSignal::SystemMessage, FingerprintSignal::MenuTitle}) if (fingerprint_signal_name(signal) == name) { entry.signal = signal; recognized = true; break; }
             check(recognized, "Unknown fingerprint signal.");
             check(analysis_version >= 2 || (entry.signal != FingerprintSignal::CommandTree && entry.signal != FingerprintSignal::CommandSuggestion), "Command evidence requires analysis version 2.");
+            check(analysis_version >= 4 || (entry.signal != FingerprintSignal::SystemMessage && entry.signal != FingerprintSignal::MenuTitle && !row.contains("request")), "Gameplay and request context require analysis version 4.");
             entry.first = read_source(row.at("first"));
             entry.last = read_source(row.at("last"));
             entry.sample = {static_cast<int32_t>(unsigned_number(row.at("original").at("packet_id"), std::numeric_limits<int32_t>::max())), read_payload(row.at("original").at("payload_hex"))};
+            if (row.contains("request")) {
+                const auto& request = row.at("request");
+                entry.request = FingerprintRequest{read_source(request.at("source"), true), {static_cast<int32_t>(unsigned_number(request.at("original").at("packet_id"), std::numeric_limits<int32_t>::max())), read_payload(request.at("original").at("payload_hex"))}};
+            }
             if (entry.signal == FingerprintSignal::CommandTree) entry.command_tree = std::make_shared<CommandEvidence>(decode_command_evidence(entry.sample, entry.first.context));
             archive.snapshot.entries.push_back(move(entry));
         }
