@@ -10,7 +10,7 @@
 
 namespace m1tmc {
 
-enum class ConsoleAction { Help, Sessions, Send, History, Inspect, Replay, DraftCreate, DraftList, DraftInspect, DraftEdit, DraftEditField, DraftSend, DraftDelete, DraftCompare, DraftReset, InterceptArm, InterceptInspect, InterceptForward, InterceptDrop, InterceptOff, InterceptEdit, InterceptEditField, InterceptReset, InterceptCompare, Entities, EntityHistory, Fingerprint, FingerprintEvidence };
+enum class ConsoleAction { Help, Sessions, Send, History, Inspect, Replay, DraftCreate, DraftList, DraftInspect, DraftEdit, DraftEditField, DraftSend, DraftDelete, DraftCompare, DraftReset, InterceptArm, InterceptInspect, InterceptForward, InterceptDrop, InterceptOff, InterceptEdit, InterceptEditField, InterceptReset, InterceptCompare, Entities, EntityHistory, Fingerprint, FingerprintEvidence, FingerprintPacket };
 
 struct ConsoleCommand {
     ConsoleAction action;
@@ -25,6 +25,7 @@ struct ConsoleCommand {
     std::int32_t entity_id = 0;
     std::uint64_t entity_generation = 0;
     bool include_removed_entities = false;
+    std::uint64_t evidence_id = 0;
 };
 
 std::expected<ConsoleCommand, std::string> parse_console_command(std::string_view text);

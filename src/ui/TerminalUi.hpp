@@ -5,6 +5,7 @@
 #include "ui/TuiInterception.hpp"
 #include "ui/TuiScripts.hpp"
 #include "ui/TuiEntities.hpp"
+#include "ui/TuiFingerprint.hpp"
 #include <boost/asio/io_context.hpp>
 
 #include <memory>
@@ -28,6 +29,7 @@ public:
     TerminalUi(boost::asio::io_context& context, TerminalView view);
     ~TerminalUi();
     void set_entity_workspace(EntityWorkspaceAccess access);
+    void set_fingerprint_workspace(FingerprintWorkspaceAccess access);
     void start();
     void stop();
     static bool supported();

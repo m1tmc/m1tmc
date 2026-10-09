@@ -22,6 +22,8 @@ using std::chrono::system_clock;
 using std::int32_t;
 using std::int64_t;
 using std::move;
+using std::nullopt;
+using std::optional;
 using std::size_t;
 using std::span;
 using std::string;
@@ -188,6 +190,11 @@ void FingerprintCollector::record_custom_payload(span<const byte> payload, const
         channels.erase(duplicates.begin(), duplicates.end());
         for (auto& name : channels) append(FingerprintSignal::RegisteredChannel, move(name), payload, source);
     }
+}
+
+optional<FingerprintEvidence> FingerprintCollector::find(uint64_t id) const {
+    const auto found = std::ranges::find(evidence, id, &FingerprintEvidence::id);
+    return found == evidence.end() ? nullopt : optional<FingerprintEvidence>{*found};
 }
 
 FingerprintSnapshot FingerprintCollector::snapshot(uint64_t session) const {

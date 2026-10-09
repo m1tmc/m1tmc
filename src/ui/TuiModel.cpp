@@ -367,7 +367,7 @@ vector<string> TuiModel::render(size_t columns, size_t rows, const vector<string
         lines.push_back(first_log + index < logs.size() ? logs[first_log + index] : "");
     }
     lines.push_back(message);
-    lines.push_back("E entities | S scripts | t intercept | u bytes | n draft | v drafts | / search | h hide | x exclusions | Esc back | ? help | q quit");
+    lines.push_back("F fingerprint | E entities | S scripts | t intercept | u bytes | n draft | v drafts | / search | h hide | x exclusions | Esc back | ? help | q quit");
     for (auto& line : lines) line = terminal_text(line, width);
     return lines;
 }

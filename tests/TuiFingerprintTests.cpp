@@ -1,0 +1,366 @@
+#include "ui/TuiFingerprint.hpp"
+#include "ui/TerminalUi.hpp"
+#include "control/ConsoleCommand.hpp"
+#include "control/FingerprintInspection.hpp"
+#include "codec/VarInt.hpp"
+#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
+#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <boost/asio/signal_set.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <csignal>
+#include <fcntl.h>
+#include <iostream>
+#include <stdexcept>
+#include <termios.h>
+#include <unistd.h>
+
+namespace {
+
+using boost::asio::io_context;
+using boost::asio::signal_set;
+using boost::asio::steady_timer;
+using m1tmc::ConsoleAction;
+using m1tmc::DraftWorkspaceAccess;
+using m1tmc::FingerprintCollector;
+using m1tmc::FingerprintFindingKind;
+using m1tmc::FingerprintLimits;
+using m1tmc::FingerprintSignal;
+using m1tmc::FingerprintSnapshot;
+using m1tmc::FingerprintSource;
+using m1tmc::FingerprintWorkspaceAccess;
+using m1tmc::PacketDirection;
+using m1tmc::PacketHistorySnapshot;
+using m1tmc::ProtocolState;
+using m1tmc::SessionSnapshot;
+using m1tmc::TerminalUi;
+using m1tmc::TuiFingerprint;
+using m1tmc::describe_fingerprint_packet;
+using m1tmc::encode_varint;
+using m1tmc::parse_console_command;
+using nlohmann::json;
+using std::byte;
+using std::cerr;
+using std::cout;
+using std::exception;
+using std::int32_t;
+using std::int64_t;
+using std::move;
+using std::optional;
+using std::runtime_error;
+using std::size_t;
+using std::string;
+using std::string_view;
+using std::to_string;
+using std::uint64_t;
+using std::vector;
+
+void require(bool condition, string_view message) {
+    if (!condition) throw runtime_error(string(message));
+}
+
+bool contains(const vector<string>& screen, string_view text) {
+    return std::ranges::any_of(screen, [&](const auto& line) { return line.contains(text); });
+}
+
+vector<byte> bytes(string_view value) {
+    vector<byte> result;
+    for (const unsigned char character : value) result.push_back(static_cast<byte>(character));
+    return result;
+}
+
+vector<byte> text(string_view value) {
+    auto result = encode_varint(static_cast<int32_t>(value.size()));
+    const auto data = bytes(value);
+    result.insert(result.end(), data.begin(), data.end());
+    return result;
+}
+
+FingerprintSource source(ProtocolState state, uint64_t session, uint64_t sequence = 0) {
+    FingerprintSource result;
+    result.session = session;
+    result.context = {772, state, PacketDirection::ServerToClient};
+    result.packet_id = state == ProtocolState::Status ? 0 : state == ProtocolState::Configuration ? m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    result.timestamp_unix_us = static_cast<int64_t>(100 + sequence);
+    if (state == ProtocolState::Play) result.play_sequence = sequence;
+    return result;
+}
+
+struct Fixture {
+    FingerprintCollector collector;
+    vector<SessionSnapshot> sessions{{2, ProtocolState::Play, 772, true, true}};
+    optional<FingerprintSnapshot> overridden;
+    size_t reads = 0;
+    size_t draft_commands = 0;
+
+    explicit Fixture(FingerprintLimits limits = {}) : collector(limits) {
+        status("original description");
+        custom(ProtocolState::Configuration, "minecraft:brand", text("Paper"));
+        custom(ProtocolState::Play, "minecraft:brand", text("Paper"), 900);
+        custom(ProtocolState::Play, "example:opaque", {byte{255}, byte{0}, byte{65}}, 901);
+        custom(ProtocolState::Configuration, "minecraft:register", bytes("example:registered"));
+    }
+
+    void status(string_view description, uint64_t timestamp = 100) {
+        const json document{{"version", {{"name", "Paper 1.21.8"}, {"protocol", 772}}}, {"enforcesSecureChat", true}, {"description", description}};
+        auto context = source(ProtocolState::Status, 1);
+        context.timestamp_unix_us = static_cast<int64_t>(timestamp);
+        collector.record(text(document.dump()), context);
+    }
+
+    void custom(ProtocolState state, string_view channel, const vector<byte>& data = {}, uint64_t sequence = 0) {
+        auto payload = text(channel);
+        payload.insert(payload.end(), data.begin(), data.end());
+        collector.record(payload, source(state, 2, sequence));
+    }
+
+    FingerprintWorkspaceAccess access() {
+        return {[this] { ++reads; return overridden ? *overridden : collector.snapshot(); }};
+    }
+
+    DraftWorkspaceAccess drafts() {
+        DraftWorkspaceAccess result;
+        result.command = [this](auto, const auto&) { ++draft_commands; return string("Unexpected draft command."); };
+        return result;
+    }
+};
+
+void select_finding(TuiFingerprint& browser, uint64_t session, FingerprintFindingKind kind, string_view key, string_view value) {
+    for (size_t index = 0; index < 384; ++index) {
+        const auto* finding = browser.selected_finding();
+        if (finding && finding->session == session && finding->kind == kind && finding->key == key && finding->value == value) return;
+        browser.navigate(1);
+    }
+    throw runtime_error("Finding selection was unavailable.");
+}
+
+void select_evidence(TuiFingerprint& browser, ProtocolState state) {
+    for (size_t index = 0; index < 128; ++index) {
+        const auto* evidence = browser.selected_evidence();
+        if (evidence && evidence->first.context.state == state) return;
+        browser.navigate(1);
+    }
+    throw runtime_error("Evidence selection was unavailable.");
+}
+
+void type(TuiFingerprint& browser, string_view value) {
+    for (const unsigned char character : value) browser.key(character);
+}
+
+void test_findings_and_closed_sessions() {
+    Fixture fixture;
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    auto screen = browser.render(vector<string>(40), 180);
+    require(contains(screen, "FINGERPRINT FINDINGS") && contains(screen, "All retained sessions"), "The browser must include retained closed Status and active Play sessions by default.");
+    select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
+    require(contains(browser.render(vector<string>(40), 180), "Confidence: low"), "Status-only software inference must remain visibly low confidence.");
+    browser.key('\r');
+    require(browser.selected_evidence() && browser.selected_evidence()->id == 1 && browser.selected_evidence()->first.session == 1, "Finding evidence must resolve exact global IDs in its own source session.");
+    browser.key('\r');
+    screen = browser.render(vector<string>(40), 180);
+    require(contains(screen, "FINGERPRINT PACKET") && contains(screen, "Original Status JSON") && contains(screen, "original description"), "Closed-session Status inspection must show the original response body.");
+    require(!contains(screen, "play-sequence="), "Status evidence must not invent a Play sequence.");
+    fixture.sessions.clear();
+    browser.refresh();
+    require(contains(browser.render(vector<string>(40), 180), "original description"), "Closing the Minecraft connection must not clear fingerprint packet snapshots.");
+    browser.key('b');
+    browser.key('b');
+    require(browser.selected_finding() && browser.selected_finding()->key == "software.family" && browser.selected_finding()->session == 1, "Back must restore the finding that opened the evidence list.");
+    browser.key('\t');
+    require(contains(browser.render(vector<string>(40), 180), "Session 1") && browser.selected_finding()->session == 1, "Tab must include a retained Status session that is no longer active.");
+    browser.key('\t');
+    require(contains(browser.render(vector<string>(40), 180), "Session 2") && browser.selected_finding()->session == 2, "Tab must keep findings scoped to one selected retained session.");
+    browser.key('\t');
+    require(contains(browser.render(vector<string>(40), 180), "All retained sessions"), "Tab must cycle back to the all-session view.");
+}
+
+void test_owned_packets_and_read_only_bytes() {
+    Fixture fixture;
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
+    browser.key('\r');
+    require(browser.selected_evidence()->first.context.state == ProtocolState::Configuration, "The initial brand evidence must retain its Configuration context.");
+    browser.key('u');
+    auto screen = browser.render(vector<string>(40), 180);
+    require(contains(screen, "BYTE INSPECTOR") && contains(screen, "state=configuration"), "Configuration byte inspection must identify its actual state and custom-payload envelope.");
+    browser.key('u');
+    browser.key('b');
+    select_evidence(browser, ProtocolState::Play);
+    const auto evidence_id = browser.selected_evidence()->id;
+    browser.key('u');
+    browser.escape("\x1b[C");
+    browser.key('e');
+    screen = browser.render(vector<string>(40), 180);
+    require(contains(screen, "Payload offset 1") && contains(screen, "Read-only snapshot"), "The nested byte inspector must route navigation and reject editing original evidence.");
+    const auto reads = fixture.reads;
+    for (size_t index = 0; index < 140; ++index) fixture.custom(ProtocolState::Play, "example:evict" + to_string(index), {}, index + 1000);
+    require(!fixture.collector.find(evidence_id), "The backend fixture must evict the evidence sample.");
+    browser.refresh();
+    require(fixture.reads == reads && browser.selected_evidence()->id == evidence_id, "A pinned UI sample must survive collector and history eviction without repeated lookups.");
+    browser.key('u');
+    require(contains(browser.render(vector<string>(40), 180), "play-sequence=900"), "Pinned packet details must preserve their original Play sequence.");
+    browser.key('b');
+    browser.key(' ');
+    require(!browser.selected_evidence() && contains(browser.render(vector<string>(40), 180), "Supporting evidence was evicted"), "Resuming must explain eviction and drop stale finding/evidence selection.");
+}
+
+void test_filters_and_live_updates() {
+    Fixture fixture;
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    browser.key('/');
+    type(browser, "pApEr\n");
+    require(browser.selected_finding() && contains(browser.render(vector<string>(40), 180), "filter: pApEr"), "Finding filtering must accept case-insensitive values.");
+    browser.key('e');
+    require(browser.selected_evidence() && browser.selected_evidence()->value.contains("Paper"), "All-evidence mode must apply the same value filter.");
+    browser.key('/');
+    browser.key(21);
+    type(browser, "example:opaque\n");
+    require(browser.selected_evidence() && browser.selected_evidence()->value == "example:opaque", "Raw evidence filtering must expose unknown observed channels.");
+    browser.key('\r');
+    require(contains(browser.render(vector<string>(40), 180), "Channel data remains opaque"), "Unknown channel inspection must not fabricate semantic fields or plugin identities.");
+    browser.key('b');
+    browser.key('x');
+    browser.key('e');
+    const auto reads = fixture.reads;
+    fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
+    browser.refresh();
+    require(fixture.reads == reads, "Paused research views must keep their selection stable during traffic.");
+    browser.key(' ');
+    select_finding(browser, 2, FingerprintFindingKind::Conflict, "software.family", "multiple candidates");
+    require(contains(browser.render(vector<string>(40), 180), "Different software-family tokens"), "Resuming must expose contradictory family claims with their explanation.");
+    browser.key('/');
+    type(browser, string(129, 'q'));
+    browser.key('\n');
+    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "exceeds 128"), "Overlong filter input must not silently apply a truncated search.");
+    browser.key(21);
+    browser.paste_character(27);
+    browser.paste_character('\n');
+    type(browser, "fabric\n");
+    require(browser.selected_finding() && browser.selected_finding()->value == "Fabric", "Pasted control characters must not trigger navigation or corrupt the filter.");
+}
+
+void test_collector_lookup_and_cli_inspection() {
+    Fixture fixture;
+    auto first = fixture.collector.find(1);
+    require(first && !fixture.collector.find(0) && !fixture.collector.find(999999), "Evidence lookup must use exact retained IDs and reject missing IDs.");
+    const auto payload = first->sample.payload;
+    first->sample.payload.clear();
+    require(fixture.collector.find(1)->sample.payload == payload, "Evidence lookup must return an owning copy.");
+    fixture.status("later description", 200);
+    const auto original = describe_fingerprint_packet(*fixture.collector.find(1));
+    require(original.contains("original description") && !original.contains("later description") && original.contains("observations=2") && original.contains("timestamp_unix_us=200"), "Repeated claims must expose first/last provenance while inspecting only the first original sample.");
+    const auto command = parse_console_command("fingerprint-packet 7");
+    require(command && command->action == ConsoleAction::FingerprintPacket && command->evidence_id == 7 && !command->session, "Packet inspection must address evidence IDs rather than live-session history sequences.");
+    for (const string_view value : {"fingerprint-packet", "fingerprint-packet 0", "fingerprint-packet -1", "fingerprint-packet a", "fingerprint-packet 1 extra", "fingerprint-packet 18446744073709551616"}) require(!parse_console_command(value), "Malformed evidence packet commands must be rejected.");
+    fixture.custom(ProtocolState::Play, "minecraft:brand", {byte{2}, byte{255}, byte{255}}, 903);
+    const auto snapshot = fixture.collector.snapshot();
+    const auto invalid = std::ranges::find_if(snapshot.entries, [](const auto& entry) { return entry.signal == FingerprintSignal::PayloadChannel && entry.value == "minecraft:brand" && entry.first.context.state == ProtocolState::Play; });
+    require(invalid != snapshot.entries.end() && invalid->sample.payload != vector<byte>{}, "Malformed inner brand traffic must retain the actual first channel sample.");
+}
+
+void test_limits_and_safe_rendering() {
+    Fixture fixture;
+    fixture.custom(ProtocolState::Play, "example:large", vector<byte>(65537, byte{42}), 904);
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    select_finding(browser, 2, FingerprintFindingKind::Observed, "custom_payload.channel", "example:large");
+    browser.key('\r');
+    browser.key('u');
+    require(contains(browser.render(vector<string>(40), 180), "limited to 64 KiB") && browser.selected_evidence()->sample.payload.size() > 65536, "Large original samples must remain visible while byte inspection enforces its limit.");
+    fixture.custom(ProtocolState::Play, "minecraft:brand", text("Paper\n\033[2J"), 905);
+    browser.close();
+    browser.open();
+    select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper\n\033[2J");
+    browser.key('\r');
+    browser.key('\r');
+    for (const size_t columns : {80, 120, 200}) {
+        const auto screen = browser.render(vector<string>(40), columns);
+        for (const auto& line : screen) require(line.size() < columns && std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value <= 126; }), "Fingerprint screens must fit the terminal and neutralize control characters.");
+    }
+    require(contains(browser.render(vector<string>(40), 200), "Paper\\n\\u001b[2J"), "Control characters in server brands must remain visibly escaped in packet details.");
+    require(browser.render(vector<string>(10), 60).size() == 1, "Small terminals must show a resize message.");
+    TuiFingerprint disabled;
+    disabled.open();
+    require(!disabled.selected_finding() && contains(disabled.render(vector<string>(40), 180), "unavailable"), "Missing workspace access must not invent findings.");
+    fixture.overridden = fixture.collector.snapshot();
+    for (auto& evidence : fixture.overridden->entries) evidence.first.context.direction = PacketDirection::ClientToServer;
+    browser.close();
+    browser.open();
+    browser.key('e');
+    browser.key('\r');
+    require(contains(browser.render(vector<string>(40), 180), "provenance does not match"), "Invalid source provenance must reject original-packet lookup.");
+}
+
+void test_malformed_and_large_packet_display() {
+    FingerprintCollector collector;
+    auto malformed = text("minecraft:brand");
+    malformed.insert(malformed.end(), {byte{2}, byte{255}, byte{255}});
+    collector.record(malformed, source(ProtocolState::Play, 2, 999));
+    const auto evidence = collector.find(1);
+    require(evidence && describe_fingerprint_packet(*evidence).contains("Malformed brand data"), "Malformed inner brand data must remain opaque and must not become a false readable brand.");
+    auto status = *evidence;
+    status.first = status.last = source(ProtocolState::Status, 1);
+    status.sample.identifier = 0;
+    status.sample.payload = {byte{255}};
+    require(describe_fingerprint_packet(status).contains("Malformed Status string envelope"), "Truncated Status envelopes must produce a readable failure without parsing arbitrary data.");
+    status.sample.payload = text(string(40, '[') + "0" + string(40, ']'));
+    require(describe_fingerprint_packet(status).size() < 4096, "Deep JSON must be rendered as bounded escaped text rather than recursively formatted.");
+    status.sample.payload = text(string(32769, 'x'));
+    require(describe_fingerprint_packet(status).contains("JSON display exceeds 32 KiB"), "Large documents must expose their display limit while retaining the original packet bytes.");
+    status.sample.payload.resize(128 * 1024 + 1);
+    require(describe_fingerprint_packet(status).contains("128 KiB evidence inspection limit"), "Oversized packet lookup results must be rejected before decoding.");
+}
+
+void run_terminal_fixture(bool disconnect) {
+    Fixture fixture;
+    io_context context;
+    signal_set signals(context, SIGINT, SIGTERM);
+    signals.async_wait([&](const auto&, int) { context.stop(); });
+    steady_timer closing(context);
+    if (disconnect) {
+        closing.expires_after(std::chrono::milliseconds(1500));
+        closing.async_wait([&](const auto& error) { if (!error) fixture.sessions.clear(); });
+    }
+    termios original{};
+    require(tcgetattr(STDIN_FILENO, &original) == 0, "Terminal fixture must read original settings.");
+    const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
+    const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
+    {
+        TerminalUi ui(context, [&] { return fixture.sessions; }, [](auto, const auto&) { return PacketHistorySnapshot{}; }, fixture.drafts(), [&] { return vector<string>{"Active fixture sessions: " + to_string(fixture.sessions.size())}; });
+        ui.set_fingerprint_workspace(fixture.access());
+        ui.start();
+        context.run();
+    }
+    termios restored{};
+    require(tcgetattr(STDIN_FILENO, &restored) == 0 && original.c_lflag == restored.c_lflag && original.c_iflag == restored.c_iflag, "Leaving the fingerprint browser must restore terminal settings.");
+    require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Leaving the browser must restore descriptor flags.");
+    require(!fixture.draft_commands && fixture.collector.find(1)->sample.payload.size() > 0, "Read-only evidence browsing must never issue draft or send commands or mutate packet samples.");
+    cout << "Fingerprint terminal restored. No sends.\n";
+}
+
+}
+
+int main(int count, char** arguments) {
+    try {
+        if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
+        else {
+            test_findings_and_closed_sessions();
+            test_owned_packets_and_read_only_bytes();
+            test_filters_and_live_updates();
+            test_collector_lookup_and_cli_inspection();
+            test_limits_and_safe_rendering();
+            test_malformed_and_large_packet_display();
+            cout << "Fingerprint browser tests passed.\n";
+        }
+        return 0;
+    } catch (const exception& error) {
+        cerr << error.what() << '\n';
+        return 1;
+    }
+}

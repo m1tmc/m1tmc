@@ -67,6 +67,7 @@ public:
     void record_play(const PlayPacketEvent& event, std::uint64_t session);
     void record(std::span<const std::byte> payload, FingerprintSource source);
     FingerprintSnapshot snapshot(std::uint64_t session = 0) const;
+    std::optional<FingerprintEvidence> find(std::uint64_t id) const;
 
 private:
     void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source);

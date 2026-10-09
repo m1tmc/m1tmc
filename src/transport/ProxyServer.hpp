@@ -58,6 +58,7 @@ public:
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0);
     FingerprintSnapshot fingerprint_snapshot(std::uint64_t number = 0) const;
     FingerprintReport fingerprint_report(std::uint64_t number = 0) const;
+    std::expected<FingerprintEvidence, std::string> fingerprint_evidence(std::uint64_t id) const;
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 

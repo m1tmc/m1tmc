@@ -115,6 +115,11 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
     if (action == "set-field" || action == "draft" || action == "drafts" || action == "show-draft" || action == "edit-draft" || action == "send-draft" || action == "delete-draft" || action == "compare-draft" || action == "reset-draft") {
         return parse_draft_command(input, action);
     }
+    if (action == "fingerprint-packet") {
+        ConsoleCommand command{ConsoleAction::FingerprintPacket};
+        if (!(input >> identifier) || !parse_positive_number(identifier, command.evidence_id) || (input >> extra)) return unexpected("Use: fingerprint-packet <evidence-id>");
+        return command;
+    }
     if (action == "fingerprint" || action == "fingerprint-evidence") {
         ConsoleCommand command{action == "fingerprint" ? ConsoleAction::Fingerprint : ConsoleAction::FingerprintEvidence};
         if (input >> session) {

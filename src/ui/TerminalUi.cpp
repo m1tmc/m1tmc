@@ -118,6 +118,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         history = {};
         status = {};
         entities.close();
+        fingerprint.close();
     }
 
     void read() {
@@ -133,6 +134,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void back() {
+        if (fingerprint.visible) {
+            if (fingerprint.input_active()) { fingerprint.cancel_input(); return; }
+            fingerprint.close();
+            if (model.bookmarks_only) model.toggle_bookmarks();
+            return;
+        }
         if (entities.visible) {
             if (entities.input_active()) { entities.cancel_input(); return; }
             entities.close();
@@ -168,6 +175,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void navigate(int offset) {
+        if (fingerprint.visible) { fingerprint.navigate(offset); return; }
         if (entities.visible) { entities.navigate(offset); return; }
         if (view.navigate) { view.navigate(offset); return; }
         if (editing_filter || repeater.input_active() || intercept.input_active() || inspector.input_active()) return;
@@ -191,6 +199,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (escape == "\x1b[200~") pasting = true;
                 else if (escape == "\x1b[201~") pasting = false;
                 else if (!pasting && view.escape) view.escape(escape);
+                else if (!pasting && fingerprint.visible) fingerprint.escape(escape);
                 else if (!pasting && entities.visible) entities.escape(escape);
                 else if (!pasting && scripts.visible) scripts.escape(escape);
                 else if (!pasting && inspector.input_active()) inspector.escape(escape);
@@ -216,6 +225,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (pasting) {
             if (view.paste) { view.paste(value); return; }
+            if (fingerprint.visible) { fingerprint.paste_character(value); return; }
             if (entities.visible) { entities.paste_character(value); return; }
             if (scripts.visible) { scripts.paste(value); return; }
             if (inspector.visible) { inspector.paste_character(value); return; }
@@ -226,6 +236,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (view.key) {
             if (view.key(value)) context.stop();
+            return;
+        }
+        if (fingerprint.visible) {
+            if (value == 4 || (value == 'q' && !fingerprint.input_active())) context.stop();
+            else fingerprint.key(value);
             return;
         }
         if (entities.visible) {
@@ -304,6 +319,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         else if (value == 'E' && !repeater.visible && !intercept.visible && !log_view.visible && !status_view && !help_view) {
             entities.open(model.session);
+            model.paused = true;
+        }
+        else if (value == 'F' && !repeater.visible && !intercept.visible && !log_view.visible && !status_view && !help_view) {
+            fingerprint.open();
             model.paused = true;
         }
         else if (value == 't') {
@@ -393,6 +412,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Entity filters: 42 means exact ID; name:42 or uuid:42 matches those values.",
                 "Entities: Enter timeline, a open/all, [ ] lifetime, Space live/pause.",
                 "Entity timelines: { } scroll details; b entities; Esc packet list.",
+                "F opens passive server fingerprint findings, including closed Status sessions.",
+                "Fingerprints: Enter supporting evidence, Enter original packet; u read-only bytes.",
+                "Fingerprints: Tab cycles retained sessions/all; / filters; e shows all evidence.",
+                "Fingerprints: b previous view, Space live/pause, [ ] details, Esc packet list.",
+                "Confidence describes inference strength; channels do not prove plugin installation.",
                 "/ searches packet names (case-insensitive substring). Blank clears.",
                 "f filters one packet ID (decimal or 0x-prefixed hex). Blank clears.",
                 "h hides the selected packet type in its direction; x edits exclusions.",
@@ -467,6 +491,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             repeater.refresh(model.session);
             intercept.refresh(model.session);
             entities.refresh(model.session);
+            fingerprint.refresh();
             if (inspector.visible && (!model.session || *model.session != inspector.session)) inspector.close();
         }
         if (!writing) {
@@ -487,6 +512,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (inspector.visible) lines = inspector.render(move(lines), size.ws_col);
                 if (scripts.visible) lines = scripts.render(move(lines), size.ws_col);
                 if (entities.visible) lines = entities.render(move(lines), size.ws_col);
+                if (fingerprint.visible) lines = fingerprint.render(move(lines), size.ws_col);
                 if (editing_filter && lines.size() >= 2) {
                     const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
                     const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
@@ -524,6 +550,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     DraftWorkspaceAccess drafts;
     TuiModel model;
     TuiEntities entities;
+    TuiFingerprint fingerprint;
     TuiRepeater repeater;
     TuiInterception intercept;
     TuiScripts scripts;
@@ -577,6 +604,10 @@ void TerminalUi::start() {
 
 void TerminalUi::set_entity_workspace(EntityWorkspaceAccess access) {
     state->entities = TuiEntities(move(access));
+}
+
+void TerminalUi::set_fingerprint_workspace(FingerprintWorkspaceAccess access) {
+    state->fingerprint = TuiFingerprint(move(access));
 }
 
 void TerminalUi::stop() {

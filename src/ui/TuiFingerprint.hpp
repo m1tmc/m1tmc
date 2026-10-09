@@ -1,0 +1,63 @@
+#pragma once
+
+#include "research/FingerprintAnalysis.hpp"
+#include "ui/TuiByteInspector.hpp"
+
+#include <functional>
+
+namespace m1tmc {
+
+struct FingerprintWorkspaceAccess {
+    std::function<FingerprintSnapshot()> snapshot = {};
+};
+
+class TuiFingerprint {
+public:
+    explicit TuiFingerprint(FingerprintWorkspaceAccess access = {});
+    void open();
+    void close();
+    void refresh();
+    void key(unsigned char value);
+    void escape(std::string_view sequence);
+    void navigate(int offset);
+    void paste_character(unsigned char value);
+    void cancel_input();
+    bool input_active() const;
+    const FingerprintFinding* selected_finding() const;
+    const FingerprintEvidence* selected_evidence() const;
+    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns);
+    bool visible = false;
+
+private:
+    enum class View { Findings, Evidence, Packet };
+    void reload();
+    void rebuild();
+    void cycle_session();
+    void open_evidence();
+    void open_packet(bool bytes);
+    void clear_packet();
+    void back();
+    std::vector<std::string> details() const;
+    FingerprintWorkspaceAccess access;
+    FingerprintSnapshot snapshot;
+    FingerprintReport findings;
+    std::vector<std::size_t> finding_rows;
+    std::vector<std::size_t> evidence_rows;
+    std::vector<std::uint64_t> sessions;
+    std::optional<FingerprintFinding> parent;
+    std::optional<FingerprintEvidence> pinned;
+    std::vector<std::string> packet_details;
+    TuiByteInspector inspector;
+    View view = View::Findings;
+    std::uint64_t session = 0;
+    std::size_t selected = 0;
+    std::size_t detail_offset = 0;
+    std::string filter;
+    std::string input;
+    std::string message;
+    bool paused = false;
+    bool editing_filter = false;
+    bool input_overflow = false;
+};
+
+}

@@ -79,6 +79,13 @@ FingerprintReport ProxyServer::fingerprint_report(uint64_t number) const {
     return analyze_fingerprint(fingerprint_snapshot(number));
 }
 
+expected<FingerprintEvidence, string> ProxyServer::fingerprint_evidence(uint64_t id) const {
+    if (!fingerprint_collector) return unexpected("Fingerprint collection is disabled. Enable the console or TUI before connecting.");
+    auto evidence = fingerprint_collector->find(id);
+    if (!evidence) return unexpected("Fingerprint evidence is no longer retained or does not exist.");
+    return move(*evidence);
+}
+
 InterceptionSnapshot ProxyServer::interception_snapshot(std::uint64_t number) {
     const auto found = sessions.find(number);
     if (found != sessions.end()) {
@@ -242,12 +249,16 @@ std::string ProxyServer::execute_command(std::string_view text) {
         return command.error();
     }
     prune_sessions();
+    if (command->action == ConsoleAction::FingerprintPacket) {
+        const auto evidence = fingerprint_evidence(command->evidence_id);
+        return evidence ? describe_fingerprint_packet(*evidence) : evidence.error();
+    }
     if (command->action == ConsoleAction::Fingerprint || command->action == ConsoleAction::FingerprintEvidence) {
         const auto description = command->action == ConsoleAction::Fingerprint ? describe_fingerprint_report(fingerprint_report(command->session)) : describe_fingerprint(fingerprint_snapshot(command->session));
         return "Upstream: " + upstream_target.host + ':' + to_string(upstream_target.port) + '\n' + description;
     }
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (passive findings, confidence and conflicts) | fingerprint-evidence [session] (retained original evidence, including closed Status sessions)";
+        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (passive findings, confidence and conflicts) | fingerprint-evidence [session] (retained original evidence, including closed Status sessions) | fingerprint-packet <evidence-id> (inspect its first original packet sample)";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

@@ -52,6 +52,7 @@ using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
 using m1tmc::ConsoleInput;
 using m1tmc::TerminalUi;
+using m1tmc::FingerprintWorkspaceAccess;
 using m1tmc::DraftWorkspaceAccess;
 using m1tmc::InterceptionWorkspaceAccess;
 using std::unique_ptr;
@@ -513,6 +514,7 @@ int main(int argument_count, char* argument_values[]) {
             entities.history = [&proxy_server](auto number, std::int32_t id, std::uint64_t generation) { return proxy_server.entity_history_snapshot(number, id, generation); };
             entities.packet = [&proxy_server](auto number, std::uint64_t sequence) { return proxy_server.packet_snapshot(number, sequence); };
             tui->set_entity_workspace(move(entities));
+            tui->set_fingerprint_workspace(FingerprintWorkspaceAccess{[&proxy_server] { return proxy_server.fingerprint_snapshot(); }});
             tui->start();
         }
         input_output_context.run();
