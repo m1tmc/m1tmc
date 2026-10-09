@@ -1,4 +1,5 @@
 #include "research/FingerprintAnalysis.hpp"
+#include "research/CommandEvidence.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
@@ -40,6 +41,8 @@ optional<ClaimDescription> claim_description(FingerprintSignal signal) {
         case FingerprintSignal::ServerBrand: return ClaimDescription{FingerprintFindingKind::Advertised, "Server brand received in minecraft:brand; this is a self-report."};
         case FingerprintSignal::PayloadChannel: return ClaimDescription{FingerprintFindingKind::Observed, "Original server traffic used this channel; its sender and payload semantics are not identified."};
         case FingerprintSignal::RegisteredChannel: return ClaimDescription{FingerprintFindingKind::Advertised, "Server advertised this channel in minecraft:register; registration does not prove use or plugin identity."};
+        case FingerprintSignal::CommandTree: return ClaimDescription{FingerprintFindingKind::Observed, "Original command tree received for this session; its SHA-256 identifies these bytes, not the server implementation."};
+        case FingerprintSignal::CommandSuggestion: return ClaimDescription{FingerprintFindingKind::Observed, "Original autocomplete response contained this text; it may be a command, argument or player name. The input context and plugin owner are undetermined."};
     }
     return nullopt;
 }
@@ -50,6 +53,7 @@ bool valid_source(const FingerprintEvidence& entry) {
     if (entry.first.context.state != entry.last.context.state || entry.first.context.protocol_version != entry.last.context.protocol_version) return false;
     if (entry.first.packet_id != entry.last.packet_id || entry.sample.identifier != entry.first.packet_id) return false;
     const bool status = entry.signal == FingerprintSignal::StatusVersion || entry.signal == FingerprintSignal::StatusProtocol || entry.signal == FingerprintSignal::SecureChat;
+    if (entry.signal == FingerprintSignal::CommandTree || entry.signal == FingerprintSignal::CommandSuggestion) return entry.first.context.state == ProtocolState::Play && entry.first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     return status ? entry.first.context.state == ProtocolState::Status : entry.first.context.state == ProtocolState::Configuration || entry.first.context.state == ProtocolState::Play;
 }
 
@@ -76,9 +80,10 @@ string_view software_family(string_view value) {
     return {};
 }
 
-void add_finding(FingerprintReport& report, const FingerprintEvidence& entry, FingerprintFindingKind kind, string_view key, string_view value, string_view reason, optional<FingerprintConfidence> confidence = nullopt) {
+void add_finding(FingerprintReport& report, size_t maximum, const FingerprintEvidence& entry, FingerprintFindingKind kind, string_view key, string_view value, string_view reason, optional<FingerprintConfidence> confidence = nullopt) {
     const auto found = std::ranges::find_if(report.findings, [&](const auto& finding) { return finding.session == entry.first.session && finding.kind == kind && finding.key == key && finding.value == value; });
     if (found == report.findings.end()) {
+        if (report.findings.size() >= maximum) { ++report.omitted_findings; return; }
         report.findings.push_back({entry.first.session, kind, string(key), string(value), string(reason), confidence, {entry.id}});
         return;
     }
@@ -93,7 +98,7 @@ bool single_claim(FingerprintSignal signal) {
     return signal == FingerprintSignal::StatusVersion || signal == FingerprintSignal::StatusProtocol || signal == FingerprintSignal::SecureChat || signal == FingerprintSignal::ServerBrand;
 }
 
-void detect_family_conflicts(FingerprintReport& report) {
+void detect_family_conflicts(FingerprintReport& report, size_t maximum) {
     map<uint64_t, vector<size_t>> families;
     for (size_t index = 0; index < report.findings.size(); ++index) {
         const auto& finding = report.findings[index];
@@ -108,7 +113,8 @@ void detect_family_conflicts(FingerprintReport& report) {
             finding.reason += " Conflicting family claims in this session reduce confidence.";
             conflict.evidence_ids.insert(conflict.evidence_ids.end(), finding.evidence_ids.begin(), finding.evidence_ids.end());
         }
-        report.findings.push_back(move(conflict));
+        if (report.findings.size() < maximum) report.findings.push_back(move(conflict));
+        else ++report.omitted_findings;
     }
 }
 
@@ -134,6 +140,7 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
     report.stats = snapshot.stats;
     if (!report.enabled) return report;
     map<pair<uint64_t, FingerprintSignal>, vector<const FingerprintEvidence*>> claims;
+    vector<pair<const FingerprintEvidence*, CommandEvidence>> command_trees;
     set<uint64_t> seen;
     const size_t count = std::min(snapshot.entries.size(), limits.evidence);
     report.omitted_evidence = snapshot.entries.size() - count;
@@ -144,27 +151,41 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
             ++report.omitted_evidence;
             continue;
         }
+        optional<CommandEvidence> commands;
+        if (entry.signal == FingerprintSignal::CommandTree) {
+            commands = entry.command_tree && command_evidence_matches(*entry.command_tree, entry.sample) ? *entry.command_tree : decode_command_evidence(entry.sample, entry.first.context);
+            if (commands->status != CommandEvidenceStatus::Complete || commands->summary != entry.value) { ++report.omitted_evidence; continue; }
+        }
         ++report.analyzed_evidence;
-        add_finding(report, entry, description->kind, fingerprint_signal_name(entry.signal), entry.value, description->reason);
+        add_finding(report, limits.findings, entry, description->kind, fingerprint_signal_name(entry.signal), entry.value, description->reason);
+        if (commands) command_trees.emplace_back(&entry, move(*commands));
         if (single_claim(entry.signal)) claims[{entry.first.session, entry.signal}].push_back(&entry);
         if (entry.signal == FingerprintSignal::ServerBrand || entry.signal == FingerprintSignal::StatusVersion) {
             const auto family = software_family(entry.value);
             if (!family.empty()) {
                 const bool brand = entry.signal == FingerprintSignal::ServerBrand;
-                add_finding(report, entry, FingerprintFindingKind::Inferred, "software.family", family, brand ? "Recognized leading server-brand token; self-reported, so forks, proxies and spoofing remain possible." : "Recognized leading token in the advertised Status version name; this is a weak software hint.", brand ? FingerprintConfidence::Medium : FingerprintConfidence::Low);
+                add_finding(report, limits.findings, entry, FingerprintFindingKind::Inferred, "software.family", family, brand ? "Recognized leading server-brand token; self-reported, so forks, proxies and spoofing remain possible." : "Recognized leading token in the advertised Status version name; this is a weak software hint.", brand ? FingerprintConfidence::Medium : FingerprintConfidence::Low);
             }
         }
         if (entry.signal == FingerprintSignal::StatusProtocol && entry.value == to_string(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8)) {
-            add_finding(report, entry, FingerprintFindingKind::Inferred, "minecraft.compatibility", "1.21.7 to 1.21.8", "Advertised protocol 772 is shared by these releases; translation or customized Status data can hide the actual backend release.", FingerprintConfidence::Low);
+            add_finding(report, limits.findings, entry, FingerprintFindingKind::Inferred, "minecraft.compatibility", "1.21.7 to 1.21.8", "Advertised protocol 772 is shared by these releases; translation or customized Status data can hide the actual backend release.", FingerprintConfidence::Low);
         }
     }
     for (const auto& [key, entries] : claims) {
         set<string_view> values;
         for (const auto* entry : entries) values.insert(entry->value);
         if (values.size() < 2) continue;
-        for (const auto* entry : entries) add_finding(report, *entry, FingerprintFindingKind::Conflict, fingerprint_signal_name(key.second), "multiple advertised values", "Advertised values changed within this session; all alternatives are retained, and no single value is treated as authoritative.");
+        for (const auto* entry : entries) add_finding(report, limits.findings, *entry, FingerprintFindingKind::Conflict, fingerprint_signal_name(key.second), "multiple advertised values", "Advertised values changed within this session; all alternatives are retained, and no single value is treated as authoritative.");
     }
-    detect_family_conflicts(report);
+    detect_family_conflicts(report, limits.findings);
+    for (const auto& [entry, commands] : command_trees) {
+        for (const auto& root : commands.roots) {
+            if (root.empty() || root.size() > limits.value_bytes) { ++report.omitted_findings; continue; }
+            add_finding(report, limits.findings, *entry, FingerprintFindingKind::Advertised, "command.root", root, "Literal directly under the received command root; visibility depends on this session and permissions. Execution and plugin ownership are unverified.");
+            const auto prefix = command_namespace(root);
+            if (!prefix.empty()) add_finding(report, limits.findings, *entry, FingerprintFindingKind::Observed, "command.namespace", prefix, "Prefix of an advertised root command; namespaces can be customized, proxied or reused, so this does not establish plugin identity or version.");
+        }
+    }
     for (auto& finding : report.findings) {
         std::ranges::sort(finding.evidence_ids);
         const auto duplicates = std::ranges::unique(finding.evidence_ids);

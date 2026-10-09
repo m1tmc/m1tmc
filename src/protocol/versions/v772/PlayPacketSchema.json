@@ -3196,8 +3196,10 @@
                             "minecraft:color": "void",
                             "minecraft:hex_color": "void",
                             "minecraft:component": "void",
+                        "minecraft:style": "void",
                             "minecraft:message": "void",
                             "minecraft:nbt": "void",
+                        "minecraft:nbt_tag": "void",
                             "minecraft:nbt_path": "void",
                             "minecraft:objective": "void",
                             "minecraft:objective_criteria": "void",
@@ -3224,6 +3226,7 @@
                             "minecraft:swizzle": "void",
                             "minecraft:team": "void",
                             "minecraft:item_slot": "void",
+                        "minecraft:item_slots": "void",
                             "minecraft:resource_location": "void",
                             "minecraft:function": "void",
                             "minecraft:entity_anchor": "void",
@@ -3288,6 +3291,9 @@
                             "minecraft:template_mirror": "void",
                             "minecraft:template_rotation": "void",
                             "minecraft:heightmap": "void",
+                        "minecraft:loot_table": "void",
+                        "minecraft:loot_predicate": "void",
+                        "minecraft:loot_modifier": "void",
                             "minecraft:dialog": "void",
                             "minecraft:uuid": "void"
                           }

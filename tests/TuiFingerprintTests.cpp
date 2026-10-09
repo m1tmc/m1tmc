@@ -151,6 +151,55 @@ void type(TuiFingerprint& browser, string_view value) {
     for (const unsigned char character : value) browser.key(character);
 }
 
+void add_command_fixture(Fixture& fixture) {
+    vector<byte> tree{byte{3}, byte{0}, byte{2}, byte{1}, byte{2}, byte{1}, byte{0}};
+    const auto vulcan = text("vulcan");
+    tree.insert(tree.end(), vulcan.begin(), vulcan.end());
+    tree.insert(tree.end(), {byte{1}, byte{0}});
+    const auto home = text("essentials:home");
+    tree.insert(tree.end(), home.begin(), home.end());
+    tree.push_back(byte{0});
+    auto provenance = source(ProtocolState::Play, 2, 950);
+    provenance.packet_id = m1tmc::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
+    fixture.collector.record(tree, provenance);
+    vector<byte> response{byte{7}, byte{1}, byte{0}, byte{2}};
+    for (const string_view suggestion : {"vulcan", "Alice"}) {
+        const auto value = text(suggestion);
+        response.insert(response.end(), value.begin(), value.end());
+        response.push_back(byte{0});
+    }
+    provenance.play_sequence = 951;
+    provenance.packet_id = m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    fixture.collector.record(response, provenance);
+}
+
+void test_command_evidence_navigation() {
+    Fixture fixture;
+    add_command_fixture(fixture);
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    browser.key('/');
+    type(browser, "essentials:home\n");
+    require(browser.selected_finding() && browser.selected_finding()->key == "command.root", "Command searches must expose advertised root literals in the normal fingerprint browser.");
+    browser.key('\r');
+    require(browser.selected_evidence() && browser.selected_evidence()->signal == FingerprintSignal::CommandTree, "Command findings must select their owning original tree evidence.");
+    browser.key('\r');
+    require(contains(browser.render(vector<string>(40), 180), "Name: declare_commands") && contains(browser.render(vector<string>(40), 180), "play-sequence=950"), "Root inspection must show the original Play packet provenance and actual packet type.");
+    browser.key('u');
+    browser.key('e');
+    require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot") && !fixture.draft_commands, "Command-tree byte inspection must remain read-only.");
+    browser.key('b'); browser.key('b'); browser.key('b');
+    browser.key('/'); browser.key(21); type(browser, "command.suggestion\n");
+    require(browser.selected_finding() && browser.selected_finding()->value == "Alice" && browser.selected_finding()->kind == FingerprintFindingKind::Observed, "Player-name suggestions must remain observed text rather than inferred plugins.");
+    browser.key('\r'); browser.key('\r');
+    require(contains(browser.render(vector<string>(40), 180), "Name: tab_complete") && contains(browser.render(vector<string>(40), 180), "Transaction: 7"), "Autocomplete findings must open their response packet with transaction and range metadata.");
+    fixture.sessions.clear();
+    browser.refresh();
+    require(contains(browser.render(vector<string>(40), 180), "Alice"), "Command originals must remain inspectable after connection closure.");
+    browser.close();
+    require(!browser.visible && !fixture.draft_commands, "Closing command inspection must preserve read-only browsing without creating drafts or sending packets.");
+}
+
 void test_findings_and_closed_sessions() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
@@ -388,8 +437,9 @@ void test_saved_snapshots_and_comparison() {
     require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT FINDINGS"), "Live action must discard saved/comparison overlays and restore current collection.");
 }
 
-void run_terminal_fixture(bool disconnect) {
+void run_terminal_fixture(bool disconnect, bool commands) {
     Fixture fixture;
+    if (commands) add_command_fixture(fixture);
     io_context context;
     signal_set signals(context, SIGINT, SIGTERM);
     signals.async_wait([&](const auto&, int) { context.stop(); });
@@ -419,7 +469,7 @@ void run_terminal_fixture(bool disconnect) {
 
 int main(int count, char** arguments) {
     try {
-        if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
+        if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands");
         else {
             test_findings_and_closed_sessions();
             test_owned_packets_and_read_only_bytes();
@@ -428,6 +478,7 @@ int main(int count, char** arguments) {
             test_limits_and_safe_rendering();
             test_malformed_and_large_packet_display();
             test_saved_snapshots_and_comparison();
+            test_command_evidence_navigation();
             cout << "Fingerprint browser tests passed.\n";
         }
         return 0;

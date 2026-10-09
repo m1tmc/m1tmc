@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,7 +14,9 @@
 
 namespace m1tmc {
 
-enum class FingerprintSignal { StatusVersion, StatusProtocol, SecureChat, PayloadChannel, ServerBrand, RegisteredChannel };
+enum class FingerprintSignal { StatusVersion, StatusProtocol, SecureChat, PayloadChannel, ServerBrand, RegisteredChannel, CommandTree, CommandSuggestion };
+
+struct CommandEvidence;
 
 struct FingerprintSource {
     std::uint64_t session = 0;
@@ -31,6 +34,7 @@ struct FingerprintEvidence {
     FingerprintSource first;
     FingerprintSource last;
     MinecraftPacket sample;
+    std::shared_ptr<const CommandEvidence> command_tree = {};
 };
 
 struct FingerprintLimits {
@@ -70,9 +74,10 @@ public:
     std::optional<FingerprintEvidence> find(std::uint64_t id) const;
 
 private:
-    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source);
+    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree = {});
     void record_status(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_custom_payload(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_commands(std::span<const std::byte> payload, const FingerprintSource& source);
     FingerprintLimits limits;
     FingerprintStats counters;
     std::deque<FingerprintEvidence> evidence;

@@ -480,7 +480,7 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
     const auto& packets = schema.at("packets").at(context.direction == PacketDirection::ClientToServer ? "toServer" : "toClient");
     const string name(names[packet.identifier]);
     if (!packets.contains(name)) { result.message = "No packet schema"; return result; }
-    if (packet.payload.size() > 65536) { result.status = StructuredDecodeStatus::Partial; result.message = "Payload exceeds 64 KiB inspection limit"; return result; }
+    if (packet.payload.size() > limits.packet_bytes) { result.status = StructuredDecodeStatus::Partial; result.message = "Payload exceeds " + to_string(limits.packet_bytes / 1024) + " KiB inspection limit"; return result; }
     Decoder decoder(packet.payload, types, schema.at("types"), limits);
     Symbols symbols;
     auto root = name == "custom_payload" ? decoder.read_custom_payload(context) : decoder.read(packets.at(name), "packet", symbols);

@@ -116,7 +116,7 @@ void test_rejected_files() {
     const auto original = json::parse(*encode_fingerprint_archive(archive()));
     auto rejected = [&](auto mutation) { auto changed = original; mutation(changed); require(!decode_fingerprint_archive(changed.dump()), "Malformed or unsupported archives must be rejected."); };
     rejected([](json& document) { document["schema_version"] = 2; });
-    rejected([](json& document) { document["analysis_version"] = 2; });
+    rejected([](json& document) { document["analysis_version"] = 3; });
     rejected([](json& document) { document["schema_version"] = 1.0; });
     rejected([](json& document) { document["session_scope"] = -1; });
     rejected([](json& document) { document["session_scope"] = 2; });

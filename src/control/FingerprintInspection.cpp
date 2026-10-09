@@ -1,6 +1,8 @@
 #include "control/FingerprintInspection.hpp"
+#include "research/CommandEvidence.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
+#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -75,7 +77,7 @@ void describe_document(ostringstream& output, string_view text) {
 string describe_fingerprint(const FingerprintSnapshot& snapshot) {
     if (!snapshot.enabled) return "Fingerprint collection is disabled. Enable the console or TUI before connecting.";
     ostringstream output;
-    output << "Passive server evidence; advertised values and observed channels are not verified plugin identities or versions.\n";
+    output << "Passive server evidence; advertised values, observed channels and commands are not verified plugin identities or versions.\n";
     output << snapshot.entries.size() << " matching rows; " << snapshot.stats.evidence << " retained, " << snapshot.stats.payload_bytes << " sample payload bytes, " << snapshot.stats.evicted_evidence << " evicted.\n";
     output << "Relevant packets=" << snapshot.stats.relevant_packets << " malformed=" << snapshot.stats.malformed_packets << " skipped=" << snapshot.stats.skipped_packets << " rejected signals=" << snapshot.stats.rejected_signals << " (collector totals).\n";
     for (const auto& entry : snapshot.entries) {
@@ -93,8 +95,8 @@ string describe_fingerprint_report(const FingerprintReport& report) {
     output << "Passive fingerprint findings; confidence describes inference strength, not verified installation.\n";
     output << report.findings.size() << " findings from " << report.analyzed_evidence << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
     output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets << " skipped=" << report.stats.skipped_packets << " evicted=" << report.stats.evicted_evidence << " rejected signals=" << report.stats.rejected_signals << ".\n";
-    if (report.omitted_evidence || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence || report.stats.rejected_signals) {
-        output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
+    if (report.omitted_evidence || report.omitted_findings || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence || report.stats.rejected_signals) {
+        output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows and " << report.omitted_findings << " findings. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
     }
     for (const auto& finding : report.findings) {
         output << "session=" << finding.session << ' ' << fingerprint_finding_kind_name(finding.kind) << ' ' << finding.key << '=' << json(finding.value).dump();
@@ -124,6 +126,22 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
         output << "Name: status_response\n";
         if (document && !reader.has_remaining_data()) { output << "Original Status JSON:\n"; describe_document(output, *document); }
         else output << "Malformed Status string envelope; inspect the original bytes.\n";
+    } else if (evidence.first.context.state == ProtocolState::Play && (evidence.sample.identifier == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER || evidence.sample.identifier == v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER)) {
+        const bool tree = evidence.sample.identifier == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
+        output << "Name: " << (tree ? "declare_commands" : "tab_complete") << '\n';
+        const auto decoded = decode_command_evidence(evidence.sample, evidence.first.context);
+        if (decoded.status != CommandEvidenceStatus::Complete) output << "Command inspection unavailable: " << escaped_value(decoded.message) << '\n';
+        else if (tree) {
+            output << "Nodes: " << decoded.nodes << " | root index: " << decoded.root_index << " | root commands: " << decoded.roots.size() << '\n';
+            output << "Advertised root literals; execution and plugin ownership are unverified.\n";
+            for (size_t index = 0; index < min(decoded.roots.size(), size_t{64}); ++index) output << "  /" << escaped_value(decoded.roots[index]) << '\n';
+            if (decoded.roots.size() > 64) output << "First 64 roots displayed; use command.root findings or the retained original packet.\n";
+        } else {
+            output << "Transaction: " << decoded.transaction_id << " | replacement start: " << decoded.start << " | length: " << decoded.length << '\n';
+            output << "Input context is undetermined; suggestions may be commands, arguments or player names. Tooltips remain in the original payload.\n";
+            for (size_t index = 0; index < min(decoded.suggestions.size(), size_t{64}); ++index) output << "  " << escaped_value(decoded.suggestions[index]) << '\n';
+            if (decoded.suggestions.size() > 64) output << "First 64 suggestions displayed; the complete original packet remains retained.\n";
+        }
     } else if (evidence.first.context.state == ProtocolState::Configuration || evidence.first.context.state == ProtocolState::Play) {
         const auto channel = reader.read_string(512);
         output << "Name: custom_payload\n";

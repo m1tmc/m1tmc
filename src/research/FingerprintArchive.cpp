@@ -1,4 +1,5 @@
 #include "research/FingerprintArchive.hpp"
+#include "research/CommandEvidence.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -116,11 +117,13 @@ FingerprintStats read_stats(const json& value) {
     return {static_cast<size_t>(unsigned_number(value.at("evidence"), 128)), static_cast<size_t>(unsigned_number(value.at("payload_bytes"), 1024 * 1024)), unsigned_number(value.at("relevant_packets")), unsigned_number(value.at("malformed_packets")), unsigned_number(value.at("skipped_packets")), unsigned_number(value.at("evicted_evidence")), unsigned_number(value.at("rejected_signals"))};
 }
 
-json report_json(const FingerprintSnapshot& snapshot) {
+json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 2) {
     const auto report = analyze_fingerprint(snapshot);
     json findings = json::array();
     for (const auto& finding : report.findings) findings.push_back({{"session", finding.session}, {"kind", fingerprint_finding_kind_name(finding.kind)}, {"key", finding.key}, {"value", finding.value}, {"reason", finding.reason}, {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)}, {"evidence_ids", finding.evidence_ids}});
-    return {{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"findings", move(findings)}};
+    json result{{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"findings", move(findings)}};
+    if (version >= 2) result["omitted_findings"] = report.omitted_findings;
+    return result;
 }
 
 void validate(const FingerprintArchive& archive) {
@@ -193,7 +196,7 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
         validate(archive);
         json evidence = json::array();
         for (const auto& entry : archive.snapshot.entries) evidence.push_back({{"id", entry.id}, {"signal", fingerprint_signal_name(entry.signal)}, {"value", entry.value}, {"observations", entry.observations}, {"first", source_json(entry.first)}, {"last", source_json(entry.last)}, {"original", {{"packet_id", entry.sample.identifier}, {"payload_hex", payload_hex(entry.sample.payload)}}}});
-        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 1}, {"saved_at_unix_us", archive.saved_at_unix_us}, {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)}, {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
+        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 2}, {"saved_at_unix_us", archive.saved_at_unix_us}, {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)}, {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
         auto result = document.dump(2, ' ', true) + '\n';
         check(result.size() <= MAXIMUM_FILE_BYTES, "Fingerprint export exceeds the 4 MiB file limit.");
         return result;
@@ -212,7 +215,8 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
             return true;
         });
         check(!duplicate, "Duplicate JSON keys are not allowed.");
-        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && unsigned_number(document.at("analysis_version")) == 1, "Unsupported fingerprint schema or analysis version.");
+        const auto analysis_version = unsigned_number(document.at("analysis_version"));
+        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && (analysis_version == 1 || analysis_version == 2), "Unsupported fingerprint schema or analysis version.");
         FingerprintArchive archive;
         archive.snapshot.enabled = true;
         archive.target = text_value(document.at("target"), 512);
@@ -228,15 +232,17 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
             entry.observations = unsigned_number(row.at("observations"));
             const auto name = text_value(row.at("signal"), 64);
             bool recognized = false;
-            for (const auto signal : {FingerprintSignal::StatusVersion, FingerprintSignal::StatusProtocol, FingerprintSignal::SecureChat, FingerprintSignal::PayloadChannel, FingerprintSignal::ServerBrand, FingerprintSignal::RegisteredChannel}) if (fingerprint_signal_name(signal) == name) { entry.signal = signal; recognized = true; break; }
+            for (const auto signal : {FingerprintSignal::StatusVersion, FingerprintSignal::StatusProtocol, FingerprintSignal::SecureChat, FingerprintSignal::PayloadChannel, FingerprintSignal::ServerBrand, FingerprintSignal::RegisteredChannel, FingerprintSignal::CommandTree, FingerprintSignal::CommandSuggestion}) if (fingerprint_signal_name(signal) == name) { entry.signal = signal; recognized = true; break; }
             check(recognized, "Unknown fingerprint signal.");
+            check(analysis_version >= 2 || (entry.signal != FingerprintSignal::CommandTree && entry.signal != FingerprintSignal::CommandSuggestion), "Command evidence requires analysis version 2.");
             entry.first = read_source(row.at("first"));
             entry.last = read_source(row.at("last"));
             entry.sample = {static_cast<int32_t>(unsigned_number(row.at("original").at("packet_id"), std::numeric_limits<int32_t>::max())), read_payload(row.at("original").at("payload_hex"))};
+            if (entry.signal == FingerprintSignal::CommandTree) entry.command_tree = std::make_shared<CommandEvidence>(decode_command_evidence(entry.sample, entry.first.context));
             archive.snapshot.entries.push_back(move(entry));
         }
         validate(archive);
-        check(document.at("report") == report_json(archive.snapshot), "Saved findings do not match the original evidence and analysis version.");
+        check(document.at("report") == report_json(archive.snapshot, analysis_version), "Saved findings do not match the original evidence and analysis version.");
         return archive;
     } catch (const std::exception& error) { return unexpected(string("Invalid fingerprint file: ") + error.what()); }
 }

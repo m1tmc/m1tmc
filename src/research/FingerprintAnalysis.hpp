@@ -27,6 +27,7 @@ struct FingerprintFinding {
 struct FingerprintAnalysisLimits {
     std::size_t evidence = 128;
     std::size_t value_bytes = 512;
+    std::size_t findings = 1024;
 };
 
 struct FingerprintReport {
@@ -34,6 +35,7 @@ struct FingerprintReport {
     FingerprintStats stats;
     std::size_t analyzed_evidence = 0;
     std::size_t omitted_evidence = 0;
+    std::size_t omitted_findings = 0;
     std::vector<FingerprintFinding> findings;
 };
 

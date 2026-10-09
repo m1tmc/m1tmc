@@ -469,7 +469,7 @@ vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
         screen[4 + row] = padded + " | " + (detail_offset + row < wrapped.size() ? wrapped[detail_offset + row] : "");
     }
     const auto& stats = evidence_snapshot().stats;
-    const bool partial = findings.omitted_evidence || stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals;
+    const bool partial = findings.omitted_evidence || findings.omitted_findings || stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals;
     screen[screen.size() - 6] = capture;
     screen[screen.size() - 5] = string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed";
     screen[screen.size() - 4] = "s export scope | o open saved | c compare | l live | Original packets retained";

@@ -1,4 +1,5 @@
 #include "research/FingerprintCollector.hpp"
+#include "research/CommandEvidence.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/status/StatusProtocolConstants.hpp"
@@ -21,6 +22,7 @@ using std::chrono::microseconds;
 using std::chrono::system_clock;
 using std::int32_t;
 using std::int64_t;
+using std::make_shared;
 using std::move;
 using std::nullopt;
 using std::optional;
@@ -39,7 +41,7 @@ bool relevant(const FingerprintSource& source) {
     if (source.context.state == ProtocolState::Status) return source.packet_id == STATUS_INFORMATION_PACKET_IDENTIFIER;
     if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8) return false;
     if (source.context.state == ProtocolState::Configuration) return source.packet_id == v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
-    return source.context.state == ProtocolState::Play && source.packet_id == v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    return source.context.state == ProtocolState::Play && (source.packet_id == v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER || source.packet_id == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER || source.packet_id == v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER);
 }
 
 bool identifier(string_view value) {
@@ -89,6 +91,8 @@ string_view fingerprint_signal_name(FingerprintSignal signal) {
         case FingerprintSignal::PayloadChannel: return "custom_payload.channel";
         case FingerprintSignal::ServerBrand: return "minecraft:brand";
         case FingerprintSignal::RegisteredChannel: return "minecraft:register.channel";
+        case FingerprintSignal::CommandTree: return "command.tree";
+        case FingerprintSignal::CommandSuggestion: return "command.suggestion";
     }
     return "unknown";
 }
@@ -116,10 +120,11 @@ void FingerprintCollector::record(span<const byte> payload, FingerprintSource so
     if (payload.size() > limits.packet_bytes || payload.size() > limits.payload_bytes) { ++counters.skipped_packets; return; }
     if (!source.timestamp_unix_us) source.timestamp_unix_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
     if (source.context.state == ProtocolState::Status) record_status(payload, source);
+    else if (source.context.state == ProtocolState::Play && source.packet_id != v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER) record_commands(payload, source);
     else record_custom_payload(payload, source);
 }
 
-void FingerprintCollector::append(FingerprintSignal signal, string value, span<const byte> payload, const FingerprintSource& source) {
+void FingerprintCollector::append(FingerprintSignal signal, string value, span<const byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree) {
     if (value.empty() || value.size() > limits.value_bytes || !limits.evidence) { ++counters.rejected_signals; return; }
     const auto found = std::ranges::find_if(evidence, [&](const auto& entry) {
         return entry.signal == signal && entry.value == value && entry.first.session == source.session && entry.first.context.state == source.context.state && entry.first.context.protocol_version == source.context.protocol_version;
@@ -134,7 +139,7 @@ void FingerprintCollector::append(FingerprintSignal signal, string value, span<c
         evidence.pop_front();
         ++counters.evicted_evidence;
     }
-    evidence.push_back({next_id++, signal, move(value), 1, source, source, {source.packet_id, vector<byte>(payload.begin(), payload.end())}});
+    evidence.push_back({next_id++, signal, move(value), 1, source, source, {source.packet_id, vector<byte>(payload.begin(), payload.end())}, move(command_tree)});
     retained_bytes += payload.size();
 }
 
@@ -190,6 +195,17 @@ void FingerprintCollector::record_custom_payload(span<const byte> payload, const
         channels.erase(duplicates.begin(), duplicates.end());
         for (auto& name : channels) append(FingerprintSignal::RegisteredChannel, move(name), payload, source);
     }
+}
+
+void FingerprintCollector::record_commands(span<const byte> payload, const FingerprintSource& source) {
+    auto decoded = decode_command_evidence({source.packet_id, vector<byte>(payload.begin(), payload.end())}, source.context);
+    if (decoded.status == CommandEvidenceStatus::Limited) { ++counters.skipped_packets; return; }
+    if (decoded.status == CommandEvidenceStatus::Malformed) { ++counters.malformed_packets; return; }
+    if (source.packet_id == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER) {
+        const auto summary = decoded.summary;
+        append(FingerprintSignal::CommandTree, summary, payload, source, make_shared<CommandEvidence>(move(decoded)));
+    }
+    else for (const auto& suggestion : decoded.suggestions) append(FingerprintSignal::CommandSuggestion, suggestion, payload, source);
 }
 
 optional<FingerprintEvidence> FingerprintCollector::find(uint64_t id) const {
