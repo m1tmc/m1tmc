@@ -9,6 +9,7 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::ostringstream;
+using std::size_t;
 using std::string;
 using std::string_view;
 
@@ -41,6 +42,27 @@ string describe_fingerprint(const FingerprintSnapshot& snapshot) {
         if (entry.observations > 1) describe_source(output, "last", entry.last);
     }
     if (snapshot.entries.empty()) output << "No retained evidence matches. Status evidence requires a server-list ping through this proxy.\n";
+    return output.str();
+}
+
+string describe_fingerprint_report(const FingerprintReport& report) {
+    if (!report.enabled) return "Fingerprint collection is disabled. Enable the console or TUI before connecting.";
+    ostringstream output;
+    output << "Passive fingerprint findings; confidence describes inference strength, not verified installation.\n";
+    output << report.findings.size() << " findings from " << report.analyzed_evidence << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
+    output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets << " skipped=" << report.stats.skipped_packets << " evicted=" << report.stats.evicted_evidence << " rejected signals=" << report.stats.rejected_signals << ".\n";
+    if (report.omitted_evidence || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence || report.stats.rejected_signals) {
+        output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
+    }
+    for (const auto& finding : report.findings) {
+        output << "session=" << finding.session << ' ' << fingerprint_finding_kind_name(finding.kind) << ' ' << finding.key << '=' << json(finding.value).dump();
+        if (finding.confidence) output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
+        output << " evidence=";
+        for (size_t index = 0; index < finding.evidence_ids.size(); ++index) output << (index ? "," : "") << finding.evidence_ids[index];
+        output << '\n' << "  " << finding.reason << '\n';
+    }
+    if (report.findings.empty()) output << "No retained evidence matches. Status evidence requires a server-list ping through this proxy.\n";
+    output << "Use fingerprint-evidence [session] for the original claims and packet provenance.\n";
     return output.str();
 }
 

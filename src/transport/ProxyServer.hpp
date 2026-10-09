@@ -18,6 +18,7 @@
 #include "control/PacketHistory.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/FingerprintCollector.hpp"
+#include "research/FingerprintAnalysis.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
 #include <memory>
@@ -56,6 +57,7 @@ public:
     EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false);
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0);
     FingerprintSnapshot fingerprint_snapshot(std::uint64_t number = 0) const;
+    FingerprintReport fingerprint_report(std::uint64_t number = 0) const;
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
     std::string execute_command(std::string_view command);
 
