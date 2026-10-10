@@ -1,5 +1,4 @@
 #include "transport/ProxySession.hpp"
-#include "control/PacketInspection.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -11,14 +10,6 @@ using std::move;
 using std::size_t;
 using std::to_string;
 using std::vector;
-
-namespace {
-
-const char* direction_name(PacketDirection direction) {
-    return direction == PacketDirection::ClientToServer ? "Client -> server" : "Server -> client";
-}
-
-}
 
 InterceptionSnapshot ProxySession::interception_snapshot() {
     if (interception.expired(PacketInterception::Clock::now())) release_interception(interception.head()->sequence, false, "timeout_forward");
@@ -115,7 +106,7 @@ void ProxySession::stage_interception(PlayPacketEvent event, vector<std::byte> f
 }
 
 std::string ProxySession::release_interception(std::uint64_t sequence, bool drop, std::string action) {
-    if (!interception.head() || interception.head()->sequence != sequence) return "Held sequence no longer matches; run held <session> again.";
+    if (!interception.head() || interception.head()->sequence != sequence) return "Held sequence no longer matches; select the current held packet again.";
     if (!can_inject()) {
         close_connection();
         return "Interception context changed; session closed.";
@@ -162,40 +153,41 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
     return drop ? "Held packet dropped; later buffered packets queued unchanged. Interception disarmed." : "Held packet and buffered followers queued unchanged. Interception disarmed; Minecraft acceptance is not confirmed.";
 }
 
-std::string ProxySession::execute_interception_command(const ConsoleCommand& command) {
-    if (script_replacement.active()) return "A script replacement is armed. Use script-stop before manual interception.";
+std::string ProxySession::interception_command(const InterceptionCommand& command) {
+    if (script_replacement.active()) return "A script replacement is armed. Stop the script before manual interception.";
     if (interception.expired(PacketInterception::Clock::now())) release_interception(interception.head()->sequence, false, "timeout_forward");
     if (!can_inject()) return "Interception requires an active encrypted protocol-772 Play session.";
-    if (command.action == ConsoleAction::InterceptArm) {
-        const auto armed = interception.arm(command.direction, command.packet.identifier, std::chrono::milliseconds(command.timeout_ms));
-        return armed ? "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet after automatic transforms." : armed.error();
-    }
-    if (command.action == ConsoleAction::InterceptOff) {
-        if (interception.head()) return release_interception(interception.head()->sequence, false, "disabled_forward");
-        interception.clear();
-        return "Interception disabled.";
-    }
-    if (command.action == ConsoleAction::InterceptForward || command.action == ConsoleAction::InterceptDrop) {
-        const bool drop = command.action == ConsoleAction::InterceptDrop;
-        return release_interception(command.sequence, drop, drop ? "drop" : "forward");
-    }
-    if (command.action == ConsoleAction::InterceptEdit || command.action == ConsoleAction::InterceptEditField || command.action == ConsoleAction::InterceptReset || command.action == ConsoleAction::InterceptCompare) {
-        if (!interception.head() || interception.head()->sequence != command.sequence) return "Held sequence no longer matches; run held <session> again.";
-        const auto& head = *interception.head();
-        if (command.action == ConsoleAction::InterceptCompare) {
-            const auto& current = interception.edited() ? *interception.edited() : head.packet;
-            return "Original held packet:\n" + describe_packet(head.packet, head.context) + "\nEdited:\n" + describe_packet(current, head.context) + "\n" + compare_packet_payloads(head.packet.payload, current.payload);
+    switch (command.action) {
+        case InterceptionAction::Arm: {
+            const auto armed = interception.arm(command.direction, command.identifier, std::chrono::milliseconds(command.timeout_ms));
+            if (!armed) return armed.error();
+            return "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet after automatic transforms.";
         }
-        const auto result = command.action == ConsoleAction::InterceptEdit ? interception.edit(command.sequence, command.packet.payload) : command.action == ConsoleAction::InterceptEditField ? interception.edit_field(command.sequence, command.expression) : interception.reset(command.sequence);
-        if (!result) return result.error();
-        return command.action == ConsoleAction::InterceptReset ? "Held edits reset. Nothing sent." : "Held edit saved locally. Only explicit Forward sends edits; timeout/overflow/disable forwards the original.";
+        case InterceptionAction::Disable:
+            if (interception.head()) return release_interception(interception.head()->sequence, false, "disabled_forward");
+            interception.clear();
+            return "Interception disabled.";
+        case InterceptionAction::Forward:
+            return release_interception(command.sequence, false, "forward");
+        case InterceptionAction::Drop:
+            return release_interception(command.sequence, true, "drop");
+        case InterceptionAction::Edit:
+        case InterceptionAction::EditField:
+        case InterceptionAction::Reset:
+            break;
+        default:
+            return "Unsupported interception action.";
     }
-    if (!interception.head()) {
-        return interception.armed() ? "Armed for " + std::string(direction_name(interception.direction())) + ", packet ID " + to_string(interception.identifier()) + ". No packet held yet." : "Interception disabled. No packet held.";
+    if (!interception.head() || interception.head()->sequence != command.sequence) {
+        return "Held sequence no longer matches; select the current held packet again.";
     }
-    const auto& head = *interception.head();
-    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(interception.deadline() - PacketInterception::Clock::now()).count();
-    return "Held sequence " + to_string(head.sequence) + ", " + std::string(direction_name(head.context.direction)) + ", packet ID " + to_string(head.packet.identifier) + ", outgoing packet after transforms.\n" + to_string(interception.queued_frames()) + " frames / " + to_string(interception.queued_bytes()) + " bytes buffered; automatic forward in " + to_string(std::max<std::int64_t>(0, remaining)) + " ms.\n" + (interception.edited() ? "EDITED (not sent):\n" + describe_packet(*interception.edited(), head.context) : describe_packet(head.packet, head.context));
+    std::expected<void, std::string> result;
+    if (command.action == InterceptionAction::Edit) result = interception.edit(command.sequence, command.payload);
+    else if (command.action == InterceptionAction::EditField) result = interception.edit_field(command.sequence, command.expression);
+    else result = interception.reset(command.sequence);
+    if (!result) return result.error();
+    if (command.action == InterceptionAction::Reset) return "Held edits reset. Nothing sent.";
+    return "Held edit saved locally. Only explicit Forward sends edits; timeout/overflow/disable forwards the original.";
 }
 
 }

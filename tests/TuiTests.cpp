@@ -366,7 +366,6 @@ bool contains_line(const vector<string>& lines, string_view text) {
     return std::any_of(lines.begin(), lines.end(), [&](const string& line) { return line.find(text) != string::npos; });
 }
 
-
 void test_document_repeater() {
     DraftFixture fixture;
     m1tmc::TuiRepeater repeater(fixture.access());
@@ -416,7 +415,6 @@ void test_document_repeater() {
     require(!repeater.input_active() && fixture.sent == 0, "Session changes must cancel document editors.");
 }
 
-
 void test_document_unicode_display() {
     const string content = "{\"text\":\"\xc3\xa9\xf0\x9f\x98\x80\"}";
     vector<byte> bytes{static_cast<byte>(content.size())};
@@ -429,7 +427,6 @@ void test_document_unicode_display() {
     require(screen.contains("\\u00e9") && screen.contains("\\ud83d\\ude00"), "Unicode values must remain readable as complete JSON escapes in the terminal.");
     require(editor.apply() == bytes, "Display escaping must not change an untouched document's wire bytes.");
 }
-
 
 void test_document_selection() {
     constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "playerlist_header");
@@ -869,19 +866,19 @@ struct InterceptFixture {
             snapshot.maximum_bytes = queue.byte_limit();
             snapshot.remaining_ms = 29000;
             return snapshot;
-        }, [this](auto number, const m1tmc::ConsoleCommand& command) {
-            if (command.action == m1tmc::ConsoleAction::InterceptArm) {
-                require(queue.arm(command.direction, command.packet.identifier, std::chrono::milliseconds(command.timeout_ms)).has_value(), "Terminal fixture must arm.");
-                queue.offer({command.packet.identifier, {byte{0}, byte{7}}}, {772, ProtocolState::Play, command.direction}, 77, {byte{1}}, m1tmc::PacketInterception::Clock::now());
+        }, [this](auto number, const m1tmc::InterceptionCommand& command) {
+            if (command.action == m1tmc::InterceptionAction::Arm) {
+                require(queue.arm(command.direction, command.identifier, std::chrono::milliseconds(command.timeout_ms)).has_value(), "Terminal fixture must arm.");
+                queue.offer({command.identifier, {byte{0}, byte{7}}}, {772, ProtocolState::Play, command.direction}, 77, {byte{1}}, m1tmc::PacketInterception::Clock::now());
                 return string("Fixture held sequence 77.");
             }
             require(command.sequence == 77, "Terminal action must use the fixture held sequence.");
-            if (command.action == m1tmc::ConsoleAction::InterceptEdit || command.action == m1tmc::ConsoleAction::InterceptEditField || command.action == m1tmc::ConsoleAction::InterceptReset) {
-                const auto result = command.action == m1tmc::ConsoleAction::InterceptEdit ? queue.edit(77, command.packet.payload) : command.action == m1tmc::ConsoleAction::InterceptEditField ? queue.edit_field(77, command.expression) : queue.reset(77);
+            if (command.action == m1tmc::InterceptionAction::Edit || command.action == m1tmc::InterceptionAction::EditField || command.action == m1tmc::InterceptionAction::Reset) {
+                const auto result = command.action == m1tmc::InterceptionAction::Edit ? queue.edit(77, command.payload) : command.action == m1tmc::InterceptionAction::EditField ? queue.edit_field(77, command.expression) : queue.reset(77);
                 return result ? string("Fixture edit saved locally.") : result.error();
             }
-            const string action = command.action == m1tmc::ConsoleAction::InterceptDrop ? "drop" : queue.edited() ? "forward edited" : "forward";
-            const auto output = command.action == m1tmc::ConsoleAction::InterceptForward ? queue.forward(77, std::nullopt) : queue.release(77, command.action == m1tmc::ConsoleAction::InterceptDrop);
+            const string action = command.action == m1tmc::InterceptionAction::Drop ? "drop" : queue.edited() ? "forward edited" : "forward";
+            const auto output = command.action == m1tmc::InterceptionAction::Forward ? queue.forward(77, std::nullopt) : queue.release(77, command.action == m1tmc::InterceptionAction::Drop);
             require(output.has_value(), "Terminal fixture release must succeed.");
             return "Fixture " + action + " session " + std::to_string(number) + " sequence 77.";
         }};

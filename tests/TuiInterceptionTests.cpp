@@ -8,8 +8,8 @@
 
 namespace {
 
-using m1tmc::ConsoleAction;
-using m1tmc::ConsoleCommand;
+using m1tmc::InterceptionAction;
+using m1tmc::InterceptionCommand;
 using m1tmc::InterceptionSnapshot;
 using m1tmc::InterceptionWorkspaceAccess;
 using m1tmc::MinecraftPacket;
@@ -43,7 +43,7 @@ struct Fixture {
     PacketInterception queue;
     PacketInterception::Clock::time_point now{};
     bool active = true;
-    vector<ConsoleCommand> commands;
+    vector<InterceptionCommand> commands;
     vector<byte> output;
     std::optional<PlayPacketInterception> last;
     std::optional<m1tmc::PlayPacketDelivery> last_write;
@@ -72,22 +72,22 @@ struct Fixture {
         return result;
     }
 
-    string command(uint64_t number, const ConsoleCommand& command) {
-        require(number == 2 && command.session == 2 && active, "TUI must target only the active session.");
+    string command(uint64_t number, const InterceptionCommand& command) {
+        require(number == 2 && active, "TUI must target only the active session.");
         commands.push_back(command);
-        if (command.action == ConsoleAction::InterceptArm) {
-            const auto result = queue.arm(command.direction, command.packet.identifier, milliseconds(command.timeout_ms));
+        if (command.action == InterceptionAction::Arm) {
+            const auto result = queue.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
             return result ? "Armed" : result.error();
         }
-        if (command.action == ConsoleAction::InterceptEdit || command.action == ConsoleAction::InterceptEditField || command.action == ConsoleAction::InterceptReset) {
-            const auto result = command.action == ConsoleAction::InterceptEdit ? queue.edit(command.sequence, command.packet.payload) : command.action == ConsoleAction::InterceptEditField ? queue.edit_field(command.sequence, command.expression) : queue.reset(command.sequence);
+        if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
+            const auto result = command.action == InterceptionAction::Edit ? queue.edit(command.sequence, command.payload) : command.action == InterceptionAction::EditField ? queue.edit_field(command.sequence, command.expression) : queue.reset(command.sequence);
             return result ? "Edit saved locally" : result.error();
         }
-        if (command.action == ConsoleAction::InterceptOff) {
+        if (command.action == InterceptionAction::Disable) {
             output = queue.disable();
             return "Disabled";
         }
-        const auto released = command.action == ConsoleAction::InterceptForward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
+        const auto released = command.action == InterceptionAction::Forward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
         if (!released) return released.error();
         output = *released;
         return "Released";
@@ -117,7 +117,7 @@ void test_arm_and_inspect() {
     view.key('a');
     view.key('\n');
     require(fixture.commands.size() == 1 && fixture.queue.armed(), "Enter should arm exactly once.");
-    require(fixture.commands.back().packet.identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction, "Rule must preserve selector and timeout.");
+    require(fixture.commands.back().identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction, "Rule must preserve selector and timeout.");
     fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}, byte{2}}, fixture.now);
     view.refresh(2);
     const auto screen = view.render(vector<string>(24), 120);

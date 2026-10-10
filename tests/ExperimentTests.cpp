@@ -22,9 +22,10 @@ void require(bool condition, string_view message) {
 }
 
 struct Fixture {
+    string source;
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-experiment-" + std::to_string(getpid()) + ".m1t");
     ~Fixture() { std::error_code error; std::filesystem::remove(path, error); }
-    void write(string_view content) { std::ofstream output(path); output << content; }
+    void write(string_view content) { source = content; std::ofstream output(path); output << content; }
 };
 
 void test_parser() {
@@ -41,7 +42,6 @@ void test_parser() {
     require(!parse_experiment_script(string(65537, ' ')), "Script bytes must be bounded.");
     require(!parse_experiment_script("send c2s 1 " + string(8192, '0')), "Line length must be bounded.");
 }
-
 
 void test_templates() {
     const auto script = parse_experiment_script("packet slot c2s 0x34 0000\nset slot slotId=5\nsend slot\nwait 1\nset slot slotId=0\nsend slot\n");
@@ -90,10 +90,10 @@ void test_await_matching() {
     std::size_t sends = 0;
     ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
     auto observe = runner.observer();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     observe(7, slot_event());
     context.poll();
-    require(runner.command("script-status")->contains("waiting at line 1"), "Packets before arming must not be retained as matches.");
+    require(runner.status().contains("waiting at line 1"), "Packets before arming must not be retained as matches.");
     observe(8, slot_event());
     for (int type = 0; type < 10; ++type) {
         auto event = slot_event();
@@ -109,16 +109,16 @@ void test_await_matching() {
         if (type == 9) event.interception = m1tmc::PlayPacketInterception{123, "held", 1, 5};
         observe(7, event);
     }
-    require(runner.command("script-status")->contains("waiting at line 1"), "Unrelated, injected and malformed events must not match.");
+    require(runner.status().contains("waiting at line 1"), "Unrelated, injected and malformed events must not match.");
     observe(7, slot_event());
     observe(7, slot_event());
     require(sends == 0, "Matching must never send synchronously.");
     context.poll();
-    require(runner.command("script-status")->contains("waiting at line 2"), "One event must consume only one armed wait.");
+    require(runner.status().contains("waiting at line 2"), "One event must consume only one armed wait.");
     observe(7, slot_event());
     require(sends == 0, "Second match must also defer sending.");
     context.run();
-    require(sends == 1 && runner.command("script-status")->contains("completed"), "Matches must resume once without stale timeout interference.");
+    require(sends == 1 && runner.status().contains("completed"), "Matches must resume once without stale timeout interference.");
 }
 
 void test_await_timeout_and_stop() {
@@ -127,19 +127,19 @@ void test_await_timeout_and_stop() {
     boost::asio::io_context context;
     std::size_t sends = 0;
     ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.run();
     runner.observer()(7, slot_event());
-    require(sends == 0 && runner.command("script-status")->contains("timed out"), "Timeout must stop later steps and ignore late matches.");
+    require(sends == 0 && runner.status().contains("timed out"), "Timeout must stop later steps and ignore late matches.");
     fixture.write("await c2s 0x34 1000\nsend c2s 0x34 0000");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
-    runner.command("script-stop");
+    runner.stop();
     runner.observer()(7, slot_event());
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
-    require(runner.command("script-status")->contains("waiting"), "Restart must ignore old cancellation callbacks.");
+    require(runner.status().contains("waiting"), "Restart must ignore old cancellation callbacks.");
     runner.observer()(7, slot_event());
     context.run();
     require(sends == 1, "Only the restarted run may send.");
@@ -148,7 +148,7 @@ void test_await_timeout_and_stop() {
     {
         ExperimentRunner temporary(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
         observer = temporary.observer();
-        temporary.command("script-run 7 " + fixture.path.string());
+        temporary.run(7, fixture.source);
         context.poll();
     }
     observer(7, slot_event());
@@ -191,7 +191,7 @@ void test_variable_scripts() {
         sent.push_back(std::to_integer<unsigned>(packet.payload[1]));
         return sent.size();
     }, [](string) {});
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
     runner.observer()(7, slot_event());
     context.run();
@@ -199,17 +199,17 @@ void test_variable_scripts() {
     for (const auto& expression : {"9", "1 / 0", "2.5"}) {
         fixture.write("packet slot c2s 0x34 0000\nlet n = " + string(expression) + "\nset-value slot slotId n\nsend slot");
         context.restart();
-        runner.command("script-run 7 " + fixture.path.string());
+        runner.run(7, fixture.source);
         context.run();
-        require(sent.size() == 3 && runner.command("script-status")->contains("failed at line"), "Range, division and type errors must stop sends.");
+        require(sent.size() == 3 && runner.status().contains("failed at line"), "Range, division and type errors must stop sends.");
     }
     fixture.write("await c2s 0x34 1000\ncapture n missing\nsend c2s 0x34 0000");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
     runner.observer()(7, slot_event());
     context.run();
-    require(sent.size() == 3 && runner.command("script-status")->contains("failed at line 2"), "Missing runtime fields must stop the script.");
+    require(sent.size() == 3 && runner.status().contains("failed at line 2"), "Missing runtime fields must stop the script.");
 }
 
 void test_conditions_and_repeat_parser() {
@@ -239,20 +239,20 @@ void test_branch_execution() {
     boost::asio::io_context context;
     std::vector<unsigned> sent;
     ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> std::expected<std::uint64_t, string> { sent.push_back(std::to_integer<unsigned>(packet.payload[1])); return sent.size(); }, [](string) {});
-    const auto start = runner.command("script-run 7 " + fixture.path.string());
-    require(start && start->contains("started"), "Control-flow script must validate.");
+    const auto start = runner.run(7, fixture.source);
+    require(start.contains("started"), "Control-flow script must validate.");
     context.run();
-    require(sent == std::vector<unsigned>{5, 2, 7} && runner.command("script-status")->contains("completed"), "Nested branches must select one path and repeat must reevaluate variables.");
+    require(sent == std::vector<unsigned>{5, 2, 7} && runner.status().contains("completed"), "Nested branches must select one path and repeat must reevaluate variables.");
     fixture.write("if 1 / 0 == 2\nsend c2s 0x34 0000\nendif");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.run();
-    require(sent.size() == 3 && runner.command("script-status")->contains("failed at line 1"), "Condition evaluation errors must stop execution.");
+    require(sent.size() == 3 && runner.status().contains("failed at line 1"), "Condition evaluation errors must stop execution.");
     fixture.write("repeat 16\nsend c2s 0x34 0000\nendrepeat");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.run_for(std::chrono::milliseconds(5));
-    runner.command("script-stop");
+    runner.stop();
     context.restart();
     context.run();
     require(sent.size() == 4, "Stop must cancel remaining repeated sends.");
@@ -264,12 +264,12 @@ void test_branch_await() {
     boost::asio::io_context context;
     unsigned sends = 0;
     ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
-    require(runner.command("script-status")->contains("waiting at line 5"), "Only the selected branch may arm an await.");
+    require(runner.status().contains("waiting at line 5"), "Only the selected branch may arm an await.");
     runner.observer()(7, slot_event());
     context.run();
-    require(sends == 1 && runner.command("script-status")->contains("completed"), "A matched branch must resume at its correct continuation.");
+    require(sends == 1 && runner.status().contains("completed"), "A matched branch must resume at its correct continuation.");
 }
 
 void test_packet_replacement() {
@@ -320,7 +320,7 @@ void test_replacement_runner() {
         completion = std::move(done);
         return {};
     }, [&](auto session) { require(session == 7, "Cancellation must target the bound session."); ++cancellations; completion = {}; });
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
     require(arms == 1 && sends == 0 && completion, "Replacement must wait before later sends.");
     auto stale = completion;
@@ -328,35 +328,34 @@ void test_replacement_runner() {
     require(sends == 0, "Replacement completion must never send synchronously.");
     stale(42);
     context.run();
-    require(sends == 1 && runner.command("script-status")->contains("replaced=1"), "A completion must resume the run only once.");
+    require(sends == 1 && runner.status().contains("replaced=1"), "A completion must resume the run only once.");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
     stale = completion;
-    runner.command("script-stop");
+    runner.stop();
     stale(43);
     context.run();
     require(sends == 1 && cancellations == 1, "Stop must disarm and ignore stale completions.");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.run();
-    require(sends == 1 && cancellations == 2 && runner.command("script-status")->contains("timed out"), "Replacement timeout must disarm and prevent later sends.");
+    require(sends == 1 && cancellations == 2 && runner.status().contains("timed out"), "Replacement timeout must disarm and prevent later sends.");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
     completion(std::unexpected("Session closed"));
     context.run();
-    require(sends == 1 && runner.command("script-status")->contains("Session closed"), "Session closure must fail the script.");
+    require(sends == 1 && runner.status().contains("Session closed"), "Session closure must fail the script.");
     context.restart();
-    runner.command("script-run 7 " + fixture.path.string());
+    runner.run(7, fixture.source);
     context.poll();
     stale(99);
-    require(runner.command("script-status")->contains("waiting for replacement"), "Old generations must not complete new replacements.");
-    runner.command("script-stop");
+    require(runner.status().contains("waiting for replacement"), "Old generations must not complete new replacements.");
+    runner.stop();
     context.run();
     for (const auto& invalid : {"replace-next missing 100", "packet slot c2s 0x34 0000\nreplace-next slot 0", "packet slot c2s 0x34 0000\nreplace-next slot 10001", "packet slot c2s 0x34 0000\nreplace-next slot 100 extra"}) require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
 }
-
 
 void test_packet_capture_parser() {
     for (const auto& source : {"capture-packet p\nsend p", "await c2s 52 100\ncapture-packet\nsend c2s 12 -", "await c2s 52 100\ncapture-packet c2s\nsend c2s 12 -", "await c2s 52 100\ncapture-packet p extra\nsend p", "await c2s 52 100\nif 1 == 1\ncapture-packet p\nendif\nsend p", "if 1 == 1\nawait c2s 52 100\nendif\ncapture-packet p\nsend p"}) require(!parse_experiment_script(source), "Capture requires a definite match and an unconditionally declared template.");
@@ -388,7 +387,6 @@ void test_packet_capture_snapshot() {
     require(sends == 1 && trace.contains("captured original packet 123, 16 payload bytes. Nothing sent."), "Capture trace must identify its independent snapshot.");
 }
 
-
 void test_packet_capture_multiple_matches() {
     boost::asio::io_context context;
     unsigned sends = 0;
@@ -401,7 +399,7 @@ void test_packet_capture_multiple_matches() {
     context.poll();
     runner.observer()(7, slot_event());
     context.poll();
-    require(runner.command("script-status")->contains("waiting at line 3"), "First capture must not send before the second match.");
+    require(runner.status().contains("waiting at line 3"), "First capture must not send before the second match.");
     auto event = slot_event();
     event.original.identifier = 32767;
     event.original.context.direction = m1tmc::PacketDirection::ServerToClient;
@@ -432,7 +430,7 @@ void test_packet_capture_edit_and_limits() {
         context.poll();
         runner.observer()(7, event);
         context.run();
-        require((sends == 1) == success && runner.command("script-status")->contains(success ? "completed" : failure), "Capture must enforce runtime limits before sending.");
+        require((sends == 1) == success && runner.status().contains(success ? "completed" : failure), "Capture must enforce runtime limits before sending.");
         if (edited) require(event.original.payload[1] == std::byte{5}, "Template edits must preserve the source event.");
     };
     run("await c2s 52 1000\ncapture-packet p\nset p slotId=0\nsend p", 2, true, "", true);
@@ -459,7 +457,7 @@ void test_buffer_run() {
     source = "send c2s 0x34 0000";
     require(runner.run(8, source).contains("already running"), "A buffer run must not retarget an active script.");
     context.run();
-    require(sends == 1 && runner.command("script-status")->contains("completed"), "Buffer run must finish once.");
+    require(sends == 1 && runner.status().contains("completed"), "Buffer run must finish once.");
 }
 
 void test_runner() {
@@ -473,15 +471,14 @@ void test_runner() {
         ++sends;
         return 100 + sends;
     }, [&](string line) { output.push_back(std::move(line)); });
-    require(runner.command("script-check " + fixture.path.string())->contains("Nothing sent") && sends == 0, "Validation must have no network effects.");
-    require(runner.command("script-run 7 " + fixture.path.string())->contains("started"), "Valid run must start.");
-    require(runner.command("script-run 8 " + fixture.path.string())->contains("already running"), "Concurrent runs must be rejected.");
+    require(m1tmc::load_experiment_script(fixture.path).has_value() && sends == 0, "Validation must have no network effects.");
+    require(runner.run(7, fixture.source).contains("started"), "Valid run must start.");
+    require(runner.run(8, fixture.source).contains("already running"), "Concurrent runs must be rejected.");
     context.run();
-    require(sends == 2 && runner.command("script-status")->contains("completed"), "Successful sequence must complete in order.");
+    require(sends == 2 && runner.status().contains("completed"), "Successful sequence must complete in order.");
     require(output.size() == 3 && output[0].contains("101") && output[1].contains("102") && output[2].contains("acceptance is not confirmed"), "Logs must identify sends without claiming Minecraft acceptance.");
-    require(!runner.command("sessions"), "Ordinary console commands must remain available.");
     fixture.write("send c2s 0x34 0005\nbad-command");
-    require(runner.command("script-run 7 " + fixture.path.string())->contains("Line 2"), "The entire file must validate before a run starts.");
+    require(runner.run(7, fixture.source).contains("Line 2"), "The entire file must validate before a run starts.");
     require(sends == 2, "A later syntax error must not allow earlier sends.");
 }
 
@@ -491,29 +488,29 @@ void test_stop_restart_and_rejection() {
     boost::asio::io_context context;
     std::size_t sends = 0;
     ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { ++sends; return sends; }, [](string) {});
-    runner.command("script-run 2 " + fixture.path.string());
+    runner.run(2, fixture.source);
     context.run_for(std::chrono::milliseconds(5));
     require(sends == 1, "First send must execute before the delayed steps.");
-    require(runner.command("script-stop")->contains("not undone"), "Stop must explain queued sends remain queued.");
+    require(runner.stop().contains("not undone"), "Stop must explain queued sends remain queued.");
     context.restart(); context.run();
     require(sends == 1, "Cancellation must suppress pending callbacks.");
-    runner.command("script-run 2 " + fixture.path.string());
-    runner.command("script-stop");
+    runner.run(2, fixture.source);
+    runner.stop();
     fixture.write("send c2s 0x34 0000");
-    runner.command("script-run 2 " + fixture.path.string());
+    runner.run(2, fixture.source);
     context.restart(); context.run();
     require(sends == 2, "A cancelled generation must not execute after restart.");
     fixture.write("send c2s 0x34 0005\nsend c2s 0x34 0000");
     context.restart();
     std::size_t attempts = 0;
     ExperimentRunner failing(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { ++attempts; return std::unexpected("Session closed"); }, [](string) {});
-    failing.command("script-run 2 " + fixture.path.string());
+    failing.run(2, fixture.source);
     context.run();
-    require(attempts == 1 && failing.command("script-status")->contains("failed at line 1"), "Rejected sends must stop all later steps.");
+    require(attempts == 1 && failing.status().contains("failed at line 1"), "Rejected sends must stop all later steps.");
     context.restart();
     {
         ExperimentRunner destroyed(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { ++attempts; return 1; }, [](string) {});
-        destroyed.command("script-run 2 " + fixture.path.string());
+        destroyed.run(2, fixture.source);
     }
     context.run();
     require(attempts == 1, "Destroyed runners must not retain live command callbacks.");

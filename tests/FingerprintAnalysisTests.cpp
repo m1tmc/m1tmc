@@ -1,5 +1,4 @@
 #include "research/FingerprintAnalysis.hpp"
-#include "control/ConsoleCommand.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
@@ -13,7 +12,6 @@
 
 namespace {
 
-using m1tmc::ConsoleAction;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintConfidence;
 using m1tmc::FingerprintFinding;
@@ -26,7 +24,6 @@ using m1tmc::ProtocolState;
 using m1tmc::analyze_fingerprint;
 using m1tmc::describe_fingerprint_report;
 using m1tmc::encode_varint;
-using m1tmc::parse_console_command;
 using nlohmann::json;
 using std::byte;
 using std::cerr;
@@ -195,11 +192,7 @@ void test_partial_coverage_and_bounds() {
     require(report.findings.empty() && report.omitted_evidence == 2, "A zero evidence budget must disable analysis without concealing omissions.");
 }
 
-void test_commands_and_display() {
-    const auto all = parse_console_command("fingerprint-evidence"), selected = parse_console_command("fingerprint-evidence 2");
-    require(all && all->action == ConsoleAction::FingerprintEvidence && !all->session, "Raw evidence must remain available separately from inference.");
-    require(selected && selected->session == 2, "Evidence inspection must accept closed-session numbers.");
-    for (const string_view value : {"fingerprint-evidence 0", "fingerprint-evidence -1", "fingerprint-evidence two", "fingerprint-evidence 2 extra", "fingerprint-evidence 18446744073709551616"}) require(!parse_console_command(value), "Invalid evidence command arguments must be rejected.");
+void test_display() {
     FingerprintCollector collector;
     custom(collector, 1, "minecraft:brand", text("Paper\n\033[31m"));
     const auto output = describe_fingerprint_report(analyze_fingerprint(collector.snapshot()));
@@ -219,7 +212,7 @@ int main() {
         test_changed_claims();
         test_token_boundaries_and_unknowns();
         test_partial_coverage_and_bounds();
-        test_commands_and_display();
+        test_display();
         cout << "Fingerprint analysis tests passed.\n";
         return 0;
     } catch (const exception& error) {

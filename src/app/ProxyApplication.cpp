@@ -1,0 +1,191 @@
+#include "app/ProxyApplication.hpp"
+#include "protocol/play/PlayPacketConsoleLogger.hpp"
+
+#include <csignal>
+#include <iostream>
+#include <stdexcept>
+#include <syncstream>
+#include <utility>
+
+namespace m1tmc {
+
+using boost::asio::ip::tcp;
+using boost::system::error_code;
+using std::cout;
+using std::make_shared;
+using std::make_unique;
+using std::move;
+using std::osyncstream;
+using std::runtime_error;
+using std::string;
+using std::string_view;
+using std::to_string;
+using std::vector;
+
+ProxyApplication::ProxyApplication(ProxyOptions options) : options(move(options)), signals(context, SIGINT, SIGTERM) {}
+
+ProxyApplication::~ProxyApplication() {
+    shutdown();
+}
+
+void ProxyApplication::run() {
+    if (options.tui && !TerminalUi::supported()) throw runtime_error("TUI requires an interactive terminal with TERM set (not dumb).");
+    tcp::resolver resolver(context);
+    error_code error;
+    const auto targets = resolver.resolve(options.target_host, to_string(options.target_port), error);
+    if (error || targets.empty()) throw runtime_error("Could not resolve target host " + options.target_host + ':' + to_string(options.target_port) + '.');
+    const UpstreamTarget target{options.target_host, options.target_port, targets.begin()->endpoint()};
+    start_capture();
+    start_agent();
+    start_events();
+    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, options.transforms, events, keys);
+    if (options.tui) start_ui();
+    signals.async_wait([this](const error_code& error, int) {
+        if (!error) context.stop();
+    });
+    proxy->start();
+    context.run();
+    shutdown();
+}
+
+void ProxyApplication::start_capture() {
+    if (!options.capture_path) return;
+    const auto opened = create_play_packet_capture_writer(*options.capture_path, options.capture);
+    if (!opened) throw runtime_error("Could not open Play packet capture file: " + options.capture_path->string());
+    capture = *opened;
+    const auto payload = options.capture.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
+    cout << "Capturing Play packets to " << options.capture_path->string() << ".\n";
+    cout << "Capture schema 3, payload=" << payload << ", max bytes=" << options.capture.maximum_bytes << " (0=unlimited).\n";
+}
+
+void ProxyApplication::start_agent() {
+    if (!options.agent_socket) return;
+    keys = make_shared<AgentKeyStore>();
+    agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys](AgentKey key) {
+        const auto pid = key.process_identifier;
+        const bool accepted = store->store(move(key));
+        if (accepted) osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << pid << ".\n";
+        else osyncstream(cout) << "Rejected duplicate, invalid or excess agent login secret from JVM PID " << pid << ".\n";
+        return accepted;
+    });
+    agent->start();
+}
+
+void ProxyApplication::start_events() {
+    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture](const PlayPacketEvent& event) mutable {
+        if (event.dropped_events_before) osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+        log_play_packet_event(event, log);
+        if (!writer) return;
+        const auto written = writer->write(event);
+        if (written) return;
+        if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
+            osyncstream(cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
+        } else osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
+        writer.reset();
+    });
+}
+
+void ProxyApplication::start_ui() {
+    proxy->enable_history();
+    experiment = make_unique<ExperimentRunner>(context,
+        [this](auto session, const auto& packet, auto direction) { return proxy->script_send(session, packet, direction); },
+        [this](const string& line) {
+            if (script_trace.size() == 128) script_trace.erase(script_trace.begin());
+            script_trace.push_back(line.substr(0, 1024));
+            osyncstream(cout) << line << '\n';
+        },
+        [this](auto session, const auto& packet, auto direction, auto timeout, auto completion) {
+            return proxy->script_replace(session, packet, direction, timeout, move(completion));
+        },
+        [this](auto session) { proxy->cancel_script_replacement(session); }
+    );
+    proxy->set_packet_observer(experiment->observer());
+    ScriptWorkspaceAccess scripts;
+    scripts.directory = default_script_directory();
+    scripts.check = [](string_view source) {
+        const auto parsed = parse_experiment_script(source);
+        if (!parsed) return parsed.error();
+        return string("Syntax valid; runtime values checked during execution. Nothing sent.");
+    };
+    scripts.run = [this](auto session, string_view source) { return experiment->run(session, source); };
+    scripts.stop = [this] { return experiment->stop(); };
+    scripts.status = [this] { return experiment->status(); };
+    scripts.trace = [this] { return script_trace; };
+    DraftWorkspaceAccess drafts;
+    drafts.snapshot = [this](auto number) { return proxy->draft_snapshot(number); };
+    drafts.create = [this](auto number, const auto& entry) { return proxy->create_draft(number, entry); };
+    drafts.command = [this](auto number, const auto& command) { return proxy->draft_command(number, command); };
+    InterceptionWorkspaceAccess interception;
+    interception.snapshot = [this](auto number) { return proxy->interception_snapshot(number); };
+    interception.command = [this](auto number, const auto& command) { return proxy->interception_command(number, command); };
+    const auto script_directory = scripts.directory;
+    tui = make_unique<TerminalUi>(context,
+        [this] { return proxy->session_snapshots(); },
+        [this](auto number, const auto& filter) { return proxy->history_snapshot(number, filter); },
+        move(drafts), [this] { return status_lines(); }, move(interception), move(scripts)
+    );
+    EntityWorkspaceAccess entities;
+    entities.snapshot = [this](auto number, string_view filter, bool include_removed) { return proxy->entity_snapshot(number, filter, include_removed); };
+    entities.history = [this](auto number, auto id, auto generation) { return proxy->entity_history_snapshot(number, id, generation); };
+    entities.packet = [this](auto number, auto sequence) { return proxy->packet_snapshot(number, sequence); };
+    tui->set_entity_workspace(move(entities));
+    tui->set_fingerprint_workspace({[this] { return proxy->fingerprint_snapshot(); }, options.target_host + ':' + to_string(options.target_port)});
+    MutationWorkspaceAccess mutations;
+    mutations.generate = [this](auto number, auto draft, const auto& recipe) { return proxy->generate_mutations(number, draft, recipe); };
+    mutations.stage = [this](auto number, string_view batch, auto index) { return proxy->stage_mutation(number, batch, index); };
+    tui->set_mutation_workspace(move(mutations), script_directory);
+    tui->start();
+}
+
+vector<string> ProxyApplication::status_lines() const {
+    vector<string> lines;
+    if (!capture) lines.push_back("Capture: off | output drops " + to_string(events->dropped_events()));
+    else {
+        const auto status = capture->status();
+        string state;
+        switch (status.state) {
+            case CaptureState::Active: state = "active"; break;
+            case CaptureState::LimitReached: state = "stopped (size limit)"; break;
+            case CaptureState::Failed: state = "FAILED"; break;
+        }
+        const auto limit = status.options.maximum_bytes ? to_string(status.options.maximum_bytes) : "unlimited";
+        lines.push_back("Capture: " + state + " | " + to_string(status.bytes) + "/" + limit + " bytes");
+        lines.push_back("File: " + options.capture_path->string());
+        lines.push_back("Records: " + to_string(status.records) + " | filtered events: " + to_string(status.filtered));
+        const auto payload = status.options.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
+        string direction = "both";
+        if (status.options.direction) direction = *status.options.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+        lines.push_back("Payload: " + string(payload) + " | direction: " + direction);
+        string identifiers = "Packet IDs: ";
+        if (status.options.packet_ids.empty()) identifiers += "all";
+        else for (const auto id : status.options.packet_ids) {
+            if (identifiers.size() > 160) { identifiers += " ..."; break; }
+            identifiers += to_string(id) + " ";
+        }
+        lines.push_back(move(identifiers));
+        lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
+    }
+    lines.push_back("Output events dropped: " + to_string(events->dropped_events()) + " | sink failures: " + to_string(events->sink_failures()));
+    lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
+    return lines;
+}
+
+void ProxyApplication::shutdown() {
+    if (stopped) return;
+    stopped = true;
+    context.stop();
+    if (experiment) experiment->stop();
+    if (proxy) proxy->stop();
+    if (agent) agent->stop();
+    if (events) events->close();
+    if (tui) {
+        tui->stop();
+        osyncstream(cout) << "TUI closed. Proxy stopped.\n";
+    }
+    if (capture && !capture->flush()) osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+    if (events && (events->dropped_events() || events->sink_failures())) {
+        osyncstream(cout) << "Event output summary: " << events->dropped_events() << " dropped, " << events->sink_failures() << " sink failures.\n";
+    }
+}
+
+}

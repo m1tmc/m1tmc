@@ -1,7 +1,8 @@
 #include "control/ExperimentScript.hpp"
 #include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
-#include "control/ConsoleCommand.hpp"
+#include "control/PacketInjection.hpp"
+#include "control/PacketHex.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 
@@ -27,12 +28,28 @@ bool template_name(string_view name) {
     return !name.empty() && name.size() <= 32 && letter(name.front()) && name != "c2s" && name != "s2c" && std::all_of(name.begin(), name.end(), [&](char value) { return letter(value) || (value >= '0' && value <= '9'); });
 }
 
-expected<ConsoleCommand, string> script_packet(string_view text) {
-    auto command = parse_console_command("send 1 " + string(text));
-    if (!command) return unexpected(command.error());
-    if (command->packet.payload.size() > 4096) return unexpected("Packet payload exceeds 4 KiB.");
-    if (!decode_typed_play_packet(command->packet, {772, ProtocolState::Play, command->direction})) return unexpected("Known packet payload failed validation.");
-    return command;
+struct ScriptPacket {
+    PacketDirection direction = PacketDirection::ClientToServer;
+    MinecraftPacket packet{};
+};
+
+expected<ScriptPacket, string> script_packet(string_view text) {
+    std::istringstream input{string(text)};
+    string direction, identifier, hex, extra;
+    if (!(input >> direction >> identifier >> hex) || (input >> extra)) return unexpected("Use <c2s|s2c> <packet-id> <hex-payload|->.");
+    const auto selector = parse_packet_selector(direction, identifier);
+    if (!selector) return unexpected(selector.error());
+    const auto payload = parse_packet_hex(hex);
+    if (!payload) return unexpected(payload.error());
+    if (payload->size() > 4096) return unexpected("Packet payload exceeds 4 KiB.");
+    ScriptPacket result{selector->direction, {selector->identifier, *payload}};
+    if (!decode_typed_play_packet(result.packet, {772, ProtocolState::Play, result.direction})) return unexpected("Known packet payload failed validation.");
+    return result;
+}
+
+bool field_assignment(string_view text) {
+    const auto equals = text.find('=');
+    return equals != string_view::npos && equals != 0 && equals + 1 != text.size();
 }
 
 }
@@ -40,7 +57,7 @@ expected<ConsoleCommand, string> script_packet(string_view text) {
 expected<ExperimentScript, string> parse_experiment_script(string_view text) {
     if (text.size() > 65536) return unexpected("Script exceeds 64 KiB.");
     ExperimentScript script;
-    std::map<string, ConsoleCommand> templates;
+    std::map<string, ScriptPacket> templates;
     std::set<string> captured_templates;
     std::size_t template_bytes = 0;
     std::size_t statements = 0;
@@ -100,10 +117,10 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             if (found == templates.end()) {
                 if (!branches.empty()) return error("Create a template before updating it inside a conditional block.");
                 if (templates.size() == 32) return error("Script exceeds 32 templates.");
-                templates.emplace(step.name, ConsoleCommand{});
+                templates.emplace(step.name, ScriptPacket{});
             } else {
                 template_bytes -= found->second.packet.payload.size();
-                found->second = ConsoleCommand{};
+                found->second = ScriptPacket{};
             }
             captured_templates.insert(step.name);
             step.action = ExperimentAction::CapturePacket;
@@ -165,7 +182,7 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             } else {
                 if (found == templates.end()) return error("Unknown template: " + name);
                 if (captured_templates.contains(name)) {
-                    if (!parse_console_command("set-field 1 1 " + value)) return error("Use set <template> <path>=<value>.");
+                    if (!field_assignment(value)) return error("Use set <template> <path>=<value>.");
                     step.action = ExperimentAction::Set;
                     step.name = name;
                     step.expression = value;
@@ -205,12 +222,12 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
             uint64_t milliseconds = 0;
             const auto parsed = std::from_chars(timeout.data(), timeout.data() + timeout.size(), milliseconds);
             if (parsed.ec != std::errc{} || parsed.ptr != timeout.data() + timeout.size() || !milliseconds || milliseconds > 10000) return error("await requires a direction, packet ID and 1..10000 millisecond timeout.");
-            const auto command = parse_console_command("send 1 " + direction + " " + identifier + " -");
+            const auto command = parse_packet_selector(direction, identifier);
             if (!command) return error(command.error());
             std::getline(tokens >> std::ws, step.condition);
-            if (!step.condition.empty() && !parse_console_command("set-field 1 1 " + step.condition)) return error("Condition requires path=value.");
+            if (!step.condition.empty() && !field_assignment(step.condition)) return error("Condition requires path=value.");
             step.direction = command->direction;
-            step.packet.identifier = command->packet.identifier;
+            step.packet.identifier = command->identifier;
             step.await_ms = milliseconds;
             matched_packet = true;
             script.duration_ms += milliseconds;

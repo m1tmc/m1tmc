@@ -1,0 +1,124 @@
+#include "app/ProxyOptions.hpp"
+#include "transport/ProxyServer.hpp"
+
+#include <chrono>
+#include <functional>
+#include <initializer_list>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+
+using boost::asio::io_context;
+using boost::asio::ip::address_v4;
+using boost::asio::ip::tcp;
+using m1tmc::DraftAction;
+using m1tmc::DraftCommand;
+using m1tmc::InterceptionAction;
+using m1tmc::InterceptionCommand;
+using m1tmc::PacketDirection;
+using m1tmc::PlayLogMode;
+using m1tmc::ProxyMode;
+using m1tmc::ProxyServer;
+using m1tmc::parse_proxy_options;
+using std::string;
+using std::string_view;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+
+void require(bool condition, string_view message) {
+    if (!condition) throw std::runtime_error(string(message));
+}
+
+auto options(std::initializer_list<string_view> arguments) {
+    return parse_proxy_options({arguments.begin(), arguments.size()});
+}
+
+void test_options() {
+    const auto basic = options({"--mode", "relay", "127.0.0.1", "25565", "server", "25565"});
+    require(basic && basic->mode == ProxyMode::Relay && basic->listen.port() == 25565 && basic->target_host == "server", "Endpoint parsing must preserve the existing relay invocation.");
+    require(!basic->transforms.forced_difficulty && !basic->transforms.forced_held_item_slot && !basic->capture_path && !basic->tui, "Defaults must remain transparent, headless and without file capture.");
+    const auto agent = options({"--mode", "agent-intercept", "--agent-socket", "/tmp/key.sock", "--play-log", "all", "--tui", "on", "--force-difficulty", "hard", "--force-held-slot", "0", "::1", "1", "server", "65535"});
+    require(agent && agent->mode == ProxyMode::AgentIntercept && agent->play_log == PlayLogMode::None && agent->tui, "TUI startup must silence packet logs and retain agent mode.");
+    require(agent->listen.address().is_v6() && agent->listen.port() == 1 && agent->target_port == 65535 && agent->transforms.forced_held_item_slot == 0, "IPv6 endpoints, boundary ports and explicit slot zero must be preserved.");
+    const auto capture = options({"--mode", "offline-intercept", "--capture", "file with spaces.jsonl", "--capture-payload", "full", "--capture-packets", "0x34,0x0a", "--capture-max-bytes", "0", "127.0.0.1", "25566", "localhost", "25565"});
+    require(capture && capture->capture_path->string() == "file with spaces.jsonl" && capture->capture.maximum_bytes == 0 && capture->capture.packet_ids.size() == 2, "Capture options must retain full payloads, filters, paths and unlimited size.");
+    for (const auto* mode : {"online-intercept", "invalid"}) {
+        require(!options({"--mode", mode, "127.0.0.1", "25565", "server", "25565"}), "Removed and unknown modes must remain rejected.");
+    }
+    for (const auto* port : {"0", "65536", "-1", "+1", "1x", ""}) {
+        require(!options({"--mode", "relay", "127.0.0.1", port, "server", "25565"}), "Invalid listen ports must fail before networking.");
+        require(!options({"--mode", "relay", "127.0.0.1", "25565", "server", port}), "Invalid target ports must fail before networking.");
+    }
+    require(!options({}), "Missing arguments must return usage.");
+    require(!options({"--mode", "agent-intercept", "127.0.0.1", "25565", "server", "25565"}), "Agent mode must require a socket path.");
+    require(!options({"--mode", "relay", "--capture-payload", "metadata", "127.0.0.1", "25565", "server", "25565"}), "Capture policy must require a file target.");
+    require(!options({"--mode", "relay", "--tui", "on", "127.0.0.1", "25565", "server", "25565"}), "TUI must require agent mode.");
+    require(!options({"--mode", "relay", "--console", "on", "127.0.0.1", "25565", "server", "25565"}), "Removed console mode must remain rejected.");
+    require(!options({"--mode", "relay", "--play-log", "127.0.0.1", "25565", "server", "25565"}), "Options must not consume endpoint arguments as a missing value.");
+    require(!options({"--mode", "relay", "localhost", "25565", "server", "25565"}), "Listen addresses must be numeric IP addresses.");
+    for (const auto* slot : {"9", "-1", "0x0", "0x", "4294967296"}) {
+        require(!options({"--mode", "relay", "--force-held-slot", slot, "127.0.0.1", "25565", "server", "25565"}), "Invalid forced slots must fail before startup.");
+    }
+}
+
+void wait_until(io_context& context, const std::function<bool()>& ready) {
+    const auto deadline = steady_clock::now() + milliseconds(2000);
+    while (!ready() && steady_clock::now() < deadline) {
+        context.restart();
+        context.run_for(milliseconds(5));
+    }
+    require(ready(), "Asynchronous session operation did not complete.");
+}
+
+void test_session_ownership() {
+    io_context context;
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
+    server.start();
+    tcp::socket client(context), peer(context);
+    bool connected = false;
+    upstream.async_accept(peer, [&](const auto& error) { require(!error, "Test upstream must accept the client."); connected = true; });
+    client.connect(server.listen_endpoint());
+    wait_until(context, [&] { return connected && server.session_snapshots().size() == 1; });
+    const auto number = server.session_snapshots().front().number;
+    require(number == 1, "The first live connection must retain its session number.");
+    const auto send = server.script_send(number, {0x34, {std::byte{0}, std::byte{0}}}, PacketDirection::ClientToServer);
+    require(!send && send.error().contains("active encrypted"), "A live relay session must reject injection without writing traffic.");
+    client.close();
+    wait_until(context, [&] { return server.session_snapshots().empty(); });
+    require(!server.packet_snapshot(number, 1), "Closed sessions must no longer supply packet bytes.");
+    require(server.draft_command(number, {DraftAction::Send, 1, {}, {}}).contains("no longer active"), "Closed sessions must reject draft sends.");
+    require(server.interception_command(number, {InterceptionAction::Arm}).contains("no longer active"), "Closed sessions must reject interception.");
+    require(!server.script_send(number, {0x34, {}}, PacketDirection::ClientToServer), "Closed sessions must reject script sends.");
+    tcp::socket second(context), third(context);
+    second.connect(server.listen_endpoint());
+    third.connect(server.listen_endpoint());
+    wait_until(context, [&] { return server.session_snapshots().size() == 2; });
+    const auto sessions = server.session_snapshots();
+    require(sessions[0].number == 2 && sessions[1].number == 3, "Reconnection and concurrent sessions must have distinct monotonic IDs.");
+    server.stop();
+    require(server.session_snapshots().empty(), "Shutdown must remove all owned sessions immediately.");
+    server.stop();
+    context.restart();
+    context.run();
+    require(server.session_snapshots().empty(), "Cancelled accept/read callbacks must not resurrect stopped sessions.");
+}
+
+void test_destroy_pending_accept() {
+    io_context context;
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    {
+        ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
+        server.start();
+    }
+    context.run();
+}
+
+}
+
+int main() {
+    test_options();
+    test_session_ownership();
+    test_destroy_pending_accept();
+}

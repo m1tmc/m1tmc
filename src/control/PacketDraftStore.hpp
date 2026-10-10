@@ -25,10 +25,7 @@ public:
     std::optional<PacketDraft> find(std::uint64_t id) const;
     bool erase(std::uint64_t id);
     std::expected<void, std::string> reset(std::uint64_t id);
-    std::string compare(std::uint64_t id) const;
-    std::string list() const;
     std::vector<PacketDraft> snapshot() const;
-    std::string inspect(std::uint64_t id) const;
 
 private:
     std::map<std::uint64_t, PacketDraft> drafts;

@@ -1,4 +1,5 @@
 #include "control/PacketInterception.hpp"
+#include "control/InterceptionWorkspace.hpp"
 #include "control/PacketInjection.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftCompression.hpp"
@@ -12,7 +13,6 @@
 namespace {
 
 using m1tmc::AesCfb8Cipher;
-using m1tmc::ConsoleAction;
 using m1tmc::InterceptionStep;
 using m1tmc::MinecraftFrameDecoder;
 using m1tmc::MinecraftPacket;
@@ -24,7 +24,6 @@ using m1tmc::ProtocolState;
 using m1tmc::decode_compressed_packet;
 using m1tmc::decode_minecraft_packet;
 using m1tmc::encode_injected_packet;
-using m1tmc::parse_console_command;
 using std::array;
 using std::byte;
 using std::int32_t;
@@ -44,19 +43,16 @@ void require(bool condition, const string& message) {
     if (!condition) throw runtime_error(message);
 }
 
-void test_commands() {
-    const auto armed = parse_console_command("intercept 2 c2s 0x34 30000");
-    require(armed && armed->action == ConsoleAction::InterceptArm && armed->session == 2 && armed->direction == C2S.direction && armed->packet.identifier == 52 && armed->timeout_ms == 30000, "Interception must retain the exact selector and timeout.");
-    const auto defaults = parse_console_command("intercept 1 s2c 10");
+void test_rules() {
+    const auto armed = m1tmc::parse_interception_rule("c2s 0x34 30000");
+    require(armed && armed->action == m1tmc::InterceptionAction::Arm && armed->direction == C2S.direction && armed->identifier == 52 && armed->timeout_ms == 30000, "Rules must retain the exact selector and timeout without a console session field.");
+    const auto defaults = m1tmc::parse_interception_rule("s2c 10");
     require(defaults && defaults->timeout_ms == 5000 && defaults->direction == S2C.direction, "Default timeout must be five seconds.");
-    require(parse_console_command("held 1")->action == ConsoleAction::InterceptInspect, "Held command must inspect.");
-    require(parse_console_command("intercept-off 1")->action == ConsoleAction::InterceptOff, "Disable command must parse.");
-    const auto forward = parse_console_command("forward-held 1 42");
-    const auto drop = parse_console_command("drop-held 1 42");
-    require(forward && forward->action == ConsoleAction::InterceptForward && forward->sequence == 42 && drop && drop->action == ConsoleAction::InterceptDrop, "Release commands must require a held sequence.");
-    for (const auto* command : {"intercept", "intercept 0 c2s 52", "intercept 1 any 52", "intercept 1 c2s -1", "intercept 1 c2s 0x", "intercept 1 c2s 2147483648", "intercept 1 c2s 52 99", "intercept 1 c2s 52 30001", "intercept 1 c2s 52 5000 extra", "held 1 extra", "intercept-off 1 extra", "forward-held 1", "drop-held 1 0", "drop-held 1 42 extra", "intercept 1 c2s 52 18446744073709551616"}) {
-        require(!parse_console_command(command), string("Invalid interception command accepted: ") + command);
+    require(m1tmc::parse_interception_rule("c2s 52 100").has_value(), "The minimum timeout must remain accepted.");
+    for (const auto* text : {"", "c2s", "any 52", "c2s -1", "c2s 0x", "c2s 2147483648", "c2s 52 99", "c2s 52 30001", "c2s 52 5000 extra", "c2s 52 18446744073709551616"}) {
+        require(!m1tmc::parse_interception_rule(text), string("Invalid rule accepted: ") + text);
     }
+    require(!m1tmc::parse_interception_rule(string(97, ' ')), "Rule input must remain bounded.");
 }
 
 void test_hold_and_release() {
@@ -172,8 +168,6 @@ void test_edit_lifecycle() {
     require(budget.edit(1, vector<byte>(100)).has_value(), "A local edit may exceed the remaining wire budget.");
     require(!budget.forward(1, nullopt) && budget.head() && budget.edited(), "Oversized edited forwarding must fail atomically with the hold intact.");
     require(budget.disable() == vector<byte>{byte{1}}, "Failed edited forwarding must leave the original queue intact.");
-    for (const auto* text : {"edit-held 2 42 0007", "set-held-field 2 42 slotId=5", "reset-held 2 42", "compare-held 2 42"}) require(parse_console_command(text).has_value(), "Held edit commands must parse.");
-    for (const auto* text : {"edit-held 2 42 0", "edit-held 2 42 zz", "set-held-field 2 42 slotId", "reset-held 2", "compare-held 2 42 extra", "edit-held 2 0 00"}) require(!parse_console_command(text), "Invalid held edit commands must fail.");
 }
 
 void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context, bool edit) {
@@ -234,7 +228,7 @@ int main() {
     test_disconnect_and_old_deadline();
     test_edit_lifecycle();
     test_small_packet_burst();
-    test_commands();
+    test_rules();
     test_hold_and_release();
     test_limits_and_deadline();
     for (const auto& context : {C2S, S2C}) {

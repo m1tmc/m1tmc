@@ -1,6 +1,5 @@
 #include "ui/TuiFingerprint.hpp"
 #include "ui/TerminalUi.hpp"
-#include "control/ConsoleCommand.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
@@ -24,7 +23,6 @@ namespace {
 using boost::asio::io_context;
 using boost::asio::signal_set;
 using boost::asio::steady_timer;
-using m1tmc::ConsoleAction;
 using m1tmc::DraftWorkspaceAccess;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintFindingKind;
@@ -41,7 +39,6 @@ using m1tmc::TerminalUi;
 using m1tmc::TuiFingerprint;
 using m1tmc::describe_fingerprint_packet;
 using m1tmc::encode_varint;
-using m1tmc::parse_console_command;
 using nlohmann::json;
 using std::byte;
 using std::cerr;
@@ -360,7 +357,7 @@ void test_filters_and_live_updates() {
     require(browser.selected_finding() && browser.selected_finding()->value == "Fabric", "Pasted control characters must not trigger navigation or corrupt the filter.");
 }
 
-void test_collector_lookup_and_cli_inspection() {
+void test_collector_lookup_and_inspection() {
     Fixture fixture;
     auto first = fixture.collector.find(1);
     require(first && !fixture.collector.find(0) && !fixture.collector.find(999999), "Evidence lookup must use exact retained IDs and reject missing IDs.");
@@ -370,9 +367,6 @@ void test_collector_lookup_and_cli_inspection() {
     fixture.status("later description", 200);
     const auto original = describe_fingerprint_packet(*fixture.collector.find(1));
     require(original.contains("original description") && !original.contains("later description") && original.contains("observations=2") && original.contains("timestamp_unix_us=200"), "Repeated claims must expose first/last provenance while inspecting only the first original sample.");
-    const auto command = parse_console_command("fingerprint-packet 7");
-    require(command && command->action == ConsoleAction::FingerprintPacket && command->evidence_id == 7 && !command->session, "Packet inspection must address evidence IDs rather than live-session history sequences.");
-    for (const string_view value : {"fingerprint-packet", "fingerprint-packet 0", "fingerprint-packet -1", "fingerprint-packet a", "fingerprint-packet 1 extra", "fingerprint-packet 18446744073709551616"}) require(!parse_console_command(value), "Malformed evidence packet commands must be rejected.");
     fixture.custom(ProtocolState::Play, "minecraft:brand", {byte{2}, byte{255}, byte{255}}, 903);
     const auto snapshot = fixture.collector.snapshot();
     const auto invalid = std::ranges::find_if(snapshot.entries, [](const auto& entry) { return entry.signal == FingerprintSignal::PayloadChannel && entry.value == "minecraft:brand" && entry.first.context.state == ProtocolState::Play; });
@@ -540,7 +534,7 @@ int main(int count, char** arguments) {
             test_findings_and_closed_sessions();
             test_owned_packets_and_read_only_bytes();
             test_filters_and_live_updates();
-            test_collector_lookup_and_cli_inspection();
+            test_collector_lookup_and_inspection();
             test_limits_and_safe_rendering();
             test_malformed_and_large_packet_display();
             test_saved_snapshots_and_comparison();

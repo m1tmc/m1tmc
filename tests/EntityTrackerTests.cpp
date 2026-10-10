@@ -1,4 +1,3 @@
-#include "control/ConsoleCommand.hpp"
 #include "control/EntityInspection.hpp"
 #include "research/EntityTracker.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -10,7 +9,6 @@
 
 namespace {
 
-using m1tmc::ConsoleAction;
 using m1tmc::EntityRecord;
 using m1tmc::EntityState;
 using m1tmc::EntityTracker;
@@ -291,7 +289,7 @@ void test_source_policy_and_validation() {
     require(tracker.history(5).entries.front().packet_name == "entity_metadata" && tracker.history(5).entries.front().action == "partial_reference", "Metadata with an undecoded body must be labeled as a partial reference.");
 }
 
-void test_bounds_and_commands() {
+void test_bounds() {
     EntityTracker tracker(EntityTrackerLimits{2, 2, 3, 1024});
     tracker.record(profiles(1, {{1, "Alice"}, {2, "Bob"}, {3, "Charlie"}}));
     tracker.record(spawn(2, 1, 1));
@@ -309,16 +307,7 @@ void test_bounds_and_commands() {
     EntityTracker disabled(EntityTrackerLimits{0, 0, 0, 0});
     disabled.record(spawn(1, 1, 1));
     require(disabled.snapshot().matches == 0, "Zero capacity must not retain entities.");
-    for (const auto* command : {"entities 1", "entities 1 all", "entities 1 Alice", "entity-history 1 0", "entity-history 1 42 7"}) require(m1tmc::parse_console_command(command).has_value(), "Valid research commands must parse.");
-    for (const auto* command : {"entities", "entities 0", "entities 1 all extra", "entity-history 1", "entity-history 1 -1", "entity-history 1 2147483648", "entity-history 1 42 0", "entity-history 1 42 -1", "entity-history 1 42 7 extra"}) require(!m1tmc::parse_console_command(command), "Invalid research commands must be rejected instead of routing to send.");
-    const auto command = m1tmc::parse_console_command("entity-history 2 42 7");
-    require(command->action == ConsoleAction::EntityHistory && command->session == 2 && command->entity_id == 42 && command->entity_generation == 7, "Entity IDs and generations must remain separate from packet identifiers.");
-    EntityTracker escaped;
-    escaped.record(profiles(1, {{1, "A\x1b[31m"}}));
-    escaped.record(spawn(2, 1, 1));
-    const auto display = m1tmc::describe_entities(escaped.snapshot());
-    require(display.find('\x1b') == string::npos && display.find("\\x1b") != string::npos && display.find("Original received traffic") != string::npos, "Console output must escape profile control characters and identify the observation source.");
-    require(m1tmc::describe_entity_history(tracker.history(2)).find("generation=") != string::npos, "Console history must label lifetimes explicitly.");
+
 }
 
 }
@@ -329,7 +318,7 @@ int main() {
         test_profiles_and_references();
         test_world_and_local_identity();
         test_source_policy_and_validation();
-        test_bounds_and_commands();
+        test_bounds();
         std::cout << "Entity tracker tests passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

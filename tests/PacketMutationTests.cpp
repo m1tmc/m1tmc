@@ -3,7 +3,6 @@
 #include "control/PacketMutationInspection.hpp"
 #include "control/MutationWorkspace.hpp"
 #include "control/PacketHex.hpp"
-#include "control/ConsoleCommand.hpp"
 #include "control/ExperimentScript.hpp"
 #include "control/ExperimentValue.hpp"
 #include "ui/TuiMutations.hpp"
@@ -21,7 +20,6 @@
 
 namespace {
 
-using m1tmc::ConsoleAction;
 using m1tmc::MutationWorkspace;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
@@ -39,7 +37,6 @@ using m1tmc::encode_packet_hex;
 using m1tmc::generate_packet_mutations;
 using m1tmc::load_packet_mutations;
 using m1tmc::packet_mutation_script;
-using m1tmc::parse_console_command;
 using m1tmc::parse_experiment_script;
 using m1tmc::parse_packet_mutation_recipe;
 using m1tmc::parse_packet_mutations;
@@ -161,11 +158,7 @@ void test_limits_and_parser() {
     auto invalid = recipe("bytes 1 0");
     invalid.mode = static_cast<PacketMutationMode>(100);
     require(!generate_packet_mutations(slot(), invalid), "Unknown recipe enums must fail.");
-    const auto generate = parse_console_command("mutate 2 3 field slotId 0,1,9");
-    require(generate && generate->action == ConsoleAction::MutationGenerate && generate->session == 2 && generate->draft_id == 3 && generate->expression == "field slotId 0,1,9", "Console parsing must retain the recipe and source IDs.");
-    const auto file = parse_console_command("export-mutations 2 \"folder with spaces/cases.json\"");
-    require(file && file->file_path == "folder with spaces/cases.json", "Export paths must support quoted spaces.");
-    for (const string_view text : {"mutate 0 1 bytes 1 0", "mutate 1 0 bytes 1 0", "mutate 1 1", "mutations 1 extra", "inspect-mutation 1 0", "draft-mutation 1 -1", "mutation-script 1", "export-mutations 1 cases.json extra"}) require(!parse_console_command(text), "Invalid mutation commands must not become send commands.");
+
 }
 
 void test_workspace() {

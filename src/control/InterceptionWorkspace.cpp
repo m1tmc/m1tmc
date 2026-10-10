@@ -1,0 +1,35 @@
+#include "control/InterceptionWorkspace.hpp"
+#include "control/PacketInjection.hpp"
+
+#include <charconv>
+#include <sstream>
+
+namespace m1tmc {
+
+using std::expected;
+using std::istringstream;
+using std::string;
+using std::string_view;
+using std::unexpected;
+
+expected<InterceptionCommand, string> parse_interception_rule(string_view text) {
+    if (text.size() > 96) return unexpected("Interception rule exceeds 96 characters.");
+    istringstream input{string(text)};
+    string direction, identifier, timeout, extra;
+    if (!(input >> direction >> identifier)) return unexpected("Use <c2s|s2c> <packet-id> [100..30000 timeout-ms].");
+    const auto selector = parse_packet_selector(direction, identifier);
+    if (!selector) return unexpected(selector.error());
+    InterceptionCommand command{InterceptionAction::Arm};
+    command.direction = selector->direction;
+    command.identifier = selector->identifier;
+    if (input >> timeout) {
+        const auto parsed = std::from_chars(timeout.data(), timeout.data() + timeout.size(), command.timeout_ms);
+        if (parsed.ec != std::errc{} || parsed.ptr != timeout.data() + timeout.size() || command.timeout_ms < 100 || command.timeout_ms > 30000) {
+            return unexpected("Interception timeout must be between 100 and 30000 milliseconds.");
+        }
+    }
+    if (input >> extra) return unexpected("Unexpected interception rule arguments.");
+    return command;
+}
+
+}

@@ -1,41 +1,40 @@
 #pragma once
 
-#include "control/PacketReplacement.hpp"
-
-#include <functional>
-
-#include <expected>
-
+#include "agent/AgentKeyStore.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
-#include "protocol/ProtocolState.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
-#include "transport/ProxyMode.hpp"
-#include "transport/PacketWriteQueue.hpp"
-#include "control/PacketHistory.hpp"
-#include "research/EntityTracker.hpp"
-#include "research/FingerprintCollector.hpp"
-#include "control/PacketInterception.hpp"
-#include "control/InterceptionWorkspace.hpp"
-#include <boost/asio/steady_timer.hpp>
-#include "control/SessionSnapshot.hpp"
 #include "control/DraftWorkspace.hpp"
-#include "control/PacketDraftStore.hpp"
+#include "control/InterceptionWorkspace.hpp"
 #include "control/MutationWorkspace.hpp"
-#include "transport/UpstreamTarget.hpp"
-#include "protocol/PacketDirection.hpp"
+#include "control/PacketDraftStore.hpp"
+#include "control/PacketHistory.hpp"
+#include "control/PacketInterception.hpp"
+#include "control/PacketReplacement.hpp"
+#include "control/SessionSnapshot.hpp"
+#include "crypto/AesCfb8Cipher.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "events/PlayPacketEventSource.hpp"
-#include "agent/AgentKeyStore.hpp"
+#include "protocol/PacketDirection.hpp"
+#include "protocol/ProtocolState.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
+#include "research/EntityTracker.hpp"
+#include "research/FingerprintCollector.hpp"
+#include "transport/PacketWriteQueue.hpp"
+#include "transport/ProxyMode.hpp"
+#include "transport/UpstreamTarget.hpp"
+
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <expected>
+#include <functional>
 #include <memory>
-#include <span>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace m1tmc {
@@ -43,14 +42,14 @@ namespace m1tmc {
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
     ProxySession(
-    boost::asio::ip::tcp::socket client_socket,
-    boost::asio::io_context& input_output_context,
-    UpstreamTarget upstream_target,
-    ProxyMode proxy_mode,
-    PlayPacketTransformConfig play_packet_transform_config,
-    std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
-    std::shared_ptr<AgentKeyStore> agent_key_store
-);
+        boost::asio::ip::tcp::socket client_socket,
+        boost::asio::io_context& input_output_context,
+        UpstreamTarget upstream_target,
+        ProxyMode proxy_mode,
+        PlayPacketTransformConfig play_packet_transform_config,
+        std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
+        std::shared_ptr<AgentKeyStore> agent_key_store
+    );
     InterceptionSnapshot interception_snapshot();
     void connect_to_server();
     void stop();
@@ -62,7 +61,6 @@ public:
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
-    std::string inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     std::expected<void, std::string> arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion);
     void cancel_script_replacement();
     void enable_history();
@@ -71,12 +69,14 @@ public:
     std::string draft_command(const DraftCommand& command);
     std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t draft, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage_mutation(std::string_view batch_id, std::size_t index);
-    std::string execute_packet_command(const ConsoleCommand& command);
 
+    std::string interception_command(const InterceptionCommand& command);
+    void set_closed_callback(std::function<void()> callback);
     void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
     void set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, std::uint64_t session);
 
 private:
+    std::function<void()> closed_callback;
     PacketReplacement script_replacement;
     ReplacementCompletion replacement_completion;
     std::function<void(const PlayPacketEvent&)> packet_observer;
@@ -90,7 +90,6 @@ private:
     void schedule_interception_timeout();
     void cancel_interception_timeout();
     std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
-    std::string execute_interception_command(const ConsoleCommand& command);
     PacketInterception interception;
     std::optional<PlayPacketInterception> last_interception_decision;
     std::optional<PlayPacketDelivery> last_interception_write;
@@ -100,9 +99,7 @@ private:
     std::optional<EntityTracker> entity_tracker;
     PacketDraftStore packet_drafts;
     MutationWorkspace mutation_workspace;
-    std::string execute_mutation_command(const ConsoleCommand& command);
     std::deque<DraftSendStatus> draft_sends;
-    std::string execute_draft_command(const ConsoleCommand& command);
     void queue_write(PacketDirection direction, std::vector<std::byte> data, std::function<void(const boost::system::error_code&, std::size_t)> completion);
     void start_write(PacketDirection direction);
     void read_from_client();

@@ -5,6 +5,7 @@
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 
+#include <charconv>
 #include <utility>
 
 namespace m1tmc {
@@ -15,8 +16,23 @@ using std::expected;
 using std::int32_t;
 using std::optional;
 using std::string;
+using std::string_view;
 using std::unexpected;
 using std::vector;
+
+expected<PacketSelector, string> parse_packet_selector(string_view direction, string_view identifier) {
+    if (direction != "c2s" && direction != "s2c") return unexpected("Direction must be c2s or s2c.");
+    const bool hexadecimal = identifier.starts_with("0x") || identifier.starts_with("0X");
+    if (hexadecimal) identifier.remove_prefix(2);
+    if (identifier.empty()) return unexpected("Packet ID is missing.");
+    int32_t id = 0;
+    const auto parsed = std::from_chars(identifier.data(), identifier.data() + identifier.size(), id, hexadecimal ? 16 : 10);
+    if (parsed.ec != std::errc{} || parsed.ptr != identifier.data() + identifier.size() || id < 0) {
+        return unexpected("Packet ID must be a nonnegative 32-bit integer.");
+    }
+    const auto flow = direction == "c2s" ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
+    return PacketSelector{flow, id};
+}
 
 expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& packet, const PacketContext& context, optional<int32_t> compression_threshold) {
     if (context.state != ProtocolState::Play || context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || (context.direction != PacketDirection::ClientToServer && context.direction != PacketDirection::ServerToClient)) {

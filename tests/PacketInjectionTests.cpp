@@ -1,4 +1,3 @@
-#include "control/ConsoleCommand.hpp"
 #include "control/PacketInjection.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include <boost/asio/error.hpp>
@@ -15,7 +14,6 @@
 namespace {
 
 using m1tmc::AesCfb8Cipher;
-using m1tmc::ConsoleAction;
 using m1tmc::decode_compressed_packet;
 using m1tmc::decode_minecraft_packet;
 using m1tmc::encode_injected_packet;
@@ -25,7 +23,6 @@ using m1tmc::MinecraftSharedSecret;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketWriteQueue;
-using m1tmc::parse_console_command;
 using m1tmc::PendingPacketWrite;
 using m1tmc::ProtocolState;
 using m1tmc::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER;
@@ -49,17 +46,15 @@ void require(bool condition, const string& message) {
     }
 }
 
-void test_commands() {
-    require(parse_console_command("help")->action == ConsoleAction::Help, "Help should be recognized.");
-    require(parse_console_command("sessions")->action == ConsoleAction::Sessions, "Sessions should be recognized.");
-    const auto command = parse_console_command("send 42 c2s 0x34 0008");
-    require(command && command->session == 42 && command->direction == PacketDirection::ClientToServer, "Send must retain its session and direction.");
-    require(command->packet.identifier == 52 && command->packet.payload == vector<byte>{byte{0}, byte{8}}, "Hex input should preserve packet bytes.");
-    require(parse_console_command("send 1 s2c 10 -")->packet.payload.empty(), "Dash should encode an empty payload.");
-    for (const auto* text : {"", "sessions 1", "send 0 c2s 1 -", "send -1 c2s 1 -", "send 18446744073709551616 c2s 1 -", "send 1 any 1 -", "send 1 c2s -1 -", "send 1 c2s 0x -", "send 1 c2s 2147483648 -", "send 1 c2s 1 0", "send 1 c2s 1 gg", "send 1 c2s 1 - extra", "send 1 c2s 1 +0"}) {
-        require(!parse_console_command(text), string("Invalid command accepted: ") + text);
+void test_selectors() {
+    const auto selector = m1tmc::parse_packet_selector("c2s", "0x34");
+    require(selector && selector->direction == PacketDirection::ClientToServer && selector->identifier == 52, "Selectors must preserve direction and hexadecimal packet ID.");
+    require(m1tmc::parse_packet_selector("s2c", "10")->identifier == 10, "Packet IDs must also accept decimal notation.");
+    require(m1tmc::parse_packet_selector("s2c", "0X7fffffff")->identifier == 2147483647, "Packet IDs must retain the full nonnegative 32-bit range.");
+    for (const auto* value : {"", "0x", "-1", "2147483648", "0x80000000", "+1", "1x", "1 ", " 1"}) {
+        require(!m1tmc::parse_packet_selector("c2s", value), string("Invalid packet ID accepted: ") + value);
     }
-    require(!parse_console_command(string(8193, 'a')), "Oversized commands must be rejected.");
+    require(!m1tmc::parse_packet_selector("any", "52"), "Unknown directions must not become clientbound or serverbound traffic.");
 }
 
 void test_encoding() {
@@ -163,7 +158,7 @@ void test_cancelled_writes() {
 }
 
 int main() {
-    test_commands();
+    test_selectors();
     test_cancelled_writes();
     test_encoding();
     test_queue_lifecycle();

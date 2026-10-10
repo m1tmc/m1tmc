@@ -55,7 +55,6 @@ add_library(m1tmc_core STATIC
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
 
-    src/control/ConsoleCommand.cpp
     src/control/DraftWorkspace.cpp
     src/control/EntityInspection.cpp
     src/control/ExperimentFlow.cpp
@@ -64,6 +63,7 @@ add_library(m1tmc_core STATIC
     src/control/ExperimentValue.cpp
     src/control/FingerprintFiles.cpp
     src/control/FingerprintInspection.cpp
+    src/control/InterceptionWorkspace.cpp
     src/control/MutationWorkspace.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHex.cpp
@@ -153,8 +153,14 @@ add_library(m1tmc_ui STATIC
 )
 target_link_libraries(m1tmc_ui PUBLIC m1tmc_core)
 
+add_library(m1tmc_app STATIC
+    src/app/ProxyApplication.cpp
+    src/app/ProxyOptions.cpp
+)
+target_link_libraries(m1tmc_app PUBLIC m1tmc_transport m1tmc_ui)
+
 add_executable(m1tmc src/main.cpp)
-target_link_libraries(m1tmc PRIVATE m1tmc_transport m1tmc_ui)
+target_link_libraries(m1tmc PRIVATE m1tmc_app)
 
 if(BUILD_TESTING)
     function(m1tmc_add_test name source library)
@@ -216,6 +222,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(nbt_field_tests tests/NbtFieldEditorTests.cpp m1tmc_core)
     m1tmc_add_test(custom_payload_tests tests/CustomPayloadTests.cpp m1tmc_core)
     m1tmc_add_test(experiment_tests tests/ExperimentTests.cpp m1tmc_core)
+    m1tmc_add_test(application_tests tests/ApplicationTests.cpp m1tmc_app)
 
-    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests PROPERTIES TIMEOUT 15)
+    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests PROPERTIES TIMEOUT 15)
 endif()

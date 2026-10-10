@@ -1,5 +1,4 @@
 #include "transport/ProxySession.hpp"
-#include "control/EntityInspection.hpp"
 #include "control/PacketInjection.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
@@ -521,6 +520,7 @@ void ProxySession::close_connection() {
     server_socket.close(ignored_error);
 
     osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
+    if (closed_callback) closed_callback();
 }
 
 void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
@@ -714,25 +714,48 @@ std::expected<std::uint64_t, std::string> ProxySession::create_draft(const Packe
     return packet_drafts.create(entry);
 }
 
-std::string ProxySession::draft_command(const DraftCommand& request) {
+std::string ProxySession::draft_command(const DraftCommand& command) {
     if (connection_closed) return "Session is no longer active.";
-    ConsoleCommand command{ConsoleAction::DraftEdit};
-    command.draft_id = request.id;
-    command.packet.payload = request.payload;
-    command.expression = request.expression;
-    switch (request.action) {
-        case DraftAction::EditField: command.action = ConsoleAction::DraftEditField; break;
-        case DraftAction::Edit: command.action = ConsoleAction::DraftEdit; break;
-        case DraftAction::Reset: command.action = ConsoleAction::DraftReset; break;
-        case DraftAction::Delete: command.action = ConsoleAction::DraftDelete; break;
-        case DraftAction::Send: command.action = ConsoleAction::DraftSend; break;
+    switch (command.action) {
+        case DraftAction::EditField: {
+            const auto result = packet_drafts.edit_field(command.id, command.expression);
+            if (!result) return result.error();
+            return "Field updated. Nothing sent.";
+        }
+        case DraftAction::Edit: {
+            const auto result = packet_drafts.edit(command.id, command.payload);
+            if (!result) return result.error();
+            return "Draft updated. Nothing sent.";
+        }
+        case DraftAction::Reset: {
+            const auto result = packet_drafts.reset(command.id);
+            if (!result) return result.error();
+            return "Draft restored to its original payload. Nothing sent.";
+        }
+        case DraftAction::Delete:
+            return packet_drafts.erase(command.id) ? "Draft deleted." : "Draft does not exist in this session.";
+        case DraftAction::Send:
+            break;
+        default:
+            return "Unsupported draft action.";
     }
-    return execute_draft_command(command);
+    const auto draft = packet_drafts.find(command.id);
+    if (!draft) return "Draft does not exist in this session.";
+    if (draft->context.protocol_version != client_protocol_version || draft->context.state != protocol_state) {
+        return "Draft context no longer matches the active session.";
+    }
+    const auto sent = queue_injected_packet(draft->packet, draft->context.direction, draft->source_sequence, draft->id);
+    if (!sent) return sent.error();
+    return "Send " + to_string(*sent) + " queued. Minecraft acceptance is not confirmed.";
 }
 
 void ProxySession::enable_history() {
-    packet_history.emplace();
-    entity_tracker.emplace();
+    if (!packet_history) packet_history.emplace();
+    if (!entity_tracker) entity_tracker.emplace();
+}
+
+void ProxySession::set_closed_callback(std::function<void()> callback) {
+    closed_callback = move(callback);
 }
 
 void ProxySession::set_packet_observer(std::function<void(const PlayPacketEvent&)> observer) {
@@ -770,121 +793,12 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     }
 }
 
-std::string ProxySession::execute_packet_command(const ConsoleCommand& command) {
-    switch (command.action) {
-        case ConsoleAction::MutationGenerate:
-        case ConsoleAction::MutationList:
-        case ConsoleAction::MutationInspect:
-        case ConsoleAction::MutationDraft:
-        case ConsoleAction::MutationExport:
-        case ConsoleAction::MutationScript:
-            return execute_mutation_command(command);
-        default:
-            break;
-    }
-    if (command.action == ConsoleAction::Entities) return describe_entities(entity_snapshot(command.expression, command.include_removed_entities));
-    if (command.action == ConsoleAction::EntityHistory) return describe_entity_history(entity_history_snapshot(command.entity_id, command.entity_generation));
-    switch (command.action) {
-        case ConsoleAction::InterceptArm:
-        case ConsoleAction::InterceptInspect:
-        case ConsoleAction::InterceptForward:
-        case ConsoleAction::InterceptDrop:
-        case ConsoleAction::InterceptEdit:
-        case ConsoleAction::InterceptEditField:
-        case ConsoleAction::InterceptReset:
-        case ConsoleAction::InterceptCompare:
-        case ConsoleAction::InterceptOff:
-            return execute_interception_command(command);
-        default:
-            break;
-    }
-    if (!packet_history) {
-        return "History is disabled.";
-    }
-    switch (command.action) {
-        case ConsoleAction::DraftCreate:
-        case ConsoleAction::DraftList:
-        case ConsoleAction::DraftInspect:
-        case ConsoleAction::DraftEditField:
-        case ConsoleAction::DraftEdit:
-        case ConsoleAction::DraftSend:
-        case ConsoleAction::DraftCompare:
-        case ConsoleAction::DraftReset:
-        case ConsoleAction::DraftDelete:
-            return execute_draft_command(command);
-        default:
-            break;
-    }
-    if (command.action == ConsoleAction::History) {
-        return packet_history->list(command);
-    }
-    if (command.action == ConsoleAction::Inspect) {
-        return packet_history->inspect(command.sequence);
-    }
-    const auto entry = packet_history->find(command.sequence);
-    if (!entry) {
-        return "Packet is not retained in this session.";
-    }
-    if (entry->context.protocol_version != client_protocol_version || entry->context.state != protocol_state) {
-        return "Packet context no longer matches the active session.";
-    }
-    return inject_packet(entry->packet, entry->context.direction, entry->sequence);
-}
-
-std::string ProxySession::execute_draft_command(const ConsoleCommand& command) {
-    if (command.action == ConsoleAction::DraftCreate) {
-        const auto source = packet_history->find(command.sequence);
-        if (!source) {
-            return "Packet is not retained in this session.";
-        }
-        const auto created = packet_drafts.create(*source);
-        return created ? "Created draft " + to_string(*created) + " from sequence " + to_string(command.sequence) + "." : created.error();
-    }
-    if (command.action == ConsoleAction::DraftCompare) {
-        return packet_drafts.compare(command.draft_id);
-    }
-    if (command.action == ConsoleAction::DraftReset) {
-        const auto reset = packet_drafts.reset(command.draft_id);
-        return reset ? "Draft restored to its original payload. Nothing sent." : reset.error();
-    }
-    if (command.action == ConsoleAction::DraftList) {
-        return packet_drafts.list();
-    }
-    if (command.action == ConsoleAction::DraftInspect) {
-        return packet_drafts.inspect(command.draft_id);
-    }
-    if (command.action == ConsoleAction::DraftEditField) {
-        const auto edited = packet_drafts.edit_field(command.draft_id, command.expression);
-        return edited ? "Field updated. Nothing sent." : edited.error();
-    }
-    if (command.action == ConsoleAction::DraftEdit) {
-        const auto edited = packet_drafts.edit(command.draft_id, command.packet.payload);
-        return edited ? "Draft updated. Nothing sent." : edited.error();
-    }
-    if (command.action == ConsoleAction::DraftDelete) {
-        return packet_drafts.erase(command.draft_id) ? "Draft deleted." : "Draft does not exist in this session.";
-    }
-    const auto draft = packet_drafts.find(command.draft_id);
-    if (!draft) {
-        return "Draft does not exist in this session.";
-    }
-    if (draft->context.protocol_version != client_protocol_version || draft->context.state != protocol_state) {
-        return "Draft context no longer matches the active session.";
-    }
-    return inject_packet(draft->packet, draft->context.direction, draft->source_sequence, draft->id);
-}
-
 bool ProxySession::is_closed() const {
     return connection_closed;
 }
 
 bool ProxySession::can_inject() const {
     return !connection_closed && proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled && protocol_state == ProtocolState::Play && client_protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
-}
-
-std::string ProxySession::inject_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of, std::optional<std::uint64_t> draft_id) {
-    const auto result = queue_injected_packet(packet, direction, replay_of, draft_id);
-    return result ? "Send " + to_string(*result) + " queued. Minecraft acceptance is not confirmed." : result.error();
 }
 
 std::expected<std::uint64_t, std::string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of, std::optional<std::uint64_t> draft_id) {

@@ -20,7 +20,8 @@ public:
     ~ExperimentRunner();
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;
-    std::optional<std::string> command(std::string_view text);
+    std::string stop();
+    std::string status() const;
     std::string run(std::uint64_t session, std::string_view source);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
 

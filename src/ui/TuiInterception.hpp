@@ -24,11 +24,11 @@ public:
 
 private:
     void reload();
-    void confirm(ConsoleAction action);
+    void confirm(InterceptionAction action);
     InterceptionWorkspaceAccess access;
     std::optional<std::uint64_t> session;
     InterceptionSnapshot workspace;
-    std::optional<ConsoleAction> confirmation;
+    std::optional<InterceptionAction> confirmation;
     std::uint64_t confirmed_sequence = 0;
     std::uint64_t described_sequence = 0;
     std::uint64_t described_revision = 0;
@@ -41,7 +41,7 @@ private:
     std::string rule = "c2s ";
     std::string input;
     std::size_t detail_offset = 0;
-    std::optional<ConsoleAction> editing;
+    std::optional<InterceptionAction> editing;
     bool input_overflow = false;
 };
 

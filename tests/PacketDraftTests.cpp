@@ -1,6 +1,5 @@
 #include "control/PacketDraftStore.hpp"
 #include "control/PacketInspection.hpp"
-#include "control/ConsoleCommand.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
@@ -8,11 +7,9 @@
 
 namespace {
 
-using m1tmc::ConsoleAction;
 using m1tmc::describe_packet;
 using m1tmc::compare_packet_payloads;
 using m1tmc::packet_name;
-using m1tmc::ConsoleCommand;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::PacketDirection;
 using m1tmc::PacketDraftStore;
@@ -20,7 +17,6 @@ using m1tmc::PacketHistory;
 using m1tmc::PacketHistoryEntry;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
-using m1tmc::parse_console_command;
 using m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
 using std::byte;
 using std::runtime_error;
@@ -53,10 +49,10 @@ void test_draft_lifecycle() {
     auto outgoing = *drafts.find(*created);
     outgoing.packet.payload[1] = byte{0};
     require(drafts.find(*created)->packet.payload[1] == byte{5}, "Outgoing packet ownership must not mutate or consume the stored draft.");
-    require(drafts.inspect(*created).find("0005") != string::npos, "Inspection must show the current edited payload.");
-    require(drafts.compare(*created).find("offset 1: 02 -> 05") != string::npos, "Comparison must show the original byte and current edit.");
+    require(describe_packet(drafts.find(*created)->packet, drafts.find(*created)->context).find("0005") != string::npos, "Inspection must show the current edited payload.");
+    require(compare_packet_payloads(drafts.find(*created)->original_payload, drafts.find(*created)->packet.payload).find("offset 1: 02 -> 05") != string::npos, "Comparison must show the original byte and current edit.");
     require(drafts.reset(*created).has_value() && drafts.find(*created)->packet.payload[1] == byte{2}, "Reset must restore the original captured payload.");
-    require(drafts.compare(*created).find("0 differing byte positions") != string::npos, "Reset comparison must show no differences.");
+    require(compare_packet_payloads(drafts.find(*created)->original_payload, drafts.find(*created)->packet.payload).find("0 differing byte positions") != string::npos, "Reset comparison must show no differences.");
     require(drafts.erase(*created) && !drafts.find(*created) && !drafts.erase(*created), "Deleted drafts must be unavailable.");
     require(!drafts.edit(*created, {byte{0}, byte{1}}), "Deleted draft edits must fail.");
     const auto next = drafts.create(slot(42));
@@ -74,15 +70,13 @@ void test_history_independence() {
     event.original.identifier = SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
     event.original.payload = {byte{0}, byte{3}};
     history.record(event);
-    history.list(ConsoleCommand{ConsoleAction::History});
     PacketDraftStore drafts;
     const auto created = drafts.create(*history.find(10));
     require(created.has_value(), "Selected history packet should create a draft.");
     event.sequence = 11;
     event.original.payload = {byte{0}, byte{7}};
     history.record(event);
-    history.list(ConsoleCommand{ConsoleAction::History});
-    require(!history.find(10), "Refreshed history must release the original selection.");
+    require(!history.find(10), "History eviction must release the original entry.");
     const auto retained = drafts.find(*created);
     require(retained && retained->source_sequence == 10 && retained->packet.payload[1] == byte{3}, "Draft must survive eviction and selection replacement.");
     require(drafts.edit(*created, {byte{0}, byte{1}}).has_value(), "An independent draft should remain editable.");
@@ -123,24 +117,7 @@ void test_limits_and_validation() {
     require(!normal.create(invalid), "Drafts must require a Play context.");
 }
 
-void test_commands() {
-    const auto create = parse_console_command("draft 2 123");
-    require(create && create->action == ConsoleAction::DraftCreate && create->session == 2 && create->sequence == 123, "Draft creation must target a history sequence.");
-    const auto edit = parse_console_command("edit-draft 2 7 0008");
-    require(edit && edit->action == ConsoleAction::DraftEdit && edit->draft_id == 7 && edit->packet.payload == vector<byte>{byte{0}, byte{8}}, "Draft edit must preserve exact hex bytes.");
-    require(parse_console_command("edit-draft 2 7 -")->packet.payload.empty(), "Dash must represent an empty edit.");
-    for (const auto* text : {"drafts 2", "show-draft 2 7", "send-draft 2 7", "delete-draft 2 7", "compare-draft 2 7", "reset-draft 2 7"}) {
-        require(parse_console_command(text).has_value(), "Valid draft command should parse.");
-    }
-    for (const auto* text : {"compare-draft 2", "reset-draft 2 0", "reset-draft 2 1 extra", "draft", "draft 2", "draft 0 1", "draft 2 0", "draft 2 -1", "draft 2 18446744073709551616", "draft 2 1 extra", "drafts 2 extra", "show-draft 2", "send-draft 2 1 extra", "delete-draft 2 0", "edit-draft 2 1", "edit-draft 2 1 0", "edit-draft 2 1 gg", "edit-draft 2 1 +0", "edit-draft 2 1 0000 extra"}) {
-        require(!parse_console_command(text), string("Invalid command accepted: ") + text);
-    }
-}
-
 void test_typed_edit_storage() {
-    const auto command = m1tmc::parse_console_command("set-field 2 1 text=\"hello world\"");
-    require(command && command->action == m1tmc::ConsoleAction::DraftEditField && command->session == 2 && command->draft_id == 1 && command->expression == "text=\"hello world\"", "Console field edits must preserve quoted values and spaces.");
-    require(!m1tmc::parse_console_command("set-field 2 1 slot") && !m1tmc::parse_console_command("set-field 2 1 slotId="), "Incomplete field commands must be rejected.");
     PacketDraftStore drafts(2, 6);
     PacketHistoryEntry entry{1, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, {byte{1}, byte{'a'}}}, false};
     const auto created = drafts.create(entry);
@@ -178,7 +155,6 @@ int main() {
     test_draft_lifecycle();
     test_history_independence();
     test_limits_and_validation();
-    test_commands();
     test_inspection_and_comparison();
     test_typed_edit_storage();
 }

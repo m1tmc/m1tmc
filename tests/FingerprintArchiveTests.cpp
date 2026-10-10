@@ -1,7 +1,6 @@
 #include "research/FingerprintComparison.hpp"
 #include "control/FingerprintFiles.hpp"
 #include "control/FingerprintInspection.hpp"
-#include "control/ConsoleCommand.hpp"
 #include "codec/VarInt.hpp"
 
 #include <nlohmann/json.hpp>
@@ -15,7 +14,6 @@
 
 namespace {
 
-using m1tmc::ConsoleAction;
 using m1tmc::FingerprintArchive;
 using m1tmc::FingerprintChangeKind;
 using m1tmc::FingerprintCollector;
@@ -33,7 +31,6 @@ using m1tmc::encode_fingerprint_archive;
 using m1tmc::encode_varint;
 using m1tmc::load_fingerprint_archive;
 using m1tmc::make_fingerprint_archive;
-using m1tmc::parse_console_command;
 using m1tmc::save_fingerprint_archive;
 using nlohmann::json;
 using std::byte;
@@ -217,14 +214,6 @@ void test_files_and_offline_commands() {
     require(m1tmc::run_fingerprint_inspection(arguments, output, errors) == 0 && !output.str().contains('\x1b'), "Offline display must escape target metadata rather than executing terminal controls.");
 }
 
-void test_console_paths() {
-    const auto exported = parse_console_command("fingerprint-export all \"sample one.json\"");
-    require(exported && exported->action == ConsoleAction::FingerprintExport && !exported->session && exported->file_path == "sample one.json", "Console export must accept all sessions and quoted paths.");
-    const auto compared = parse_console_command("fingerprint-compare \"baseline one.json\" 2 9");
-    require(compared && compared->action == ConsoleAction::FingerprintCompare && compared->session == 2 && compared->baseline_session == 9, "Console comparison must keep current and baseline selections separate.");
-    for (const string_view value : {"fingerprint-export", "fingerprint-export 0 x", "fingerprint-export all", "fingerprint-export all \"\"", "fingerprint-export all x extra", "fingerprint-export all \"unterminated", "fingerprint-compare x 0", "fingerprint-compare x 2 0", "fingerprint-compare x 2 9 extra"}) require(!parse_console_command(value), "Malformed file commands must fail before any disk operation.");
-}
-
 }
 
 int main() {
@@ -233,7 +222,6 @@ int main() {
         test_rejected_files();
         test_comparison_semantics();
         test_files_and_offline_commands();
-        test_console_paths();
         std::cout << "Fingerprint archive tests passed.\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

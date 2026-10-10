@@ -1,5 +1,4 @@
 #include "research/FingerprintCollector.hpp"
-#include "control/ConsoleCommand.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
@@ -18,7 +17,6 @@
 namespace {
 
 using m1tmc::AesCfb8Cipher;
-using m1tmc::ConsoleAction;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintEvidence;
 using m1tmc::FingerprintLimits;
@@ -37,7 +35,6 @@ using m1tmc::decode_compressed_packet;
 using m1tmc::encode_compressed_packet;
 using m1tmc::encode_minecraft_frame;
 using m1tmc::encode_varint;
-using m1tmc::parse_console_command;
 using m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
 using m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
 using std::byte;
@@ -313,11 +310,7 @@ void test_frames_compression_and_encryption() {
     require(collector.snapshot().stats.malformed_packets == 1, "Incomplete IDs must not enter the collector.");
 }
 
-void test_commands_and_output() {
-    const auto all = parse_console_command("fingerprint"), selected = parse_console_command("fingerprint 2");
-    require(all && all->action == ConsoleAction::Fingerprint && !all->session, "Fingerprint command must support all retained sessions.");
-    require(selected && selected->action == ConsoleAction::Fingerprint && selected->session == 2, "Fingerprint command must select a session even after closure.");
-    for (const string_view invalid : {"fingerprint 0", "fingerprint -1", "fingerprint two", "fingerprint 2 extra", "fingerprint 18446744073709551616"}) require(!parse_console_command(invalid), "Invalid fingerprint command arguments must be rejected.");
+void test_output() {
     FingerprintCollector collector;
     collector.record(custom("minecraft:brand", text("Paper\n\033[31m")), source(ProtocolState::Configuration));
     const auto output = m1tmc::describe_fingerprint(collector.snapshot());
@@ -340,7 +333,7 @@ int main() {
         test_limits_and_owned_samples();
         test_channel_and_value_limits();
         test_frames_compression_and_encryption();
-        test_commands_and_output();
+        test_output();
         cout << "Fingerprint tests passed.\n";
         return 0;
     } catch (const exception& error) {
