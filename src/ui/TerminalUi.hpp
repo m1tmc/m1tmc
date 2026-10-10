@@ -6,6 +6,7 @@
 #include "ui/TuiScripts.hpp"
 #include "ui/TuiEntities.hpp"
 #include "ui/TuiFingerprint.hpp"
+#include "ui/TuiMutations.hpp"
 #include <boost/asio/io_context.hpp>
 
 #include <memory>
@@ -30,6 +31,7 @@ public:
     ~TerminalUi();
     void set_entity_workspace(EntityWorkspaceAccess access);
     void set_fingerprint_workspace(FingerprintWorkspaceAccess access);
+    void set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory = {});
     void start();
     void stop();
     static bool supported();

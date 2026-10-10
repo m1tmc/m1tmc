@@ -888,7 +888,7 @@ struct InterceptFixture {
     }
 };
 
-void run_terminal_fixture(bool disconnect, bool packet_json) {
+void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
     boost::asio::io_context context;
     PacketHistory history;
     history.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -914,14 +914,19 @@ void run_terminal_fixture(bool disconnect, bool packet_json) {
     {
         DraftFixture drafts;
         InterceptFixture interception;
-        TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access(), {}, interception.access());
+        m1tmc::MutationWorkspace workspace;
+        m1tmc::ScriptWorkspaceAccess scripts;
+        if (mutations) scripts.directory = m1tmc::default_script_directory();
+        TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access(), {}, interception.access(), scripts);
+        if (mutations) ui.set_mutation_workspace({[&](auto, auto draft, const auto& specification) { return workspace.generate(drafts.store, draft, specification); }, [&](auto, std::string_view batch, auto index) { return workspace.stage(drafts.store, batch, index); }}, scripts.directory);
         for (int index = 0; index < 100; ++index) std::cout << "Fixture log " << index << '\n';
         std::cout << "Remote log: \x1b[31m control sequence\n";
         ui.start();
         context.run();
+        if (mutations) require(drafts.sent == 0, "Mutation preview fixture must not send packets.");
     }
     require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Terminal descriptor flags must be restored.");
-    std::cout << "Terminal restored.\n";
+    std::cout << (mutations ? "Mutation terminal restored. No sends.\n" : "Terminal restored.\n");
 }
 
 }
@@ -1017,7 +1022,7 @@ void test_script_workspace() {
 }
 
 int main(int count, char** arguments) {
-    if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json");
+    if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations");
     else {
         test_script_workspace();
         test_history_snapshots();

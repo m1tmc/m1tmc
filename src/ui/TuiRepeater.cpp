@@ -267,7 +267,7 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
         screen[5 + row] = pane(left, start + row < details.size() ? details[start + row] : "");
     }
     screen[screen.size() - 2] = message;
-    screen.back() = "J NBT/JSON | E field | e hex | c compare | r reset | s send | u bytes | Esc packets | ? help";
+    screen.back() = "J documents | E field | e hex | c compare | M mutations | r reset | s send | u bytes | Esc packets";
     if (editing) {
         const string prefix = editing_field ? "Field path=value: " : "Hex (Ctrl+U clear): ";
         const size_t available = width - prefix.size();

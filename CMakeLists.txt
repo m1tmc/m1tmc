@@ -30,6 +30,23 @@ if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
     target_link_options(m1tmc_packet_structure INTERFACE -fsanitize=address,undefined)
 endif()
 
+add_library(m1tmc_packet_mutations STATIC src/control/PacketMutation.cpp src/control/PacketMutationArchive.cpp src/control/MutationWorkspace.cpp src/control/PacketMutationInspection.cpp)
+target_include_directories(m1tmc_packet_mutations PUBLIC src)
+target_link_libraries(m1tmc_packet_mutations PUBLIC m1tmc_packet_structure PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
+add_library(m1tmc_mutation_ui STATIC src/ui/TuiMutations.cpp)
+target_link_libraries(m1tmc_mutation_ui PUBLIC m1tmc_packet_mutations)
+foreach(target IN ITEMS m1tmc_packet_mutations m1tmc_mutation_ui)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${target} INTERFACE -fsanitize=address,undefined)
+    endif()
+endforeach()
+
 add_executable(
     m1tmc
     src/control/PacketHex.cpp
@@ -64,6 +81,7 @@ add_executable(
     src/events/PlayPacketEventDispatcher.cpp
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
+    src/transport/ProxySessionMutations.cpp
     src/transport/ProxySessionInterception.cpp
     src/codec/VarInt.cpp
     src/codec/PacketReader.cpp
@@ -116,6 +134,7 @@ target_link_libraries(
     Threads::Threads
     nlohmann_json::nlohmann_json
     m1tmc_packet_structure
+    m1tmc_mutation_ui
     OpenSSL::Crypto
     CURL::libcurl
     ZLIB::ZLIB
@@ -135,6 +154,19 @@ endif()
 include(CTest)
 
 if(BUILD_TESTING)
+    add_executable(m1tmc_packet_mutation_tests tests/PacketMutationTests.cpp src/control/PacketDraftStore.cpp src/control/PacketHex.cpp src/control/PacketHistory.cpp src/control/PacketInjection.cpp src/control/PacketInspection.cpp src/control/ConsoleCommand.cpp src/control/ExperimentScript.cpp src/control/ExperimentFlow.cpp src/control/ExperimentValue.cpp src/ui/TuiModel.cpp src/ui/TuiByteInspector.cpp src/protocol/play/PlayPacketName.cpp src/protocol/play/PlayPacketDecoder.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp src/codec/MinecraftCompression.cpp src/codec/MinecraftFrameEncoder.cpp src/protocol/MinecraftPacketEncoder.cpp)
+    target_include_directories(m1tmc_packet_mutation_tests PRIVATE src)
+    target_link_libraries(m1tmc_packet_mutation_tests PRIVATE m1tmc_mutation_ui nlohmann_json::nlohmann_json ZLIB::ZLIB)
+    if(MSVC)
+        target_compile_options(m1tmc_packet_mutation_tests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(m1tmc_packet_mutation_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(M1TMC_ENABLE_SANITIZERS AND NOT MSVC)
+        target_compile_options(m1tmc_packet_mutation_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(m1tmc_packet_mutation_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME packet_mutation_tests COMMAND m1tmc_packet_mutation_tests)
     add_executable(m1tmc_fingerprint_context_tests tests/FingerprintContextTests.cpp src/research/CommandEvidence.cpp src/research/FingerprintCollector.cpp src/research/FingerprintContext.cpp src/research/FingerprintAnalysis.cpp src/research/FingerprintSignatures.cpp src/research/FingerprintArchive.cpp src/research/FingerprintComparison.cpp src/control/FingerprintInspection.cpp src/codec/PacketReader.cpp src/codec/VarInt.cpp)
     target_include_directories(m1tmc_fingerprint_context_tests PRIVATE src)
     target_link_libraries(m1tmc_fingerprint_context_tests PRIVATE m1tmc_packet_structure nlohmann_json::nlohmann_json OpenSSL::Crypto)
@@ -1031,6 +1063,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME fingerprint_browser_tests COMMAND m1tmc_fingerprint_browser_tests)
     foreach(target IN ITEMS m1tmc_tui_tests m1tmc_capture_browser_tests m1tmc_entity_browser_tests m1tmc_entity_packet_tests m1tmc_fingerprint_browser_tests)
+        target_link_libraries(${target} PRIVATE m1tmc_mutation_ui)
         target_sources(${target} PRIVATE src/ui/TuiFingerprint.cpp src/research/FingerprintCollector.cpp src/research/FingerprintContext.cpp src/research/CommandEvidence.cpp src/research/FingerprintAnalysis.cpp src/research/FingerprintSignatures.cpp src/research/FingerprintArchive.cpp src/research/FingerprintComparison.cpp src/control/FingerprintInspection.cpp)
         target_link_libraries(${target} PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
     endforeach()

@@ -21,6 +21,7 @@
 #include "control/SessionSnapshot.hpp"
 #include "control/DraftWorkspace.hpp"
 #include "control/PacketDraftStore.hpp"
+#include "control/MutationWorkspace.hpp"
 #include "transport/UpstreamTarget.hpp"
 #include "protocol/PacketDirection.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
@@ -70,6 +71,8 @@ public:
     DraftWorkspaceSnapshot draft_snapshot() const;
     std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
     std::string draft_command(const DraftCommand& command);
+    std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t draft, const PacketMutationRecipe& recipe);
+    std::expected<std::uint64_t, std::string> stage_mutation(std::string_view batch_id, std::size_t index);
     std::string execute_packet_command(const ConsoleCommand& command);
 
     void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
@@ -98,6 +101,8 @@ private:
     std::optional<PacketHistory> packet_history;
     std::optional<EntityTracker> entity_tracker;
     PacketDraftStore packet_drafts;
+    MutationWorkspace mutation_workspace;
+    std::string execute_mutation_command(const ConsoleCommand& command);
     std::deque<DraftSendStatus> draft_sends;
     std::string execute_draft_command(const ConsoleCommand& command);
     void queue_write(PacketDirection direction, std::vector<std::byte> data, std::function<void(const boost::system::error_code&, std::size_t)> completion);

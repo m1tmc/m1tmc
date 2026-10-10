@@ -153,6 +153,18 @@ void ProxyServer::enable_history() {
     if (!fingerprint_collector) fingerprint_collector = make_shared<FingerprintCollector>();
 }
 
+expected<PacketMutationBatch, string> ProxyServer::generate_mutations(uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock(); session && !session->is_closed()) return session->generate_mutations(draft, recipe);
+    return unexpected("Session is no longer active.");
+}
+
+expected<uint64_t, string> ProxyServer::stage_mutation(uint64_t number, std::string_view batch_id, std::size_t index) {
+    const auto found = sessions.find(number);
+    if (found != sessions.end()) if (const auto session = found->second.lock(); session && !session->is_closed()) return session->stage_mutation(batch_id, index);
+    return unexpected("Session is no longer active.");
+}
+
 void ProxyServer::start() {
     osyncstream(cout) << "Listening on " << acceptor.local_endpoint().address().to_string() << ':' << acceptor.local_endpoint().port() << '\n';
     osyncstream(cout) << "Forwarding to " << upstream_target.host << ':' << upstream_target.port << " (" << upstream_target.endpoint.address().to_string() << ':' << upstream_target.endpoint.port() << ")\n";
@@ -271,7 +283,7 @@ std::string ProxyServer::execute_command(std::string_view text) {
         return "Upstream: " + upstream_target.host + ':' + to_string(upstream_target.port) + '\n' + description;
     }
     if (command->action == ConsoleAction::Help) {
-        return "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (passive findings, confidence and conflicts) | fingerprint-evidence [session] (retained original evidence, including closed Status sessions) | fingerprint-packet <evidence-id> (inspect its first original packet sample)\nfingerprint-export <session|all> <path> | fingerprint-compare <baseline-path> <session> [baseline-session] (quoted paths support spaces)";
+        return "mutate <session> <draft-id> field <path> <value,value,...> | mutate <session> <draft-id> field <path> boundaries | mutate <session> <draft-id> bytes <1..64 count> <seed> [offset]\nmutations <session> | inspect-mutation <session> <case-index> | draft-mutation <session> <case-index> | export-mutations <session> <path> | mutation-script <session> <path> (nothing sent; new preview replaces the previous session batch)\n" "sessions | send <session> <c2s|s2c> <packet-id> <hex-payload|-> | history <session> [<c2s|s2c> <packet-id>] | inspect <session> <sequence> | replay <session> <sequence> | help\ndraft <session> <sequence> | drafts <session> | show-draft <session> <draft-id> | set-field <session> <draft-id> <path>=<value> | edit-draft <session> <draft-id> <hex-payload|-> | send-draft <session> <draft-id> | delete-draft <session> <draft-id> | compare-draft <session> <draft-id> | reset-draft <session> <draft-id>\nintercept <session> <c2s|s2c> <packet-id> [timeout-ms] | held <session> | forward-held <session> <held-sequence> | drop-held <session> <held-sequence> | intercept-off <session>\nedit-held <session> <sequence> <hex-payload|-> | set-held-field <session> <sequence> <path>=<value> | reset-held <session> <sequence> | compare-held <session> <sequence>\nentities <session> [all|name-or-uuid-or-id] | entity-history <session> <entity-id> [generation]\nfingerprint [session] (passive findings, confidence and conflicts) | fingerprint-evidence [session] (retained original evidence, including closed Status sessions) | fingerprint-packet <evidence-id> (inspect its first original packet sample)\nfingerprint-export <session|all> <path> | fingerprint-compare <baseline-path> <session> [baseline-session] (quoted paths support spaces)";
     }
     if (command->action == ConsoleAction::Sessions) {
         std::ostringstream output;

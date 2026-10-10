@@ -1,5 +1,7 @@
 #pragma once
 
+#include "control/PacketMutation.hpp"
+
 #include "control/PacketReplacement.hpp"
 
 #include <functional>
@@ -52,6 +54,8 @@ public:
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t number);
     std::expected<std::uint64_t, std::string> create_draft(std::uint64_t number, const PacketHistoryEntry& entry);
     std::string draft_command(std::uint64_t number, const DraftCommand& command);
+    std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t number, std::uint64_t draft, const PacketMutationRecipe& recipe);
+    std::expected<std::uint64_t, std::string> stage_mutation(std::uint64_t number, std::string_view batch_id, std::size_t index);
     std::vector<SessionSnapshot> session_snapshots();
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter);
     EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false);

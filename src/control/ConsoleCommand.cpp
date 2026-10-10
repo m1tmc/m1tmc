@@ -1,4 +1,5 @@
 #include "control/ConsoleCommand.hpp"
+#include "control/PacketMutation.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -108,6 +109,24 @@ expected<ConsoleCommand, string> parse_console_command(string_view text) {
     istringstream input{string(text)};
     string action, session, direction, identifier, payload, extra;
     input >> action;
+    if (action == "mutate" || action == "mutations" || action == "inspect-mutation" || action == "draft-mutation" || action == "export-mutations" || action == "mutation-script") {
+        ConsoleCommand command{action == "mutate" ? ConsoleAction::MutationGenerate : action == "mutations" ? ConsoleAction::MutationList : action == "inspect-mutation" ? ConsoleAction::MutationInspect : action == "draft-mutation" ? ConsoleAction::MutationDraft : action == "export-mutations" ? ConsoleAction::MutationExport : ConsoleAction::MutationScript};
+        if (!(input >> session) || !parse_positive_number(session, command.session)) return unexpected("A positive session number is required.");
+        if (command.action == ConsoleAction::MutationGenerate) {
+            if (!(input >> identifier) || !parse_positive_number(identifier, command.draft_id)) return unexpected("Use mutate <session> <draft-id> <field or bytes recipe>.");
+            std::getline(input >> std::ws, command.expression);
+            if (command.expression.empty()) return unexpected("A mutation recipe is required: field <path> <value,value,...> | field <path> boundaries | bytes <count> <seed> [offset].");
+            return command;
+        }
+        if (command.action == ConsoleAction::MutationInspect || command.action == ConsoleAction::MutationDraft) {
+            if (!(input >> identifier) || !parse_positive_number(identifier, command.sequence)) return unexpected("A positive case index from the current batch is required.");
+            if (command.sequence > MAXIMUM_MUTATION_CASES) return unexpected("Case indices must be 1..64.");
+        } else if (command.action == ConsoleAction::MutationExport || command.action == ConsoleAction::MutationScript) {
+            if (!(input >> std::quoted(command.file_path)) || command.file_path.empty() || command.file_path.size() > 4096) return unexpected("A file path is required; quote paths containing spaces.");
+        }
+        if (input >> extra) return unexpected("Unexpected mutation command arguments.");
+        return command;
+    }
     if (action == "help" || action == "sessions") {
         if (input >> extra) {
             return unexpected("Unexpected command arguments.");

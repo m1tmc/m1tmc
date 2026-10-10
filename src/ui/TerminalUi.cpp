@@ -111,6 +111,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             static_cast<void>(ignored_write);
         }
         repeater.close();
+        mutations.close();
         inspector.close();
         drafts = {};
         intercept.close();
@@ -134,6 +135,13 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void back() {
+        if (mutations.visible) {
+            if (mutations.input_active()) { mutations.cancel_input(); return; }
+            mutations.close();
+            repeater.visible = false;
+            if (model.bookmarks_only) model.toggle_bookmarks();
+            return;
+        }
         if (fingerprint.visible) {
             if (fingerprint.input_active()) { fingerprint.cancel_input(); return; }
             fingerprint.close();
@@ -175,6 +183,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void navigate(int offset) {
+        if (mutations.visible) { mutations.navigate(offset); return; }
         if (fingerprint.visible) { fingerprint.navigate(offset); return; }
         if (entities.visible) { entities.navigate(offset); return; }
         if (view.navigate) { view.navigate(offset); return; }
@@ -200,6 +209,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 else if (escape == "\x1b[201~") pasting = false;
                 else if (!pasting && view.escape) view.escape(escape);
                 else if (!pasting && fingerprint.visible) fingerprint.escape(escape);
+                else if (!pasting && mutations.visible) mutations.escape(escape);
                 else if (!pasting && entities.visible) entities.escape(escape);
                 else if (!pasting && scripts.visible) scripts.escape(escape);
                 else if (!pasting && inspector.input_active()) inspector.escape(escape);
@@ -228,6 +238,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (fingerprint.visible) { fingerprint.paste_character(value); return; }
             if (entities.visible) { entities.paste_character(value); return; }
             if (scripts.visible) { scripts.paste(value); return; }
+            if (mutations.visible) { mutations.paste(value); return; }
             if (inspector.visible) { inspector.paste_character(value); return; }
             if (editing_filter && value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024 : 64)) filter_text.push_back(static_cast<char>(value));
             else if (intercept.input_active()) intercept.paste_character(value);
@@ -236,6 +247,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         if (view.key) {
             if (view.key(value)) context.stop();
+            return;
+        }
+        if (mutations.visible) {
+            if (value == 4 || (value == 'q' && !mutations.input_active())) context.stop();
+            else mutations.key(value);
             return;
         }
         if (fingerprint.visible) {
@@ -310,6 +326,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             model.next_session();
             repeater.refresh(model.session);
             intercept.refresh(model.session);
+        }
+        else if (value == 'M' && repeater.visible && !log_view.visible && !status_view && !help_view) {
+            const auto draft = repeater.inspection_draft();
+            if (model.session && draft) mutations.open(*model.session, *draft);
+            else repeater.message = "Select a draft in an active session first.";
         }
         else if (value == 'S') {
             inspector.close();
@@ -443,6 +464,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 "Documents: arrows/Home/End/Delete edit; Ctrl+S applies locally; Esc cancels.",
                 "NBT uses typed JSON to preserve widths, names, ordered entries and list element types.",
                 "Drafts: c compares, r resets, x deletes; s then Enter sends once.",
+                "Drafts: M opens mutation previews. g edits a recipe; d copies a case to an unsent draft.",
+                "Mutation previews: w saves JSON; S saves a script for an explicit later run.",
                 "A socket write does not confirm Minecraft accepted the packet.",
                 "t opens Intercept; the selected packet prefills direction and ID.",
                 "Intercept: a edits a one-shot rule; Enter arms, Esc cancels input.",
@@ -515,6 +538,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (scripts.visible) lines = scripts.render(move(lines), size.ws_col);
                 if (entities.visible) lines = entities.render(move(lines), size.ws_col);
                 if (fingerprint.visible) lines = fingerprint.render(move(lines), size.ws_col);
+                if (mutations.visible) lines = mutations.render(move(lines), size.ws_col);
                 if (editing_filter && lines.size() >= 2) {
                     const string label = filter_kind == '/' ? "Name contains" : filter_kind == 'z' ? "Bytes min:max" : filter_kind == 'x' ? "Exclude IDs" : "Packet ID";
                     const string prefix = label + " (Ctrl+U clear, Esc cancel): ";
@@ -554,6 +578,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     TuiEntities entities;
     TuiFingerprint fingerprint;
     TuiRepeater repeater;
+    TuiMutations mutations;
     TuiInterception intercept;
     TuiScripts scripts;
     TuiByteInspector inspector;
@@ -610,6 +635,10 @@ void TerminalUi::set_entity_workspace(EntityWorkspaceAccess access) {
 
 void TerminalUi::set_fingerprint_workspace(FingerprintWorkspaceAccess access) {
     state->fingerprint = TuiFingerprint(move(access));
+}
+
+void TerminalUi::set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory) {
+    state->mutations = TuiMutations(move(access), move(script_directory));
 }
 
 void TerminalUi::stop() {

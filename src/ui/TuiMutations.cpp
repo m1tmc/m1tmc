@@ -1,0 +1,190 @@
+#include "ui/TuiMutations.hpp"
+#include "ui/TuiModel.hpp"
+#include "control/PacketInspection.hpp"
+#include "control/PacketMutationArchive.hpp"
+#include "control/PacketMutationInspection.hpp"
+
+#include <algorithm>
+
+namespace m1tmc {
+
+using std::min;
+using std::move;
+using std::size_t;
+using std::string;
+using std::string_view;
+using std::to_string;
+using std::uint64_t;
+using std::vector;
+
+namespace {
+
+vector<string> wrap(string_view text, size_t width) {
+    vector<string> lines;
+    while (!text.empty()) {
+        const auto newline = text.find('\n');
+        const auto count = min(width, min(text.size(), newline));
+        lines.emplace_back(text.substr(0, count));
+        text.remove_prefix(count);
+        if (!text.empty() && text.front() == '\n') text.remove_prefix(1);
+    }
+    return lines;
+}
+
+}
+
+TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(move(access)), script_directory(move(script_directory)) {}
+
+void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
+    close();
+    session = number;
+    source = draft;
+    visible = true;
+    recipe_text = "bytes 16 772";
+    message = "g opens the recipe editor. Generating, saving and copying cases sends nothing.";
+    detail = "field <path> <value,value,...>\nfield <path> boundaries\nbytes <1..64 cases> <seed> [payload offset]\n\nExamples:\nfield slotId -1,0,1,8,9\nfield x -1,0,1,100.5\nfield flags.onGround false,true\nbytes 16 772\nbytes 16 772 1\n\nEach case starts from the same source snapshot. Byte cases xor one payload byte; packet ID, direction and protocol state stay unchanged.\n\nLimits: 64 cases, 4 KiB source/candidate payload. Rejected cases remain inspectable and cannot be copied to drafts or scripts. Validated means current validators passed; server acceptance is unverified. Opaque means layout is partial or unknown.\n\nCopy a case to a draft before using the existing send controls. Script export writes send statements but does not run them.";
+}
+
+void TuiMutations::close() {
+    visible = false;
+    cancel_input();
+    inspector.close();
+    session.reset();
+    source.reset();
+    batch.reset();
+    selected = detail_offset = 0;
+    message.clear();
+    detail.clear();
+}
+
+void TuiMutations::cancel_input() { editing = 0; input.clear(); }
+bool TuiMutations::input_active() const { return editing != 0 || inspector.input_active(); }
+
+void TuiMutations::describe_selection() {
+    detail_offset = 0;
+    if (batch && selected < batch->cases.size()) detail = describe_packet_mutation_case(*batch, selected + 1);
+}
+
+void TuiMutations::apply_input() {
+    if (editing == 'g') {
+        const auto recipe = parse_packet_mutation_recipe(input);
+        if (!recipe) message = recipe.error();
+        else if (!session || !source || !access.generate) message = "Mutation workspace is unavailable for this session.";
+        else {
+            const auto generated = access.generate(*session, source->id, *recipe);
+            if (!generated) message = generated.error();
+            else {
+                batch = *generated;
+                recipe_text = packet_mutation_recipe_text(batch->recipe);
+                selected = 0;
+                describe_selection();
+                message = "Generated " + to_string(batch->cases.size()) + " cases. Source draft unchanged; nothing sent.";
+            }
+        }
+    } else if (batch) {
+        if (input.empty()) message = "A file path is required.";
+        else {
+            const std::filesystem::path file(input);
+            std::error_code error;
+            if (editing == 'S' && !script_directory.empty() && file.parent_path() == script_directory) std::filesystem::create_directories(script_directory, error);
+            if (error) message = "Could not create the script directory: " + error.message();
+            else {
+                const auto saved = editing == 'S' ? save_packet_mutation_script(file, *batch) : save_packet_mutations(file, *batch);
+                message = saved ? (editing == 'S' ? "Saved script; rejected cases omitted. Nothing run or sent." : "Saved reproducible mutation batch. Nothing sent.") : saved.error();
+            }
+        }
+    }
+    cancel_input();
+}
+
+void TuiMutations::paste(unsigned char value) {
+    if (editing && value >= 32 && value < 127 && input.size() < (editing == 'g' ? size_t{8192} : size_t{4096})) input.push_back(static_cast<char>(value));
+}
+
+void TuiMutations::navigate(int offset) {
+    if (input_active()) return;
+    if (inspector.visible) { inspector.navigate(offset); return; }
+    if (!batch || batch->cases.empty()) return;
+    selected = static_cast<size_t>(std::clamp(static_cast<long long>(selected) + offset, 0LL, static_cast<long long>(batch->cases.size() - 1)));
+    describe_selection();
+}
+
+void TuiMutations::escape(string_view sequence) {
+    if (inspector.visible) { inspector.escape(sequence); return; }
+    if (sequence == "\x1b[A" || sequence == "\x1bOA") navigate(-1);
+    if (sequence == "\x1b[B" || sequence == "\x1bOB") navigate(1);
+    if (sequence == "\x1b[5~") navigate(-10);
+    if (sequence == "\x1b[6~") navigate(10);
+}
+
+void TuiMutations::key(unsigned char value) {
+    if (value == 27) { if (input_active()) cancel_input(); else close(); return; }
+    if (inspector.visible) { if (value == 'u') inspector.close(); else inspector.key(value); return; }
+    if (editing) {
+        if (value == '\r' || value == '\n') apply_input();
+        else if (value == 21) input.clear();
+        else if (value == 127 || value == 8) { if (!input.empty()) input.pop_back(); }
+        else paste(value);
+        return;
+    }
+    if (value == 'g') { input = recipe_text; editing = 'g'; return; }
+    if (value == 'j') { navigate(1); return; }
+    if (value == 'k') { navigate(-1); return; }
+    if (value == '[') { detail_offset = detail_offset > 5 ? detail_offset - 5 : 0; return; }
+    if (value == ']') { detail_offset = min(detail_offset + 5, size_t{16384}); return; }
+    if (!batch || selected >= batch->cases.size()) { message = "Generate a mutation preview first. Nothing sent."; return; }
+    const auto& item = batch->cases[selected];
+    if (value == 'd') {
+        if (!session || !access.stage) message = "No active draft workspace.";
+        else {
+            const auto created = access.stage(*session, batch->id, item.index);
+            message = created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; Esc then v opens drafts." : created.error();
+        }
+    } else if (value == 'u') {
+        if (!item.packet) message = "This rejected value has no encoded candidate payload.";
+        else inspector.open(session.value_or(0), {batch->source.source_sequence, batch->source.context, *item.packet, false}, "mutation " + batch->id.substr(0, 12) + ":" + to_string(item.index) + " read-only candidate");
+    } else if (value == 'w' || value == 'S') {
+        editing = static_cast<char>(value);
+        const auto name = "mutations-" + batch->id.substr(0, 12);
+        input = value == 'S' ? (script_directory / (name + ".m1t")).string() : name + ".json";
+    }
+}
+
+vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
+    if (inspector.visible) return inspector.render(move(screen), columns);
+    if (columns < 80 || screen.size() < 24) return screen;
+    const size_t width = min(columns - 1, size_t{199});
+    const size_t left_width = width / 3;
+    const size_t right_width = width - left_width - 3;
+    const size_t rows = screen.size() - 10;
+    for (size_t row = 0; row < screen.size(); ++row) screen[row].clear();
+    screen[0] = "m1tmc | MUTATION PREVIEW | Nothing sent";
+    if (source) screen[2] = "Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch";
+    screen[3] = "Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text);
+    screen[4] = batch ? "Batch " + batch->id.substr(0, 12) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified" : "CASES | generate to preview field values or one-byte xor variations";
+    const auto details = wrap(detail, right_width);
+    const size_t start = details.size() > rows ? min(detail_offset, details.size() - rows) : 0;
+    const size_t first = selected >= rows ? selected - rows + 1 : 0;
+    for (size_t row = 0; row < rows; ++row) {
+        string left;
+        if (batch && first + row < batch->cases.size()) {
+            const auto& item = batch->cases[first + row];
+            left = string(selected == first + row ? "> " : "  ") + to_string(item.index) + " " + string(packet_mutation_status_name(item.status)) + " " + item.change;
+        }
+        left = terminal_text(left, left_width);
+        left.resize(left_width, ' ');
+        screen[6 + row] = left + " | " + (start + row < details.size() ? details[start + row] : "");
+    }
+    screen[screen.size() - 2] = message;
+    screen.back() = "g recipe | d draft | u bytes | w JSON | S script | j/k cases | Esc packets";
+    if (editing) {
+        const string prefix = editing == 'g' ? "Recipe: " : editing == 'S' ? "Script path: " : "JSON path: ";
+        const auto available = width - prefix.size();
+        screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
+        screen.back() = "Enter applies locally | Ctrl+U clears | Esc cancels | Nothing sent; existing files are never overwritten";
+    }
+    for (auto& line : screen) line = terminal_text(line, width);
+    return screen;
+}
+
+}

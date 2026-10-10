@@ -1,4 +1,6 @@
 #include "control/ExperimentRunner.hpp"
+#include "control/PacketMutationArchive.hpp"
+#include "control/PacketMutationInspection.hpp"
 #include "control/FingerprintFiles.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "capture/CaptureComparison.hpp"
@@ -182,6 +184,21 @@ int main(int argument_count, char* argument_values[]) {
         vector<string_view> arguments(argument_values + 2, argument_values + argument_count);
         return string_view(argument_values[1]) == "inspect-fingerprint" ? m1tmc::run_fingerprint_inspection(arguments, cout, cerr) : m1tmc::run_fingerprint_comparison(arguments, cout, cerr);
     }
+    if (argument_count > 1 && string_view(argument_values[1]) == "inspect-mutations") {
+        if (argument_count == 3 && string_view(argument_values[2]) == "--help") { cout << "Usage: m1tmc inspect-mutations <path> [case-index]\nRegenerates and verifies a saved mutation batch locally. Nothing sent.\n"; return 0; }
+        if (argument_count < 3 || argument_count > 4) { cerr << "Usage: m1tmc inspect-mutations <path> [case-index]\n"; return 1; }
+        const auto batch = m1tmc::load_packet_mutations(argument_values[2]);
+        if (!batch) { cerr << batch.error() << '\n'; return 1; }
+        if (argument_count == 3) cout << m1tmc::describe_packet_mutations(*batch);
+        else {
+            std::uint64_t index = 0;
+            const string_view value(argument_values[3]);
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), index);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !index || index > batch->cases.size()) { cerr << "Select a positive case index from the saved batch.\n"; return 1; }
+            cout << m1tmc::describe_packet_mutation_case(*batch, static_cast<std::size_t>(index));
+        }
+        return 0;
+    }
     if (argument_count > 1 && string_view(argument_values[1]) == "script-check") {
         if (argument_count != 3) { cerr << "Usage: m1tmc script-check <path>\n"; return 1; }
         const auto script = m1tmc::load_experiment_script(argument_values[2]);
@@ -215,7 +232,7 @@ int main(int argument_count, char* argument_values[]) {
              << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
              << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n"
-             << "Script validation: m1tmc script-check <path>\nSchema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\nPacket comparison: m1tmc compare-packets --help\nSaved fingerprints: m1tmc inspect-fingerprint --help | m1tmc compare-fingerprints --help\n";
+             << "Mutation inspection: m1tmc inspect-mutations <path> [case-index]\nScript validation: m1tmc script-check <path>\nSchema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\nPacket comparison: m1tmc compare-packets --help\nSaved fingerprints: m1tmc inspect-fingerprint --help | m1tmc compare-fingerprints --help\n";
         return 1;
     }
 
@@ -513,7 +530,9 @@ int main(int argument_count, char* argument_values[]) {
                 lines.push_back("Target: " + target + ":" + to_string(port));
                 return lines;
             };
+            const auto mutation_script_directory = scripts.directory;
             tui = make_unique<TerminalUi>(input_output_context, [&proxy_server] { return proxy_server.session_snapshots(); }, [&proxy_server](auto number, const auto& filter) { return proxy_server.history_snapshot(number, filter); }, move(drafts), move(status), move(interception), move(scripts));
+            tui->set_mutation_workspace({[&proxy_server](auto number, auto draft, const auto& recipe) { return proxy_server.generate_mutations(number, draft, recipe); }, [&proxy_server](auto number, std::string_view batch, auto index) { return proxy_server.stage_mutation(number, batch, index); }}, mutation_script_directory);
             m1tmc::EntityWorkspaceAccess entities;
             entities.snapshot = [&proxy_server](auto number, std::string_view filter, bool include_closed) { return proxy_server.entity_snapshot(number, filter, include_closed); };
             entities.history = [&proxy_server](auto number, std::int32_t id, std::uint64_t generation) { return proxy_server.entity_history_snapshot(number, id, generation); };

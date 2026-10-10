@@ -559,6 +559,7 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    mutation_workspace.clear();
     if (fingerprint_collector) fingerprint_collector->close_session(fingerprint_session);
     script_replacement.cancel();
     if (replacement_completion) {
@@ -831,6 +832,17 @@ void ProxySession::publish_event(PlayPacketEvent event) {
 }
 
 std::string ProxySession::execute_packet_command(const ConsoleCommand& command) {
+    switch (command.action) {
+        case ConsoleAction::MutationGenerate:
+        case ConsoleAction::MutationList:
+        case ConsoleAction::MutationInspect:
+        case ConsoleAction::MutationDraft:
+        case ConsoleAction::MutationExport:
+        case ConsoleAction::MutationScript:
+            return execute_mutation_command(command);
+        default:
+            break;
+    }
     if (command.action == ConsoleAction::Entities) return describe_entities(entity_snapshot(command.expression, command.include_removed_entities));
     if (command.action == ConsoleAction::EntityHistory) return describe_entity_history(entity_history_snapshot(command.entity_id, command.entity_generation));
     switch (command.action) {
