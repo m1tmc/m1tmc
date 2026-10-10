@@ -76,7 +76,7 @@ void describe_document(ostringstream& output, string_view text) {
 }
 
 string describe_fingerprint(const FingerprintSnapshot& snapshot) {
-    if (!snapshot.enabled) return "Fingerprint collection is disabled. Enable the console or TUI before connecting.";
+    if (!snapshot.enabled) return "Fingerprint collection is disabled. Start with --tui on before connecting.";
     ostringstream output;
     output << "Passive server evidence; advertised values, observed channels and commands are not verified plugin identities or versions.\n";
     output << snapshot.entries.size() << " matching rows; " << snapshot.stats.evidence << " retained, " << snapshot.stats.payload_bytes << " sample payload bytes, " << snapshot.stats.evicted_evidence << " evicted.\n";
@@ -93,7 +93,7 @@ string describe_fingerprint(const FingerprintSnapshot& snapshot) {
 }
 
 string describe_fingerprint_report(const FingerprintReport& report) {
-    if (!report.enabled) return "Fingerprint collection is disabled. Enable the console or TUI before connecting.";
+    if (!report.enabled) return "Fingerprint collection is disabled. Start with --tui on before connecting.";
     ostringstream output;
     output << "Passive fingerprint findings; confidence describes inference strength, not verified installation.\n";
     if (!report.signature_catalog.empty()) output << "Signature catalog: " << report.signature_catalog << ". Exact matches only; repeats do not raise confidence. No plugin versions or vulnerabilities are inferred.\n";

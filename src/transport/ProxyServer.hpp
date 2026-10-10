@@ -9,7 +9,6 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
-#include "auth/MinecraftSession.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/UpstreamTarget.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
@@ -41,7 +40,6 @@ public:
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
     PlayPacketTransformConfig play_packet_transform_config,
-    std::shared_ptr<const MinecraftSession> minecraft_session,
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
@@ -87,7 +85,6 @@ private:
     UpstreamTarget upstream_target;
     ProxyMode proxy_mode;
     PlayPacketTransformConfig play_packet_transform_config;
-    std::shared_ptr<const MinecraftSession> minecraft_session;
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher;
     std::shared_ptr<AgentKeyStore> agent_key_store;
 };

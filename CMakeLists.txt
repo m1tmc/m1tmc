@@ -9,7 +9,6 @@ find_path(BOOST_INCLUDE_DIRECTORY boost/asio.hpp REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-find_package(CURL REQUIRED)
 find_package(ZLIB REQUIRED)
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -66,7 +65,6 @@ add_executable(
     src/control/ExperimentValue.cpp
     src/control/ExperimentScript.cpp
     src/control/ExperimentRunner.cpp
-    src/control/ConsoleInput.cpp
     src/control/ConsoleCommand.cpp
     src/control/PacketInjection.cpp
     src/capture/PlayPacketCaptureOptions.cpp
@@ -93,15 +91,10 @@ add_executable(
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
     src/protocol/login/LoginPacketDecoder.cpp
-    src/protocol/login/LoginPacketEncoder.cpp
     src/protocol/MinecraftPacketDecoder.cpp
     src/protocol/configuration/ConfigurationPacketDecoder.cpp
     src/interception/StatusPacketInterceptor.cpp
-    src/crypto/MinecraftCrypto.cpp
     src/crypto/AesCfb8Cipher.cpp
-    src/session/UpstreamLoginEncryption.cpp
-    src/auth/MinecraftSessionJoin.cpp
-    src/auth/MinecraftAuthenticator.cpp
     src/codec/MinecraftCompression.cpp
     src/protocol/play/PlayPacketName.cpp
     src/protocol/play/PlayPacketLogging.cpp
@@ -136,7 +129,6 @@ target_link_libraries(
     m1tmc_packet_structure
     m1tmc_mutation_ui
     OpenSSL::Crypto
-    CURL::libcurl
     ZLIB::ZLIB
   )
 
@@ -408,7 +400,6 @@ if(BUILD_TESTING)
     add_executable(
         m1tmc_crypto_tests
         tests/CryptoTests.cpp
-        src/crypto/MinecraftCrypto.cpp
         src/crypto/AesCfb8Cipher.cpp
     )
 
@@ -427,55 +418,6 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME crypto_tests COMMAND m1tmc_crypto_tests)
-
-    add_executable(
-        m1tmc_upstream_login_encryption_tests
-        tests/UpstreamLoginEncryptionTests.cpp
-        src/codec/VarInt.cpp
-        src/codec/PacketReader.cpp
-        src/crypto/MinecraftCrypto.cpp
-        src/protocol/login/LoginPacketDecoder.cpp
-        src/protocol/login/LoginPacketEncoder.cpp
-        src/session/UpstreamLoginEncryption.cpp
-    )
-
-    target_include_directories(m1tmc_upstream_login_encryption_tests PRIVATE src)
-    target_link_libraries(m1tmc_upstream_login_encryption_tests PRIVATE OpenSSL::Crypto)
-
-    if(MSVC)
-        target_compile_options(m1tmc_upstream_login_encryption_tests PRIVATE /W4 /permissive-)
-    else()
-        target_compile_options(m1tmc_upstream_login_encryption_tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-
-    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(m1tmc_upstream_login_encryption_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(m1tmc_upstream_login_encryption_tests PRIVATE -fsanitize=address,undefined)
-    endif()
-
-    add_test(NAME upstream_login_encryption_tests COMMAND m1tmc_upstream_login_encryption_tests)
-
-    add_executable(
-        m1tmc_session_join_tests
-        tests/MinecraftSessionJoinTests.cpp
-        src/auth/MinecraftSessionJoin.cpp
-    )
-
-    target_include_directories(m1tmc_session_join_tests PRIVATE src)
-    target_link_libraries(m1tmc_session_join_tests PRIVATE nlohmann_json::nlohmann_json CURL::libcurl)
-
-    if(MSVC)
-        target_compile_options(m1tmc_session_join_tests PRIVATE /W4 /permissive-)
-    else()
-        target_compile_options(m1tmc_session_join_tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-
-    if(M1TMC_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(m1tmc_session_join_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(m1tmc_session_join_tests PRIVATE -fsanitize=address,undefined)
-    endif()
-
-    add_test(NAME session_join_tests COMMAND m1tmc_session_join_tests)
 
     add_executable(m1tmc_proxy_policy_tests
         tests/ProxyPolicyTests.cpp

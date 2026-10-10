@@ -31,7 +31,6 @@ ProxyServer::ProxyServer(
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
     PlayPacketTransformConfig play_packet_transform_config,
-    std::shared_ptr<const MinecraftSession> minecraft_session,
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 ) : input_output_context(input_output_context),
@@ -39,7 +38,6 @@ ProxyServer::ProxyServer(
       upstream_target(move(upstream_target)),
       proxy_mode(proxy_mode),
       play_packet_transform_config(move(play_packet_transform_config)),
-      minecraft_session(move(minecraft_session)),
       play_event_dispatcher(move(play_event_dispatcher)),
       agent_key_store(move(agent_key_store)) {}
 
@@ -81,7 +79,7 @@ FingerprintReport ProxyServer::fingerprint_report(uint64_t number) const {
 }
 
 expected<FingerprintEvidence, string> ProxyServer::fingerprint_evidence(uint64_t id) const {
-    if (!fingerprint_collector) return unexpected("Fingerprint collection is disabled. Enable the console or TUI before connecting.");
+    if (!fingerprint_collector) return unexpected("Fingerprint collection is disabled. Start with --tui on before connecting.");
     auto evidence = fingerprint_collector->find(id);
     if (!evidence) return unexpected("Fingerprint evidence is no longer retained or does not exist.");
     return move(*evidence);
@@ -207,7 +205,6 @@ void ProxyServer::accept_client() {
             upstream_target,
             proxy_mode,
             play_packet_transform_config,
-            minecraft_session,
             play_event_dispatcher,
             agent_key_store
         );

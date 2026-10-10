@@ -8,7 +8,6 @@
 
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "protocol/ProtocolState.hpp"
-#include "auth/MinecraftSession.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/PacketWriteQueue.hpp"
@@ -49,7 +48,6 @@ public:
     UpstreamTarget upstream_target,
     ProxyMode proxy_mode,
     PlayPacketTransformConfig play_packet_transform_config,
-    std::shared_ptr<const MinecraftSession> minecraft_session,
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
     std::shared_ptr<AgentKeyStore> agent_key_store
 );
@@ -128,9 +126,6 @@ private:
     void process_server_login_data(std::span<const std::byte> received_data);
     void inspect_client_configuration_frame(const MinecraftFrame& frame);
     void process_server_configuration_data(std::span<const std::byte> received_data);
-    void handle_server_encryption_request(const MinecraftFrame& frame);
-    void send_upstream_encryption_response(std::vector<std::byte> encoded_frame);
-    void forward_encrypted_client_data_to_server(std::vector<std::byte> encrypted_data);
     void process_initial_client_handshake_data(std::span<const std::byte> received_data);
     void forward_transformed_client_data_to_server(std::vector<std::byte> transformed_data);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
@@ -168,10 +163,6 @@ private:
     bool connection_closed = false;
     PacketWriteQueue client_writes;
     PacketWriteQueue server_writes;
-    std::shared_ptr<const MinecraftSession> minecraft_session;
-    std::optional<AesCfb8Cipher> upstream_encryptor;
-    std::optional<AesCfb8Cipher> upstream_decryptor;
-    bool upstream_encryption_enabled = false;
     std::vector<std::byte> initial_client_data_buffer;
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher;
     PlayPacketEventSource play_event_source;

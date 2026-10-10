@@ -6,10 +6,7 @@
 #include "capture/CaptureComparison.hpp"
 #include "ui/CaptureBrowser.hpp"
 #include "capture/CaptureInspection.hpp"
-#include "control/ConsoleInput.hpp"
 #include "ui/TerminalUi.hpp"
-#include "auth/MinecraftAuthenticator.hpp"
-#include "auth/MinecraftSession.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxyPolicy.hpp"
@@ -33,7 +30,6 @@
 #include <csignal>
 #include <syncstream>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -48,12 +44,8 @@ using boost::asio::io_context;
 using boost::asio::ip::make_address;
 using boost::asio::ip::tcp;
 using boost::system::error_code;
-using m1tmc::authenticate_minecraft_account;
-using m1tmc::get_minecraft_authentication_error_message;
-using m1tmc::MinecraftSession;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
-using m1tmc::ConsoleInput;
 using m1tmc::TerminalUi;
 using m1tmc::FingerprintWorkspaceAccess;
 using m1tmc::DraftWorkspaceAccess;
@@ -81,7 +73,6 @@ using std::shared_ptr;
 using std::string_view;
 using std::string;
 using std::uint16_t;
-using m1tmc::requires_minecraft_authentication;
 using m1tmc::UpstreamTarget;
 using m1tmc::PlayLogMode;
 using m1tmc::create_play_packet_capture_writer;
@@ -96,8 +87,6 @@ using m1tmc::apply_capture_option;
 using m1tmc::Difficulty;
 using m1tmc::PlayPacketTransformConfig;
 using std::filesystem::path;
-using std::make_unique;
-using std::unique_ptr;
 
 optional<uint16_t> parse_port(string_view port_text) {
     unsigned int parsed_port = 0;
@@ -117,10 +106,6 @@ optional<ProxyMode> parse_proxy_mode(string_view mode_text) {
 
     if (mode_text == "offline-intercept") {
         return ProxyMode::OfflineIntercept;
-    }
-
-    if (mode_text == "online-intercept") {
-        return ProxyMode::OnlineIntercept;
     }
 
     if (mode_text == "agent-intercept") {
@@ -223,12 +208,12 @@ int main(int argument_count, char* argument_values[]) {
 
     if (argument_count < 7 || string_view(argument_values[1]) != "--mode") {
         cerr << "Usage: m1tmc --mode "
-             << "<relay|offline-intercept|online-intercept|agent-intercept> "
+             << "<relay|offline-intercept|agent-intercept> "
              << "[--play-log <all|important|none>] "
              << "[--capture <path>] "
              << "[--agent-socket <path>] "
              << "[--force-difficulty <peaceful|easy|normal|hard>] "
-             << "[--force-held-slot <0-8>] [--console <on|off>] [--tui <on|off>] "
+             << "[--force-held-slot <0-8>] [--tui <on|off>] "
              << "[--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
              << "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
              << "<listen-address> <listen-port> <target-address> <target-port>\n"
@@ -239,8 +224,7 @@ int main(int argument_count, char* argument_values[]) {
     const auto proxy_mode = parse_proxy_mode(argument_values[2]);
 
     if (!proxy_mode) {
-        cerr << "Mode must be relay, offline-intercept, "
-             << "online-intercept or agent-intercept.\n";
+        cerr << "Mode must be relay, offline-intercept or agent-intercept.\n";
         return 1;
     }
 
@@ -250,7 +234,6 @@ int main(int argument_count, char* argument_values[]) {
     PlayPacketCaptureOptions capture_options;
     bool capture_options_set = false;
     optional<path> agent_socket_path;
-    bool console_enabled = false;
     bool tui_enabled = false;
 
     const int endpoint_argument_index = argument_count - 4;
@@ -280,12 +263,6 @@ int main(int argument_count, char* argument_values[]) {
                 return 1;
             }
             tui_enabled = value == "on";
-        } else if (option == "--console") {
-            if (value != "on" && value != "off") {
-                cerr << "Console must be on or off.\n";
-                return 1;
-            }
-            console_enabled = value == "on";
         } else if (option == "--capture") {
             capture_path = path(value);
         } else if (option.starts_with("--capture-")) {
@@ -333,18 +310,14 @@ int main(int argument_count, char* argument_values[]) {
         return 1;
     }
 
-    if (tui_enabled && console_enabled) {
-        cerr << "Use either --tui on or --console on.\n";
-        return 1;
-    }
     if (tui_enabled && !TerminalUi::supported()) {
         cerr << "TUI requires an interactive terminal with TERM set (not dumb).\n";
         return 1;
     }
     if (tui_enabled) play_log_mode = PlayLogMode::None;
 
-    if ((console_enabled || tui_enabled) && *proxy_mode != ProxyMode::AgentIntercept) {
-        cerr << "Console and TUI require agent-intercept mode.\n";
+    if (tui_enabled && *proxy_mode != ProxyMode::AgentIntercept) {
+        cerr << "TUI requires agent-intercept mode.\n";
         return 1;
     }
 
@@ -383,26 +356,6 @@ int main(int argument_count, char* argument_values[]) {
         const tcp::endpoint target_endpoint = resolved_targets.begin()->endpoint();
         const UpstreamTarget upstream_target{target_address_text, *target_port, target_endpoint};
         
-        shared_ptr<const MinecraftSession> minecraft_session;
-
-        if (requires_minecraft_authentication(*proxy_mode)) {
-            const char* microsoft_client_identifier = std::getenv("M1TMC_MICROSOFT_CLIENT_ID");
-
-            if (microsoft_client_identifier == nullptr || *microsoft_client_identifier == '\0') {
-                cerr << "M1TMC_MICROSOFT_CLIENT_ID is not set.\n";
-                return 1;
-            }
-
-            auto authentication_result = authenticate_minecraft_account(microsoft_client_identifier);
-
-            if (!authentication_result) {
-                cerr << "Minecraft authentication failed: " << get_minecraft_authentication_error_message(authentication_result.error()) << '\n';
-                return 1;
-            }
-
-            cout << "Authenticated as " << authentication_result->profile_name << ".\n";
-            minecraft_session = make_shared<const MinecraftSession>(move(*authentication_result));
-        }
         shared_ptr<PlayPacketCaptureWriter> play_packet_capture_writer;
 
         if (capture_path) {
@@ -448,7 +401,7 @@ int main(int argument_count, char* argument_values[]) {
             if (capture_writer) {
                 const auto written = capture_writer->write(event);
                 if (!written) {
-                    osyncstream(cout) << (written.error() == PlayPacketCaptureError::SizeLimitReached ? "Capture size limit reached; file capture stopped. Proxy and console remain active.\n" : "Play packet capture failed; file capture has been disabled.\n");
+                    osyncstream(cout) << (written.error() == PlayPacketCaptureError::SizeLimitReached ? "Capture size limit reached; file capture stopped. Proxy remains active.\n" : "Play packet capture failed; file capture has been disabled.\n");
                     capture_writer.reset();
                 }
             }
@@ -467,29 +420,16 @@ int main(int argument_count, char* argument_values[]) {
           upstream_target,
           *proxy_mode,
           play_packet_transform_config,
-          move(minecraft_session),
           play_event_dispatcher,
           move(agent_key_store)
         );
         proxy_server.start();
         unique_ptr<m1tmc::ExperimentRunner> experiment;
-        unique_ptr<ConsoleInput> console;
-        auto script_trace = make_shared<std::vector<string>>();
-        if (console_enabled || tui_enabled) {
+        if (tui_enabled) {
+            auto script_trace = make_shared<vector<string>>();
             proxy_server.enable_history();
             experiment = make_unique<m1tmc::ExperimentRunner>(input_output_context, [&proxy_server](auto session, const auto& packet, auto direction) { return proxy_server.script_send(session, packet, direction); }, [script_trace](const string& line) { if (script_trace->size() == 128) script_trace->erase(script_trace->begin()); script_trace->push_back(line.substr(0, 1024)); osyncstream(cout) << line << '\n'; }, [&proxy_server](auto session, const auto& packet, auto direction, auto timeout, auto completion) { return proxy_server.script_replace(session, packet, direction, timeout, std::move(completion)); }, [&proxy_server](auto session) { proxy_server.cancel_script_replacement(session); });
             proxy_server.set_packet_observer(experiment->observer());
-        }
-        if (console_enabled) {
-            console = make_unique<ConsoleInput>(input_output_context, [&proxy_server, &experiment](const string& command) {
-                const auto result = experiment->command(command);
-                osyncstream(cout) << (result ? *result : proxy_server.execute_command(command)) << '\n';
-            });
-            console->start();
-            osyncstream(cout) << "Console enabled. Type help, sessions or script-help.\n";
-        }
-        if (tui_enabled) {
-            proxy_server.enable_history();
             m1tmc::ScriptWorkspaceAccess scripts;
             scripts.directory = m1tmc::default_script_directory();
             scripts.check = [](std::string_view source) {

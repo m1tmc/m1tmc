@@ -41,7 +41,7 @@ void print_entity(ostringstream& output, const EntityRecord& entity) {
 }
 
 string describe_entities(const EntitySnapshot& snapshot) {
-    if (!snapshot.enabled) return "Entity tracking is disabled. Enable the console or TUI before connecting.";
+    if (!snapshot.enabled) return "Entity tracking is disabled. Start with --tui on before connecting.";
     ostringstream output;
     print_stats(output, snapshot.stats);
     output << snapshot.entries.size() << " of " << snapshot.matches << " matching lifetimes, newest first. reference_only means no spawn was observed.\n";
@@ -51,7 +51,7 @@ string describe_entities(const EntitySnapshot& snapshot) {
 }
 
 string describe_entity_history(const EntityHistorySnapshot& snapshot) {
-    if (!snapshot.enabled) return "Entity tracking is disabled. Enable the console or TUI before connecting.";
+    if (!snapshot.enabled) return "Entity tracking is disabled. Start with --tui on before connecting.";
     ostringstream output;
     print_stats(output, snapshot.stats);
     if (!snapshot.matching_lifetimes && !snapshot.matching_events) return output.str() + "No retained entity observations match this ID/generation.";

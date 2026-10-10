@@ -438,7 +438,7 @@ vector<string> TuiFingerprint::details() const {
         return evidence ? lines(describe_fingerprint_packet(*evidence)) : vector<string>{"No retained evidence matches this selection."};
     }
     const auto* finding = selected_finding();
-    if (!finding) return {snapshot.enabled ? "No retained findings match. A server-list ping through this proxy supplies Status evidence." : "Fingerprint collection is unavailable. Enable the console or TUI before connecting."};
+    if (!finding) return {snapshot.enabled ? "No retained findings match. A server-list ping through this proxy supplies Status evidence." : "Fingerprint collection is unavailable. Start with --tui on before connecting."};
     vector<string> result{"Session: " + to_string(finding->session), "Kind: " + string(fingerprint_finding_kind_name(finding->kind)), "Key: " + finding->key, "Value: " + escaped_value(finding->value)};
     if (finding->confidence) result.push_back("Confidence: " + string(fingerprint_confidence_name(*finding->confidence)) + " (inference strength; installation is unverified)");
     result.push_back("Reason: " + finding->reason);
