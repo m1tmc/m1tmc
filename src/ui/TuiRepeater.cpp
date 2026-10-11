@@ -208,7 +208,7 @@ void TuiRepeater::key(unsigned char value) {
     }
     const auto* draft = selected_draft();
     if (!draft) {
-        message = "No draft selected. Press v, select a packet, then n.";
+        message = "No draft selected. F1 opens packets; n creates a draft.";
         return;
     }
     if (value == 'J') document.open(*draft);
@@ -228,16 +228,18 @@ void TuiRepeater::key(unsigned char value) {
 
 vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const {
     if (document.active) return document.render(move(screen), columns);
-    if (columns < 80 || screen.size() < 24) return screen;
+    if (columns < 80 || screen.size() < 20) return screen;
     const size_t width = min(columns - 1, size_t{199});
     const size_t left_width = width / 2;
     const size_t right_width = width - left_width - 3;
-    const size_t body_rows = screen.size() - 11;
-    screen[0] = "m1tmc | M11.6 repeater | Editing never sends packets";
-    screen[2] = "Drafts: " + to_string(workspace.drafts.size()) + " / 32 | session-local; original and edited payloads retained";
-    screen[3] = "Send: none | Socket write does not confirm Minecraft acceptance.";
+    const size_t body_rows = screen.size() - 8;
+    std::fill(screen.begin(), screen.end(), "");
+    screen[0] = "Repeater | editing stays local";
+    screen[1] = "Session " + (session ? to_string(*session) : "none");
+    screen[2] = "Drafts: " + to_string(workspace.drafts.size()) + "/32 | retained until this session closes";
+    screen[3] = "Send: none | s then Enter sends once";
     const auto* draft = selected_draft();
-    string detail = "No drafts. Press v to return to packets, then n to create one.";
+    string detail = "No drafts. F1 opens packets; n creates a draft.";
     size_t index = 0;
     if (draft) {
         index = static_cast<size_t>(draft - workspace.drafts.data());
@@ -266,8 +268,9 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
         }
         screen[5 + row] = pane(left, start + row < details.size() ? details[start + row] : "");
     }
-    screen[screen.size() - 2] = message;
-    screen.back() = "J documents | E field | e hex | c compare | M mutations | r reset | s send | u bytes | Esc packets";
+    screen[screen.size() - 3] = message;
+    screen[screen.size() - 2] = "e hex | E field | J document | u bytes | c compare";
+    screen.back() = "s send | r reset | x delete | M mutations | Tab session | Esc packets";
     if (editing) {
         const string prefix = editing_field ? "Field path=value: " : "Hex (Ctrl+U clear): ";
         const size_t available = width - prefix.size();

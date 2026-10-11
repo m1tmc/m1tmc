@@ -19,15 +19,6 @@ TerminalLogSnapshot TerminalLog::snapshot() {
     return result;
 }
 
-vector<string> TerminalLog::recent() {
-    lock_guard lock(mutex);
-    vector<string> result;
-    const size_t first = lines.size() > 3 ? lines.size() - 3 : 0;
-    for (size_t index = first; index < lines.size(); ++index) result.push_back(lines[index]);
-    if (!pending.empty()) result.push_back(pending);
-    return result;
-}
-
 streamsize TerminalLog::xsputn(const char* text, streamsize count) {
     lock_guard lock(mutex);
     for (streamsize index = 0; index < count; ++index) append(text[index]);
@@ -79,17 +70,17 @@ void TerminalLogView::toggle_pause(TerminalLog& log) {
 }
 
 vector<string> TerminalLogView::render(vector<string> screen, TerminalLog& log) {
-    if (screen.size() < 24) return screen;
+    if (screen.size() < 20) return screen;
     if (!paused) frozen = log.snapshot();
-    screen[0] = "m1tmc | LOGS | " + string(paused ? "PAUSED VIEW (logging continues)" : "LIVE TAIL");
+    screen[0] = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
     screen[2] = to_string(frozen.lines.size()) + " lines retained | " + to_string(frozen.discarded) + " older lines discarded | " + to_string(frozen.truncated) + " lines truncated";
-    screen[3] = "256 completed lines maximum, 512 characters per line. Up/k reads older lines.";
+    screen[3] = "Up/k reads older lines. Space resumes the tail.";
     const size_t count = screen.size() - 6;
     const size_t end = frozen.lines.size() - std::min(offset, frozen.lines.size());
     const size_t first = end > count ? end - count : 0;
     for (size_t row = 0; row < count; ++row) screen[4 + row] = first + row < end ? frozen.lines[first + row] : "";
     screen[screen.size() - 2] = "Displaying lines " + to_string(end == 0 ? 0 : first + 1) + "-" + to_string(end) + " of this view.";
-    screen.back() = "j/k scroll | PgUp/PgDn page | Space live/pause | g back | Esc packets | q quit";
+    screen.back() = "Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets";
     return screen;
 }
 

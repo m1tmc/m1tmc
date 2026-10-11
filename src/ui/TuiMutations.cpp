@@ -57,7 +57,7 @@ void TuiMutations::close() {
     detail.clear();
 }
 
-void TuiMutations::cancel_input() { editing = 0; input.clear(); }
+void TuiMutations::cancel_input() { editing = 0; input.clear(); inspector.cancel_input(); }
 bool TuiMutations::input_active() const { return editing != 0 || inspector.input_active(); }
 
 void TuiMutations::describe_selection() {
@@ -138,7 +138,7 @@ void TuiMutations::key(unsigned char value) {
         if (!session || !access.stage) message = "No active draft workspace.";
         else {
             const auto created = access.stage(*session, batch->id, item.index);
-            message = created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; Esc then v opens drafts." : created.error();
+            message = created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; F2 opens drafts." : created.error();
         }
     } else if (value == 'u') {
         if (!item.packet) message = "This rejected value has no encoded candidate payload.";
@@ -152,13 +152,13 @@ void TuiMutations::key(unsigned char value) {
 
 vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
     if (inspector.visible) return inspector.render(move(screen), columns);
-    if (columns < 80 || screen.size() < 24) return screen;
+    if (columns < 80 || screen.size() < 20) return screen;
     const size_t width = min(columns - 1, size_t{199});
     const size_t left_width = width / 3;
     const size_t right_width = width - left_width - 3;
-    const size_t rows = screen.size() - 10;
+    const size_t rows = screen.size() - 9;
     for (size_t row = 0; row < screen.size(); ++row) screen[row].clear();
-    screen[0] = "m1tmc | MUTATION PREVIEW | Nothing sent";
+    screen[0] = "MUTATION PREVIEW | Nothing sent";
     if (source) screen[2] = "Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch";
     screen[3] = "Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text);
     screen[4] = batch ? "Batch " + batch->id.substr(0, 12) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified" : "CASES | generate to preview field values or one-byte xor variations";
@@ -175,8 +175,9 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
         left.resize(left_width, ' ');
         screen[6 + row] = left + " | " + (start + row < details.size() ? details[start + row] : "");
     }
-    screen[screen.size() - 2] = message;
-    screen.back() = "g recipe | d draft | u bytes | w JSON | S script | j/k cases | Esc packets";
+    screen[screen.size() - 3] = message;
+    screen[screen.size() - 2] = "g recipe | d draft | u bytes | j/k cases | [ ] details";
+    screen.back() = "w JSON | S script | F2 drafts | Esc packets";
     if (editing) {
         const string prefix = editing == 'g' ? "Recipe: " : editing == 'S' ? "Script path: " : "JSON path: ";
         const auto available = width - prefix.size();

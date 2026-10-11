@@ -1,0 +1,305 @@
+#include "ui/TuiWorkspace.hpp"
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+
+using m1tmc::DraftAction;
+using m1tmc::DraftCommand;
+using m1tmc::DraftWorkspaceAccess;
+using m1tmc::DraftWorkspaceSnapshot;
+using m1tmc::InterceptionAction;
+using m1tmc::InterceptionCommand;
+using m1tmc::InterceptionSnapshot;
+using m1tmc::InterceptionWorkspaceAccess;
+using m1tmc::PacketDirection;
+using m1tmc::PacketDraftStore;
+using m1tmc::PacketHistory;
+using m1tmc::PlayPacketEvent;
+using m1tmc::ProtocolState;
+using m1tmc::ScriptWorkspaceAccess;
+using m1tmc::SessionSnapshot;
+using m1tmc::TerminalLog;
+using m1tmc::TuiWorkspace;
+using std::array;
+using std::byte;
+using std::size_t;
+using std::string;
+using std::string_view;
+using std::uint64_t;
+using std::vector;
+
+constexpr array<string_view, 8> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~"};
+constexpr array<string_view, 8> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status"};
+
+void require(bool condition, string_view message) {
+    if (!condition) throw std::runtime_error(string(message));
+}
+
+bool contains(const vector<string>& screen, string_view text) {
+    return std::ranges::any_of(screen, [text](const auto& line) { return line.contains(text); });
+}
+
+void type(TuiWorkspace& ui, string_view text) {
+    for (const unsigned char value : text) ui.key(value);
+}
+
+PlayPacketEvent packet(uint64_t sequence, unsigned char slot) {
+    PlayPacketEvent event;
+    event.sequence = sequence;
+    event.original.context = {772, ProtocolState::Play, PacketDirection::ClientToServer};
+    event.original.identifier = 0x34;
+    event.original.payload = {byte{0}, static_cast<byte>(slot)};
+    return event;
+}
+
+struct Fixture {
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}, {2, ProtocolState::Play, 772, true, true}};
+    PacketHistory history;
+    PacketDraftStore drafts;
+    TerminalLog log;
+    InterceptionSnapshot intercept;
+    uint64_t last_send_session = 0;
+    unsigned sends = 0;
+    unsigned interception_commands = 0;
+    unsigned script_runs = 0;
+
+    Fixture() {
+        history.record(packet(1, 0));
+        intercept.ready = true;
+        intercept.maximum_frames = 4096;
+        intercept.maximum_bytes = 1024 * 1024;
+        intercept.remaining_ms = 10000;
+        std::ostream output(&log);
+        output << "Log controls: \x1b[31m\n";
+    }
+
+    DraftWorkspaceAccess draft_access() {
+        return {[this](auto) { return DraftWorkspaceSnapshot{drafts.snapshot(), {}}; }, [this](auto, const auto& entry) { return drafts.create(entry); }, [this](uint64_t number, const DraftCommand& command) {
+            switch (command.action) {
+                case DraftAction::Send:
+                    ++sends;
+                    last_send_session = number;
+                    return string("Queued; Minecraft acceptance unknown.");
+                case DraftAction::Delete: return drafts.erase(command.id) ? string("Deleted.") : string("Missing draft.");
+                case DraftAction::Edit: {
+                    const auto result = drafts.edit(command.id, command.payload);
+                    return result ? string("Updated locally.") : result.error();
+                }
+                case DraftAction::EditField: {
+                    const auto result = drafts.edit_field(command.id, command.expression);
+                    return result ? string("Updated locally.") : result.error();
+                }
+                case DraftAction::Reset: {
+                    const auto result = drafts.reset(command.id);
+                    return result ? string("Reset locally.") : result.error();
+                }
+            }
+            return string{};
+        }};
+    }
+
+    InterceptionWorkspaceAccess interception_access() {
+        return {[this](auto) { return intercept; }, [this](auto, const InterceptionCommand& command) {
+            ++interception_commands;
+            if (command.action == InterceptionAction::Arm) {
+                intercept.armed = true;
+                intercept.direction = command.direction;
+                intercept.identifier = command.identifier;
+            } else if (command.action == InterceptionAction::Forward || command.action == InterceptionAction::Drop || command.action == InterceptionAction::Disable) {
+                intercept.held.reset();
+                intercept.armed = false;
+            }
+            return string("Applied interception action.");
+        }};
+    }
+
+    TuiWorkspace workspace(std::filesystem::path directory = {}) {
+        ScriptWorkspaceAccess scripts;
+        scripts.directory = std::move(directory);
+        scripts.run = [this](auto, auto) { ++script_runs; return string("Started."); };
+        return TuiWorkspace([this] { return sessions; }, [this](auto, const auto& filter) { return history.snapshot(filter); }, draft_access(), [] { return vector<string>{"Capture: off", "Output controls: \x1b[2J"}; }, interception_access(), scripts, log);
+    }
+};
+
+void assert_layout(const vector<string>& screen, size_t rows, size_t columns) {
+    require(screen.size() == rows, "The composed screen must fit the terminal height.");
+    for (const auto& line : screen) require(line.size() < columns && line.find('\x1b') == string::npos, "All data and key hints must fit without terminal control injection.");
+    for (const auto label : labels) require(contains(screen, label), "Every workspace key must stay visible at minimum size.");
+}
+
+void test_navigation_and_help() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    for (size_t index = 0; index < keys.size(); ++index) {
+        ui.escape(keys[index]);
+        ui.refresh();
+        const auto screen = ui.render(80, 24);
+        assert_layout(screen, 24, 80);
+        require(contains(screen, '[' + string(labels[index]) + ']'), "A workspace switch must show exactly the selected page.");
+        ui.key('?');
+        auto help = ui.render(80, 24);
+        require(contains(help, "Help | current workspace"), "Help must be available in every workspace.");
+        if (index == 1) require(contains(help, "s then Enter"), "Repeater help must explain explicit sending.");
+        if (index == 5) require(contains(help, "No probes are sent"), "Server help must state its passive behavior.");
+        ui.key('?');
+        require(!contains(ui.render(80, 24), "Help | current workspace"), "Closing help must restore its source page.");
+        ui.back();
+        require(contains(ui.render(80, 24), "[F1 Packets]"), "Esc must return each workspace to packets.");
+    }
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0, "Navigation and help must never perform network actions.");
+    for (const auto sequence : {"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"}) ui.escape(sequence);
+    require(contains(ui.render(80, 24), "[F4 Scripts]"), "CSI forms of F1-F4 must also navigate.");
+    ui.back();
+    ui.key('b');
+    ui.key('B');
+    require(contains(ui.render(80, 24), "Bookmarks |"), "The bookmark snapshot must remain accessible.");
+    ui.back();
+    require(contains(ui.render(80, 24), "Packets |"), "Esc must leave bookmarks for the packet list.");
+    ui.escape(keys[7]);
+    ui.key('\t');
+    require(contains(ui.render(80, 24), "Session 1:"), "Tab on Status must update the selected session.");
+    require(ui.key('q'), "q must quit outside an editor.");
+}
+
+void test_filter_cancellation() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('f');
+    type(ui, "0xnope");
+    ui.key('\r');
+    require(contains(ui.render(80, 24), "Invalid packet ID"), "Invalid filters must keep a correctable error visible.");
+    ui.escape(keys[1]);
+    require(contains(ui.render(80, 24), "[F1 Packets]") && contains(ui.render(80, 24), "Finish the edit"), "Workspace switches must not silently discard an active filter.");
+    ui.key(21);
+    type(ui, "0x34");
+    ui.key('\r');
+    ui.refresh();
+    require(contains(ui.render(80, 24), "ID 0x34"), "Corrected filter input must apply normally.");
+    ui.key('/');
+    for (const unsigned char value : string("q?\n")) ui.paste(value);
+    ui.back();
+    require(contains(ui.render(80, 24), "held_item_slot") && fixture.sends == 0, "Cancelled paste must neither change the filter nor trigger shortcut actions.");
+    ui.escape(keys[6]);
+    require(contains(ui.render(80, 24), "Log controls: ?[31m"), "Log controls must be displayed as text, not executed.");
+    ui.back();
+    ui.key('o');
+    require(contains(ui.render(80, 24), "Origin received"), "The current origin filter must be visible.");
+}
+
+void test_editor_and_send_cancellation() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('n');
+    require(fixture.drafts.snapshot().size() == 1 && contains(ui.render(80, 24), "[F2 Repeater]"), "Creating a draft must open Repeater without sending.");
+    ui.key('e');
+    ui.key(21);
+    type(ui, "0005");
+    ui.escape(keys[0]);
+    require(fixture.drafts.find(1)->packet.payload.back() == byte{0}, "Switching during a hex edit must not apply it.");
+    ui.back();
+    require(contains(ui.render(80, 24), "[F2 Repeater]"), "The first Esc must cancel editing and leave the draft visible.");
+    ui.back();
+    require(contains(ui.render(80, 24), "[F1 Packets]"), "The second Esc must return to packets.");
+    ui.escape(keys[1]);
+    ui.key('s');
+    ui.escape(keys[0]);
+    require(fixture.sends == 0 && contains(ui.render(80, 24), "SEND draft 1"), "A function key must not confirm or discard a pending send.");
+    ui.back();
+    ui.key('\r');
+    require(fixture.sends == 0, "Enter after cancelled confirmation must not send.");
+    ui.key('u');
+    ui.key('e');
+    ui.key(21);
+    type(ui, "0005");
+    ui.back();
+    require(fixture.drafts.find(1)->packet.payload.back() == byte{0} && contains(ui.render(80, 24), "BYTE INSPECTOR"), "Byte-editor cancellation must preserve the draft and inspector.");
+    ui.back();
+    ui.escape(keys[1]);
+    ui.key('J');
+    require(contains(ui.render(80, 24), "Document editor"), "Complete packet JSON must remain accessible.");
+    require(!ui.key('q'), "q must be document text while editing, not a quit command.");
+    ui.back();
+    require(fixture.drafts.find(1)->packet.payload.back() == byte{0}, "Cancelling a document must leave the draft untouched.");
+    ui.key('s');
+    ui.key('\r');
+    require(fixture.sends == 1 && fixture.last_send_session == 2, "Only an explicit confirmation may send, in the selected session.");
+}
+
+void test_interception_cancellation() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[2]);
+    ui.key('a');
+    ui.back();
+    require(fixture.interception_commands == 0, "Cancelling the rule prompt must not arm interception.");
+    ui.key('a');
+    ui.key('\r');
+    require(fixture.interception_commands == 1 && fixture.intercept.armed, "An explicit rule confirmation must still arm.");
+    fixture.intercept.held = m1tmc::PacketHistoryEntry{77, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+    ui.refresh();
+    ui.key('f');
+    ui.escape(keys[7]);
+    require(fixture.interception_commands == 1 && contains(ui.render(80, 24), "Enter: FORWARD"), "Switching while a release is pending must neither forward nor disable it.");
+    ui.back();
+    ui.key('\r');
+    require(fixture.interception_commands == 1, "Cancelled held-packet confirmation must not release anything.");
+    ui.back();
+    require(fixture.intercept.held && contains(ui.render(80, 24), "HELD #77"), "Leaving Intercept must keep the hold and show its status on the packet screen.");
+    fixture.intercept.held->sequence = 12345678901234567890ULL;
+    ui.refresh();
+    require(ui.render(80, 24)[2].starts_with("HELD #12345678901234567890 | 10000 ms"), "The held sequence and timeout must remain visible on a narrow terminal.");
+    ui.escape(keys[2]);
+    ui.key('d');
+    ui.key('\r');
+    require(fixture.interception_commands == 2 && !fixture.intercept.held, "Explicit drop confirmation must still reach the backend.");
+}
+
+void test_script_buffer_and_resize() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[3]);
+    ui.key('n');
+    type(ui, "send c2s 0x34 0000\n");
+    ui.escape(keys[0]);
+    require(contains(ui.render(80, 24), "[F4 Scripts]") && fixture.script_runs == 0, "A function key during script editing must not execute or discard the buffer.");
+    ui.back();
+    require(contains(ui.render(80, 24), "*unsaved*"), "Esc from script editing must retain the unsaved buffer.");
+    ui.back();
+    ui.escape(keys[3]);
+    require(contains(ui.render(80, 24), "send c2s 0x34 0000"), "Reopening scripts must preserve edits from the previous visit.");
+    ui.key('s');
+    ui.back();
+    require(contains(ui.render(80, 24), "*unsaved*"), "Cancelling Save As must not drop the script text.");
+    ui.key('r');
+    require(fixture.script_runs == 0 && contains(ui.render(80, 24), "Save the script"), "Unsaved buffers must not run.");
+    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 35U}, std::pair{200U, 70U}}) assert_layout(ui.render(dimensions.first, dimensions.second), dimensions.second, dimensions.first);
+    require(contains(ui.render(40, 10), "80 columns"), "Small terminals must show a resize message.");
+    ui.key('e');
+    require(ui.key(4), "Ctrl+D must quit even while editing.");
+    ui.back();
+    fixture.sessions.clear();
+    ui.refresh();
+    ui.back();
+    require(contains(ui.render(80, 24), "No active session"), "Session closure must release the displayed packet snapshot.");
+}
+
+}
+
+int main() {
+    test_navigation_and_help();
+    test_filter_cancellation();
+    test_editor_and_send_cancellation();
+    test_interception_cancellation();
+    test_script_buffer_and_resize();
+}

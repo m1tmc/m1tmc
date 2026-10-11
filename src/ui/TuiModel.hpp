@@ -31,7 +31,7 @@ public:
     void toggle_bookmarks();
     std::vector<std::string> status_lines() const;
     bool bookmarks_only = false;
-    std::vector<std::string> render(std::size_t columns, std::size_t rows, const std::vector<std::string>& logs) const;
+    std::vector<std::string> render(std::size_t columns, std::size_t rows) const;
 
     std::vector<SessionSnapshot> sessions;
     std::optional<std::uint64_t> session;

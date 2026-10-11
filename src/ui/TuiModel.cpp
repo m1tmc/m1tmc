@@ -305,6 +305,7 @@ vector<string> TuiModel::status_lines() const {
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
         lines.push_back("Session byte counters: c2s=" + to_string(current->client_bytes) + " s2c=" + to_string(current->server_bytes));
     } else lines.push_back("No active session selected.");
+    lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
     lines.push_back("Packet filters (AND):");
     lines.push_back("Direction: " + string(!filter.direction ? "both" : *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID: " + (filter.identifier ? identifier_text(*filter.identifier) : "all"));
     lines.push_back("Name contains (case-insensitive): " + (filter.name.empty() ? string("any") : filter.name));
@@ -315,41 +316,40 @@ vector<string> TuiModel::status_lines() const {
     return lines;
 }
 
-vector<string> TuiModel::render(size_t columns, size_t rows, const vector<string>& logs) const {
-    if (columns < 80 || rows < 24) return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
+vector<string> TuiModel::render(size_t columns, size_t rows) const {
+    if (columns < 80 || rows < 20) return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
     const size_t width = min(columns - 1, size_t{199});
     rows = min(rows, size_t{70});
-    vector<string> lines;
-    lines.push_back("m1tmc | M12.4 packet inspector | " + string(bookmarks_only ? "BOOKMARKS" : paused ? "PAUSED VIEW (traffic continues)" : "LIVE"));
-    string summary = "No active sessions. Join Minecraft through the proxy.";
+    vector<string> screen(rows);
+    screen[0] = string(bookmarks_only ? "Bookmarks" : "Packets") + " | " + (bookmarks_only ? "saved snapshots" : paused ? "paused view; traffic continues" : "live") + " | " + to_string(history.retained) + " retained";
     const auto current = find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return session && item.number == *session; });
     if (current != sessions.end()) {
-        summary = "Session " + to_string(current->number) + " / " + to_string(sessions.size()) + " active | " + state_name(current->state) + " | protocol " + (current->protocol ? to_string(*current->protocol) : "unknown") + " | AES " + (current->encrypted ? "on" : "off") + " | " + (current->ready ? "ready" : "not ready");
-    }
-    lines.push_back(summary);
-    lines.push_back("Filters: " + string(!filter.direction ? "both" : *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " id=" + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " name=" + (filter.name.empty() ? "any" : filter.name) + " origin=" + (!filter.injected ? "any" : *filter.injected ? "injected" : "received") + " hidden=" + to_string(filter.excluded.size()) + " [i: details]");
-    lines.push_back(string(bookmarks_only ? "Bookmarks: " : "History: ") + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + " bytes | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped));
+        screen[1] = "Session " + to_string(current->number) + " | " + state_name(current->state) + " | protocol " + (current->protocol ? to_string(*current->protocol) : "unknown") + " | AES " + (current->encrypted ? "on" : "off") + " | " + (current->ready ? "ready" : "not ready");
+    } else screen[1] = "No active session. Join Minecraft through the proxy.";
+    screen[2] = "Filter: " + string(!filter.direction ? "both" : *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " | name " + (filter.name.empty() ? "any" : filter.name);
+    const string size = filter.minimum_bytes || filter.maximum_bytes ? to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(65536)) : "any";
+    const string origin = !filter.injected ? "any" : *filter.injected ? "injected" : "received";
+    screen[3] = "Origin " + origin + " | size " + size + " | hidden " + to_string(filter.excluded.size()) + " | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped);
     const size_t left_width = width / 2;
     const size_t right_width = width - left_width - 3;
-    const size_t body_rows = rows - 11;
+    const size_t body_rows = rows - 8;
     vector<string> detail;
     if (!history.entries.empty()) {
         const auto& entry = history.entries[selected];
-        detail.push_back("Sequence " + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"));
-        detail.push_back("Protocol " + to_string(entry.context.protocol_version) + " | ID " + identifier_text(entry.packet.identifier));
-        detail.push_back("Original payload: " + to_string(entry.packet.payload.size()) + " bytes");
+        detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
+        detail.push_back(to_string(entry.packet.payload.size()) + "B original payload");
         const auto fields = wrapped(describe_packet(entry.packet, entry.context), right_width);
         detail.insert(detail.end(), fields.begin(), fields.end());
     } else {
-        detail.push_back("No retained packets match.");
-        detail.push_back("Play packets appear after login.");
+        detail.push_back("No matching packets.");
+        detail.push_back("a clears filters; Play starts after login.");
     }
     auto pane = [left_width, right_width](string_view left, string_view right) {
         auto first = terminal_text(left, left_width);
         first.resize(left_width, ' ');
         return first + " | " + terminal_text(right, right_width);
     };
-    lines.push_back(pane(bookmarks_only ? "BOOKMARKS (newest first)" : "PACKETS (newest first)", "INSPECT ORIGINAL ([ ] scroll)"));
+    screen[4] = pane(bookmarks_only ? "BOOKMARKS" : "PACKETS", "ORIGINAL | [ ] scroll");
     const size_t detail_first = min(detail_offset, detail.size() > body_rows ? detail.size() - body_rows : 0);
     const size_t first = selected >= body_rows ? selected - body_rows + 1 : 0;
     for (size_t row = 0; row < body_rows; ++row) {
@@ -359,17 +359,13 @@ vector<string> TuiModel::render(size_t columns, size_t rows, const vector<string
             const auto& entry = history.entries[index];
             left = string(index == selected ? "> " : "  ") + to_string(entry.sequence) + (is_bookmarked(entry.sequence) ? " B " : " ") + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " " + identifier_text(entry.packet.identifier) + " " + to_string(entry.packet.payload.size()) + "B " + (entry.injected ? "* " : "") + packet_name(entry.packet, entry.context);
         }
-        lines.push_back(pane(left, detail_first + row < detail.size() ? detail[detail_first + row] : ""));
+        screen[5 + row] = pane(left, detail_first + row < detail.size() ? detail[detail_first + row] : "");
     }
-    lines.push_back("LOG (recent lines; * marks injected packets)");
-    for (size_t index = 0; index < 3; ++index) {
-        const size_t first_log = logs.size() > 3 ? logs.size() - 3 : 0;
-        lines.push_back(first_log + index < logs.size() ? logs[first_log + index] : "");
-    }
-    lines.push_back(message);
-    lines.push_back("F fingerprint | E entities | S scripts | t intercept | u bytes | n draft | v drafts | / search | h hide | x exclusions | Esc back | ? help | q quit");
-    for (auto& line : lines) line = terminal_text(line, width);
-    return lines;
+    screen[rows - 3] = message;
+    screen[rows - 2] = "Space live/pause | / name | f ID | d direction | h hide | b bookmark";
+    screen.back() = "n draft | u bytes | B bookmarks | Tab session | [ ] details";
+    for (auto& line : screen) line = terminal_text(line, width);
+    return screen;
 }
 
 }

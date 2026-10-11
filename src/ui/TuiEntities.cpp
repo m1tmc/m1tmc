@@ -358,8 +358,7 @@ vector<string> TuiEntities::details() const {
 }
 
 vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
-    if (screen.size() < 24 || columns < 80) return {"Entity browser requires at least 80 columns and 24 rows."};
-    const auto capture = screen[screen.size() - 6];
+    if (screen.size() < 20 || columns < 80) return {"Entity browser requires at least 80 columns and 24 rows."};
     if (inspector.visible) {
         screen = inspector.render(move(screen), columns);
         screen.back() = "u/b: packet details | n: create draft | Esc packets | Read-only original | q quit";
@@ -369,8 +368,8 @@ vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
     }
     std::ranges::fill(screen, "");
     const size_t width = columns - 1;
-    screen[0] = "m1tmc | " + string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
-    screen[1] = "Received originals only; injected sends excluded. Identity reflects observations.";
+    screen[0] = string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
+    screen[1] = "Received originals only | injected sends excluded";
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
     screen[2] = history_id ? "ID " + to_string(*history_id) + " | lifetime " + to_string(history_generation) + " | " + to_string(lifetimes.size()) + "/" + to_string(matching_lifetimes) + " lifetimes | " + to_string(timeline.entries.size()) + "/" + to_string(timeline.matching_events) + " events" : string(include_closed ? "All retained lifetimes" : "Open lifetimes") + " | " + to_string(entities.entries.size()) + "/" + to_string(entities.matches) + " matches | filter: " + (filter.empty() ? "any" : filter);
@@ -385,7 +384,7 @@ vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
         if (safe.empty()) wrapped.emplace_back("");
         for (size_t start = 0; start < safe.size(); start += right_width) wrapped.push_back(safe.substr(start, right_width));
     }
-    const size_t body_rows = screen.size() - 10;
+    const size_t body_rows = screen.size() - 9;
     const size_t detail_first = min(detail_offset, wrapped.size() > body_rows ? wrapped.size() - body_rows : 0);
     const size_t index = history_id ? event_index : selected;
     const size_t first = index >= body_rows ? index - body_rows + 1 : 0;
@@ -403,7 +402,6 @@ vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
         padded.resize(left_width, ' ');
         screen[4 + row] = padded + " | " + (detail_first + row < wrapped.size() ? wrapped[detail_first + row] : "");
     }
-    screen[screen.size() - 6] = capture;
     screen[screen.size() - 5] = "Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + "/" + to_string(stats.evicted_history);
     screen[screen.size() - 4] = "Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles);
     screen[screen.size() - 3] = packet_view ? "u: byte inspector | n: create draft | b: timeline | { }: detail scroll" : history_id ? "Enter: packet | u: bytes | n: draft | [ ] lifetime | b: entities | { } scroll" : "Enter: lifetime timeline | /: name/UUID/ID | a: open/all | x: clear";

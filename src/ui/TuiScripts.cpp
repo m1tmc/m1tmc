@@ -34,7 +34,13 @@ std::filesystem::path default_script_directory() {
 TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(std::move(access)) {}
 void TuiScripts::refresh(std::optional<std::uint64_t> value) { session = value; }
 void TuiScripts::open(std::optional<std::uint64_t> value) { refresh(value); visible = true; list(); }
-void TuiScripts::close() { visible = editing = naming = discarding = false; }
+bool TuiScripts::input_active() const { return editing || naming || discarding; }
+void TuiScripts::cancel_input() {
+    editing = naming = discarding = false;
+    input.clear();
+    message = text != saved ? "Unsaved buffer retained. Save before running." : "Cancelled.";
+}
+void TuiScripts::close() { cancel_input(); visible = false; }
 
 void TuiScripts::list() {
     files.clear();
@@ -132,7 +138,9 @@ void TuiScripts::key(unsigned char value) {
     if (value == 19) { naming = true; input = name; return; }
     if (editing) {
         if (value == 5) { editing = false; return; }
-        if (value == 127 || value == 8) { if (cursor) text.erase(--cursor, 1); }
+        if (value == 21) { text.clear(); cursor = 0; }
+        else if (value == 18) { text = saved; cursor = 0; }
+        else if (value == 127 || value == 8) { if (cursor) text.erase(--cursor, 1); }
         else insert(value);
         return;
     }
@@ -224,8 +232,8 @@ vector<string> TuiScripts::render(vector<string> screen, size_t columns) const {
     for (size_t index = 0; index < rows && first + index < body.size(); ++index) screen[index + 3] = body[first + index];
     screen[screen.size() - 4] = message;
     screen[screen.size() - 3] = naming ? "Save name (without .m1t): " + input : discarding ? "Discard unsaved edits? y/N" : editing ? "EDIT | arrows/Home/End/Delete | Enter newline | Ctrl+E finish | Ctrl+S save" : "n new | e edit | s save | f files | Enter load | d discard | v validate";
-    screen[screen.size() - 2] = "r run saved buffer on selected session | x stop | t trace | j/k scroll";
-    screen.back() = "Esc packets (buffer retained; script continues) | Ctrl+D quit proxy";
+    screen[screen.size() - 2] = editing ? "Ctrl+U clear | Ctrl+R restore | Esc finish; buffer retained" : "r run | x stop | t trace | j/k scroll | Tab session";
+    screen.back() = "Esc packets | Buffer retained; a running script continues";
     return screen;
 }
 

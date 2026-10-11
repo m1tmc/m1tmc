@@ -26,6 +26,8 @@ public:
     explicit TuiScripts(ScriptWorkspaceAccess access = {});
     void open(std::optional<std::uint64_t> session);
     void close();
+    bool input_active() const;
+    void cancel_input();
     void refresh(std::optional<std::uint64_t> session);
     void key(unsigned char value);
     void paste(unsigned char value);

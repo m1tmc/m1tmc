@@ -113,7 +113,7 @@ void test_model() {
     require(terminal_text("ok\x1b[2J\n\r\t", 64) == "ok?[2J???", "Terminal controls from displayed data must be neutralized.");
     require(terminal_text("abcdef", 3) == "abc", "Displayed text must respect its width limit.");
     model.refresh(sessions, read);
-    const auto screen = model.render(80, 24, {"remote\x1b[31m"});
+    const auto screen = model.render(80, 24);
     require(screen.size() == 24, "Screen must fit minimum terminal height.");
     string all;
     for (const auto& line : screen) {
@@ -121,7 +121,7 @@ void test_model() {
         all += line + '\n';
     }
     require(all.find("slot: 0") != string::npos && all.find("held_item_slot") != string::npos, "Inspection should include typed fields and packet names.");
-    require(model.render(40, 10, {}).front().find("80 columns") != string::npos, "Small terminals must get a resize message.");
+    require(model.render(40, 10).front().find("80 columns") != string::npos, "Small terminals must get a resize message.");
 }
 
 void test_analysis_filters_and_bookmarks() {
@@ -253,7 +253,7 @@ void test_log_view() {
     const auto live = view.render(vector<string>(24), log);
     string all;
     for (const auto& line : live) all += line;
-    require(all.find("NEW LOG LINE") != string::npos && all.find("LIVE TAIL") != string::npos, "Resuming logs must return to the latest lines.");
+    require(all.find("NEW LOG LINE") != string::npos && all.find("live tail") != string::npos, "Resuming logs must return to the latest lines.");
 }
 
 struct DraftFixture {
@@ -557,7 +557,7 @@ void test_structured_inspection_view() {
     model.refresh({{1, ProtocolState::Play, 772, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
     string visible;
     for (int page = 0; page < 12; ++page) {
-        for (const auto& line : model.render(120, 30, {})) visible += line + "\n";
+        for (const auto& line : model.render(120, 30)) visible += line + "\n";
         model.scroll_detail(5);
     }
     require(visible.find("fully decoded layout") != string::npos && visible.find("x: 100") != string::npos && visible.find("@0+8") != string::npos, "Packet pane must show structured coordinates and byte ranges.");

@@ -456,9 +456,8 @@ vector<string> TuiFingerprint::details() const {
 }
 
 vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
-    if (screen.size() < 24 || columns < 80) return {"Fingerprint browser needs 80 columns and 24 rows."};
+    if (screen.size() < 20 || columns < 80) return {"Fingerprint browser needs 80 columns and 24 rows."};
     if (comparing && comparison && !input_active()) return render_comparison(move(screen), columns);
-    const auto capture = screen[screen.size() - 6];
     const size_t width = columns - 1;
     if (inspector.visible) {
         screen = inspector.render(move(screen), columns);
@@ -468,14 +467,14 @@ vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
         return screen;
     }
     std::ranges::fill(screen, "");
-    screen[0] = "m1tmc | FINGERPRINT " + string(view == View::Findings ? "FINDINGS" : view == View::Evidence ? "EVIDENCE" : "PACKET") + (comparison_evidence ? comparison_after ? " | AFTER SNAPSHOT" : " | BEFORE SNAPSHOT" : archive ? " | SAVED SNAPSHOT" : paused ? " | PAUSED SNAPSHOT" : " | LIVE");
-    screen[1] = "Passive server originals with matched client requests; claims can be customized. Plugin inventory and versions are undetermined.";
+    screen[0] = "FINGERPRINT " + string(view == View::Findings ? "FINDINGS" : view == View::Evidence ? "EVIDENCE" : "PACKET") + (comparison_evidence ? comparison_after ? " | AFTER SNAPSHOT" : " | BEFORE SNAPSHOT" : archive ? " | SAVED SNAPSHOT" : paused ? " | PAUSED SNAPSHOT" : " | LIVE");
+    screen[1] = "Passive evidence | channels alone do not prove plugin installation";
     screen[2] = string(session ? "Session " + to_string(session) : "All retained sessions") + " | findings " + to_string(finding_rows.size()) + " | evidence " + to_string(evidence_rows.size()) + " | filter: " + (filter.empty() ? "any" : filter);
     if (comparison_evidence) screen[2] = string(comparison_after ? "After session " : "Before session ") + to_string((comparison_after ? comparison->after : comparison->before).session) + " | " + to_string(evidence_rows.size()) + " supporting evidence rows";
-    screen[3] = comparison_evidence ? "Comparison evidence | " + comparison->changes[comparison_selected].key + " | Tab switches before/after" : parent ? "Supporting evidence for " + parent->key + "=" + escaped_value(parent->value) : archive ? "Saved target: " + escaped_value(archive->target) + " | saved_at_unix_us=" + to_string(archive->saved_at_unix_us) : "Findings stay scoped to their source session; repeated packets do not increase confidence.";
+    screen[3] = comparison_evidence ? "Comparison evidence | " + comparison->changes[comparison_selected].key + " | Tab switches before/after" : parent ? "Supporting evidence for " + parent->key + "=" + escaped_value(parent->value) : archive ? "Saved target: " + escaped_value(archive->target) + " | saved_at_unix_us=" + to_string(archive->saved_at_unix_us) : "Source sessions remain separate; repeated packets do not raise confidence.";
     const size_t left_width = min(columns * 2 / 5, size_t{60});
     const size_t right_width = width - left_width - 3;
-    const size_t body_rows = screen.size() - 10;
+    const size_t body_rows = screen.size() - 9;
     vector<string> wrapped;
     for (const auto& line : details()) {
         const auto safe = terminal_text(line, 32768);
@@ -500,9 +499,8 @@ vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
     }
     const auto& stats = evidence_snapshot().stats;
     const bool partial = findings.omitted_evidence || findings.omitted_findings || stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals;
-    screen[screen.size() - 6] = capture;
     screen[screen.size() - 5] = string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed";
-    screen[screen.size() - 4] = "s export scope | o open saved | c compare | l live | Original packets retained";
+    screen[screen.size() - 4] = "s export | o saved | c compare | l live";
     screen[screen.size() - 3] = view == View::Findings ? "Enter evidence | e all evidence | / filter | x clear | [ ] details" : view == View::Packet ? "u reply bytes | r request bytes | b evidence | [ ] details | Read-only" : comparison_evidence ? "Enter packet | u reply | r request | b comparison | Tab before/after" : "Enter packet | u reply bytes | r request bytes | b findings | / filter";
     const string prompt = input_purpose == Input::Filter ? "Filter" : input_purpose == Input::Export ? "Export to new path" : input_purpose == Input::Open ? "Open saved path" : input_purpose == Input::BaselineSession ? "Baseline session" : "Compare with baseline path";
     screen[screen.size() - 2] = input_active() ? prompt + " (Enter apply, Ctrl+U clear, Esc cancel): " + input : message;
@@ -519,16 +517,15 @@ vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
 }
 
 vector<string> TuiFingerprint::render_comparison(vector<string> screen, size_t columns) {
-    const auto capture = screen[screen.size() - 6];
     const size_t width = columns - 1;
     std::ranges::fill(screen, "");
-    screen[0] = "m1tmc | FINGERPRINT COMPARISON | READ-ONLY SNAPSHOTS";
+    screen[0] = "FINGERPRINT COMPARISON | READ-ONLY SNAPSHOTS";
     screen[1] = "Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) + " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence";
     screen[2] = "Before target: " + escaped_value(comparison->before.target) + " | After target: " + escaped_value(comparison->after.target);
     screen[3] = "Not observed means absent from this retained sample; it does not prove removal.";
     const size_t left_width = min(columns * 2 / 5, size_t{60});
     const size_t right_width = width - left_width - 3;
-    const size_t body_rows = screen.size() - 10;
+    const size_t body_rows = screen.size() - 9;
     vector<string> wrapped;
     const auto description = comparison->changes.empty() ? "No retained finding groups on either side." : describe_fingerprint_change(*comparison, comparison->changes[comparison_selected]);
     for (const auto& line : lines(description)) {
@@ -551,7 +548,6 @@ vector<string> TuiFingerprint::render_comparison(vector<string> screen, size_t c
     }
     const auto& before = comparison->before.snapshot.stats;
     const auto& after = comparison->after.snapshot.stats;
-    screen[screen.size() - 6] = capture;
     screen[screen.size() - 5] = "Collector totals before/after: evicted " + to_string(before.evicted_evidence) + "/" + to_string(after.evicted_evidence) + " | skipped " + to_string(before.skipped_packets) + "/" + to_string(after.skipped_packets) + " | malformed " + to_string(before.malformed_packets) + "/" + to_string(after.malformed_packets) + " | rejected " + to_string(before.rejected_signals) + "/" + to_string(after.rejected_signals);
     screen[screen.size() - 4] = comparison->before.target != comparison->after.target ? "Targets differ; differences do not establish a change to the same server." : "Sessions remain separate; IDs, observation counts and timestamps are not semantic changes.";
     screen[screen.size() - 3] = "Enter supporting originals | u first evidence bytes | Tab/< > before/after";

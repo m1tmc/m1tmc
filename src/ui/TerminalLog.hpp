@@ -18,7 +18,6 @@ struct TerminalLogSnapshot {
 class TerminalLog : public std::streambuf {
 public:
     TerminalLogSnapshot snapshot();
-    std::vector<std::string> recent();
 
 protected:
     std::streamsize xsputn(const char* text, std::streamsize count) override;

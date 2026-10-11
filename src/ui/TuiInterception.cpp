@@ -80,12 +80,13 @@ void TuiInterception::open(const PacketHistoryEntry* selected) {
     cancel_input();
     if (selected) rule = selector(selected->context.direction, selected->packet.identifier) + " 30000";
     else if (workspace.armed || workspace.held) rule = selector(workspace.direction, workspace.identifier) + " 30000";
-    message = "a configures a one-shot rule. Opening this panel does not intercept traffic.";
+    message = "a configures a one-shot rule. Nothing armed by opening this screen.";
 }
 
 string TuiInterception::summary() const {
-    if (workspace.held) return "Interception HELD #" + to_string(workspace.held->sequence) + " | " + to_string(workspace.remaining_ms) + " ms | t intercept";
-    return workspace.armed ? "Interception ARMED " + selector(workspace.direction, workspace.identifier) + " | t intercept" : string{};
+    if (workspace.held) return "HELD #" + to_string(workspace.held->sequence) + " | " + to_string(workspace.remaining_ms) + " ms";
+    if (workspace.armed) return "ARMED " + selector(workspace.direction, workspace.identifier);
+    return {};
 }
 
 bool TuiInterception::input_active() const { return editing.has_value() || confirmation.has_value(); }
@@ -213,17 +214,17 @@ void TuiInterception::key(unsigned char value) {
 }
 
 vector<string> TuiInterception::render(vector<string> screen, size_t columns) const {
-    if (screen.size() < 24 || columns < 80) return screen;
+    if (screen.size() < 20 || columns < 80) return screen;
     for (auto& line : screen) line.clear();
-    screen[0] = "m1tmc | INTERCEPT | session " + (session ? to_string(*session) : "none");
+    screen[0] = "Intercept | session " + (session ? to_string(*session) : "none");
     screen[1] = "State: " + string(!workspace.ready ? "unavailable" : workspace.held ? "HELD" : workspace.armed ? "ARMED (one-shot)" : "disabled");
     if (workspace.held || workspace.armed) screen[1] += " | " + selector(workspace.direction, workspace.identifier);
     if (workspace.held) {
         screen[2] = "Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms";
         screen[3] = "Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) + "/" + to_string(workspace.maximum_bytes) + " bytes";
-    } else screen[2] = workspace.armed ? "Waiting for the next matching outgoing packet." : "Select a packet before opening this panel to prefill its direction and ID.";
-    screen[4] = workspace.edited ? "EDITED locally (not sent). f + Enter forwards edits; r resets." : "Original held packet after automatic transforms. e hex | E field | c compare";
-    screen[5] = "Timeout/overflow/disable discards edits and forwards original buffered traffic.";
+    } else screen[2] = workspace.armed ? "Waiting for the next matching outgoing packet." : "a sets a rule. Opening from a selected packet prefills its type.";
+    screen[4] = workspace.edited ? "EDITED locally | f then Enter forwards edits; r resets." : "Outgoing held packet | e hex | E field | c compare";
+    screen[5] = "Timeout/overflow/disable: discard edits and forward originals.";
     if (workspace.last_decision) screen[6] = "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence);
     if (workspace.last_write && workspace.last_write->held_sequence) {
         screen[7] = "Last release of held #" + to_string(*workspace.last_write->held_sequence) + (workspace.last_write->written ? ": written to socket (not Minecraft acceptance)" : ": FAILED: " + workspace.last_write->error);
@@ -240,6 +241,7 @@ vector<string> TuiInterception::render(vector<string> screen, size_t columns) co
     const auto offset = min(detail_offset, lines.size() > count ? lines.size() - count : 0);
     for (size_t index = 0; index < count && offset + index < lines.size(); ++index) screen[8 + index] = lines[offset + index];
     screen[screen.size() - 3] = message;
+    screen[screen.size() - 2] = "e hex | E field | u bytes | [ ] details | Tab session";
     if (editing) {
         const string label = *editing == InterceptionAction::Arm ? "Rule: " : *editing == InterceptionAction::Edit ? "Hex: " : "Field: ";
         const auto available = columns - label.size() - 2;
@@ -249,7 +251,9 @@ vector<string> TuiInterception::render(vector<string> screen, size_t columns) co
         const string action = *confirmation == InterceptionAction::Drop ? "DROP" : *confirmation == InterceptionAction::Disable ? "DISABLE" : workspace.edited ? "FORWARD EDITED" : "FORWARD ORIGINAL";
         screen[screen.size() - 2] = "Enter: " + action + " | session " + to_string(*session) + " sequence " + to_string(confirmed_sequence) + " | Esc cancel";
     }
-    screen.back() = editing ? (*editing == InterceptionAction::Arm ? "Enter arm | Ctrl+U clear | Esc cancel" : "Enter save locally | Ctrl+U clear | Esc cancel") : "Esc back | a rule | f forward | d drop | x off | e hex | E field | c diff | r reset";
+    screen.back() = "a rule | f forward | d drop | x disable | c compare | r reset | Esc packets";
+    if (editing) screen.back() = *editing == InterceptionAction::Arm ? "Enter arm | Ctrl+U clear | Esc cancel" : "Enter save locally | Ctrl+U clear | Esc cancel";
+    else if (confirmation) screen.back() = "Enter confirm | Esc cancel | Minecraft acceptance is not confirmed";
     return screen;
 }
 

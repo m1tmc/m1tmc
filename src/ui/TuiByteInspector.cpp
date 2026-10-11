@@ -302,14 +302,14 @@ void TuiByteInspector::escape(string_view sequence) {
 }
 
 vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
-    if (screen.size() < 24 || columns < 80) return screen;
+    if (screen.size() < 20 || columns < 80) return screen;
     for (auto& line : screen) line.clear();
     const auto& bytes = entry.packet.payload;
     offset = payload_extent() ? min(offset, payload_extent() - 1) : 0;
     const size_t selected = selection_size();
     const auto overlaps = packet_fields_overlapping(fields, offset, selected);
     const auto width = min(columns - 1, size_t{199});
-    screen[0] = "m1tmc | BYTE INSPECTOR | " + string(field_mode ? "FIELDS" : "BYTES") + " | session " + to_string(session) + " | " + label;
+    screen[0] = "BYTE INSPECTOR | " + string(field_mode ? "FIELDS" : "BYTES") + " | session " + to_string(session) + " | " + label;
     screen[1] = "Name: " + packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(entry.packet.identifier) + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes";
     screen[2] = "Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates";
     const auto status = fields.status == StructuredDecodeStatus::Complete ? "complete" : fields.status == StructuredDecodeStatus::Partial ? "partial" : fields.status == StructuredDecodeStatus::Malformed ? "malformed" : "unknown";
