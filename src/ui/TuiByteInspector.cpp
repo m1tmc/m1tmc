@@ -117,7 +117,7 @@ std::optional<PacketDraft> TuiByteInspector::current_draft() const {
 }
 
 void TuiByteInspector::begin_edit() {
-    if (!draft || !access.command || !access.snapshot) { message = "Read-only snapshot. Create a draft to edit its bytes."; return; }
+    if (!draft || !access.change || !access.snapshot) { message = "Read-only snapshot. Create a draft to edit its bytes."; return; }
     const auto current = current_draft();
     if (!current) { message = "Draft deleted or session closed. Return to packets."; return; }
     if (!same_draft(*draft, *current)) { message = "Draft changed. Close and reopen its byte view."; return; }
@@ -158,7 +158,11 @@ void TuiByteInspector::apply_edit() {
     payload.insert(payload.begin() + offset, replacement->begin(), replacement->end());
     auto mapped = make_packet_field_map({entry.packet.identifier, payload}, entry.context);
     if (field_mode && (mapped.status != StructuredDecodeStatus::Complete || !same_fields(fields, mapped))) { message = "Edit changes the field layout. Use byte mode for raw edits."; return; }
-    message = access.command(session, {DraftAction::Edit, draft->id, payload});
+    const auto changed = access.change(session, {DraftAction::Edit, draft->id, payload});
+    if (!changed) {
+        message = changed.error();
+        return;
+    }
     auto updated = current_draft();
     auto expected = *draft;
     expected.packet.payload = payload;

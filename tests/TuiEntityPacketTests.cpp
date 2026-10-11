@@ -13,7 +13,6 @@
 
 namespace {
 
-using m1tmc::DraftAction;
 using m1tmc::DraftCommand;
 using m1tmc::DraftWorkspaceAccess;
 using m1tmc::DraftWorkspaceSnapshot;
@@ -150,14 +149,26 @@ struct Fixture {
     }
 
     DraftWorkspaceAccess draft_access() {
-        return {[this](uint64_t) { return DraftWorkspaceSnapshot{drafts.snapshot(), {}}; }, [this](uint64_t, const PacketHistoryEntry& packet) -> expected<uint64_t, string> {
-            if (!active) return unexpected("Session is no longer active.");
+        DraftWorkspaceAccess result;
+        result.snapshot = [this](uint64_t) {
+            return DraftWorkspaceSnapshot{drafts.snapshot(), {}};
+        };
+        result.create = [this](uint64_t, const PacketHistoryEntry& packet) -> expected<uint64_t, string> {
+            if (!active) {
+                return unexpected("Session is no longer active.");
+            }
             return drafts.create(packet);
-        }, [this](uint64_t, const DraftCommand& command) {
-            if (command.action == DraftAction::Send) ++send_commands;
-            return string("Nothing sent by this fixture.");
-        }};
+        };
+        result.change = [](uint64_t, const DraftCommand&) -> expected<void, string> {
+            return unexpected("Unexpected draft change.");
+        };
+        result.send = [this](uint64_t, uint64_t) -> expected<uint64_t, string> {
+            ++send_commands;
+            return 100;
+        };
+        return result;
     }
+
 };
 
 void timeline(TuiEntities& browser) { browser.open(1); browser.key('\r'); }

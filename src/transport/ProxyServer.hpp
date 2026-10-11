@@ -47,7 +47,8 @@ public:
 
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t number) const;
     std::expected<std::uint64_t, std::string> create_draft(std::uint64_t number, const PacketHistoryEntry& entry);
-    std::string draft_command(std::uint64_t number, const DraftCommand& command);
+    std::expected<void, std::string> change_draft(std::uint64_t number, const DraftCommand& command);
+    std::expected<std::uint64_t, std::string> send_draft(std::uint64_t number, std::uint64_t id);
     std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t number, std::uint64_t draft, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage_mutation(std::uint64_t number, std::string_view batch_id, std::size_t index);
     InterceptionSnapshot interception_snapshot(std::uint64_t number);

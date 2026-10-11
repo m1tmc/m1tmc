@@ -132,7 +132,7 @@ add_library(m1tmc_transport STATIC
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
     src/transport/ProxySessionInterception.cpp
-    src/transport/ProxySessionMutations.cpp
+    src/transport/ProxySessionDrafts.cpp
 )
 target_link_libraries(m1tmc_transport PUBLIC m1tmc_core)
 

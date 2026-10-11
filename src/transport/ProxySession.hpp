@@ -68,7 +68,8 @@ public:
     void enable_history();
     DraftWorkspaceSnapshot draft_snapshot() const;
     std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
-    std::string draft_command(const DraftCommand& command);
+    std::expected<void, std::string> change_draft(const DraftCommand& command);
+    std::expected<std::uint64_t, std::string> send_draft(std::uint64_t id);
     std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t draft, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage_mutation(std::string_view batch_id, std::size_t index);
 

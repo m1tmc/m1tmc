@@ -20,6 +20,11 @@
 
 namespace {
 
+using m1tmc::DraftAction;
+using m1tmc::DraftCommand;
+using m1tmc::DraftWorkspaceAccess;
+using m1tmc::DraftWorkspaceSnapshot;
+using m1tmc::PacketHistoryEntry;
 using m1tmc::PacketDirection;
 using m1tmc::PacketHistory;
 using m1tmc::PacketHistoryFilter;
@@ -30,8 +35,11 @@ using m1tmc::TerminalUi;
 using m1tmc::TuiModel;
 using m1tmc::terminal_text;
 using std::byte;
+using std::expected;
 using std::string;
 using std::string_view;
+using std::uint64_t;
+using std::unexpected;
 using std::vector;
 
 void require(bool condition, string_view message) {
@@ -262,32 +270,47 @@ struct DraftFixture {
     unsigned int sent = 0;
     std::uint64_t sequence = 100;
 
-    m1tmc::DraftWorkspaceAccess access() {
-        return {
-            [this](auto) { return m1tmc::DraftWorkspaceSnapshot{store.snapshot(), sends}; },
-            [this](auto, const auto& entry) { return store.create(entry); },
-            [this](auto, const m1tmc::DraftCommand& command) -> string {
-                if (command.action == m1tmc::DraftAction::EditField) {
-                    const auto changed = store.edit_field(command.id, command.expression);
-                    return changed ? "Field updated. Nothing sent." : changed.error();
-                }
-                if (command.action == m1tmc::DraftAction::Delete) return store.erase(command.id) ? "Draft deleted." : "Missing draft.";
-                if (command.action == m1tmc::DraftAction::Edit || command.action == m1tmc::DraftAction::Reset) {
-                    const auto changed = command.action == m1tmc::DraftAction::Edit ? store.edit(command.id, command.payload) : store.reset(command.id);
-                    return changed ? "Draft updated. Nothing sent." : changed.error();
-                }
-                ++sent;
-                auto queued = packet(++sequence, PacketDirection::ClientToServer, 0x34);
-                queued.injected = true;
-                queued.draft_id = command.id;
-                m1tmc::track_draft_send(sends, queued);
-                PlayPacketEvent delivered;
-                delivered.delivery = m1tmc::PlayPacketDelivery{sequence, true, {}};
-                m1tmc::track_draft_send(sends, delivered);
-                return "Send " + std::to_string(sequence) + " queued. Minecraft acceptance is not confirmed.";
-            }
+    DraftWorkspaceAccess access() {
+        DraftWorkspaceAccess result;
+        result.snapshot = [this](uint64_t) {
+            return DraftWorkspaceSnapshot{store.snapshot(), sends};
         };
+        result.create = [this](uint64_t, const PacketHistoryEntry& entry) {
+            return store.create(entry);
+        };
+        result.change = [this](uint64_t, const DraftCommand& command) -> expected<void, string> {
+            switch (command.action) {
+                case DraftAction::EditField:
+                    return store.edit_field(command.id, command.expression);
+                case DraftAction::Edit:
+                    return store.edit(command.id, command.payload);
+                case DraftAction::Reset:
+                    return store.reset(command.id);
+                case DraftAction::Delete:
+                    if (!store.erase(command.id)) {
+                        return unexpected("Missing draft.");
+                    }
+                    return {};
+            }
+            return unexpected("Unexpected draft action.");
+        };
+        result.send = [this](uint64_t, uint64_t id) -> expected<uint64_t, string> {
+            if (!store.find(id)) {
+                return unexpected("Missing draft.");
+            }
+            ++sent;
+            PlayPacketEvent queued = packet(++sequence, PacketDirection::ClientToServer, 0x34);
+            queued.injected = true;
+            queued.draft_id = id;
+            m1tmc::track_draft_send(sends, queued);
+            PlayPacketEvent delivered;
+            delivered.delivery = m1tmc::PlayPacketDelivery{sequence, true, {}};
+            m1tmc::track_draft_send(sends, delivered);
+            return sequence;
+        };
+        return result;
     }
+
 };
 
 void test_repeater() {
@@ -364,6 +387,34 @@ void test_repeater() {
 
 bool contains_line(const vector<string>& lines, string_view text) {
     return std::any_of(lines.begin(), lines.end(), [&](const string& line) { return line.find(text) != string::npos; });
+}
+
+void test_rejected_unchanged_edits() {
+    DraftFixture fixture;
+    DraftWorkspaceAccess access = fixture.access();
+    access.change = [](uint64_t, const DraftCommand&) -> expected<void, string> {
+        return unexpected("Fixture rejected the edit.");
+    };
+
+    m1tmc::TuiRepeater repeater(access);
+    repeater.refresh(1);
+    const PacketHistoryEntry original{7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    repeater.create(original);
+    repeater.key('J');
+    repeater.key(19);
+    require(repeater.input_active(), "A rejected unchanged document must keep its editor open.");
+    require(contains_line(repeater.render(vector<string>(24), 120), "Fixture rejected the edit."), "A document rejection must display the backend error.");
+    require(fixture.store.find(1)->packet.payload == original.packet.payload && fixture.sent == 0, "Rejected documents must preserve the draft and send nothing.");
+    repeater.key(27);
+
+    m1tmc::TuiByteInspector inspector;
+    require(inspector.open_draft(1, *fixture.store.find(1), access), "The draft byte view must open.");
+    inspector.field_mode = false;
+    inspector.key('e');
+    inspector.key('\r');
+    require(inspector.input_active(), "A rejected unchanged byte edit must keep its editor open.");
+    require(contains_line(inspector.render(vector<string>(24), 120), "Fixture rejected the edit."), "Byte editing must display a backend rejection instead of reporting a save.");
+    require(fixture.store.find(1)->packet.payload == original.packet.payload && fixture.sent == 0, "Rejected byte edits must preserve the draft and send nothing.");
 }
 
 void test_document_repeater() {
@@ -899,6 +950,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
         history.record(digging);
     }
     vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}, {2, ProtocolState::Play, 772, true, true}};
+    unsigned int total_sends = 0;
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
     boost::asio::signal_set signals(context, SIGINT, SIGTERM);
@@ -920,9 +972,11 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
         std::cout << "Remote log: \x1b[31m control sequence\n";
         ui.start();
         context.run();
+        total_sends = drafts.sent;
         if (mutations) require(drafts.sent == 0, "Mutation preview fixture must not send packets.");
     }
     require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Terminal descriptor flags must be restored.");
+    std::cout << "Draft sends: " << total_sends << '\n';
     std::cout << (mutations ? "Mutation terminal restored. No sends.\n" : "Terminal restored.\n");
 }
 
@@ -1035,7 +1089,8 @@ int main(int count, char** arguments) {
         test_raw_byte_edits();
         test_structured_inspection_view();
         test_typed_repeater_edit();
-        test_document_repeater();
+        test_rejected_unchanged_edits();
+    test_document_repeater();
         test_document_unicode_display();
         test_document_selection();
         test_packet_json_repeater();

@@ -20,6 +20,7 @@ using std::runtime_error;
 using std::string;
 using std::string_view;
 using std::to_string;
+using std::uint64_t;
 using std::vector;
 
 ProxyApplication::ProxyApplication(ProxyOptions options) : options(move(options)), signals(context, SIGINT, SIGTERM) {}
@@ -111,10 +112,20 @@ void ProxyApplication::start_ui() {
     scripts.stop = [this] { return experiment->stop(); };
     scripts.status = [this] { return experiment->status(); };
     scripts.trace = [this] { return script_trace; };
+    ProxyServer* server = proxy.get();
     DraftWorkspaceAccess drafts;
-    drafts.snapshot = [this](auto number) { return proxy->draft_snapshot(number); };
-    drafts.create = [this](auto number, const auto& entry) { return proxy->create_draft(number, entry); };
-    drafts.command = [this](auto number, const auto& command) { return proxy->draft_command(number, command); };
+    drafts.snapshot = [server](uint64_t number) {
+        return server->draft_snapshot(number);
+    };
+    drafts.create = [server](uint64_t number, const PacketHistoryEntry& entry) {
+        return server->create_draft(number, entry);
+    };
+    drafts.change = [server](uint64_t number, const DraftCommand& command) {
+        return server->change_draft(number, command);
+    };
+    drafts.send = [server](uint64_t number, uint64_t id) {
+        return server->send_draft(number, id);
+    };
     InterceptionWorkspaceAccess interception;
     interception.snapshot = [this](auto number) { return proxy->interception_snapshot(number); };
     interception.command = [this](auto number, const auto& command) { return proxy->interception_command(number, command); };

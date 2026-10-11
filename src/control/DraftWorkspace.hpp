@@ -6,7 +6,12 @@
 
 namespace m1tmc {
 
-enum class DraftAction { Edit, EditField, Reset, Delete, Send };
+enum class DraftAction {
+    Edit,
+    EditField,
+    Reset,
+    Delete
+};
 
 struct DraftCommand {
     DraftAction action;
@@ -30,7 +35,8 @@ struct DraftWorkspaceSnapshot {
 struct DraftWorkspaceAccess {
     std::function<DraftWorkspaceSnapshot(std::uint64_t)> snapshot;
     std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const PacketHistoryEntry&)> create;
-    std::function<std::string(std::uint64_t, const DraftCommand&)> command;
+    std::function<std::expected<void, std::string>(std::uint64_t, const DraftCommand&)> change;
+    std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, std::uint64_t)> send;
 };
 
 void track_draft_send(std::deque<DraftSendStatus>& sends, const PlayPacketEvent& event);

@@ -32,6 +32,7 @@ using boost::system::error_code;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::AgentKeyStore;
 using m1tmc::Difficulty;
+using m1tmc::DraftAction;
 using m1tmc::HandshakeIntent;
 using m1tmc::InterceptionAction;
 using m1tmc::MinecraftPacket;
@@ -231,6 +232,20 @@ void test_encrypted_stream_and_interception() {
     require(slot != history.entries.end() && slot->packet.payload == vector<byte>{byte{0}, byte{5}}, "History must retain original client bytes before transformations.");
     require(difficulty != history.entries.end() && difficulty->packet.payload == vector<byte>{byte{1}, byte{1}}, "History must retain original server bytes before transformations.");
 
+    const auto created = fixture.server.create_draft(1, *slot);
+    require(created.has_value(), "An original captured packet must create an independent draft.");
+    const auto rejected = fixture.server.change_draft(1, {DraftAction::Edit, *created, {byte{0}, byte{9}}, {}});
+    require(!rejected, "Invalid draft edits must return an error without sending.");
+    const auto edited = fixture.server.change_draft(1, {DraftAction::EditField, *created, {}, "slotId=8"});
+    require(edited.has_value(), "Typed draft edits must save locally.");
+    require(fixture.server.draft_snapshot(1).sends.empty(), "Creating and editing a draft must not queue a send.");
+    const auto sent = fixture.server.send_draft(1, *created);
+    require(sent.has_value(), "The explicit send operation must return its queued sequence.");
+    fixture.expect_upstream(framed({0x34, {byte{0}, byte{8}}}, COMPRESSION));
+    const auto drafts = fixture.server.draft_snapshot(1);
+    require(drafts.drafts.front().original_payload == vector<byte>{byte{0}, byte{5}}, "Draft edits and sends must preserve the captured original.");
+    require(drafts.sends.size() == 1 && drafts.sends.front().sequence == *sent && drafts.sends.front().written == true, "A socket write must update only its matching draft send.");
+
     fixture.server.interception_command(1, {InterceptionAction::Arm, C2S, 0x34, 0, 30000});
     const auto follower = framed({0x7fff, {byte{92}}}, COMPRESSION);
     fixture.client_packet(joined(framed({0x34, {byte{0}, byte{7}}}, COMPRESSION), follower));
@@ -238,6 +253,7 @@ void test_encrypted_stream_and_interception() {
     const auto held = fixture.server.interception_snapshot(1);
     require(held.held && held.held->packet.payload == vector<byte>{byte{0}, byte{2}}, "Interception must select the outgoing transformed packet and retain its followers.");
     require(!fixture.server.script_send(1, {0x34, {byte{0}, byte{8}}}, C2S), "Injection must stay blocked in a held direction.");
+    require(!fixture.server.send_draft(1, *created), "Draft sends must also stay blocked in a held direction.");
     const auto injection = fixture.server.script_send(1, {0x0a, {byte{2}, byte{0}}}, S2C);
     require(injection.has_value(), "The opposite direction must remain injectable during a hold.");
     fixture.expect_client(framed({0x0a, {byte{2}, byte{0}}}, COMPRESSION));

@@ -4,6 +4,8 @@
 
 #include <expected>
 #include <map>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace m1tmc {
@@ -28,6 +30,7 @@ public:
     std::vector<PacketDraft> snapshot() const;
 
 private:
+    static constexpr std::size_t MAXIMUM_PAYLOAD_BYTES = 64 * 1024;
     std::map<std::uint64_t, PacketDraft> drafts;
     std::size_t maximum_drafts;
     std::size_t maximum_bytes;

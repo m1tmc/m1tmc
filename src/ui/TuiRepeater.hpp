@@ -26,8 +26,20 @@ public:
     std::string message;
 
 private:
+    enum class InputMode {
+        None,
+        HexEdit,
+        FieldEdit,
+        SendConfirmation
+    };
+
     const PacketDraft* selected_draft() const;
-    void execute(DraftAction action, std::vector<std::byte> payload = {}, std::string expression = {});
+    bool change_selected(DraftAction action, std::vector<std::byte> payload = {}, std::string expression = {});
+    void send_selected();
+    void apply_document();
+    void edit_key(unsigned char value);
+    std::string describe_draft(const PacketDraft& draft) const;
+    std::string describe_send(std::uint64_t id) const;
     void reload();
 
     TuiDocumentEditor document;
@@ -37,9 +49,7 @@ private:
     std::optional<std::uint64_t> selected;
     std::size_t detail_offset = 0;
     bool comparing = false;
-    bool editing = false;
-    bool editing_field = false;
-    bool confirming = false;
+    InputMode input_mode = InputMode::None;
     std::string input;
 };
 

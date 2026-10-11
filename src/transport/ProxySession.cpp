@@ -626,57 +626,11 @@ EntityHistorySnapshot ProxySession::entity_history_snapshot(int32_t id, uint64_t
     return entity_tracker ? entity_tracker->history(id, generation) : EntityHistorySnapshot{};
 }
 
-DraftWorkspaceSnapshot ProxySession::draft_snapshot() const {
-    return {packet_drafts.snapshot(), draft_sends};
-}
-
 expected<PacketHistoryEntry, string> ProxySession::packet_snapshot(uint64_t sequence) const {
     if (connection_closed) return unexpected("Session is no longer active.");
     const auto packet = packet_history ? packet_history->find(sequence) : nullopt;
     if (!packet) return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
     return *packet;
-}
-
-expected<uint64_t, string> ProxySession::create_draft(const PacketHistoryEntry& entry) {
-    if (connection_closed || entry.context.protocol_version != client_protocol_version || entry.context.state != protocol_state) {
-        return unexpected("Packet context no longer matches the active session.");
-    }
-    return packet_drafts.create(entry);
-}
-
-string ProxySession::draft_command(const DraftCommand& command) {
-    if (connection_closed) return "Session is no longer active.";
-    switch (command.action) {
-        case DraftAction::EditField: {
-            const auto result = packet_drafts.edit_field(command.id, command.expression);
-            if (!result) return result.error();
-            return "Field updated. Nothing sent.";
-        }
-        case DraftAction::Edit: {
-            const auto result = packet_drafts.edit(command.id, command.payload);
-            if (!result) return result.error();
-            return "Draft updated. Nothing sent.";
-        }
-        case DraftAction::Reset: {
-            const auto result = packet_drafts.reset(command.id);
-            if (!result) return result.error();
-            return "Draft restored to its original payload. Nothing sent.";
-        }
-        case DraftAction::Delete:
-            return packet_drafts.erase(command.id) ? "Draft deleted." : "Draft does not exist in this session.";
-        case DraftAction::Send:
-            break;
-        default:
-            return "Unsupported draft action.";
-    }
-    const auto draft = packet_drafts.find(command.id);
-    if (!draft) return "Draft does not exist in this session.";
-    if (draft->context.protocol_version != client_protocol_version || draft->context.state != protocol_state) {
-        return "Draft context no longer matches the active session.";
-    }
-    const auto sent = queue_injected_packet(draft->packet, draft->context.direction, draft->source_sequence, draft->id);
-    if (!sent) return sent.error();
-    return "Send " + to_string(*sent) + " queued. Minecraft acceptance is not confirmed.";
 }
 
 void ProxySession::enable_history() {

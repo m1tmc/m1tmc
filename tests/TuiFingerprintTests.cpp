@@ -23,6 +23,7 @@ namespace {
 using boost::asio::io_context;
 using boost::asio::signal_set;
 using boost::asio::steady_timer;
+using m1tmc::DraftCommand;
 using m1tmc::DraftWorkspaceAccess;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintFindingKind;
@@ -44,6 +45,7 @@ using std::byte;
 using std::cerr;
 using std::cout;
 using std::exception;
+using std::expected;
 using std::int32_t;
 using std::int64_t;
 using std::move;
@@ -54,6 +56,7 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::uint64_t;
+using std::unexpected;
 using std::vector;
 
 void require(bool condition, string_view message) {
@@ -121,7 +124,14 @@ struct Fixture {
 
     DraftWorkspaceAccess drafts() {
         DraftWorkspaceAccess result;
-        result.command = [this](auto, const auto&) { ++draft_commands; return string("Unexpected draft command."); };
+        result.change = [this](uint64_t, const DraftCommand&) -> expected<void, string> {
+            ++draft_commands;
+            return unexpected("Unexpected draft change.");
+        };
+        result.send = [this](uint64_t, uint64_t) -> expected<uint64_t, string> {
+            ++draft_commands;
+            return unexpected("Unexpected draft send.");
+        };
         return result;
     }
 };

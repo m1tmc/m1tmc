@@ -19,6 +19,7 @@ using m1tmc::InterceptionSnapshot;
 using m1tmc::InterceptionWorkspaceAccess;
 using m1tmc::PacketDirection;
 using m1tmc::PacketDraftStore;
+using m1tmc::PacketHistoryEntry;
 using m1tmc::PacketHistory;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
@@ -28,10 +29,12 @@ using m1tmc::TerminalLog;
 using m1tmc::TuiWorkspace;
 using std::array;
 using std::byte;
+using std::expected;
 using std::size_t;
 using std::string;
 using std::string_view;
 using std::uint64_t;
+using std::unexpected;
 using std::vector;
 
 constexpr array<string_view, 8> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~"};
@@ -80,28 +83,35 @@ struct Fixture {
     }
 
     DraftWorkspaceAccess draft_access() {
-        return {[this](auto) { return DraftWorkspaceSnapshot{drafts.snapshot(), {}}; }, [this](auto, const auto& entry) { return drafts.create(entry); }, [this](uint64_t number, const DraftCommand& command) {
+        DraftWorkspaceAccess result;
+        result.snapshot = [this](uint64_t) {
+            return DraftWorkspaceSnapshot{drafts.snapshot(), {}};
+        };
+        result.create = [this](uint64_t, const PacketHistoryEntry& entry) {
+            return drafts.create(entry);
+        };
+        result.change = [this](uint64_t, const DraftCommand& command) -> expected<void, string> {
             switch (command.action) {
-                case DraftAction::Send:
-                    ++sends;
-                    last_send_session = number;
-                    return string("Queued; Minecraft acceptance unknown.");
-                case DraftAction::Delete: return drafts.erase(command.id) ? string("Deleted.") : string("Missing draft.");
-                case DraftAction::Edit: {
-                    const auto result = drafts.edit(command.id, command.payload);
-                    return result ? string("Updated locally.") : result.error();
-                }
-                case DraftAction::EditField: {
-                    const auto result = drafts.edit_field(command.id, command.expression);
-                    return result ? string("Updated locally.") : result.error();
-                }
-                case DraftAction::Reset: {
-                    const auto result = drafts.reset(command.id);
-                    return result ? string("Reset locally.") : result.error();
-                }
+                case DraftAction::Edit:
+                    return drafts.edit(command.id, command.payload);
+                case DraftAction::EditField:
+                    return drafts.edit_field(command.id, command.expression);
+                case DraftAction::Reset:
+                    return drafts.reset(command.id);
+                case DraftAction::Delete:
+                    if (!drafts.erase(command.id)) {
+                        return unexpected("Missing draft.");
+                    }
+                    return {};
             }
-            return string{};
-        }};
+            return unexpected("Unexpected draft action.");
+        };
+        result.send = [this](uint64_t number, uint64_t) -> expected<uint64_t, string> {
+            ++sends;
+            last_send_session = number;
+            return 100;
+        };
+        return result;
     }
 
     InterceptionWorkspaceAccess interception_access() {

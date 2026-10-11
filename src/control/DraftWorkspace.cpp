@@ -1,19 +1,41 @@
 #include "control/DraftWorkspace.hpp"
-#include <algorithm>
 
 namespace m1tmc {
 
-void track_draft_send(std::deque<DraftSendStatus>& sends, const PlayPacketEvent& event) {
+using std::deque;
+using std::nullopt;
+using std::size_t;
+
+namespace {
+
+constexpr size_t MAXIMUM_TRACKED_SENDS = 64;
+constexpr size_t MAXIMUM_ERROR_LENGTH = 512;
+
+}
+
+void track_draft_send(deque<DraftSendStatus>& sends, const PlayPacketEvent& event) {
     if (event.delivery) {
-        const auto found = std::find_if(sends.begin(), sends.end(), [&event](const auto& send) { return send.sequence == event.delivery->send_sequence; });
-        if (found != sends.end() && !found->written.has_value()) {
-            found->written = event.delivery->written;
-            found->error = event.delivery->error.substr(0, 512);
+        const PlayPacketDelivery& delivery = *event.delivery;
+        for (DraftSendStatus& send : sends) {
+            if (send.sequence != delivery.send_sequence) {
+                continue;
+            }
+            if (!send.written.has_value()) {
+                send.written = delivery.written;
+                send.error = delivery.error.substr(0, MAXIMUM_ERROR_LENGTH);
+            }
+            return;
         }
-    } else if (event.injected && event.draft_id) {
-        if (sends.size() == 64) sends.pop_front();
-        sends.push_back({event.sequence, *event.draft_id, std::nullopt, {}});
+        return;
     }
+
+    if (!event.injected || !event.draft_id) {
+        return;
+    }
+    if (sends.size() == MAXIMUM_TRACKED_SENDS) {
+        sends.pop_front();
+    }
+    sends.push_back({event.sequence, *event.draft_id, nullopt, {}});
 }
 
 }

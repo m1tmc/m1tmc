@@ -85,10 +85,20 @@ expected<uint64_t, string> ProxyServer::create_draft(uint64_t number, const Pack
     return session->create_draft(entry);
 }
 
-string ProxyServer::draft_command(uint64_t number, const DraftCommand& command) {
+expected<void, string> ProxyServer::change_draft(uint64_t number, const DraftCommand& command) {
     const auto session = active_session(number);
-    if (!session) return "Session is no longer active.";
-    return session->draft_command(command);
+    if (!session) {
+        return unexpected("Session is no longer active.");
+    }
+    return session->change_draft(command);
+}
+
+expected<uint64_t, string> ProxyServer::send_draft(uint64_t number, uint64_t id) {
+    const auto session = active_session(number);
+    if (!session) {
+        return unexpected("Session is no longer active.");
+    }
+    return session->send_draft(id);
 }
 
 expected<PacketMutationBatch, string> ProxyServer::generate_mutations(uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
