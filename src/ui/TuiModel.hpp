@@ -51,5 +51,6 @@ private:
 };
 
 std::string terminal_text(std::string_view text, std::size_t maximum);
+std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);
 
 }

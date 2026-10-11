@@ -8,7 +8,6 @@ namespace m1tmc {
 using boost::system::error_code;
 using std::move;
 using std::size_t;
-using std::to_string;
 using std::vector;
 
 InterceptionSnapshot ProxySession::interception_snapshot() {

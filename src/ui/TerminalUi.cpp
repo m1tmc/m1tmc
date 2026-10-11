@@ -40,11 +40,9 @@ using std::make_unique;
 using std::move;
 using std::size_t;
 using std::streambuf;
-using std::streamsize;
 using std::string;
 using std::string_view;
 using std::unique_ptr;
-using std::vector;
 
 namespace {
 

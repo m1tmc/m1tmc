@@ -13,7 +13,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;

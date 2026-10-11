@@ -1,4 +1,4 @@
-#include "control/EntityInspection.hpp"
+#include "research/EntityTracker.hpp"
 #include "research/EntityTracker.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
@@ -130,7 +130,7 @@ void test_identity_and_reuse() {
     tracker.record(profiles(1, {{1, "Alice"}}));
     tracker.record(spawn(2, 42, 1));
     const auto alice = current(tracker, 42);
-    require(alice.name == "Alice" && alice.uuid == "00000000-0000-0000-0000-000000000001" && alice.type_id == 3, "Spawn UUID must resolve a preceding player profile without inferring entity types.\n" + m1tmc::describe_entities(tracker.snapshot()));
+    require(alice.name == "Alice" && alice.uuid == "00000000-0000-0000-0000-000000000001" && alice.type_id == 3, "Spawn UUID must resolve a preceding player profile without inferring entity types.");
     require(alice.name_source == "player_info" && alice.name_sequence == 1, "Names must retain their packet evidence.");
     tracker.record(move(3, 42));
     require(current(tracker, 42).last_sequence == 3, "Movement must update the same lifetime.");
@@ -285,7 +285,7 @@ void test_source_policy_and_validation() {
     tracker.record(trailing);
     tracker.record(spawn(8, -1, 8));
     tracker.record(packet(9, "entity_metadata", {byte{5}, byte{255}}));
-    require(tracker.snapshot().matches == 1 && tracker.snapshot().stats.skipped_packets == 4 && tracker.snapshot().stats.partial_references == 1, "Malformed packets must not mutate identity state; undecoded metadata must retain only a validated entity-ID reference.\n" + m1tmc::describe_entities(tracker.snapshot()));
+    require(tracker.snapshot().matches == 1 && tracker.snapshot().stats.skipped_packets == 4 && tracker.snapshot().stats.partial_references == 1, "Malformed packets must not mutate identity state; undecoded metadata must retain only a validated entity-ID reference.");
     require(tracker.history(5).entries.front().packet_name == "entity_metadata" && tracker.history(5).entries.front().action == "partial_reference", "Metadata with an undecoded body must be labeled as a partial reference.");
 }
 

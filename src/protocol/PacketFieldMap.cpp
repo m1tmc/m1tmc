@@ -5,7 +5,6 @@
 
 namespace m1tmc {
 
-using std::min;
 using std::move;
 using std::size_t;
 using std::string;

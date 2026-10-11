@@ -23,6 +23,8 @@ public:
 
 private:
     void apply_input();
+    void generate_cases();
+    void save_batch();
     void describe_selection();
     MutationWorkspaceAccess access;
     std::filesystem::path script_directory;

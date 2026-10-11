@@ -1,11 +1,10 @@
 #include "ui/TuiRepeater.hpp"
 #include "ui/TuiModel.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/PacketHex.hpp"
 
 #include <algorithm>
 #include <charconv>
-#include <iomanip>
-#include <sstream>
 #include <utility>
 
 namespace m1tmc {
@@ -16,32 +15,12 @@ using std::find_if;
 using std::min;
 using std::move;
 using std::nullopt;
-using std::ostringstream;
 using std::size_t;
 using std::string;
 using std::string_view;
 using std::to_string;
 using std::unexpected;
 using std::vector;
-
-namespace {
-string hex_payload(const vector<byte>& payload) {
-    ostringstream text;
-    for (const auto value : payload) text << std::hex << std::setfill('0') << std::setw(2) << std::to_integer<unsigned int>(value);
-    return payload.empty() ? "-" : text.str();
-}
-
-vector<string> wrap(string_view text, size_t width) {
-    vector<string> lines;
-    while (!text.empty()) {
-        const size_t count = min(width, min(text.size(), text.find('\n')));
-        lines.emplace_back(text.substr(0, count));
-        text.remove_prefix(count);
-        if (!text.empty() && text.front() == '\n') text.remove_prefix(1);
-    }
-    return lines;
-}
-}
 
 expected<vector<byte>, string> parse_draft_hex(string_view text) {
     if (text == "-") return vector<byte>{};
@@ -216,7 +195,7 @@ void TuiRepeater::key(unsigned char value) {
         input.clear();
         editing = editing_field = true;
     } else if (value == 'e') {
-        input = hex_payload(draft->packet.payload);
+        input = draft->packet.payload.empty() ? "-" : encode_packet_hex(draft->packet.payload);
         editing = true;
     } else if (value == 's') confirming = true;
     else if (value == 'c') {
@@ -251,7 +230,7 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
         const auto sent = find_if(workspace.sends.rbegin(), workspace.sends.rend(), [draft](const auto& send) { return send.draft_id == draft->id; });
         if (sent != workspace.sends.rend()) screen[3] = "Send " + to_string(sent->sequence) + ": " + (!sent->written ? "queued" : *sent->written ? "written to socket" : "failed: " + sent->error) + " | acceptance unknown";
     }
-    const auto details = wrap(detail, right_width);
+    const auto details = wrap_terminal_lines(detail, right_width);
     const size_t start = min(detail_offset, details.size() > body_rows ? details.size() - body_rows : 0);
     auto pane = [left_width, right_width](string_view left, string_view right) {
         auto text = terminal_text(left, left_width);

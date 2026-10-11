@@ -244,7 +244,7 @@ void test_log_view() {
     const auto snapshot = log.snapshot();
     require(snapshot.lines.size() == 256 && snapshot.discarded == 45 && snapshot.truncated == 1 && snapshot.lines.back().size() == 512, "Log retention must bound both line count and line length.");
     m1tmc::TerminalLogView view;
-    view.toggle(log);
+    view.reset();
     view.navigate(-20, log);
     const auto frozen = view.render(vector<string>(24), log);
     output << "NEW LOG LINE\n";

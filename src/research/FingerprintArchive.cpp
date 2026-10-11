@@ -22,7 +22,6 @@ using std::filesystem::path;
 using std::int32_t;
 using std::int64_t;
 using std::move;
-using std::nullopt;
 using std::runtime_error;
 using std::size_t;
 using std::string;

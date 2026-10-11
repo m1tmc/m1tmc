@@ -48,12 +48,10 @@ void TerminalLog::append(char value) {
     }
 }
 
-void TerminalLogView::toggle(TerminalLog& log) {
-    visible = !visible;
+void TerminalLogView::reset() {
     paused = false;
     offset = 0;
     frozen = {};
-    if (visible) frozen = log.snapshot();
 }
 
 void TerminalLogView::navigate(int amount, TerminalLog& log) {

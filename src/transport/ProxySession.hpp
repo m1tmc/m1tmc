@@ -35,6 +35,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace m1tmc {
@@ -76,30 +78,13 @@ public:
     void set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, std::uint64_t session);
 
 private:
-    std::function<void()> closed_callback;
-    PacketReplacement script_replacement;
-    ReplacementCompletion replacement_completion;
-    std::function<void(const PlayPacketEvent&)> packet_observer;
-    std::shared_ptr<FingerprintCollector> fingerprint_collector;
-    std::uint64_t fingerprint_session = 0;
     void observe_fingerprint(const MinecraftFrame& frame);
-    static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
-    static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
-    
     void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void schedule_interception_timeout();
     void cancel_interception_timeout();
     std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
-    PacketInterception interception;
-    std::optional<PlayPacketInterception> last_interception_decision;
-    std::optional<PlayPacketDelivery> last_interception_write;
     void start_relay();
     void publish_event(PlayPacketEvent event);
-    std::optional<PacketHistory> packet_history;
-    std::optional<EntityTracker> entity_tracker;
-    PacketDraftStore packet_drafts;
-    MutationWorkspace mutation_workspace;
-    std::deque<DraftSendStatus> draft_sends;
     void queue_write(PacketDirection direction, std::vector<std::byte> data, std::function<void(const boost::system::error_code&, std::size_t)> completion);
     void start_write(PacketDirection direction);
     void read_from_client();
@@ -108,8 +93,7 @@ private:
     void handle_server_read(const boost::system::error_code& error, std::size_t received_byte_count);
     void handle_server_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
     void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
-    void inspect_client_data(std::span<const std::byte> received_data);
-    void inspect_server_data(std::span<const std::byte> received_data);
+    void inspect_received_data(std::span<const std::byte> received_data, PacketDirection direction);
     void inspect_client_status_frame(const MinecraftFrame& frame);
     void close_connection();
     void disable_frame_inspection();
@@ -120,9 +104,7 @@ private:
     void forward_server_receive_buffer_to_client(std::size_t received_byte_count);
     void forward_transformed_server_data_to_client(std::vector<std::byte> transformed_data);
     void inspect_client_login_frame(const MinecraftFrame& frame);
-    void process_server_login_data(std::span<const std::byte> received_data);
     void inspect_client_configuration_frame(const MinecraftFrame& frame);
-    void process_server_configuration_data(std::span<const std::byte> received_data);
     void process_initial_client_handshake_data(std::span<const std::byte> received_data);
     void forward_transformed_client_data_to_server(std::vector<std::byte> transformed_data);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
@@ -130,12 +112,26 @@ private:
     void inspect_server_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
     void inspect_server_configuration_frame(const MinecraftFrame& frame);
-    std::optional<std::vector<std::byte>> process_agent_client_encrypted_data(std::span<const std::byte> encrypted_data);
-    std::optional<std::vector<std::byte>> process_agent_client_plaintext_data(std::span<const std::byte> plaintext_data);
-    std::optional<std::vector<std::byte>> process_agent_server_encrypted_data(std::span<const std::byte> encrypted_data);
-    std::optional<std::vector<std::byte>> process_agent_server_plaintext_data(std::span<const std::byte> plaintext_data);
+    std::optional<std::vector<std::byte>> process_intercepted_data(std::span<const std::byte> plaintext_data, PacketDirection direction);
+    std::optional<std::vector<std::byte>> process_agent_encrypted_data(std::span<const std::byte> encrypted_data, PacketDirection direction);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
 
+    std::function<void()> closed_callback;
+    PacketReplacement script_replacement;
+    ReplacementCompletion replacement_completion;
+    std::function<void(const PlayPacketEvent&)> packet_observer;
+    std::shared_ptr<FingerprintCollector> fingerprint_collector;
+    std::uint64_t fingerprint_session = 0;
+    static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
+    static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
+    PacketInterception interception;
+    std::optional<PlayPacketInterception> last_interception_decision;
+    std::optional<PlayPacketDelivery> last_interception_write;
+    std::optional<PacketHistory> packet_history;
+    std::optional<EntityTracker> entity_tracker;
+    PacketDraftStore packet_drafts;
+    MutationWorkspace mutation_workspace;
+    std::deque<DraftSendStatus> draft_sends;
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;
     boost::asio::steady_timer interception_timer;

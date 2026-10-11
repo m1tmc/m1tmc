@@ -40,18 +40,6 @@ string identifier_text(int32_t identifier) {
     return text.str();
 }
 
-vector<string> wrapped(string_view text, size_t width) {
-    vector<string> lines;
-    while (!text.empty()) {
-        const auto newline = text.find('\n');
-        const auto count = min(width, newline == string_view::npos ? text.size() : newline);
-        lines.emplace_back(text.substr(0, count));
-        text.remove_prefix(count);
-        if (!text.empty() && text.front() == '\n') text.remove_prefix(1);
-    }
-    return lines;
-}
-
 }
 
 string terminal_text(string_view text, size_t maximum) {
@@ -62,6 +50,19 @@ string terminal_text(string_view text, size_t maximum) {
         result.push_back(character >= 32 && character <= 126 ? static_cast<char>(character) : '?');
     }
     return result;
+}
+
+vector<string> wrap_terminal_lines(string_view text, size_t width) {
+    vector<string> lines;
+    if (width == 0) return lines;
+    while (!text.empty()) {
+        const auto newline = text.find('\n');
+        const auto count = min(width, newline == string_view::npos ? text.size() : newline);
+        lines.emplace_back(text.substr(0, count));
+        text.remove_prefix(count);
+        if (!text.empty() && text.front() == '\n') text.remove_prefix(1);
+    }
+    return lines;
 }
 
 void TuiModel::reset_view() {
@@ -338,7 +339,7 @@ vector<string> TuiModel::render(size_t columns, size_t rows) const {
         const auto& entry = history.entries[selected];
         detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
         detail.push_back(to_string(entry.packet.payload.size()) + "B original payload");
-        const auto fields = wrapped(describe_packet(entry.packet, entry.context), right_width);
+        const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), right_width);
         detail.insert(detail.end(), fields.begin(), fields.end());
     } else {
         detail.push_back("No matching packets.");

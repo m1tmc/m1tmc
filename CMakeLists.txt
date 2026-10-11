@@ -56,7 +56,6 @@ add_library(m1tmc_core STATIC
     src/codec/VarInt.cpp
 
     src/control/DraftWorkspace.cpp
-    src/control/EntityInspection.cpp
     src/control/ExperimentFlow.cpp
     src/control/ExperimentRunner.cpp
     src/control/ExperimentScript.cpp
@@ -145,6 +144,7 @@ add_library(m1tmc_ui STATIC
     src/ui/TuiDocumentEditor.cpp
     src/ui/TuiEntities.cpp
     src/ui/TuiFingerprint.cpp
+    src/ui/TuiHelp.cpp
     src/ui/TuiInterception.cpp
     src/ui/TuiModel.cpp
     src/ui/TuiMutations.cpp
@@ -225,6 +225,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(custom_payload_tests tests/CustomPayloadTests.cpp m1tmc_core)
     m1tmc_add_test(experiment_tests tests/ExperimentTests.cpp m1tmc_core)
     m1tmc_add_test(application_tests tests/ApplicationTests.cpp m1tmc_app)
+    m1tmc_add_test(proxy_stream_tests tests/ProxyStreamTests.cpp m1tmc_transport)
 
-    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests PROPERTIES TIMEOUT 15)
+    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests proxy_stream_tests PROPERTIES TIMEOUT 15)
 endif()

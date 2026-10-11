@@ -64,10 +64,8 @@ void TuiWorkspace::select_page(Page next) {
     if (next != Page::Entities) entities.close();
     if (next != Page::Server) fingerprint.close();
     if (next == Page::Logs && page != next) {
-        log_view.visible = false;
-        log_view.toggle(logs);
+        log_view.reset();
     }
-    log_view.visible = next == Page::Logs;
     if (next != Page::Packets) model.paused = true;
     if (next == Page::Packets && model.bookmarks_only) model.toggle_bookmarks();
     page = next;
@@ -308,41 +306,6 @@ bool TuiWorkspace::key(unsigned char value) {
         }
     }
     return false;
-}
-
-vector<string> TuiWorkspace::help_lines() const {
-    vector<string> lines{"Esc cancels an edit first; otherwise it returns to packets.", "? closes help. q or Ctrl+D quits; Ctrl+C stops the proxy.", ""};
-    if (mutations.visible) {
-        lines.insert(lines.end(), {"Mutation previews", "g: recipe; field slotId 0,1,8,9 or bytes 16 772 [offset].", "j/k: cases. [ ]: details. u: read-only candidate bytes.", "d: copy a valid case to an unsent draft. F2 opens drafts.", "w: save JSON. S: save script. These actions send nothing.", "Rejected cases stay inspectable; validators do not prove acceptance."});
-    } else if (inspector.visible) {
-        lines.insert(lines.end(), {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.", "n/p: overlapping fields. 0/$: start/end. PgUp/PgDn: page.", "[xx]: full bytes. {xx}: shared packed bits; Masks shows ownership.", "i: numeric candidates. t: candidate endian, not protocol endian.", "Drafts only: e edits selection; c compares at the same offsets.", "Enter/Ctrl+S: apply locally. Ctrl+U: clear. Ctrl+R: restore.", "Field edits preserve neighboring bits. Raw edits may change length.", "u returns to the source view. Esc returns to packets."});
-    } else switch (page) {
-        case Page::Packets:
-            lines.insert(lines.end(), {"Packet list", "Arrows/j/k: select and freeze the view. Space: live/pause.", "Tab: next active session. [ ]: scroll packet details.", "u: semantic byte inspector. n: create an unsent draft.", "/: name contains. f: packet ID. d: direction. o: origin.", "z: size min:max. h: hide this type. x: edit excluded types.", "Example exclusions: s2c:0x26,c2s:0x1b; bare IDs hide both ways.", "Blank input clears one filter; a clears all. Filters combine.", "Filters change this list only; traffic and capture continue.", "b: bookmark/unmark. B: bookmarks. Esc: packet list.", "Bookmarks own their bytes until removed or the session closes.", "v/t/S/E/F also open Repeater/Intercept/Scripts/Entities/Server."});
-            break;
-        case Page::Repeater:
-            lines.insert(lines.end(), {"Repeater", "Arrows/j/k: draft. [ ]: details. u: semantic byte editor.", "E: field path=value. e: hex. J: complete NBT/text or packet JSON.", "Nested examples: location.x=-1, flags.onGround=true.", "Strings use JSON quotes. Typed edits preserve the field layout.", "Documents: arrows/Home/End/Delete; Enter newline; Ctrl+S apply.", "Ctrl+U clears; Ctrl+R restores. Esc cancels document edits.", "c: compare. r: reset. x: delete. M: mutation previews.", "s then Enter: send once. Editing and resetting send nothing.", "Queued/written reports transport progress, not Minecraft acceptance.", "Drafts expire with their session. F1 then n creates another."});
-            break;
-        case Page::Intercept:
-            lines.insert(lines.end(), {"One-shot interception", "a: rule, e.g. c2s 0x34 30000. Timeout is ms (default 5000).", "Enter arms. Matching uses the outgoing packet after transforms.", "f/d: forward/drop held head, then Enter to confirm.", "e/E: hex/field edit. c: compare. r: reset. u: inspect bytes.", "Saving an edit stays local; f then Enter forwards edited bytes.", "x then Enter disables and releases original buffered traffic.", "A hold blocks its direction, including later nonmatching packets.", "Timeout/overflow/disable forwards originals and discards edits.", "Esc changes the UI only; an armed rule or hold remains active."});
-            break;
-        case Page::Scripts:
-            lines.insert(lines.end(), {"Saved scripts", "n: new. e: edit. f: files. Enter: load. t: execution trace.", "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.", "r: run the saved buffer on the selected session. x: stop.", "Tab: next active session. d: discard unsaved changes (confirm).", "Esc leaves editing; a second Esc returns to packets.", "The unsaved buffer is retained. Leaving the tab does not stop a run.", "Save and validate do not execute; r is the explicit run action."});
-            break;
-        case Page::Entities:
-            lines.insert(lines.end(), {"Entity research", "Enter: timeline, then original packet. u: bytes. n: draft.", "/: name/UUID/exact numeric ID. name:42 and uuid:42 are explicit.", "a: open/all lifetimes. x: clear. [ ]: lifetime. { }: details.", "b: previous entity view. Tab: active session. Space: live/pause.", "Identity comes from received originals; injected sends are excluded."});
-            break;
-        case Page::Server:
-            lines.insert(lines.end(), {"Passive server research", "Enter: supporting evidence, then original reply. r: request bytes.", "u: byte inspector. b: previous view. [ ]: details. /: filter.", "Tab: retained session, or before/after during comparison.", "e: all evidence. a: all sessions. Space: live/pause.", "s: export scope. o: open saved. c: compare. l: live data.", "No probes are sent. Evidence stays scoped to its source session.", "Confidence measures inference; a channel alone does not prove a plugin.", "Not observed in a sample does not prove absence or removal."});
-            break;
-        case Page::Logs:
-            lines.insert(lines.end(), {"Proxy logs", "Up/k: older lines. Down/j: newer. PgUp/PgDn: page.", "Space: live/pause. g or Esc: packets.", "The buffer keeps 256 completed lines, up to 512 characters each."});
-            break;
-        case Page::Status:
-            lines.insert(lines.end(), {"Session and capture status", "Current session, crypto/compression, filters, retention and capture.", "Tab: next active session. Arrows or PgUp/PgDn: scroll.", "No packets are sent by opening this screen."});
-            break;
-    }
-    return lines;
 }
 
 vector<string> TuiWorkspace::render_info(vector<string> screen, size_t columns) {

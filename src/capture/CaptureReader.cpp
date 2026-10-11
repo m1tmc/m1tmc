@@ -10,7 +10,6 @@ using nlohmann::json;
 using std::byte;
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::runtime_error;
 using std::size_t;
@@ -18,7 +17,6 @@ using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::unexpected;
-using std::vector;
 
 namespace {
 

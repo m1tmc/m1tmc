@@ -21,7 +21,6 @@ using std::size_t;
 using std::span;
 using std::string;
 using std::string_view;
-using std::to_integer;
 using std::to_string;
 using std::vector;
 

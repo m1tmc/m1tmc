@@ -29,7 +29,10 @@ expected<vector<byte>, string> parse_packet_hex(string_view text) {
     int high = -1;
     for (const auto value : text) {
         if (value == ' ' || value == '\t' || value == '\r' || value == '\n') continue;
-        const int digit = value >= '0' && value <= '9' ? value - '0' : value >= 'a' && value <= 'f' ? value - 'a' + 10 : value >= 'A' && value <= 'F' ? value - 'A' + 10 : -1;
+        int digit = -1;
+        if (value >= '0' && value <= '9') digit = value - '0';
+        else if (value >= 'a' && value <= 'f') digit = value - 'a' + 10;
+        else if (value >= 'A' && value <= 'F') digit = value - 'A' + 10;
         if (digit < 0) return unexpected("Payload contains an invalid hexadecimal digit.");
         if (high < 0) high = digit;
         else {

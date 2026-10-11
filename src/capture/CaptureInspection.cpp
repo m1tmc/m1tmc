@@ -15,7 +15,6 @@ using std::expected;
 using std::from_chars;
 using std::int32_t;
 using std::numeric_limits;
-using std::optional;
 using std::ostream;
 using std::span;
 using std::string;

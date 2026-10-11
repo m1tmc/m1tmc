@@ -35,11 +35,10 @@ private:
 
 class TerminalLogView {
 public:
-    void toggle(TerminalLog& log);
+    void reset();
     void navigate(int offset, TerminalLog& log);
     void toggle_pause(TerminalLog& log);
     std::vector<std::string> render(std::vector<std::string> screen, TerminalLog& log);
-    bool visible = false;
 
 private:
     TerminalLogSnapshot frozen;

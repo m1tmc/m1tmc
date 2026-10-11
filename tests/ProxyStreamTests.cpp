@@ -1,0 +1,272 @@
+#include "transport/ProxyServer.hpp"
+#include "codec/MinecraftCompression.hpp"
+#include "codec/MinecraftFrameEncoder.hpp"
+#include "crypto/AesCfb8Cipher.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
+
+#include <boost/asio/read.hpp>
+#include <boost/asio/write.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using boost::asio::async_read;
+using boost::asio::buffer;
+using boost::asio::io_context;
+using boost::asio::ip::address_v4;
+using boost::asio::ip::tcp;
+using boost::asio::write;
+using boost::system::error_code;
+using m1tmc::AesCfb8Cipher;
+using m1tmc::AgentKeyStore;
+using m1tmc::Difficulty;
+using m1tmc::HandshakeIntent;
+using m1tmc::InterceptionAction;
+using m1tmc::MinecraftPacket;
+using m1tmc::MinecraftSharedSecret;
+using m1tmc::PacketDirection;
+using m1tmc::ProtocolState;
+using m1tmc::ProxyMode;
+using m1tmc::ProxyServer;
+using m1tmc::encode_compressed_packet;
+using m1tmc::encode_handshake_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::encode_minecraft_packet;
+using m1tmc::fingerprint_agent_secret;
+using std::byte;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::int32_t;
+using std::make_shared;
+using std::move;
+using std::nullopt;
+using std::optional;
+using std::runtime_error;
+using std::shared_ptr;
+using std::size_t;
+using std::span;
+using std::string;
+using std::string_view;
+using std::vector;
+
+constexpr MinecraftSharedSecret SECRET{byte{1}, byte{2}, byte{3}, byte{4}};
+constexpr int32_t COMPRESSION = 8;
+constexpr PacketDirection C2S = PacketDirection::ClientToServer;
+constexpr PacketDirection S2C = PacketDirection::ServerToClient;
+
+void require(bool condition, string_view message) {
+    if (!condition) throw runtime_error(string(message));
+}
+
+vector<byte> joined(span<const byte> first, span<const byte> second) {
+    vector<byte> result(first.begin(), first.end());
+    result.insert(result.end(), second.begin(), second.end());
+    return result;
+}
+
+vector<byte> framed(const MinecraftPacket& packet, optional<int32_t> compression = nullopt) {
+    auto data = encode_minecraft_packet(packet);
+    require(data.has_value(), "Fixture packet must encode.");
+    if (compression) {
+        auto compressed = encode_compressed_packet(*data, *compression);
+        require(compressed.has_value(), "Fixture packet must compress.");
+        data = move(*compressed);
+    }
+    auto frame = encode_minecraft_frame(*data);
+    require(frame.has_value(), "Fixture packet must frame.");
+    return move(*frame);
+}
+
+vector<byte> encrypted(AesCfb8Cipher& cipher, span<const byte> data) {
+    auto output = cipher.process(data);
+    require(output.has_value(), "Fixture encryption/decryption must succeed.");
+    return move(*output);
+}
+
+struct Fixture {
+    io_context context;
+    tcp::acceptor upstream{context, {address_v4::loopback(), 0}};
+    shared_ptr<AgentKeyStore> keys = make_shared<AgentKeyStore>();
+    ProxyServer server{context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::AgentIntercept, {Difficulty::Hard, 2}, {}, keys};
+    tcp::socket client{context}, peer{context};
+    AesCfb8Cipher client_encryptor = AesCfb8Cipher::create_encryptor(SECRET).value();
+    AesCfb8Cipher peer_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
+    AesCfb8Cipher peer_encryptor = AesCfb8Cipher::create_encryptor(SECRET).value();
+    AesCfb8Cipher client_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
+
+    Fixture() {
+        server.enable_history();
+        server.start();
+        bool connected = false;
+        upstream.async_accept(peer, [&](const error_code& error) {
+            require(!error, "Fixture upstream must accept the proxy.");
+            connected = true;
+        });
+        client.connect(server.listen_endpoint());
+        until([&] { return connected && server.session_snapshots().size() == 1; });
+    }
+
+    ~Fixture() {
+        server.stop();
+    }
+
+    void until(const std::function<bool()>& ready) {
+        const auto deadline = steady_clock::now() + milliseconds(2000);
+        while (!ready() && steady_clock::now() < deadline) {
+            context.restart();
+            context.run_for(milliseconds(5));
+        }
+        require(ready(), "Proxy stream operation did not complete.");
+    }
+
+    vector<byte> receive(tcp::socket& socket, size_t count) {
+        vector<byte> data(count);
+        bool complete = false;
+        async_read(socket, buffer(data), [&](const error_code& error, size_t size) {
+            require(!error && size == count, "Proxy must forward the complete expected byte stream.");
+            complete = true;
+        });
+        until([&] { return complete; });
+        return data;
+    }
+
+    void client_packet(span<const byte> data) {
+        write(client, buffer(encrypted(client_encryptor, data)));
+    }
+
+    void server_packet(span<const byte> data) {
+        write(peer, buffer(encrypted(peer_encryptor, data)));
+    }
+
+    void expect_upstream(span<const byte> plaintext) {
+        require(encrypted(peer_decryptor, receive(peer, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()), "Upstream plaintext must preserve frame boundaries, bytes and ordering.");
+    }
+
+    void expect_client(span<const byte> plaintext) {
+        require(encrypted(client_decryptor, receive(client, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()), "Client plaintext must preserve frame boundaries, bytes and ordering.");
+    }
+
+    void begin_encryption() {
+        const auto handshake = encode_handshake_packet({772, "local.invalid", 25565, HandshakeIntent::Login});
+        require(handshake.has_value(), "Fixture handshake must encode.");
+        const auto frame = encode_minecraft_frame(*handshake).value();
+        const auto rewritten = encode_handshake_packet({772, "127.0.0.1", upstream.local_endpoint().port(), HandshakeIntent::Login});
+        const auto expected = encode_minecraft_frame(*rewritten).value();
+        write(client, buffer(frame.data(), 1));
+        context.restart();
+        context.run_for(milliseconds(5));
+        vector<byte> login_payload{byte{6}, byte{'T'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{'e'}, byte{'r'}};
+        login_payload.resize(login_payload.size() + 16);
+        const auto login = framed({0, move(login_payload)});
+        write(client, buffer(joined(span<const byte>(frame).subspan(1), login)));
+        require(receive(peer, expected.size() + login.size()) == joined(expected, login), "Fragmented handshake and trailing Login Start must be rewritten and forwarded once.");
+
+        const auto request = framed({1, {byte{0}, byte{1}, byte{42}, byte{1}, byte{43}, byte{1}}});
+        write(peer, buffer(request));
+        require(receive(client, request.size()) == request, "Encryption Request must remain unchanged.");
+        const vector<byte> encrypted_secret{byte{44}};
+        const auto fingerprint = fingerprint_agent_secret(encrypted_secret);
+        require(fingerprint && keys->store({1, *fingerprint, SECRET}), "The fixture must register exactly one matching agent secret.");
+        const auto response = framed({1, {byte{1}, byte{44}, byte{1}, byte{45}}});
+        const auto trailing = framed({127, {byte{46}}});
+        write(client, buffer(joined(response, encrypted(client_encryptor, trailing))));
+        const auto forwarded = receive(peer, response.size() + trailing.size());
+        require(std::equal(response.begin(), response.end(), forwarded.begin()), "Encryption Response must retain its plaintext prefix.");
+        require(encrypted(peer_decryptor, span<const byte>(forwarded).subspan(response.size())) == trailing, "Coalesced encrypted trailing bytes must be consumed and forwarded once.");
+    }
+
+    void enter_play() {
+        begin_encryption();
+        const auto compression = framed({3, {byte{COMPRESSION}}});
+        const auto success = framed({2, {}}, COMPRESSION);
+        server_packet(joined(compression, success));
+        expect_client(joined(compression, success));
+        const auto acknowledged = framed({3, {}}, COMPRESSION);
+        const auto configuration = framed({127, {byte{47}}}, COMPRESSION);
+        client_packet(joined(acknowledged, configuration));
+        expect_upstream(joined(acknowledged, configuration));
+        const auto finished = framed({3, {}}, COMPRESSION);
+        server_packet(finished);
+        expect_client(finished);
+        const auto original_slot = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
+        const auto modified_slot = framed({0x34, {byte{0}, byte{2}}}, COMPRESSION);
+        client_packet(joined(finished, original_slot));
+        expect_upstream(joined(finished, modified_slot));
+        const auto snapshot = server.session_snapshots().front();
+        require(snapshot.state == ProtocolState::Play && snapshot.ready && snapshot.compression_threshold == COMPRESSION, "Encryption, compression and state transitions must reach an injectable Play session.");
+    }
+};
+
+void test_encrypted_stream_and_interception() {
+    Fixture fixture;
+    fixture.enter_play();
+    const MinecraftPacket unknown{0x7fff, vector<byte>(100000, byte{91})};
+    const auto original_difficulty = framed({0x0a, {byte{1}, byte{1}}}, COMPRESSION);
+    const auto modified_difficulty = framed({0x0a, {byte{3}, byte{1}}}, COMPRESSION);
+    fixture.server_packet(joined(original_difficulty, framed(unknown, COMPRESSION)));
+    fixture.expect_client(joined(modified_difficulty, framed(unknown, COMPRESSION)));
+
+    const auto opaque = framed(unknown, COMPRESSION);
+    const auto client_data = encrypted(fixture.client_encryptor, opaque);
+    write(fixture.client, buffer(client_data.data(), 1));
+    fixture.context.restart();
+    fixture.context.run_for(milliseconds(5));
+    write(fixture.client, buffer(client_data.data() + 1, client_data.size() - 1));
+    fixture.expect_upstream(opaque);
+    const auto history = fixture.server.history_snapshot(1, {});
+    const auto slot = std::find_if(history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x34 && entry.context.direction == C2S; });
+    const auto difficulty = std::find_if(history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x0a && entry.context.direction == S2C; });
+    require(slot != history.entries.end() && slot->packet.payload == vector<byte>{byte{0}, byte{5}}, "History must retain original client bytes before transformations.");
+    require(difficulty != history.entries.end() && difficulty->packet.payload == vector<byte>{byte{1}, byte{1}}, "History must retain original server bytes before transformations.");
+
+    fixture.server.interception_command(1, {InterceptionAction::Arm, C2S, 0x34, 0, 30000});
+    const auto follower = framed({0x7fff, {byte{92}}}, COMPRESSION);
+    fixture.client_packet(joined(framed({0x34, {byte{0}, byte{7}}}, COMPRESSION), follower));
+    fixture.until([&] { return fixture.server.interception_snapshot(1).frames == 2; });
+    const auto held = fixture.server.interception_snapshot(1);
+    require(held.held && held.held->packet.payload == vector<byte>{byte{0}, byte{2}}, "Interception must select the outgoing transformed packet and retain its followers.");
+    require(!fixture.server.script_send(1, {0x34, {byte{0}, byte{8}}}, C2S), "Injection must stay blocked in a held direction.");
+    const auto injection = fixture.server.script_send(1, {0x0a, {byte{2}, byte{0}}}, S2C);
+    require(injection.has_value(), "The opposite direction must remain injectable during a hold.");
+    fixture.expect_client(framed({0x0a, {byte{2}, byte{0}}}, COMPRESSION));
+    fixture.server.interception_command(1, {InterceptionAction::Edit, C2S, 0, held.held->sequence, 5000, {byte{0}, byte{6}}});
+    fixture.server.interception_command(1, {InterceptionAction::Forward, C2S, 0, held.held->sequence});
+    fixture.expect_upstream(joined(framed({0x34, {byte{0}, byte{6}}}, COMPRESSION), follower));
+    fixture.until([&] { const auto snapshot = fixture.server.interception_snapshot(1); return snapshot.last_write && snapshot.last_write->written; });
+    require(!fixture.server.interception_snapshot(1).held, "Writing an edited hold must release the head and its unchanged followers.");
+
+    fixture.server.interception_command(1, {InterceptionAction::Arm, C2S, 0x34});
+    fixture.client_packet(framed({0x34, {byte{0}, byte{3}}}, COMPRESSION));
+    fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
+    const auto dropped = fixture.server.interception_snapshot(1).held->sequence;
+    fixture.server.interception_command(1, {InterceptionAction::Drop, C2S, 0, dropped});
+    fixture.client_packet(follower);
+    fixture.expect_upstream(follower);
+    require(fixture.server.session_snapshots().size() == 1, "Dropping a held frame must leave the encrypted stream usable.");
+}
+
+void test_duplicate_compression_closes_session() {
+    Fixture fixture;
+    fixture.begin_encryption();
+    fixture.server_packet(joined(framed({3, {byte{COMPRESSION}}}), framed({3, {byte{COMPRESSION}}}, COMPRESSION)));
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+}
+
+}
+
+int main() {
+    test_encrypted_stream_and_interception();
+    test_duplicate_compression_closes_session();
+}

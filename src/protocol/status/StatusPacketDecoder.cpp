@@ -13,7 +13,6 @@ namespace m1tmc {
 
 using std::byte;
 using std::expected;
-using std::int32_t;
 using std::move;
 using std::span;
 using std::unexpected;
