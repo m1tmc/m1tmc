@@ -43,7 +43,9 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 auto options(std::initializer_list<string_view> arguments) {
@@ -92,9 +94,13 @@ void test_session_ownership() {
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
     ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
     server.start();
-    tcp::socket client(context), peer(context);
+    tcp::socket client(context);
+    tcp::socket peer(context);
     bool connected = false;
-    upstream.async_accept(peer, [&](const auto& error) { require(!error, "Test upstream must accept the client."); connected = true; });
+    upstream.async_accept(peer, [&](const auto& error) {
+        require(!error, "Test upstream must accept the client.");
+        connected = true;
+    });
     client.connect(server.listen_endpoint());
     wait_until(context, [&] { return connected && server.session_snapshots().size() == 1; });
     const auto number = server.session_snapshots().front().number;
@@ -110,7 +116,8 @@ void test_session_ownership() {
     require(!draft_change && draft_change.error().contains("no longer active"), "Closed sessions must reject draft changes.");
     require(server.interception_command(number, {InterceptionAction::Arm}).contains("no longer active"), "Closed sessions must reject interception.");
     require(!server.script_send(number, {0x34, {}}, PacketDirection::ClientToServer), "Closed sessions must reject script sends.");
-    tcp::socket second(context), third(context);
+    tcp::socket second(context);
+    tcp::socket third(context);
     second.connect(server.listen_endpoint());
     third.connect(server.listen_endpoint());
     wait_until(context, [&] { return server.session_snapshots().size() == 2; });
@@ -137,7 +144,8 @@ void test_destroy_pending_accept() {
 void test_stopped_session_connect() {
     io_context context;
     tcp::acceptor listener(context, {address_v4::loopback(), 0});
-    tcp::socket client(context), accepted(context);
+    tcp::socket client(context);
+    tcp::socket accepted(context);
     client.connect(listener.local_endpoint());
     listener.accept(accepted);
 
@@ -185,7 +193,8 @@ void test_failed_upstream_connection() {
 void test_destroy_connected_server() {
     io_context context;
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
-    tcp::socket client(context), peer(context);
+    tcp::socket client(context);
+    tcp::socket peer(context);
     {
         ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
         server.start();

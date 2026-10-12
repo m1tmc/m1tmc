@@ -6,11 +6,12 @@
 #include "transport/ProxyMode.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <optional>
-#include <string>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace m1tmc {

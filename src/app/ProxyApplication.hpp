@@ -20,10 +20,16 @@ public:
     void run();
 
 private:
+    UpstreamTarget resolve_target();
     void start_capture();
     void start_agent();
     void start_events();
     void start_ui();
+    void start_experiments();
+    ScriptWorkspaceAccess script_workspace();
+    DraftWorkspaceAccess draft_workspace();
+    InterceptionWorkspaceAccess interception_workspace();
+    void configure_research_workspaces(const std::filesystem::path& script_directory);
     void shutdown();
     std::vector<std::string> status_lines() const;
 

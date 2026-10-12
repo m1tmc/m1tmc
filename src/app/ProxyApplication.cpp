@@ -12,6 +12,7 @@ namespace m1tmc {
 using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::cout;
+using std::filesystem::path;
 using std::make_shared;
 using std::make_unique;
 using std::move;
@@ -29,20 +30,32 @@ ProxyApplication::~ProxyApplication() {
     shutdown();
 }
 
-void ProxyApplication::run() {
-    if (options.tui && !TerminalUi::supported()) throw runtime_error("TUI requires an interactive terminal with TERM set (not dumb).");
+UpstreamTarget ProxyApplication::resolve_target() {
     tcp::resolver resolver(context);
     error_code error;
     const auto targets = resolver.resolve(options.target_host, to_string(options.target_port), error);
-    if (error || targets.empty()) throw runtime_error("Could not resolve target host " + options.target_host + ':' + to_string(options.target_port) + '.');
-    const UpstreamTarget target{options.target_host, options.target_port, targets.begin()->endpoint()};
+    if (error || targets.empty()) {
+        throw runtime_error("Could not resolve target host " + options.target_host + ':' + to_string(options.target_port) + '.');
+    }
+    return {options.target_host, options.target_port, targets.begin()->endpoint()};
+}
+
+void ProxyApplication::run() {
+    if (options.tui && !TerminalUi::supported()) {
+        throw runtime_error("TUI requires an interactive terminal with TERM set (not dumb).");
+    }
+    const auto target = resolve_target();
     start_capture();
     start_agent();
     start_events();
     proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, options.transforms, events, keys);
-    if (options.tui) start_ui();
+    if (options.tui) {
+        start_ui();
+    }
     signals.async_wait([this](const error_code& error, int) {
-        if (!error) context.stop();
+        if (!error) {
+            context.stop();
+        }
     });
     proxy->start();
     context.run();
@@ -103,28 +116,30 @@ void ProxyApplication::start_events() {
     });
 }
 
-void ProxyApplication::start_ui() {
-    proxy->enable_history();
+void ProxyApplication::start_experiments() {
     ProxyServer* server = proxy.get();
-    experiment = make_unique<ExperimentRunner>(context,
-        [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) {
-            return server->script_send(session, packet, direction);
-        },
-        [this](const string& line) {
-            if (script_trace.size() == 128) {
-                script_trace.erase(script_trace.begin());
-            }
-            script_trace.push_back(line.substr(0, 1024));
-            osyncstream(cout) << line << '\n';
-        },
-        [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
-            return server->script_replace(session, packet, direction, timeout, move(completion));
-        },
-        [server](uint64_t session) {
-            server->cancel_script_replacement(session);
+    const auto send_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) {
+        return server->script_send(session, packet, direction);
+    };
+    const auto record_trace = [this](const string& line) {
+        if (script_trace.size() == 128) {
+            script_trace.erase(script_trace.begin());
         }
-    );
+        script_trace.push_back(line.substr(0, 1024));
+        osyncstream(cout) << line << '\n';
+    };
+    const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
+        return server->script_replace(session, packet, direction, timeout, move(completion));
+    };
+    const auto cancel_replacement = [server](uint64_t session) {
+        server->cancel_script_replacement(session);
+    };
+    experiment = make_unique<ExperimentRunner>(context, send_packet, record_trace, replace_packet, cancel_replacement);
     proxy->set_packet_observer(experiment->observer());
+}
+
+ScriptWorkspaceAccess ProxyApplication::script_workspace() {
+    ExperimentRunner* runner = experiment.get();
     ScriptWorkspaceAccess scripts;
     scripts.directory = default_script_directory();
     scripts.check = [](string_view source) {
@@ -134,11 +149,15 @@ void ProxyApplication::start_ui() {
         }
         return string("Syntax valid; runtime values checked during execution. Nothing sent.");
     };
-    ExperimentRunner* runner = experiment.get();
     scripts.run = [runner](uint64_t session, string_view source) { return runner->run(session, source); };
     scripts.stop = [runner] { return runner->stop(); };
     scripts.status = [runner] { return runner->status(); };
     scripts.trace = [this] { return script_trace; };
+    return scripts;
+}
+
+DraftWorkspaceAccess ProxyApplication::draft_workspace() {
+    ProxyServer* server = proxy.get();
     DraftWorkspaceAccess drafts;
     drafts.snapshot = [server](uint64_t number) {
         return server->draft_snapshot(number);
@@ -152,15 +171,18 @@ void ProxyApplication::start_ui() {
     drafts.send = [server](uint64_t number, uint64_t id) {
         return server->send_draft(number, id);
     };
+    return drafts;
+}
+
+InterceptionWorkspaceAccess ProxyApplication::interception_workspace() {
     InterceptionWorkspaceAccess interception;
-    interception.snapshot = [this](auto number) { return proxy->interception_snapshot(number); };
-    interception.command = [this](auto number, const auto& command) { return proxy->interception_command(number, command); };
-    const auto script_directory = scripts.directory;
-    tui = make_unique<TerminalUi>(context,
-        [this] { return proxy->session_snapshots(); },
-        [this](auto number, const auto& filter) { return proxy->history_snapshot(number, filter); },
-        move(drafts), [this] { return status_lines(); }, move(interception), move(scripts)
-    );
+    interception.snapshot = [this](uint64_t session) { return proxy->interception_snapshot(session); };
+    interception.command = [this](uint64_t session, const InterceptionCommand& command) { return proxy->interception_command(session, command); };
+    return interception;
+}
+
+void ProxyApplication::configure_research_workspaces(const path& script_directory) {
+    ProxyServer* server = proxy.get();
     EntityWorkspaceAccess entities;
     entities.snapshot = [server](uint64_t number, string_view filter, bool include_removed) {
         return server->entity_snapshot(number, filter, include_removed);
@@ -184,6 +206,20 @@ void ProxyApplication::start_ui() {
         return server->stage_mutation(number, batch, index);
     };
     tui->set_mutation_workspace(move(mutations), script_directory);
+}
+
+void ProxyApplication::start_ui() {
+    proxy->enable_history();
+    start_experiments();
+    auto scripts = script_workspace();
+    const auto script_directory = scripts.directory;
+    auto drafts = draft_workspace();
+    auto interception = interception_workspace();
+    const auto read_sessions = [this] { return proxy->session_snapshots(); };
+    const auto read_history = [this](uint64_t session, const PacketHistoryFilter& filter) { return proxy->history_snapshot(session, filter); };
+    const auto read_status = [this] { return status_lines(); };
+    tui = make_unique<TerminalUi>(context, read_sessions, read_history, move(drafts), read_status, move(interception), move(scripts));
+    configure_research_workspaces(script_directory);
     tui->start();
 }
 
@@ -236,13 +272,23 @@ vector<string> ProxyApplication::status_lines() const {
 }
 
 void ProxyApplication::shutdown() {
-    if (stopped) return;
+    if (stopped) {
+        return;
+    }
     stopped = true;
     context.stop();
-    if (experiment) experiment->stop();
-    if (proxy) proxy->stop();
-    if (agent) agent->stop();
-    if (events) events->close();
+    if (experiment) {
+        experiment->stop();
+    }
+    if (proxy) {
+        proxy->stop();
+    }
+    if (agent) {
+        agent->stop();
+    }
+    if (events) {
+        events->close();
+    }
     if (tui) {
         tui->stop();
         osyncstream(cout) << "TUI closed. Proxy stopped.\n";
