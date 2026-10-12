@@ -69,6 +69,7 @@ private:
     std::shared_ptr<ProxySession> active_session(std::uint64_t number) const;
     void accept_client();
     void handle_client_accept(boost::asio::ip::tcp::socket client, const boost::system::error_code& error);
+    void observe_session(std::uint64_t number, const std::shared_ptr<ProxySession>& session);
 
     boost::asio::io_context& context;
     boost::asio::ip::tcp::acceptor acceptor;

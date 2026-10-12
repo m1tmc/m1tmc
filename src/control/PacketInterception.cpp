@@ -1,126 +1,200 @@
 #include "control/PacketInterception.hpp"
 #include "control/PacketInjection.hpp"
 #include "protocol/PacketFieldEditor.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
 #include <utility>
 
 namespace m1tmc {
 
 using std::byte;
+using std::chrono::milliseconds;
 using std::expected;
+using std::int32_t;
 using std::move;
+using std::nullopt;
+using std::optional;
 using std::size_t;
 using std::string;
+using std::string_view;
+using std::uint64_t;
 using std::unexpected;
 using std::vector;
 
 PacketInterception::PacketInterception(size_t maximum_frames, size_t maximum_bytes) : maximum_frames(maximum_frames), maximum_bytes(maximum_bytes) {}
 
-expected<void, string> PacketInterception::arm(PacketDirection direction, std::int32_t identifier, std::chrono::milliseconds value) {
-    if (held) return unexpected("A packet is already held; forward, drop, or disable interception first.");
-    if (identifier < 0 || (direction != PacketDirection::ClientToServer && direction != PacketDirection::ServerToClient)) return unexpected("Invalid interception direction or packet ID.");
-    if (value.count() < 100 || value.count() > 30000) return unexpected("Interception timeout must be 100..30000 milliseconds.");
+expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, milliseconds selected_timeout) {
+    if (held_packet) {
+        return unexpected("A packet is already held; forward, drop, or disable interception first.");
+    }
+    const bool valid_direction = direction == PacketDirection::ClientToServer || direction == PacketDirection::ServerToClient;
+    if (identifier < 0 || !valid_direction) {
+        return unexpected("Invalid interception direction or packet ID.");
+    }
+    if (selected_timeout.count() < 100 || selected_timeout.count() > 30000) {
+        return unexpected("Interception timeout must be 100..30000 milliseconds.");
+    }
+
     selected_direction = direction;
     selected_identifier = identifier;
-    timeout = value;
-    enabled = true;
+    timeout = selected_timeout;
+    rule_armed = true;
     return {};
 }
 
-InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, vector<byte> frame, Clock::time_point now) {
-    if (context.direction != selected_direction) return {InterceptionStep::Pass, move(frame)};
+InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, const PacketContext& context, uint64_t sequence,
+    vector<byte> frame, Clock::time_point now) {
+    if (context.direction != selected_direction) {
+        return {InterceptionStep::Pass, move(frame)};
+    }
     if (expired(now)) {
-        auto output = disable();
+        vector<byte> output = disable();
         output.insert(output.end(), frame.begin(), frame.end());
         return {InterceptionStep::TimeoutForward, move(output)};
     }
-    if (!held && (!enabled || packet.identifier != selected_identifier)) return {InterceptionStep::Pass, move(frame)};
-    if (frames.size() >= maximum_frames || frame.size() > maximum_bytes - bytes || (!held && packet.payload.size() > 65536)) {
-        auto output = disable();
+    if (!held_packet && (!rule_armed || packet.identifier != selected_identifier)) {
+        return {InterceptionStep::Pass, move(frame)};
+    }
+
+    const bool first_match = !held_packet;
+    const bool frame_limit_reached = held_frames.size() >= maximum_frames;
+    const bool byte_limit_reached = frame.size() > maximum_bytes - buffered_bytes;
+    const bool payload_too_large = first_match && packet.payload.size() > MAXIMUM_PAYLOAD_BYTES;
+    if (frame_limit_reached || byte_limit_reached || payload_too_large) {
+        vector<byte> output = disable();
         output.insert(output.end(), frame.begin(), frame.end());
         return {InterceptionStep::OverflowForward, move(output)};
     }
-    const bool first = !held;
-    if (first) {
-        held = PacketHistoryEntry{sequence, context, packet, false};
+
+    if (first_match) {
+        held_packet = PacketHistoryEntry{sequence, context, packet, false};
         expires = now + timeout;
-        enabled = false;
+        rule_armed = false;
     }
-    bytes += frame.size();
-    frames.push_back(move(frame));
-    return {first ? InterceptionStep::Held : InterceptionStep::Buffered, {}};
+    buffered_bytes += frame.size();
+    held_frames.push_back(move(frame));
+    return {first_match ? InterceptionStep::Held : InterceptionStep::Buffered, {}};
+}
+
+bool PacketInterception::matches_held_sequence(uint64_t sequence) const {
+    return held_packet && held_packet->sequence == sequence;
 }
 
 vector<byte> PacketInterception::drain(bool drop) {
     vector<byte> output;
-    output.reserve(bytes);
-    for (size_t index = 0; index < frames.size(); ++index) {
-        if (drop && index == 0) continue;
-        output.insert(output.end(), frames[index].begin(), frames[index].end());
+    output.reserve(buffered_bytes);
+    const size_t first_frame = drop ? 1 : 0;
+    for (size_t index = first_frame; index < held_frames.size(); ++index) {
+        const vector<byte>& frame = held_frames[index];
+        output.insert(output.end(), frame.begin(), frame.end());
     }
     clear();
     return output;
 }
 
-expected<vector<byte>, string> PacketInterception::release(std::uint64_t sequence, bool drop) {
-    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; select the current held packet again.");
+expected<vector<byte>, string> PacketInterception::release(uint64_t sequence, bool drop) {
+    if (!matches_held_sequence(sequence)) {
+        return unexpected("Held sequence no longer matches; select the current held packet again.");
+    }
     return drain(drop);
 }
 
-expected<void, string> PacketInterception::edit(std::uint64_t sequence, const vector<byte>& payload) {
-    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; select the current held packet again.");
-    if (payload.size() > 65536) return unexpected("Held edits are limited to 64 KiB.");
-    MinecraftPacket replacement{held->packet.identifier, payload};
-    const auto encoded = encode_injected_packet(replacement, held->context, std::nullopt);
-    if (!encoded) return unexpected(encoded.error());
-    const auto structure = decode_packet_structure(replacement, held->context);
-    if (structure.status == StructuredDecodeStatus::Malformed) return unexpected("Edited packet layout is malformed: " + structure.message);
-    if (payload == held->packet.payload) edited_packet.reset();
-    else edited_packet = move(replacement);
+expected<void, string> PacketInterception::edit(uint64_t sequence, const vector<byte>& payload) {
+    if (!matches_held_sequence(sequence)) {
+        return unexpected("Held sequence no longer matches; select the current held packet again.");
+    }
+    if (payload.size() > MAXIMUM_PAYLOAD_BYTES) {
+        return unexpected("Held edits are limited to 64 KiB.");
+    }
+
+    MinecraftPacket replacement{held_packet->packet.identifier, payload};
+    const auto encoded = encode_injected_packet(replacement, held_packet->context, nullopt);
+    if (!encoded) {
+        return unexpected(encoded.error());
+    }
+    const auto structure = decode_packet_structure(replacement, held_packet->context);
+    if (structure.status == StructuredDecodeStatus::Malformed) {
+        return unexpected("Edited packet layout is malformed: " + structure.message);
+    }
+
+    if (payload == held_packet->packet.payload) {
+        edited_packet.reset();
+    } else {
+        edited_packet = move(replacement);
+    }
     ++edit_revision;
     return {};
 }
 
-expected<void, string> PacketInterception::edit_field(std::uint64_t sequence, std::string_view expression) {
-    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; select the current held packet again.");
-    const auto payload = edit_packet_field(edited_packet ? *edited_packet : held->packet, held->context, expression);
-    if (!payload) return unexpected(payload.error());
+expected<void, string> PacketInterception::edit_field(uint64_t sequence, string_view expression) {
+    if (!matches_held_sequence(sequence)) {
+        return unexpected("Held sequence no longer matches; select the current held packet again.");
+    }
+    const MinecraftPacket& current = edited_packet ? *edited_packet : held_packet->packet;
+    const auto payload = edit_packet_field(current, held_packet->context, expression);
+    if (!payload) {
+        return unexpected(payload.error());
+    }
     return edit(sequence, *payload);
 }
 
-expected<void, string> PacketInterception::reset(std::uint64_t sequence) {
-    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; select the current held packet again.");
+expected<void, string> PacketInterception::reset(uint64_t sequence) {
+    if (!matches_held_sequence(sequence)) {
+        return unexpected("Held sequence no longer matches; select the current held packet again.");
+    }
     edited_packet.reset();
     ++edit_revision;
     return {};
 }
 
-expected<vector<byte>, string> PacketInterception::forward(std::uint64_t sequence, std::optional<std::int32_t> compression_threshold) {
-    if (!held || held->sequence != sequence) return unexpected("Held sequence no longer matches; select the current held packet again.");
-    if (!edited_packet) return release(sequence, false);
-    auto replacement = encode_injected_packet(*edited_packet, held->context, compression_threshold);
-    if (!replacement) return unexpected(replacement.error());
-    if (replacement->size() > maximum_bytes - (bytes - frames.front().size())) return unexpected("Edited frame exceeds the remaining interception buffer budget; reset or drop it.");
-    bytes = bytes - frames.front().size() + replacement->size();
-    frames.front() = move(*replacement);
+expected<vector<byte>, string> PacketInterception::forward(uint64_t sequence, optional<int32_t> compression_threshold) {
+    if (!matches_held_sequence(sequence)) {
+        return unexpected("Held sequence no longer matches; select the current held packet again.");
+    }
+    if (!edited_packet) {
+        return release(sequence, false);
+    }
+
+    auto replacement = encode_injected_packet(*edited_packet, held_packet->context, compression_threshold);
+    if (!replacement) {
+        return unexpected(replacement.error());
+    }
+    const size_t follower_bytes = buffered_bytes - held_frames.front().size();
+    if (replacement->size() > maximum_bytes - follower_bytes) {
+        return unexpected("Edited frame exceeds the remaining interception buffer budget; reset or drop it.");
+    }
+
+    buffered_bytes = follower_bytes + replacement->size();
+    held_frames.front() = move(*replacement);
     return drain(false);
 }
 
-const std::optional<MinecraftPacket>& PacketInterception::edited() const { return edited_packet; }
-std::uint64_t PacketInterception::revision() const { return edit_revision; }
+const optional<MinecraftPacket>& PacketInterception::edited() const { return edited_packet; }
+uint64_t PacketInterception::revision() const { return edit_revision; }
 
-vector<byte> PacketInterception::disable() { return drain(false); }
-void PacketInterception::clear() { frames.clear(); held.reset(); edited_packet.reset(); edit_revision = 0; bytes = 0; enabled = false; }
-bool PacketInterception::blocks(PacketDirection direction) const { return held && selected_direction == direction; }
-bool PacketInterception::armed() const { return enabled; }
-bool PacketInterception::expired(Clock::time_point now) const { return held && now >= expires; }
-const std::optional<PacketHistoryEntry>& PacketInterception::head() const { return held; }
+vector<byte> PacketInterception::disable() {
+    return drain(false);
+}
+
+void PacketInterception::clear() {
+    held_frames.clear();
+    held_packet.reset();
+    edited_packet.reset();
+    edit_revision = 0;
+    buffered_bytes = 0;
+    rule_armed = false;
+}
+
+bool PacketInterception::blocks(PacketDirection direction) const { return held_packet && selected_direction == direction; }
+bool PacketInterception::armed() const { return rule_armed; }
+bool PacketInterception::expired(Clock::time_point now) const { return held_packet && now >= expires; }
+const optional<PacketHistoryEntry>& PacketInterception::head() const { return held_packet; }
 PacketInterception::Clock::time_point PacketInterception::deadline() const { return expires; }
 size_t PacketInterception::frame_limit() const { return maximum_frames; }
 size_t PacketInterception::byte_limit() const { return maximum_bytes; }
-size_t PacketInterception::queued_frames() const { return frames.size(); }
-size_t PacketInterception::queued_bytes() const { return bytes; }
+size_t PacketInterception::queued_frames() const { return held_frames.size(); }
+size_t PacketInterception::queued_bytes() const { return buffered_bytes; }
 PacketDirection PacketInterception::direction() const { return selected_direction; }
-std::int32_t PacketInterception::identifier() const { return selected_identifier; }
+int32_t PacketInterception::identifier() const { return selected_identifier; }
 
 }

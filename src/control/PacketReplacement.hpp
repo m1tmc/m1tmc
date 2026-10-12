@@ -3,6 +3,7 @@
 #include "control/PacketInjection.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
 
 namespace m1tmc {
@@ -24,8 +25,9 @@ public:
     void cancel();
 
 private:
-    std::optional<MinecraftPacket> packet;
-    PacketContext selected{};
+    static constexpr std::size_t MAXIMUM_PAYLOAD_BYTES = 4 * 1024;
+    std::optional<MinecraftPacket> replacement_packet;
+    PacketContext selected_context{};
     Clock::time_point deadline;
 };
 

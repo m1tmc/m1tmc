@@ -43,6 +43,8 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
+    using PacketObserver = std::function<void(const PlayPacketEvent&)>;
+
     ProxySession(boost::asio::ip::tcp::socket client, boost::asio::io_context& context, UpstreamTarget target, ProxyMode mode,
         PlayPacketTransformConfig transforms, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
     void connect_to_server();
@@ -68,10 +70,17 @@ public:
     InterceptionSnapshot interception_snapshot();
     std::string interception_command(const InterceptionCommand& command);
     void set_closed_callback(std::function<void()> callback);
-    void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
+    void set_packet_observer(PacketObserver observer);
     void set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, std::uint64_t session);
 
 private:
+    enum class InterceptionRelease {
+        Forward,
+        Drop,
+        Disable,
+        Timeout
+    };
+
     void handle_server_connect(const boost::system::error_code& error);
     void start_relay();
     void close_connection();
@@ -83,7 +92,7 @@ private:
     std::optional<std::vector<std::byte>> process_client_encryption_boundary(std::span<const std::byte> received_data);
     void forward_to_client(std::vector<std::byte> data);
     void forward_to_server(std::vector<std::byte> data);
-    void queue_write(PacketDirection direction, std::vector<std::byte> data, PacketWriteCompletion completion);
+    bool queue_write(PacketDirection direction, std::vector<std::byte> data, PacketWriteCompletion completion);
     void start_write(PacketDirection direction);
     void handle_write_completion(PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write,
         const boost::system::error_code& error, std::size_t count);
@@ -111,15 +120,21 @@ private:
 
     void observe_fingerprint(const MinecraftFrame& frame);
     void publish_event(PlayPacketEvent event);
+    std::expected<void, std::string> queue_packet_write(PlayPacketEvent event, std::vector<std::byte> data);
+    bool transform_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context,
+        std::optional<std::int32_t> compression, std::vector<std::byte>& output);
     void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
+    void stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing, std::vector<std::byte> frame, std::vector<std::byte>& output);
+    void stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void schedule_interception_timeout();
     void cancel_interception_timeout();
-    std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
+    void expire_interception();
+    std::string release_interception(std::uint64_t sequence, InterceptionRelease action);
 
     std::function<void()> closed_callback;
     PacketReplacement script_replacement;
     ReplacementCompletion replacement_completion;
-    std::function<void(const PlayPacketEvent&)> packet_observer;
+    std::shared_ptr<PacketObserver> packet_observer;
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::uint64_t fingerprint_session = 0;
     static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;

@@ -771,6 +771,9 @@ void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
 }
 
 optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> plaintext_data, PacketDirection direction) {
+    if (connection_closed) {
+        return nullopt;
+    }
     const bool from_client = direction == PacketDirection::ClientToServer;
     auto& decoder = from_client ? client_frame_decoder : server_frame_decoder;
     const auto& inspection_enabled = from_client ? client_frame_inspection_enabled : server_frame_inspection_enabled;
@@ -785,7 +788,9 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
             handle_inspection_failure();
             return nullopt;
         }
-        if (!decoded_frame->has_value()) return output;
+        if (!decoded_frame->has_value()) {
+            return output;
+        }
 
         const auto& wire_frame = **decoded_frame;
         const auto frame_state = protocol_state;
@@ -806,13 +811,20 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
             decompressed_frame.packet_data = move(*packet_data);
         }
         const auto& packet_frame = frame_compression ? decompressed_frame : wire_frame;
-        if (connection_closed || !inspection_enabled) return nullopt;
+        if (connection_closed || !inspection_enabled) {
+            return nullopt;
+        }
 
         if (frame_state != ProtocolState::Play) {
             osyncstream(cout) << direction_name << " Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
-            if (from_client) inspect_client_frame(packet_frame);
-            else inspect_server_frame(packet_frame);
-            if (connection_closed || !inspection_enabled) return nullopt;
+            if (from_client) {
+                inspect_client_frame(packet_frame);
+            } else {
+                inspect_server_frame(packet_frame);
+            }
+            if (connection_closed || !inspection_enabled) {
+                return nullopt;
+            }
 
             const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
             if (!encoded_frame) {
@@ -824,40 +836,10 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
             continue;
         }
 
-        auto packet = decode_minecraft_packet(packet_frame.packet_data);
-        if (!packet) {
-            osyncstream(cout) << direction_name << " Play packet could not be decoded for transformation.\n";
-            handle_inspection_failure();
-            return nullopt;
-        }
-
         const PacketContext context{client_protocol_version.value_or(-1), frame_state, direction};
-        auto event = play_event_source.make_event(move(*packet), context, play_packet_transform_config, true);
-        if (event.decode_error || event.transform_error) {
-            publish_event(move(event));
-            handle_inspection_failure();
+        if (!transform_play_frame(wire_frame, packet_frame, context, frame_compression, output)) {
             return nullopt;
         }
-
-        auto transformed_packet = apply_play_packet_transform(wire_frame.packet_data, *event.transform, frame_compression);
-        if (!transformed_packet) {
-            event.apply_error = transformed_packet.error();
-            publish_event(move(event));
-            close_connection();
-            return nullopt;
-        }
-        if (!transformed_packet->has_value()) {
-            publish_event(move(event));
-            continue;
-        }
-
-        auto encoded_frame = encode_minecraft_frame(**transformed_packet);
-        if (!encoded_frame) {
-            osyncstream(cout) << direction_name << " transformed Minecraft frame could not be encoded.\n";
-            close_connection();
-            return nullopt;
-        }
-        stage_interception(move(event), move(*encoded_frame), output);
     }
 }
 
@@ -880,7 +862,9 @@ optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byt
     }
 
     auto forwarded_data = process_intercepted_data(*plaintext, direction);
-    if (!forwarded_data) return nullopt;
+    if (!forwarded_data) {
+        return nullopt;
+    }
 
     auto encrypted_output = encryptor->process(*forwarded_data);
     if (!encrypted_output) {

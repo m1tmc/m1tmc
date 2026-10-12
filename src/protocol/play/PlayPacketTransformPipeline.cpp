@@ -14,15 +14,15 @@ using std::string;
 using std::unexpected;
 
 expected<PlayPacketTransformResult, PlayPacketTransformError> run_play_packet_transform_pipeline(const MinecraftPacket& packet, const PacketContext& context, const PlayPacketTransformConfig& config, span<const PlayPacketTransformRule> rules) {
-    for (const auto& rule : rules) {
+    for (const PlayPacketTransformRule& rule : rules) {
         if (rule.name.empty() || rule.apply == nullptr) {
             return unexpected(PlayPacketTransformError::InvalidRuleDefinition);
         }
     }
 
-    auto result = PlayPacketTransformResult::pass();
-    for (const auto& rule : rules) {
-        const auto& current_packet = result.packet ? *result.packet : packet;
+    PlayPacketTransformResult result = PlayPacketTransformResult::pass();
+    for (const PlayPacketTransformRule& rule : rules) {
+        const MinecraftPacket& current_packet = result.packet ? *result.packet : packet;
         auto decision = rule.apply(current_packet, context, config);
         if (!decision) {
             return unexpected(decision.error());

@@ -190,7 +190,21 @@ void ProxyServer::enable_history() {
 }
 
 void ProxyServer::set_packet_observer(PacketObserver observer) {
-    *packet_observer = move(observer);
+    packet_observer = make_shared<PacketObserver>(move(observer));
+    for (const auto& [number, session] : *sessions) {
+        observe_session(number, session);
+    }
+}
+
+void ProxyServer::observe_session(uint64_t number, const shared_ptr<ProxySession>& session) {
+    const shared_ptr<PacketObserver> observer = packet_observer;
+    if (!observer || !*observer) {
+        session->set_packet_observer({});
+        return;
+    }
+    session->set_packet_observer([observer, number](const PlayPacketEvent& event) {
+        (*observer)(number, event);
+    });
 }
 
 tcp::endpoint ProxyServer::listen_endpoint() const {
@@ -219,7 +233,7 @@ void ProxyServer::stop() {
     for (const auto& [number, session] : closing_sessions) {
         session->stop();
     }
-    *packet_observer = {};
+    packet_observer.reset();
 }
 
 void ProxyServer::accept_client() {
@@ -263,12 +277,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
             active_sessions->erase(number);
         }
     });
-    const shared_ptr<PacketObserver> observer = packet_observer;
-    session->set_packet_observer([observer, number](const PlayPacketEvent& event) {
-        if (*observer) {
-            (*observer)(number, event);
-        }
-    });
+    observe_session(number, session);
     session->set_fingerprint_collector(fingerprint_collector, number);
     if (history_enabled) {
         session->enable_history();

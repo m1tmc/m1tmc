@@ -1,17 +1,40 @@
 #include "transport/ProxySession.hpp"
+#include "control/PacketInjection.hpp"
+#include "codec/MinecraftFrameEncoder.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/play/PlayPacketTransformApplier.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
+#include <iostream>
+#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
 
 using boost::system::error_code;
+using boost::system::system_error;
+using std::byte;
+using std::chrono::duration_cast;
+using std::chrono::milliseconds;
+using std::cout;
+using std::expected;
+using std::int32_t;
+using std::int64_t;
+using std::max;
 using std::move;
+using std::optional;
+using std::osyncstream;
+using std::shared_ptr;
 using std::size_t;
+using std::string;
+using std::string_view;
+using std::uint64_t;
+using std::unexpected;
 using std::vector;
 
 InterceptionSnapshot ProxySession::interception_snapshot() {
-    if (interception.expired(PacketInterception::Clock::now())) release_interception(interception.head()->sequence, false, "timeout_forward");
+    expire_interception();
     InterceptionSnapshot snapshot;
     snapshot.ready = can_inject();
     snapshot.armed = interception.armed();
@@ -24,34 +47,58 @@ InterceptionSnapshot ProxySession::interception_snapshot() {
     snapshot.bytes = interception.queued_bytes();
     snapshot.maximum_frames = interception.frame_limit();
     snapshot.maximum_bytes = interception.byte_limit();
-    if (snapshot.held) snapshot.remaining_ms = std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(interception.deadline() - PacketInterception::Clock::now()).count());
+    if (snapshot.held) {
+        const auto remaining = interception.deadline() - PacketInterception::Clock::now();
+        snapshot.remaining_ms = max<int64_t>(0, duration_cast<milliseconds>(remaining).count());
+    }
     snapshot.last_decision = last_interception_decision;
     snapshot.last_write = last_interception_write;
     return snapshot;
 }
 
+void ProxySession::expire_interception() {
+    if (connection_closed || !interception.expired(PacketInterception::Clock::now())) {
+        return;
+    }
+    const uint64_t sequence = interception.head()->sequence;
+    release_interception(sequence, InterceptionRelease::Timeout);
+}
+
 void ProxySession::cancel_interception_timeout() {
     try {
         interception_timer.cancel();
-    } catch (const boost::system::system_error&) {
+    } catch (const system_error&) {
     }
 }
 
 void ProxySession::schedule_interception_timeout() {
+    if (connection_closed || !interception.head()) {
+        return;
+    }
     interception_timer.expires_at(interception.deadline());
-    interception_timer.async_wait([current_session = shared_from_this()](const error_code& error) {
-        if (error || current_session->connection_closed) return;
-        auto& held = current_session->interception;
-        if (held.expired(PacketInterception::Clock::now())) current_session->release_interception(held.head()->sequence, false, "timeout_forward");
+    const shared_ptr<ProxySession> session = shared_from_this();
+    interception_timer.async_wait([session](const error_code& error) {
+        if (!error) {
+            session->expire_interception();
+        }
     });
 }
 
-std::expected<void, std::string> ProxySession::arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion) {
-    if (!can_inject()) return std::unexpected("Replacement requires an active encrypted protocol-772 Play session.");
-    if (interception.armed() || interception.head()) return std::unexpected("Manual interception is active; disable it before a script replacement.");
-    const auto result = script_replacement.arm(packet, {772, ProtocolState::Play, direction}, timeout_ms, PacketReplacement::Clock::now());
-    if (!result) return result;
-    replacement_completion = std::move(completion);
+expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction,
+    uint64_t timeout_ms, ReplacementCompletion completion) {
+    if (!can_inject()) {
+        return unexpected("Replacement requires an active encrypted protocol-772 Play session.");
+    }
+    if (interception.armed() || interception.head()) {
+        return unexpected("Manual interception is active; disable it before a script replacement.");
+    }
+
+    const PacketContext context{*client_protocol_version, protocol_state, direction};
+    const auto armed = script_replacement.arm(packet, context, timeout_ms, PacketReplacement::Clock::now());
+    if (!armed) {
+        return armed;
+    }
+    replacement_completion = move(completion);
     return {};
 }
 
@@ -60,68 +107,248 @@ void ProxySession::cancel_script_replacement() {
     replacement_completion = {};
 }
 
-void ProxySession::stage_interception(PlayPacketEvent event, vector<std::byte> frame, vector<std::byte>& output) {
-    const auto context = event.original.context;
-    if (script_replacement.active()) {
-        const MinecraftPacket original{event.original.identifier, event.original.payload};
-        const auto& outgoing = event.transform->packet ? *event.transform->packet : original;
-        auto result = script_replacement.offer(outgoing, context, event.sequence, move(frame), compression_threshold, PacketReplacement::Clock::now());
-        const auto original_sequence = event.sequence;
-        const auto identifier = outgoing.identifier;
+void ProxySession::stage_interception(PlayPacketEvent event, vector<byte> frame, vector<byte>& output) {
+    const PacketDirection direction = event.original.context.direction;
+    const bool manual_active = interception.armed() || interception.head();
+    if (!script_replacement.active() && (!manual_active || direction != interception.direction())) {
         publish_event(move(event));
-        output.insert(output.end(), result.frame.begin(), result.frame.end());
-        if (result.completion) {
-            auto decision = play_event_source.make_interception_event(context, identifier, original_sequence, result.replacement ? "script_replaced" : "script_replacement_failed", 0, 0);
-            decision.interception->replacement = move(result.replacement);
-            publish_event(move(decision));
-            auto completion = std::move(replacement_completion);
-            if (completion) completion(std::move(*result.completion));
+        if (!connection_closed) {
+            output.insert(output.end(), frame.begin(), frame.end());
         }
         return;
     }
-    if ((!interception.armed() && !interception.head()) || context.direction != interception.direction()) {
-        publish_event(move(event));
-        output.insert(output.end(), frame.begin(), frame.end());
-        return;
+
+    MinecraftPacket outgoing;
+    if (event.transform->packet) {
+        outgoing = *event.transform->packet;
+    } else {
+        outgoing.identifier = event.original.identifier;
+        outgoing.payload = event.original.payload;
     }
-    const auto old_sequence = interception.head() ? interception.head()->sequence : event.sequence;
-    const auto old_frames = interception.queued_frames();
-    const auto old_bytes = interception.queued_bytes();
-    MinecraftPacket original{event.original.identifier, move(event.original.payload)};
-    const auto& outgoing = event.transform->packet ? *event.transform->packet : original;
-    const auto old_identifier = interception.head() ? interception.head()->packet.identifier : outgoing.identifier;
-    auto result = interception.offer(outgoing, context, event.sequence, move(frame), PacketInterception::Clock::now());
-    event.original.payload = move(original.payload);
-    publish_event(move(event));
-    output.insert(output.end(), result.output.begin(), result.output.end());
-    if (result.step == InterceptionStep::Held) {
-        schedule_interception_timeout();
-        const auto& head = *interception.head();
-        publish_event(play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "held", interception.queued_frames(), interception.queued_bytes()));
-    } else if (result.step == InterceptionStep::TimeoutForward || result.step == InterceptionStep::OverflowForward) {
-        cancel_interception_timeout();
-        publish_event(play_event_source.make_interception_event(context, old_identifier, old_sequence, result.step == InterceptionStep::TimeoutForward ? "timeout_forward" : "overflow_forward", old_frames, old_bytes));
+    if (script_replacement.active()) {
+        stage_script_replacement(move(event), outgoing, move(frame), output);
+    } else {
+        stage_manual_interception(move(event), outgoing, move(frame), output);
     }
 }
 
-std::string ProxySession::release_interception(std::uint64_t sequence, bool drop, std::string action) {
-    if (!interception.head() || interception.head()->sequence != sequence) return "Held sequence no longer matches; select the current held packet again.";
+void ProxySession::stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing,
+    vector<byte> frame, vector<byte>& output) {
+    const PacketContext context = event.original.context;
+    const uint64_t sequence = event.sequence;
+    auto result = script_replacement.offer(outgoing, context, sequence, move(frame), compression_threshold, PacketReplacement::Clock::now());
+    ReplacementCompletion completion;
+    if (result.completion) {
+        completion = move(replacement_completion);
+    }
+
+    publish_event(move(event));
+    if (connection_closed) {
+        if (completion) {
+            completion(unexpected("Session closed before replacement."));
+        }
+        return;
+    }
+    output.insert(output.end(), result.frame.begin(), result.frame.end());
+    if (!result.completion) {
+        return;
+    }
+
+    const string action = result.replacement ? "script_replaced" : "script_replacement_failed";
+    auto decision = play_event_source.make_interception_event(context, outgoing.identifier, sequence, action, 0, 0);
+    decision.interception->replacement = move(result.replacement);
+    publish_event(move(decision));
+    if (completion) {
+        if (connection_closed) {
+            completion(unexpected("Session closed before replacement."));
+        } else {
+            completion(move(*result.completion));
+        }
+    }
+}
+
+void ProxySession::stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing,
+    vector<byte> frame, vector<byte>& output) {
+    const PacketContext context = event.original.context;
+    uint64_t held_sequence = event.sequence;
+    int32_t held_identifier = outgoing.identifier;
+    if (interception.head()) {
+        held_sequence = interception.head()->sequence;
+        held_identifier = interception.head()->packet.identifier;
+    }
+    const size_t held_frames = interception.queued_frames();
+    const size_t held_bytes = interception.queued_bytes();
+    auto result = interception.offer(outgoing, context, event.sequence, move(frame), PacketInterception::Clock::now());
+
+    publish_event(move(event));
+    if (connection_closed) {
+        return;
+    }
+    output.insert(output.end(), result.output.begin(), result.output.end());
+    switch (result.step) {
+        case InterceptionStep::Held: {
+            if (!interception.head()) {
+                return;
+            }
+            schedule_interception_timeout();
+            const PacketHistoryEntry& head = *interception.head();
+            auto decision = play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence,
+                "held", interception.queued_frames(), interception.queued_bytes());
+            publish_event(move(decision));
+            break;
+        }
+        case InterceptionStep::TimeoutForward:
+        case InterceptionStep::OverflowForward: {
+            cancel_interception_timeout();
+            const string action = result.step == InterceptionStep::TimeoutForward ? "timeout_forward" : "overflow_forward";
+            publish_event(play_event_source.make_interception_event(context, held_identifier, held_sequence, action, held_frames, held_bytes));
+            break;
+        }
+        case InterceptionStep::Pass:
+        case InterceptionStep::Buffered:
+            break;
+    }
+}
+
+bool ProxySession::transform_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame,
+    const PacketContext& context, optional<int32_t> compression, vector<byte>& output) {
+    const string_view direction = context.direction == PacketDirection::ClientToServer ? "Client -> server" : "Server -> client";
+    auto packet = decode_minecraft_packet(packet_frame.packet_data);
+    if (!packet) {
+        osyncstream(cout) << direction << " Play packet could not be decoded for transformation.\n";
+        handle_inspection_failure();
+        return false;
+    }
+
+    auto event = play_event_source.make_event(move(*packet), context, play_packet_transform_config, true);
+    if (event.decode_error || event.transform_error) {
+        publish_event(move(event));
+        handle_inspection_failure();
+        return false;
+    }
+    auto transformed = apply_play_packet_transform(wire_frame.packet_data, *event.transform, compression);
+    if (!transformed) {
+        event.apply_error = transformed.error();
+        publish_event(move(event));
+        close_connection();
+        return false;
+    }
+    if (!transformed->has_value()) {
+        publish_event(move(event));
+        return !connection_closed;
+    }
+
+    auto frame = encode_minecraft_frame(**transformed);
+    if (!frame) {
+        osyncstream(cout) << direction << " transformed Minecraft frame could not be encoded.\n";
+        close_connection();
+        return false;
+    }
+    stage_interception(move(event), move(*frame), output);
+    return !connection_closed;
+}
+
+expected<void, string> ProxySession::queue_packet_write(PlayPacketEvent event, vector<byte> data) {
+    const PacketContext context = event.original.context;
+    const int32_t identifier = event.original.identifier;
+    const uint64_t sequence = event.sequence;
+    optional<uint64_t> held_sequence;
+    if (event.interception) {
+        held_sequence = event.interception->held_sequence;
+    }
+
+    const bool queued = queue_write(context.direction, move(data),
+        [this, context, identifier, sequence, held_sequence](const error_code& error, size_t count) {
+            if (context.direction == PacketDirection::ClientToServer) {
+                client_to_server_byte_count += count;
+            } else {
+                server_to_client_byte_count += count;
+            }
+            string error_message;
+            if (error) {
+                error_message = error.message();
+            }
+            publish_event(play_event_source.make_delivery_event(sequence, context, identifier, !error, move(error_message), held_sequence));
+        });
+    if (!queued) {
+        return unexpected("Packet write rejected; session closed.");
+    }
+
+    publish_event(move(event));
+    if (connection_closed) {
+        return unexpected("Session closed before packet write completed.");
+    }
+    return {};
+}
+
+expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction,
+    optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
+    if (!can_inject()) {
+        return unexpected("Injection requires an active encrypted protocol-772 Play session.");
+    }
+    if (interception.blocks(direction)) {
+        return unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
+    }
+
+    const PacketContext context{*client_protocol_version, protocol_state, direction};
+    auto frame = encode_injected_packet(packet, context, compression_threshold);
+    if (!frame) {
+        return unexpected(frame.error());
+    }
+    PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    if (!queue.can_push(frame->size())) {
+        return unexpected("Injection rejected: output queue is full.");
+    }
+    optional<AesCfb8Cipher>& cipher = direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
+    auto encrypted = cipher->process(*frame);
+    if (!encrypted) {
+        close_connection();
+        return unexpected("Injection encryption failed; session closed.");
+    }
+
+    auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
+    event.injected = true;
+    event.replay_of = replay_of;
+    event.draft_id = draft_id;
+    const uint64_t sequence = event.sequence;
+    const auto queued = queue_packet_write(move(event), move(*encrypted));
+    if (!queued) {
+        return unexpected(queued.error());
+    }
+    return sequence;
+}
+
+string ProxySession::release_interception(uint64_t sequence, InterceptionRelease action) {
+    if (!interception.head() || interception.head()->sequence != sequence) {
+        return "Held sequence no longer matches; select the current held packet again.";
+    }
     if (!can_inject()) {
         close_connection();
         return "Interception context changed; session closed.";
     }
-    const auto context = interception.head()->context;
-    const auto identifier = interception.head()->packet.identifier;
-    const auto frames = interception.queued_frames();
-    const auto bytes = interception.queued_bytes();
-    const auto replacement = !drop && action == "forward" ? interception.edited() : std::optional<MinecraftPacket>{};
-    auto plaintext = !drop && action == "forward" ? interception.forward(sequence, compression_threshold) : interception.release(sequence, drop);
-    if (!plaintext) return plaintext.error();
+
+    const PacketContext context = interception.head()->context;
+    const int32_t identifier = interception.head()->packet.identifier;
+    const size_t frames = interception.queued_frames();
+    const size_t bytes = interception.queued_bytes();
+    const bool drop = action == InterceptionRelease::Drop;
+    optional<MinecraftPacket> replacement;
+    expected<vector<byte>, string> plaintext;
+    if (action == InterceptionRelease::Forward) {
+        replacement = interception.edited();
+        plaintext = interception.forward(sequence, compression_threshold);
+    } else {
+        plaintext = interception.release(sequence, drop);
+    }
+    if (!plaintext) {
+        return plaintext.error();
+    }
     cancel_interception_timeout();
-    vector<std::byte> encrypted_output;
+
+    vector<byte> encrypted_output;
     if (!plaintext->empty()) {
-        auto& queue = context.direction == PacketDirection::ClientToServer ? server_writes : client_writes;
-        auto& cipher = context.direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
+        PacketWriteQueue& queue = context.direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+        optional<AesCfb8Cipher>& cipher = context.direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
         if (!cipher || !queue.can_push(plaintext->size())) {
             publish_event(play_event_source.make_interception_event(context, identifier, sequence, "release_failed", frames, bytes));
             close_connection();
@@ -135,57 +362,91 @@ std::string ProxySession::release_interception(std::uint64_t sequence, bool drop
         }
         encrypted_output = move(*encrypted);
     }
-    auto decision = play_event_source.make_interception_event(context, identifier, sequence, replacement ? "forward_edited" : move(action), frames, bytes);
-    decision.interception->replacement = replacement;
-    const auto release_sequence = decision.sequence;
-    publish_event(move(decision));
-    if (!encrypted_output.empty()) {
-        queue_write(context.direction, move(encrypted_output), [this, context, identifier, sequence, release_sequence](const error_code& error, size_t count) {
-            auto& byte_count = context.direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
-            byte_count += count;
-            publish_event(play_event_source.make_delivery_event(release_sequence, context, identifier, !error, error ? error.message() : "", sequence));
-            if (error) close_connection();
-        });
+
+    string decision_action;
+    switch (action) {
+        case InterceptionRelease::Forward:
+            decision_action = replacement ? "forward_edited" : "forward";
+            break;
+        case InterceptionRelease::Drop:
+            decision_action = "drop";
+            break;
+        case InterceptionRelease::Disable:
+            decision_action = "disabled_forward";
+            break;
+        case InterceptionRelease::Timeout:
+            decision_action = "timeout_forward";
+            break;
     }
-    if (drop && plaintext->empty()) return "Held packet dropped; no followers to forward. Interception disarmed.";
-    if (replacement) return "Edited held packet and unchanged followers queued. Interception disarmed; Minecraft acceptance is not confirmed.";
-    return drop ? "Held packet dropped; later buffered packets queued unchanged. Interception disarmed." : "Held packet and buffered followers queued unchanged. Interception disarmed; Minecraft acceptance is not confirmed.";
+    auto decision = play_event_source.make_interception_event(context, identifier, sequence, move(decision_action), frames, bytes);
+    decision.interception->replacement = replacement;
+    if (encrypted_output.empty()) {
+        publish_event(move(decision));
+    } else {
+        const auto queued = queue_packet_write(move(decision), move(encrypted_output));
+        if (!queued) {
+            return queued.error();
+        }
+    }
+
+    if (drop && plaintext->empty()) {
+        return "Held packet dropped; no followers to forward. Interception disarmed.";
+    }
+    if (replacement) {
+        return "Edited held packet and unchanged followers queued. Interception disarmed; Minecraft acceptance is not confirmed.";
+    }
+    if (drop) {
+        return "Held packet dropped; later buffered packets queued unchanged. Interception disarmed.";
+    }
+    return "Held packet and buffered followers queued unchanged. Interception disarmed; Minecraft acceptance is not confirmed.";
 }
 
-std::string ProxySession::interception_command(const InterceptionCommand& command) {
-    if (script_replacement.active()) return "A script replacement is armed. Stop the script before manual interception.";
-    if (interception.expired(PacketInterception::Clock::now())) release_interception(interception.head()->sequence, false, "timeout_forward");
-    if (!can_inject()) return "Interception requires an active encrypted protocol-772 Play session.";
+string ProxySession::interception_command(const InterceptionCommand& command) {
+    if (script_replacement.active()) {
+        return "A script replacement is armed. Stop the script before manual interception.";
+    }
+    expire_interception();
+    if (!can_inject()) {
+        return "Interception requires an active encrypted protocol-772 Play session.";
+    }
+
+    expected<void, string> result;
     switch (command.action) {
         case InterceptionAction::Arm: {
-            const auto armed = interception.arm(command.direction, command.identifier, std::chrono::milliseconds(command.timeout_ms));
-            if (!armed) return armed.error();
+            const auto armed = interception.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
+            if (!armed) {
+                return armed.error();
+            }
             return "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet after automatic transforms.";
         }
         case InterceptionAction::Disable:
-            if (interception.head()) return release_interception(interception.head()->sequence, false, "disabled_forward");
+            if (interception.head()) {
+                return release_interception(interception.head()->sequence, InterceptionRelease::Disable);
+            }
             interception.clear();
             return "Interception disabled.";
         case InterceptionAction::Forward:
-            return release_interception(command.sequence, false, "forward");
+            return release_interception(command.sequence, InterceptionRelease::Forward);
         case InterceptionAction::Drop:
-            return release_interception(command.sequence, true, "drop");
+            return release_interception(command.sequence, InterceptionRelease::Drop);
         case InterceptionAction::Edit:
+            result = interception.edit(command.sequence, command.payload);
+            break;
         case InterceptionAction::EditField:
+            result = interception.edit_field(command.sequence, command.expression);
+            break;
         case InterceptionAction::Reset:
+            result = interception.reset(command.sequence);
             break;
         default:
             return "Unsupported interception action.";
     }
-    if (!interception.head() || interception.head()->sequence != command.sequence) {
-        return "Held sequence no longer matches; select the current held packet again.";
+    if (!result) {
+        return result.error();
     }
-    std::expected<void, std::string> result;
-    if (command.action == InterceptionAction::Edit) result = interception.edit(command.sequence, command.payload);
-    else if (command.action == InterceptionAction::EditField) result = interception.edit_field(command.sequence, command.expression);
-    else result = interception.reset(command.sequence);
-    if (!result) return result.error();
-    if (command.action == InterceptionAction::Reset) return "Held edits reset. Nothing sent.";
+    if (command.action == InterceptionAction::Reset) {
+        return "Held edits reset. Nothing sent.";
+    }
     return "Held edit saved locally. Only explicit Forward sends edits; timeout/overflow/disable forwards the original.";
 }
 

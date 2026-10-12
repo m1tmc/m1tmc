@@ -3,12 +3,24 @@
 #include "control/PacketHistory.hpp"
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <expected>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace m1tmc {
 
-enum class InterceptionStep { Pass, Held, Buffered, TimeoutForward, OverflowForward };
+enum class InterceptionStep {
+    Pass,
+    Held,
+    Buffered,
+    TimeoutForward,
+    OverflowForward
+};
 
 struct InterceptionResult {
     InterceptionStep step;
@@ -43,17 +55,19 @@ public:
     std::int32_t identifier() const;
 
 private:
+    static constexpr std::size_t MAXIMUM_PAYLOAD_BYTES = 64 * 1024;
+    bool matches_held_sequence(std::uint64_t sequence) const;
     std::vector<std::byte> drain(bool drop);
-    bool enabled = false;
+    bool rule_armed = false;
     PacketDirection selected_direction = PacketDirection::ClientToServer;
     std::int32_t selected_identifier = 0;
     std::chrono::milliseconds timeout{5000};
-    std::optional<PacketHistoryEntry> held;
+    std::optional<PacketHistoryEntry> held_packet;
     std::optional<MinecraftPacket> edited_packet;
     std::uint64_t edit_revision = 0;
     Clock::time_point expires{};
-    std::deque<std::vector<std::byte>> frames;
-    std::size_t bytes = 0;
+    std::deque<std::vector<std::byte>> held_frames;
+    std::size_t buffered_bytes = 0;
     std::size_t maximum_frames;
     std::size_t maximum_bytes;
 };

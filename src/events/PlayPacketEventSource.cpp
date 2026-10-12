@@ -17,7 +17,10 @@ using std::chrono::microseconds;
 using std::chrono::nanoseconds;
 using std::chrono::steady_clock;
 using std::chrono::system_clock;
+using std::int32_t;
 using std::move;
+using std::optional;
+using std::size_t;
 using std::string;
 using std::to_string;
 using std::uint64_t;
@@ -32,21 +35,23 @@ const string RUN_ID = to_string(duration_cast<nanoseconds>(system_clock::now().t
 PlayPacketEventSource::PlayPacketEventSource() : session_id(RUN_ID + "-" + to_string(next_session_id.fetch_add(1))), started_at(steady_clock::now()) {}
 
 PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const PacketContext& context, const PlayPacketTransformConfig& config, bool transform_enabled) {
-    auto event = make_base_event();
+    PlayPacketEvent event = make_base_event();
     auto decoded = decode_typed_play_packet(packet, context);
     if (!decoded) {
         event.decode_error = decoded.error();
+        event.original = make_play_packet_observation(move(packet), context);
+        return event;
+    }
+
+    event.typed_packet = move(*decoded);
+    if (!transform_enabled) {
+        event.transform = PlayPacketTransformResult::pass();
     } else {
-        event.typed_packet = move(*decoded);
-        if (transform_enabled) {
-            auto transformed = transform_play_packet(packet, context, config);
-            if (transformed) {
-                event.transform = move(*transformed);
-            } else {
-                event.transform_error = transformed.error();
-            }
+        auto transformed = transform_play_packet(packet, context, config);
+        if (transformed) {
+            event.transform = move(*transformed);
         } else {
-            event.transform = PlayPacketTransformResult::pass();
+            event.transform_error = transformed.error();
         }
     }
     event.original = make_play_packet_observation(move(packet), context);
@@ -62,7 +67,7 @@ PlayPacketEvent PlayPacketEventSource::make_base_event() {
     return event;
 }
 
-PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, string error, std::optional<uint64_t> held_sequence) {
+PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, int32_t identifier, bool written, string error, optional<uint64_t> held_sequence) {
     auto event = make_base_event();
     event.original.context = context;
     event.original.identifier = identifier;
@@ -70,7 +75,7 @@ PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequenc
     return event;
 }
 
-PlayPacketEvent PlayPacketEventSource::make_interception_event(const PacketContext& context, std::int32_t identifier, uint64_t held_sequence, string action, std::size_t frames, std::size_t bytes) {
+PlayPacketEvent PlayPacketEventSource::make_interception_event(const PacketContext& context, int32_t identifier, uint64_t held_sequence, string action, size_t frames, size_t bytes) {
     auto event = make_base_event();
     event.original.context = context;
     event.original.identifier = identifier;

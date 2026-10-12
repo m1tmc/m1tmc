@@ -7,7 +7,15 @@
 
 namespace m1tmc {
 
-enum class InterceptionAction { Arm, Forward, Drop, Disable, Edit, EditField, Reset };
+enum class InterceptionAction {
+    Arm,
+    Forward,
+    Drop,
+    Disable,
+    Edit,
+    EditField,
+    Reset
+};
 
 struct InterceptionCommand {
     InterceptionAction action;

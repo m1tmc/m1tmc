@@ -1,5 +1,4 @@
 #include "transport/ProxySession.hpp"
-#include "control/PacketInjection.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <boost/asio/error.hpp>
@@ -18,11 +17,11 @@ using std::cout;
 using std::expected;
 using std::function;
 using std::int32_t;
+using std::make_shared;
 using std::move;
 using std::optional;
 using std::osyncstream;
 using std::shared_ptr;
-using std::size_t;
 using std::string;
 using std::string_view;
 using std::uint64_t;
@@ -170,8 +169,12 @@ void ProxySession::set_closed_callback(function<void()> callback) {
     closed_callback = move(callback);
 }
 
-void ProxySession::set_packet_observer(function<void(const PlayPacketEvent&)> observer) {
-    packet_observer = move(observer);
+void ProxySession::set_packet_observer(PacketObserver observer) {
+    if (observer) {
+        packet_observer = make_shared<PacketObserver>(move(observer));
+    } else {
+        packet_observer.reset();
+    }
 }
 
 void ProxySession::set_fingerprint_collector(shared_ptr<FingerprintCollector> collector, uint64_t session) {
@@ -196,9 +199,6 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     if (entity_tracker) {
         entity_tracker->record(event);
     }
-    if (packet_observer) {
-        packet_observer(event);
-    }
     if (event.delivery && event.delivery->held_sequence) {
         last_interception_write = event.delivery;
     }
@@ -210,6 +210,14 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     if (packet_history && !event.delivery && !event.interception) {
         packet_history->record(event);
     }
+    const shared_ptr<PacketObserver> observer = packet_observer;
+    if (observer && *observer) {
+        if (play_event_dispatcher) {
+            play_event_dispatcher->publish(event);
+        }
+        (*observer)(event);
+        return;
+    }
     if (play_event_dispatcher) {
         play_event_dispatcher->publish(move(event));
     }
@@ -220,42 +228,6 @@ bool ProxySession::can_inject() const {
         return false;
     }
     return protocol_state == ProtocolState::Play && client_protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
-}
-
-expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
-    if (!can_inject()) {
-        return unexpected("Injection requires an active encrypted protocol-772 Play session.");
-    }
-    if (interception.blocks(direction)) {
-        return unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
-    }
-    const PacketContext context{*client_protocol_version, protocol_state, direction};
-    auto frame = encode_injected_packet(packet, context, compression_threshold);
-    if (!frame) {
-        return unexpected(frame.error());
-    }
-    PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
-    if (!queue.can_push(frame->size())) {
-        return unexpected("Injection rejected: output queue is full.");
-    }
-    auto& cipher = direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
-    auto encrypted = cipher->process(*frame);
-    if (!encrypted) {
-        close_connection();
-        return unexpected("Injection encryption failed; session closed.");
-    }
-    auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
-    event.injected = true;
-    event.replay_of = replay_of;
-    event.draft_id = draft_id;
-    const auto send_sequence = event.sequence;
-    publish_event(move(event));
-    queue_write(direction, move(*encrypted), [this, context, identifier = packet.identifier, send_sequence](const error_code& error, size_t count) {
-        auto& byte_count = context.direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
-        byte_count += count;
-        publish_event(play_event_source.make_delivery_event(send_sequence, context, identifier, !error, error ? error.message() : ""));
-    });
-    return send_sequence;
 }
 
 }

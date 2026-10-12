@@ -104,8 +104,6 @@ add_library(m1tmc_core STATIC
     src/protocol/play/PlayPacketTransformApplier.cpp
     src/protocol/play/PlayPacketTransformPipeline.cpp
     src/protocol/play/PlayPacketTransformer.cpp
-    src/protocol/play/rules/ForceDifficultyRule.cpp
-    src/protocol/play/rules/ForceHeldItemSlotRule.cpp
     src/protocol/status/StatusPacketDecoder.cpp
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp

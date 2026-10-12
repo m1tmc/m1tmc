@@ -209,18 +209,19 @@ void ProxySession::forward_to_server(vector<byte> data) {
     });
 }
 
-void ProxySession::queue_write(PacketDirection direction, vector<byte> data, PacketWriteCompletion completion) {
+bool ProxySession::queue_write(PacketDirection direction, vector<byte> data, PacketWriteCompletion completion) {
     if (connection_closed) {
-        return;
+        return false;
     }
     PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
     const auto write = make_shared<PendingPacketWrite>(PendingPacketWrite{move(data), move(completion)});
     if (!queue.push(write)) {
         osyncstream(cout) << "Output queue is full; closing session.\n";
         close_connection();
-        return;
+        return false;
     }
     start_write(direction);
+    return true;
 }
 
 void ProxySession::start_write(PacketDirection direction) {
