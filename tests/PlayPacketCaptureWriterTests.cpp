@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 #include <istream>
+#include <atomic>
+#include <thread>
 
 namespace {
 
@@ -118,7 +120,7 @@ void test_capture_options() {
     const auto delivery = source.make_delivery_event(selected.sequence, SERVERBOUND, 0x34, true, "");
     require(matches_capture_filter(delivery, options), "Delivery events must follow the same filter as their injection.");
     require(apply_capture_option(options, "--capture-packets", "all").has_value(), "All packet IDs should be accepted.");
-require(apply_capture_option(options, "--capture-direction", "both").has_value(), "Both directions should be accepted.");
+    require(apply_capture_option(options, "--capture-direction", "both").has_value(), "Both directions should be accepted.");
     require(matches_capture_filter(opposite, options), "All/both must remove prior filtering.");
 }
 
@@ -191,6 +193,54 @@ void test_file_limit() {
     std::filesystem::remove(capture_path);
 }
 
+void test_concurrent_file_limit() {
+    const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-concurrent-capture-test.jsonl";
+    PlayPacketEventSource source;
+    const auto event = source.make_event({0x7fff, {byte{1}, byte{2}}}, CLIENTBOUND, {}, false);
+    const string record = serialize_play_packet_event_json(event);
+    PlayPacketCaptureOptions options;
+    options.maximum_bytes = 17 * (record.size() + 1);
+    auto opened = create_play_packet_capture_writer(capture_path, options);
+    require(opened.has_value(), "Concurrent capture fixture must open.");
+    std::atomic<unsigned int> accepted{0};
+    std::atomic<unsigned int> limited{0};
+    std::atomic<unsigned int> failed{0};
+    vector<std::thread> threads;
+    for (unsigned int index = 0; index < 4; ++index) {
+        threads.emplace_back([writer = *opened, &event, &accepted, &limited, &failed] {
+            for (unsigned int attempt = 0; attempt < 16; ++attempt) {
+                const auto result = writer->write(event);
+                if (result) {
+                    ++accepted;
+                } else if (result.error() == PlayPacketCaptureError::SizeLimitReached) {
+                    ++limited;
+                } else {
+                    ++failed;
+                }
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    require(accepted == 17 && limited == 47 && failed == 0, "Concurrent writes must consume the file budget exactly once per complete record.");
+    require((*opened)->flush().has_value(), "The completed prefix must remain flushable after the limit.");
+    const auto status = (*opened)->status();
+    require(status.state == m1tmc::CaptureState::LimitReached && status.records == 17
+        && status.bytes == options.maximum_bytes, "Published status must retain the exact accepted prefix.");
+    ifstream input(capture_path);
+    string line;
+    unsigned int lines = 0;
+    while (std::getline(input, line)) {
+        require(line == record, "Concurrent writes must not interleave or truncate JSONL records.");
+        ++lines;
+    }
+    require(lines == 17 && std::filesystem::file_size(capture_path) == options.maximum_bytes, "Concurrent capture must stay within its file limit.");
+    input.close();
+    opened->reset();
+    std::filesystem::remove(capture_path);
+}
+
 }
 
 int main() {
@@ -198,6 +248,7 @@ int main() {
     test_capture_options();
     test_filtering_and_metadata_output();
     test_file_limit();
+    test_concurrent_file_limit();
     test_writer_rejects_unopenable_path();
     test_writer_reports_stream_failures();
     return 0;

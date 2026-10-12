@@ -1,4 +1,6 @@
 #include "ui/CaptureBrowser.hpp"
+#include "capture/PlayPacketCaptureSerializer.hpp"
+#include "events/PlayPacketEventSource.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -16,7 +18,9 @@ using std::string_view;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 bool contains(const vector<string>& screen, string_view needle) {
@@ -25,17 +29,45 @@ bool contains(const vector<string>& screen, string_view needle) {
 
 struct Fixture {
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-browser-" + std::to_string(getpid()) + ".jsonl");
-    ~Fixture() { std::error_code ignored; std::filesystem::remove(path, ignored); }
-    void write(string_view data) { std::ofstream output(path, std::ios::binary); output << data; }
+    ~Fixture() {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+    void write(string_view data) {
+        std::ofstream output(path, std::ios::binary);
+        output << data;
+    }
 };
 
 json packet(string session, int sequence, bool full = true) {
-    json record{{"schema_version", 3}, {"payload_mode", full ? "full" : "metadata"}, {"event", "play_packet_processed"}, {"session_id", session}, {"sequence", sequence}, {"timestamp_unix_us", 100}, {"elapsed_us", 10}, {"dropped_events_before", 0}, {"protocol", 772}, {"state", "play"}, {"direction", "client_to_server"}, {"processing_status", "ok"}, {"transform", {{"action", "pass"}, {"rules", json::array()}}}, {"original", {{"id", 52}, {"payload_size", 2}}}, {"result", {{"ref", "original"}}}};
-    if (full) record["original"]["payload_hex"] = "0005";
+    json record{
+        {"schema_version", 3},
+        {"payload_mode", full ? "full" : "metadata"},
+        {"event", "play_packet_processed"},
+        {"session_id", session},
+        {"sequence", sequence},
+        {"timestamp_unix_us", 100},
+        {"elapsed_us", 10},
+        {"dropped_events_before", 0},
+        {"protocol", 772},
+        {"state", "play"},
+        {"direction", "client_to_server"},
+        {"processing_status", "ok"},
+        {"transform", {{"action", "pass"}, {"rules", json::array()}}},
+        {"original", {{"id", 52}, {"payload_size", 2}}},
+        {"result", {{"ref", "original"}}}
+    };
+    if (full) {
+        record["original"]["payload_hex"] = "0005";
+    }
     return record;
 }
 
-void type(CaptureBrowser& browser, string_view text) { for (unsigned char value : text) browser.key(value); }
+void type(CaptureBrowser& browser, string_view text) {
+    for (unsigned char value : text) {
+        browser.key(value);
+    }
+}
 
 void test_index_locations() {
     Fixture file;
@@ -51,11 +83,47 @@ void test_index_locations() {
     require(index.load(0)->original->payload->size() == 2, "Backward seeks must still resolve full bytes.");
     CaptureIndex limited(file.path, 1);
     require(limited.open().has_value() && limited.limited() && limited.entries().size() == 1 && limited.stats().records == 2, "Index limits must be explicit while scanning statistics remain complete.");
-    auto changed = packet("first", 1); changed["original"]["payload_hex"] = "0008";
+    auto changed = packet("first", 1);
+    changed["original"]["payload_hex"] = "0008";
     file.write(changed.dump() + "\r\n{broken}\n" + second);
     require(!index.load(0), "Same-sized changes must not silently invalidate the index.");
     file.write("");
     require(!index.load(1), "Truncated indexed files must fail cleanly.");
+}
+
+void test_lifecycle_index_entries() {
+    Fixture file;
+    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    m1tmc::PlayPacketEventSource source;
+    auto injected = source.make_event({52, {std::byte{0}, std::byte{5}}}, context, {}, false);
+    injected.injected = true;
+    const auto delivered = source.make_delivery_event(injected.sequence, context, 52, true, "");
+    auto released = source.make_interception_event(context, 52, injected.sequence, "forward_edited", 1, 4);
+    released.interception->replacement = m1tmc::MinecraftPacket{52, {std::byte{0}, std::byte{8}}};
+    const auto receipt = source.make_delivery_event(released.sequence, context, 52, false, "cancelled", injected.sequence);
+    string data;
+    for (const auto& event : {injected, delivered, released, receipt}) {
+        data += m1tmc::serialize_play_packet_event_json(event) + '\n';
+    }
+    file.write(data);
+    CaptureIndex index(file.path);
+    require(index.open().has_value() && index.entries().size() == 4, "All lifecycle records must be indexed in file order.");
+    const auto& entries = index.entries();
+    require(CaptureIndex::event_name(entries[0].event) == "play_packet_injected"
+        && entries[0].payload_size == 2 && entries[0].has_payload, "Injection entries must retain their original bytes.");
+    require(CaptureIndex::event_name(entries[1].event) == "play_packet_delivery"
+        && entries[1].written && !entries[1].has_payload, "Write receipts must retain their socket outcome without inventing a payload.");
+    require(CaptureIndex::event_name(entries[2].event) == "play_packet_interception"
+        && entries[2].replacement_identifier == 52 && entries[2].has_payload, "Release entries must retain the replacement selector and bytes.");
+    require(CaptureIndex::event_name(entries[3].event) == "play_packet_interception_delivery"
+        && !entries[3].written && !entries[3].has_payload, "Failed release receipts must remain separate lifecycle records.");
+    m1tmc::CaptureAnalysis analysis;
+    for (const auto& entry : entries) {
+        analysis.add(entry.observation());
+    }
+    require(analysis.totals().injected == 1 && analysis.totals().bytes == 2, "Indexed replacement and receipt bytes must not be counted as additional packets.");
+    require(index.load(2)->replacement->payload == released.interception->replacement->payload,
+        "Indexed reload must recover the exact edited release payload.");
 }
 
 void test_browser_navigation() {
@@ -64,33 +132,52 @@ void test_browser_navigation() {
     replacement["transform"]["action"] = "modify";
     replacement["result"] = {{"id", 52}, {"payload_size", 2}, {"payload_hex", "0008"}};
     file.write(packet("first", 1).dump() + "\n" + packet("second", 1, false).dump() + "\n" + replacement.dump() + "\n");
-    CaptureIndex index(file.path); require(index.open().has_value(), "Browser fixture must open.");
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "Browser fixture must open.");
     CaptureBrowser browser(index, {});
     require(browser.match_count() == 3 && contains(browser.render(120, 40), "OFFLINE CAPTURE"), "Browser must show all indexed records initially.");
     browser.key('u');
     require(contains(browser.render(120, 40), "BYTE INSPECTOR"), "Full capture bytes must open in the inspector.");
     browser.back();
     require(contains(browser.render(120, 40), "OFFLINE CAPTURE"), "Escape must return from bytes to the list.");
-    browser.navigate(1); browser.key('u');
+    browser.navigate(1);
+    browser.key('u');
     require(contains(browser.render(120, 40), "Metadata only"), "Metadata must never become fabricated empty bytes.");
-    browser.navigate(1); browser.key('v'); browser.key('u');
+    browser.navigate(1);
+    browser.key('v');
+    browser.key('u');
     require(contains(browser.render(120, 40), "offline result"), "Variant selection must inspect modified result bytes.");
-    browser.back(); browser.key('\n');
+    browser.back();
+    browser.key('\n');
     require(contains(browser.render(120, 40), "slot: 8"), "Expanded details must decode both original and changed result.");
-    browser.back(); browser.key('\t');
+    browser.back();
+    browser.key('\t');
     require(browser.match_count() == 1, "Tab must select the first session.");
-    browser.key('\t'); require(browser.match_count() == 2, "Tab must select the second session.");
-    browser.key('\t'); require(browser.match_count() == 3, "Tab must cycle back to all sessions.");
-    browser.key('h'); require(browser.match_count() == 0, "Hide must filter the selected packet type.");
-    browser.key('x'); require(browser.match_count() == 3, "Hidden types must be reversible.");
-    browser.key('d'); browser.key('d'); require(browser.match_count() == 0, "Direction filter must apply.");
-    browser.key('a'); browser.key('/'); type(browser, "held_item\n");
+    browser.key('\t');
+    require(browser.match_count() == 2, "Tab must select the second session.");
+    browser.key('\t');
+    require(browser.match_count() == 3, "Tab must cycle back to all sessions.");
+    browser.key('h');
+    require(browser.match_count() == 0, "Hide must filter the selected packet type.");
+    browser.key('x');
+    require(browser.match_count() == 3, "Hidden types must be reversible.");
+    browser.key('d');
+    browser.key('d');
+    require(browser.match_count() == 0, "Direction filter must apply.");
+    browser.key('a');
+    browser.key('/');
+    type(browser, "held_item\n");
     require(browser.match_count() == 3, "Name filters must match registry names.");
-    browser.key('f'); type(browser, "0x26\n"); require(browser.match_count() == 0, "Packet filters must combine with names.");
-    browser.key('a'); browser.key('s');
+    browser.key('f');
+    type(browser, "0x26\n");
+    require(browser.match_count() == 0, "Packet filters must combine with names.");
+    browser.key('a');
+    browser.key('s');
     require(contains(browser.render(120, 40), "read-only"), "Offline send/edit keys must have no live action.");
-    browser.key('?'); require(contains(browser.render(120, 40), "OFFLINE CAPTURE: no sockets"), "Help must explain offline mode.");
-    browser.back(); require(browser.key('q'), "q must request exit outside an editor.");
+    browser.key('?');
+    require(contains(browser.render(120, 40), "OFFLINE CAPTURE: no sockets"), "Help must explain offline mode.");
+    browser.back();
+    require(browser.key('q'), "q must request exit outside an editor.");
     require(browser.render(60, 10).size() == 1, "Small terminals must have a resize message.");
 }
 
@@ -100,60 +187,104 @@ void test_analysis_views() {
     modified["transform"]["action"] = "modify";
     modified["result"] = {{"id", 52}, {"payload_size", 2}, {"payload_hex", "0008"}};
     file.write(packet("first", 1).dump() + "\n" + modified.dump() + "\n" + packet("second", 1, false).dump());
-    CaptureIndex index(file.path); require(index.open().has_value(), "Analysis fixture must open.");
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "Analysis fixture must open.");
     CaptureBrowser browser(index, {});
     browser.key('i');
     require(contains(browser.render(160, 40), "received=3") && contains(browser.render(160, 40), "original_payload_bytes=6"), "TUI statistics must include metadata observations once.");
-    browser.back(); browser.key('p'); type(browser, "00 08\n");
-    for (int tick = 0; tick < 10; ++tick) browser.render(160, 40);
+    browser.back();
+    browser.key('p');
+    type(browser, "00 08\n");
+    for (int tick = 0; tick < 10; ++tick) {
+        browser.render(160, 40);
+    }
     require(browser.match_count() == 1 && contains(browser.render(160, 40), "unavailable 1"), "Hex search must separate missing bytes from nonmatches.");
     require(contains(browser.render(160, 40), "Hex match: result payload offset 0"), "Selected matches must identify the result and offset.");
-    browser.key('u'); require(contains(browser.render(160, 40), "offline result"), "Byte inspection must select the matched variant.");
-    browser.back(); browser.key('i');
+    browser.key('u');
+    require(contains(browser.render(160, 40), "offline result"), "Byte inspection must select the matched variant.");
+    browser.back();
+    browser.key('i');
     require(contains(browser.render(160, 40), "received=1"), "Statistics must follow the hex-search result set.");
-    browser.back(); browser.key('w');
-    for (int tick = 0; tick < 10; ++tick) browser.render(160, 40);
+    browser.back();
+    browser.key('w');
+    for (int tick = 0; tick < 10; ++tick) {
+        browser.render(160, 40);
+    }
     require(browser.match_count() == 0, "Original-only scope must exclude result-only matches.");
-    browser.key('a'); require(browser.match_count() == 3, "Clear must remove the payload query too.");
-    browser.key('p'); type(browser, "00\n"); browser.back();
+    browser.key('a');
+    require(browser.match_count() == 3, "Clear must remove the payload query too.");
+    browser.key('p');
+    type(browser, "00\n");
+    browser.back();
     require(contains(browser.render(160, 40), "CANCELLED/PARTIAL"), "Cancelling a pending scan must label its incomplete results.");
-    browser.key('i'); require(contains(browser.render(160, 40), "PARTIAL SEARCH"), "Partial search statistics must never appear complete.");
-    browser.back(); browser.key('a'); browser.key('p'); type(browser, "xz\n");
+    browser.key('i');
+    require(contains(browser.render(160, 40), "PARTIAL SEARCH"), "Partial search statistics must never appear complete.");
+    browser.back();
+    browser.key('a');
+    browser.key('p');
+    type(browser, "xz\n");
     require(contains(browser.render(160, 40), "requires hexadecimal"), "Invalid search input must remain editable.");
-    browser.back(); require(browser.match_count() == 3, "Rejected search input must not change active filters.");
+    browser.back();
+    require(browser.match_count() == 3, "Rejected search input must not change active filters.");
 }
 
 void test_pinned_comparison() {
     Fixture file;
-    auto second = packet("second", 1); second["original"]["payload_hex"] = "0008";
+    auto second = packet("second", 1);
+    second["original"]["payload_hex"] = "0008";
     file.write(packet("first", 1).dump() + "\n" + second.dump() + "\n" + packet("third", 1, false).dump());
-    CaptureIndex index(file.path); require(index.open().has_value(), "Comparison fixture must open.");
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "Comparison fixture must open.");
     CaptureBrowser browser(index, {});
-    browser.key('c'); require(contains(browser.render(160, 40), "Pin a baseline"), "Comparison needs an explicit baseline.");
-    browser.key('b'); browser.navigate(1); browser.key('c');
+    browser.key('c');
+    require(contains(browser.render(160, 40), "Pin a baseline"), "Comparison needs an explicit baseline.");
+    browser.key('b');
+    browser.navigate(1);
+    browser.key('c');
     require(contains(browser.render(160, 40), "1 changed fields") && contains(browser.render(160, 40), "offset 1: 05 -> 08"), "Pinned baseline must compare against another session's packet.");
-    browser.back(); browser.key('	'); browser.key('	'); browser.key('c');
+    browser.back();
+    browser.key('	');
+    browser.key('	');
+    browser.key('c');
     require(contains(browser.render(160, 40), "baseline L1 original") && contains(browser.render(160, 40), "1 changed fields"), "Session filtering must preserve the pinned snapshot.");
-    browser.back(); browser.key('a'); browser.navigate(2); browser.key('c');
+    browser.back();
+    browser.key('a');
+    browser.navigate(2);
+    browser.key('c');
     require(contains(browser.render(160, 40), "do not establish byte equality"), "TUI comparison must explain missing metadata bytes.");
-    browser.back(); browser.key('B'); browser.key('c');
+    browser.back();
+    browser.key('B');
+    browser.key('c');
     require(contains(browser.render(160, 40), "Pin a baseline"), "Explicit clear must release the baseline.");
 }
 
 void test_input_and_limits() {
-    Fixture file; file.write(packet("first", 1).dump());
-    CaptureIndex index(file.path); require(index.open().has_value(), "Input fixture must open.");
+    Fixture file;
+    file.write(packet("first", 1).dump());
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "Input fixture must open.");
     CaptureBrowser browser(index, {});
-    browser.key('f'); type(browser, "0x34");
-    for (int count = 0; count < 130; ++count) browser.paste(' ');
+    browser.key('f');
+    type(browser, "0x34");
+    for (int count = 0; count < 130; ++count) {
+        browser.paste(' ');
+    }
     browser.key('\n');
     require(contains(browser.render(120, 40), "Filter input too long"), "Oversized paste must not apply its truncated prefix.");
-    browser.key(21); type(browser, "0x26\n"); require(browser.match_count() == 0, "Ctrl+U must recover from overflow.");
-    browser.key('f'); require(!browser.key('q'), "q in a filter must not exit the browser.");
-    browser.back(); browser.key('a');
-    auto large = packet("first", 2); large["original"]["payload_size"] = 65537; large["original"]["payload_hex"] = string(65537 * 2, '0');
-    file.write(large.dump()); require(index.open().has_value(), "Large fixture must open.");
-    CaptureBrowser large_browser(index, {}); large_browser.key('u');
+    browser.key(21);
+    type(browser, "0x26\n");
+    require(browser.match_count() == 0, "Ctrl+U must recover from overflow.");
+    browser.key('f');
+    require(!browser.key('q'), "q in a filter must not exit the browser.");
+    browser.back();
+    browser.key('a');
+    auto large = packet("first", 2);
+    large["original"]["payload_size"] = 65537;
+    large["original"]["payload_hex"] = string(65537 * 2, '0');
+    file.write(large.dump());
+    require(index.open().has_value(), "Large fixture must open.");
+    CaptureBrowser large_browser(index, {});
+    large_browser.key('u');
     require(contains(large_browser.render(120, 40), "supports up to 64 KiB"), "Oversized byte-inspector payloads must explain the display limit.");
     const vector<string_view> args{"file", "--tui", "--packet", "0x34"};
     require(m1tmc::parse_capture_inspection_options(args)->tui, "TUI option must combine with filters.");
@@ -180,7 +311,9 @@ void test_semantic_byte_view() {
     view.escape("\x1b[H");
     require(contains(browser.render(80, 24), "Field: status"), "Offline Home navigation must return to the first field.");
     browser.key('f');
-    for (int index = 0; index < 4; ++index) view.escape("\x1b[C");
+    for (int index = 0; index < 4; ++index) {
+        view.escape("\x1b[C");
+    }
     screen = browser.render(80, 24);
     require(contains(screen, "Fields overlapping selection: 2") && contains(screen, "location.x") && contains(screen, "location.z"), "An offline shared byte must list all overlapping coordinate fields.");
     browser.key('n');
@@ -193,6 +326,7 @@ void test_semantic_byte_view() {
 
 int main() {
     test_index_locations();
+    test_lifecycle_index_entries();
     test_browser_navigation();
     test_input_and_limits();
     test_analysis_views();

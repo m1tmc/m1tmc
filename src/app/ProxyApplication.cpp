@@ -50,9 +50,13 @@ void ProxyApplication::run() {
 }
 
 void ProxyApplication::start_capture() {
-    if (!options.capture_path) return;
+    if (!options.capture_path) {
+        return;
+    }
     const auto opened = create_play_packet_capture_writer(*options.capture_path, options.capture);
-    if (!opened) throw runtime_error("Could not open Play packet capture file: " + options.capture_path->string());
+    if (!opened) {
+        throw runtime_error("Could not open Play packet capture file: " + options.capture_path->string());
+    }
     capture = *opened;
     const auto payload = options.capture.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
     cout << "Capturing Play packets to " << options.capture_path->string() << ".\n";
@@ -74,14 +78,22 @@ void ProxyApplication::start_agent() {
 
 void ProxyApplication::start_events() {
     events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture](const PlayPacketEvent& event) mutable {
-        if (event.dropped_events_before) osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+        if (event.dropped_events_before) {
+            osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+        }
         log_play_packet_event(event, log);
-        if (!writer) return;
+        if (!writer) {
+            return;
+        }
         const auto written = writer->write(event);
-        if (written) return;
+        if (written) {
+            return;
+        }
         if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
             osyncstream(cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
-        } else osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
+        } else {
+            osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
+        }
         writer.reset();
     });
 }
@@ -163,14 +175,21 @@ void ProxyApplication::start_ui() {
 
 vector<string> ProxyApplication::status_lines() const {
     vector<string> lines;
-    if (!capture) lines.push_back("Capture: off | output drops " + to_string(events->dropped_events()));
-    else {
+    if (!capture) {
+        lines.push_back("Capture: off | output drops " + to_string(events->dropped_events()));
+    } else {
         const auto status = capture->status();
         string state;
         switch (status.state) {
-            case CaptureState::Active: state = "active"; break;
-            case CaptureState::LimitReached: state = "stopped (size limit)"; break;
-            case CaptureState::Failed: state = "FAILED"; break;
+            case CaptureState::Active:
+                state = "active";
+                break;
+            case CaptureState::LimitReached:
+                state = "stopped (size limit)";
+                break;
+            case CaptureState::Failed:
+                state = "FAILED";
+                break;
         }
         const auto limit = status.options.maximum_bytes ? to_string(status.options.maximum_bytes) : "unlimited";
         lines.push_back("Capture: " + state + " | " + to_string(status.bytes) + "/" + limit + " bytes");
@@ -178,13 +197,21 @@ vector<string> ProxyApplication::status_lines() const {
         lines.push_back("Records: " + to_string(status.records) + " | filtered events: " + to_string(status.filtered));
         const auto payload = status.options.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
         string direction = "both";
-        if (status.options.direction) direction = *status.options.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+        if (status.options.direction) {
+            direction = *status.options.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+        }
         lines.push_back("Payload: " + string(payload) + " | direction: " + direction);
         string identifiers = "Packet IDs: ";
-        if (status.options.packet_ids.empty()) identifiers += "all";
-        else for (const auto id : status.options.packet_ids) {
-            if (identifiers.size() > 160) { identifiers += " ..."; break; }
-            identifiers += to_string(id) + " ";
+        if (status.options.packet_ids.empty()) {
+            identifiers += "all";
+        } else {
+            for (const auto id : status.options.packet_ids) {
+                if (identifiers.size() > 160) {
+                    identifiers += " ...";
+                    break;
+                }
+                identifiers += to_string(id) + " ";
+            }
         }
         lines.push_back(move(identifiers));
         lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
@@ -206,7 +233,9 @@ void ProxyApplication::shutdown() {
         tui->stop();
         osyncstream(cout) << "TUI closed. Proxy stopped.\n";
     }
-    if (capture && !capture->flush()) osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+    if (capture && !capture->flush()) {
+        osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+    }
     if (events && (events->dropped_events() || events->sink_failures())) {
         osyncstream(cout) << "Event output summary: " << events->dropped_events() << " dropped, " << events->sink_failures() << " sink failures.\n";
     }

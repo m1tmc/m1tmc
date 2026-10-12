@@ -8,7 +8,12 @@
 
 namespace m1tmc {
 
-enum class CapturePayloadSelection { Any, Original, Result, Replacement };
+enum class CapturePayloadSelection {
+    Any,
+    Original,
+    Result,
+    Replacement
+};
 
 struct CaptureBytePattern {
     std::vector<std::byte> bytes;
@@ -25,7 +30,13 @@ struct CaptureByteSearch {
     std::optional<CaptureByteMatch> match;
 };
 
-enum class CaptureOutcome { None, Pass, Modify, Drop, Error };
+enum class CaptureOutcome {
+    None,
+    Pass,
+    Modify,
+    Drop,
+    Error
+};
 
 struct CaptureObservation {
     PacketContext context;
@@ -68,6 +79,7 @@ private:
 };
 
 std::expected<CaptureBytePattern, std::string> parse_capture_byte_pattern(std::string_view text);
+const CapturedPacket* capture_payload(const CaptureRecord& record, CapturePayloadSelection selection);
 CaptureByteSearch search_capture_bytes(const CaptureRecord& record, const CaptureBytePattern& pattern, CapturePayloadSelection selection);
 std::string_view capture_payload_name(CapturePayloadSelection selection);
 CaptureObservation capture_observation(const CaptureRecord& record);

@@ -4,8 +4,8 @@
 #include "capture/PlayPacketCaptureOptions.hpp"
 #include "events/PlayPacketEvent.hpp"
 
-#include <chrono>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -15,7 +15,11 @@
 
 namespace m1tmc {
 
-enum class CaptureState { Active, LimitReached, Failed };
+enum class CaptureState {
+    Active,
+    LimitReached,
+    Failed
+};
 
 struct CaptureStatus {
     CaptureState state;
@@ -34,10 +38,10 @@ public:
     CaptureStatus status() const;
 
 private:
+    std::expected<void, PlayPacketCaptureError> flush_locked();
     PlayPacketCaptureOptions options;
     std::uint64_t bytes_written = 0;
     std::uint64_t pending_dropped_events = 0;
-    bool limit_reached = false;
     std::atomic<CaptureState> capture_state{CaptureState::Active};
     std::atomic<std::uint64_t> published_bytes{0};
     std::atomic<std::uint64_t> records{0};

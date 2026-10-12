@@ -11,7 +11,10 @@
 
 namespace m1tmc {
 
-enum class CapturePayloadMode { Full, Metadata };
+enum class CapturePayloadMode {
+    Full,
+    Metadata
+};
 
 struct PlayPacketCaptureOptions {
     CapturePayloadMode payload_mode = CapturePayloadMode::Full;

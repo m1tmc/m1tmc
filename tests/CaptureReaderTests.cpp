@@ -4,6 +4,7 @@
 
 #include <sstream>
 #include <stdexcept>
+#include <limits>
 
 namespace {
 
@@ -34,7 +35,9 @@ using std::vector;
 constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, const string& message) {
-    if (!condition) throw runtime_error(message);
+    if (!condition) {
+        throw runtime_error(message);
+    }
 }
 
 json fixture() {
@@ -54,7 +57,9 @@ void test_serializer_round_trip() {
         event.transform = PlayPacketTransformResult::modify({53, event.original.payload});
         record = parse_capture_record(serialize_play_packet_event_json(event, mode));
         require(record.has_value() && record->result && record->result->identifier == 53, "An ID-only modification must retain the result identifier.");
-        if (mode == CapturePayloadMode::Full) require(record->result->payload == record->original->payload, "payload_ref must resolve to exact original bytes.");
+        if (mode == CapturePayloadMode::Full) {
+            require(record->result->payload == record->original->payload, "payload_ref must resolve to exact original bytes.");
+        }
         event.transform = PlayPacketTransformResult::modify({52, {byte{0}, byte{8}}});
         record = parse_capture_record(serialize_play_packet_event_json(event, mode));
         require(record.has_value() && record->result->payload_size == 2, "Changed result bytes must parse independently.");
@@ -83,22 +88,30 @@ void test_serializer_round_trip() {
 void test_invalid_records() {
     const auto base = fixture();
     for (const auto& [key, value] : vector<std::pair<string, json>>{{"schema_version", 4}, {"sequence", -1}, {"sequence", 1.5}, {"protocol", 4294967295ULL}, {"direction", "sideways"}, {"state", "login"}, {"event", "future_event"}, {"payload_mode", "guess"}}) {
-        auto bad = base; bad[key] = value;
+        auto bad = base;
+        bad[key] = value;
         require(!parse_capture_record(bad.dump()), "Invalid header must be rejected: " + key);
     }
-    auto bad = base; bad["original"]["payload_hex"] = "000";
+    auto bad = base;
+    bad["original"]["payload_hex"] = "000";
     require(!parse_capture_record(bad.dump()), "Odd hexadecimal input must be rejected.");
-    bad = base; bad["original"]["payload_hex"] = "00xz";
+    bad = base;
+    bad["original"]["payload_hex"] = "00xz";
     require(!parse_capture_record(bad.dump()), "Invalid hexadecimal characters must be rejected.");
-    bad = base; bad["original"]["payload_size"] = 3;
+    bad = base;
+    bad["original"]["payload_size"] = 3;
     require(!parse_capture_record(bad.dump()), "Payload length mismatches must be rejected.");
-    bad = base; bad["result"] = {{"ref", "missing"}};
+    bad = base;
+    bad["result"] = {{"ref", "missing"}};
     require(!parse_capture_record(bad.dump()), "Unknown references must not become empty packets.");
-    bad = base; bad["result"] = {{"id", 53}, {"payload_size", 3}, {"payload_ref", "original.payload_hex"}};
+    bad = base;
+    bad["result"] = {{"id", 53}, {"payload_size", 3}, {"payload_ref", "original.payload_hex"}};
     require(!parse_capture_record(bad.dump()), "Payload references must match the declared size.");
-    bad = base; bad["original"].erase("payload_hex");
+    bad = base;
+    bad["original"].erase("payload_hex");
     require(!parse_capture_record(bad.dump()), "Full captures require actual bytes.");
-    bad = base; bad["transform"]["action"] = "drop";
+    bad = base;
+    bad["transform"]["action"] = "drop";
     require(!parse_capture_record(bad.dump()), "Drop cannot contain an outgoing result.");
     require(!parse_capture_record("{\"schema_version\":3") && !parse_capture_record("[]"), "Truncated and non-object records must fail.");
     require(!parse_capture_record(string(70, '[') + "0" + string(70, ']')), "Excessive nesting must be bounded.");
@@ -124,13 +137,17 @@ void test_result_filters_and_lifecycle() {
     event.dropped_events_before = 3;
     const auto receipt = source.make_delivery_event(17, C2S, 52, false, "cancelled", 12);
     istringstream input(serialize_play_packet_event_json(event) + "\n" + serialize_play_packet_event_json(receipt));
-    CaptureInspectionOptions options; options.identifier = 52; options.details = true;
+    CaptureInspectionOptions options;
+    options.identifier = 52;
+    options.details = true;
     ostringstream output, errors;
     require(inspect_capture(input, options, output, errors) == 0, "Result ID filters and lifecycle records must be readable together.");
     require(output.str().contains("2 matched") && output.str().contains("slot: 8") && output.str().contains("release_sequence=17") && output.str().contains("held_sequence=12"), "Result ID matching must retain original context and release correlation.");
     require(output.str().contains("Reported event loss: 3") && output.str().contains("not Minecraft acceptance"), "Analysis must preserve observed loss and socket-only delivery semantics.");
-    auto unknown = fixture(); unknown["protocol"] = 9999;
-    istringstream unsupported(unknown.dump()); output.str("");
+    auto unknown = fixture();
+    unknown["protocol"] = 9999;
+    istringstream unsupported(unknown.dump());
+    output.str("");
     require(inspect_capture(unsupported, options, output, errors) == 0 && output.str().contains("Hex: 0005") && !output.str().contains("slot: 5"), "Unsupported protocols must retain bytes without applying the protocol-772 codec.");
 }
 
@@ -151,7 +168,9 @@ void test_byte_search_and_statistics() {
     const auto suffix = m1tmc::parse_capture_byte_pattern("000001");
     const auto suffix_match = m1tmc::search_capture_bytes(*repeated, *suffix, m1tmc::CapturePayloadSelection::Result);
     require(suffix_match.match && suffix_match.match->offset == 1, "Search must handle overlapping prefixes and original-result references.");
-    for (const auto text : {"", "0", "0x00", "xz", "-"}) require(!m1tmc::parse_capture_byte_pattern(text), "Invalid hex patterns must fail.");
+    for (const auto text : {"", "0", "0x00", "xz", "-"}) {
+        require(!m1tmc::parse_capture_byte_pattern(text), "Invalid hex patterns must fail.");
+    }
     require(!m1tmc::parse_capture_byte_pattern(string(514, '0')), "Patterns must be bounded to 256 bytes.");
     const auto delivery = source.make_delivery_event(event.sequence, C2S, 52, true, "");
     const auto receipt = parse_capture_record(serialize_play_packet_event_json(delivery));
@@ -171,38 +190,75 @@ void test_byte_search_and_statistics() {
     const vector<string_view> args{"capture", "--stats", "--hex", "00 08", "--payload", "result"};
     const auto options = parse_capture_inspection_options(args);
     require(options.has_value(), "Stats and scoped search must combine.");
-    istringstream input(capture); ostringstream output, errors;
+    istringstream input(capture);
+    ostringstream output, errors;
     require(inspect_capture(input, *options, output, errors) == 0, "Combined statistics/search query must succeed.");
     require(output.str().contains("received=1") && output.str().contains("original_payload_bytes=2") && output.str().contains("2 records unavailable"), "Filtered statistics and unavailable counts must be distinct.");
-    for (const auto& invalid : vector<vector<string_view>>{{"f", "--stats", "--details"}, {"f", "--stats", "--sessions"}, {"f", "--hex", "0"}, {"f", "--payload", "result"}}) require(!parse_capture_inspection_options(invalid), "Ambiguous analysis options must be rejected.");
+    for (const auto& invalid : vector<vector<string_view>>{{"f", "--stats", "--details"}, {"f", "--stats", "--sessions"}, {"f", "--hex", "0"}, {"f", "--payload", "result"}}) {
+        require(!parse_capture_inspection_options(invalid), "Ambiguous analysis options must be rejected.");
+    }
     m1tmc::CaptureAnalysis limited;
-    for (int id = 0; id <= 4096; ++id) limited.add({C2S, id, 2, 0, true});
+    for (int id = 0; id <= 4096; ++id) {
+        limited.add({C2S, id, 2, 0, true});
+    }
     require(limited.incomplete() && limited.totals().received == 4097, "Group limits must be explicit while overall totals remain complete.");
 }
 
 void test_offline_queries() {
     auto first = fixture();
-    auto other = first; other["session_id"] = "run-2";
-    auto metadata = first; metadata["sequence"] = 2; metadata["payload_mode"] = "metadata"; metadata["original"].erase("payload_hex");
+    auto other = first;
+    other["session_id"] = "run-2";
+    auto metadata = first;
+    metadata["sequence"] = 2;
+    metadata["payload_mode"] = "metadata";
+    metadata["original"].erase("payload_hex");
     const auto capture = first.dump() + "\n" + other.dump() + "\n" + metadata.dump() + "\n";
     const vector<string_view> arguments{"capture.jsonl", "--session", "run-1", "--packet", "0x34", "--direction", "c2s", "--details", "--offset", "1", "--limit", "1"};
     const auto options = parse_capture_inspection_options(arguments);
     require(options.has_value(), "Offline filter options must parse.");
-    istringstream input(capture); ostringstream output, errors;
+    istringstream input(capture);
+    ostringstream output, errors;
     require(inspect_capture(input, *options, output, errors) == 0 && errors.str().empty(), "Valid offline inspection must succeed.");
     require(output.str().contains("line=3") && output.str().contains("2 matched, 1 shown") && output.str().contains("Payload not recorded"), "Pagination must apply after filtering and identify missing bytes.");
     require(!output.str().contains("slot: 5"), "Metadata must not be presented as decoded bytes.");
-    CaptureInspectionOptions detail; detail.session = "run-1"; detail.sequence = 1; detail.details = true;
-    istringstream full(capture); output.str("");
+    CaptureInspectionOptions detail;
+    detail.session = "run-1";
+    detail.sequence = 1;
+    detail.details = true;
+    istringstream full(capture);
+    output.str("");
     require(inspect_capture(full, detail, output, errors) == 0 && output.str().contains("slot: 5") && output.str().contains("Hex: 0005"), "Full offline payloads must use the existing typed/structural inspector.");
-    CaptureInspectionOptions sessions; sessions.sessions = true;
-    istringstream list(capture); output.str("");
+    CaptureInspectionOptions sessions;
+    sessions.sessions = true;
+    istringstream list(capture);
+    output.str("");
     require(inspect_capture(list, sessions, output, errors) == 0 && output.str().contains("run-1 records=2") && output.str().contains("run-2 records=1"), "Appended sessions must retain independent identities.");
-    for (const auto& args : vector<vector<string_view>>{{"f", "--sequence", "1"}, {"f", "--limit", "0"}, {"f", "--limit", "1001"}, {"f", "--packet", "0xzz"}, {"f", "--offset", "-1"}, {"f", "--unknown", "x"}, {"f", "--session"}}) require(!parse_capture_inspection_options(args), "Invalid or ambiguous arguments must be rejected.");
-    auto escaped = first; escaped["session_id"] = "bad\x1b[2J";
-    istringstream terminal(escaped.dump() + "\n{broken}"); output.str(""); errors.str("");
+    for (const auto& args : vector<vector<string_view>>{{"f", "--sequence", "1"}, {"f", "--limit", "0"}, {"f", "--limit", "1001"}, {"f", "--packet", "0xzz"}, {"f", "--offset", "-1"}, {"f", "--unknown", "x"}, {"f", "--session"}}) {
+        require(!parse_capture_inspection_options(args), "Invalid or ambiguous arguments must be rejected.");
+    }
+    auto escaped = first;
+    escaped["session_id"] = "bad\x1b[2J";
+    istringstream terminal(escaped.dump() + "\n{broken}");
+    output.str("");
+    errors.str("");
     require(inspect_capture(terminal, {}, output, errors) == 2, "Damaged capture must return an incomplete-analysis status.");
     require(output.str().find('\x1b') == string::npos && output.str().contains("\\x1b"), "Recorded strings must not inject terminal control sequences.");
+}
+
+void test_invalid_search_tables() {
+    const auto record = parse_capture_record(fixture().dump());
+    const auto parsed = m1tmc::parse_capture_byte_pattern("0005");
+    require(record.has_value() && parsed.has_value(), "Search-table fixtures must parse.");
+    for (const auto fallback : {std::size_t{1}, std::numeric_limits<std::size_t>::max()}) {
+        auto pattern = *parsed;
+        pattern.fallback[0] = fallback;
+        const auto result = m1tmc::search_capture_bytes(*record, pattern, m1tmc::CapturePayloadSelection::Any);
+        require(!result.searchable && !result.match, "Non-decreasing or out-of-range fallback entries must be rejected before searching.");
+    }
+    auto truncated = *parsed;
+    truncated.fallback.pop_back();
+    require(!m1tmc::search_capture_bytes(*record, truncated, m1tmc::CapturePayloadSelection::Any).match,
+        "A fallback table must cover every pattern byte.");
 }
 
 }
@@ -214,4 +270,5 @@ int main() {
     test_offline_queries();
     test_byte_search_and_statistics();
     test_result_filters_and_lifecycle();
+    test_invalid_search_tables();
 }
