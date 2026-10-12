@@ -1,6 +1,7 @@
 build/
 cmake-build-*/
 build-sanitized/
+bin/
 
 .vscode/
 .idea/

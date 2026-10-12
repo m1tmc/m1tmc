@@ -64,13 +64,18 @@ void ProxyApplication::start_capture() {
 }
 
 void ProxyApplication::start_agent() {
-    if (!options.agent_socket) return;
+    if (!options.agent_socket) {
+        return;
+    }
     keys = make_shared<AgentKeyStore>();
     agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys](AgentKey key) {
-        const auto pid = key.process_identifier;
+        const auto process_identifier = key.process_identifier;
         const bool accepted = store->store(move(key));
-        if (accepted) osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << pid << ".\n";
-        else osyncstream(cout) << "Rejected duplicate, invalid or excess agent login secret from JVM PID " << pid << ".\n";
+        if (accepted) {
+            osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
+        } else {
+            osyncstream(cout) << "Rejected duplicate, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+        }
         return accepted;
     });
     agent->start();

@@ -14,8 +14,9 @@ optional<AgentKeyFingerprint> fingerprint_agent_secret(span<const byte> encrypte
         return nullopt;
     }
     AgentKeyFingerprint fingerprint{};
-    unsigned int size = 0;
-    if (EVP_Digest(encrypted_secret.data(), encrypted_secret.size(), reinterpret_cast<unsigned char*>(fingerprint.data()), &size, EVP_sha256(), nullptr) != 1 || size != fingerprint.size()) {
+    unsigned int digest_bytes = 0;
+    const int result = EVP_Digest(encrypted_secret.data(), encrypted_secret.size(), reinterpret_cast<unsigned char*>(fingerprint.data()), &digest_bytes, EVP_sha256(), nullptr);
+    if (result != 1 || digest_bytes != fingerprint.size()) {
         return nullopt;
     }
     return fingerprint;

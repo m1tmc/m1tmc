@@ -15,13 +15,17 @@ import java.nio.file.Path;
 import java.security.Key;
 import java.security.MessageDigest;
 import java.security.PublicKey;
+import java.util.concurrent.TimeUnit;
 
 public final class SecretKeyAdvice {
     private SecretKeyAdvice() {}
 
     @Advice.OnMethodExit(suppress = Throwable.class)
     public static void onExit(@Advice.Argument(0) Key key, @Advice.Argument(1) byte[] plaintext, @Advice.Return byte[] ciphertext) {
-        if (!(key instanceof PublicKey) || !"RSA".equalsIgnoreCase(key.getAlgorithm()) || plaintext == null || plaintext.length != 16 || ciphertext == null || ciphertext.length == 0) {
+        if (!(key instanceof PublicKey) || !"RSA".equalsIgnoreCase(key.getAlgorithm())) {
+            return;
+        }
+        if (plaintext == null || plaintext.length != 16 || ciphertext == null || ciphertext.length == 0) {
             return;
         }
         try {
@@ -36,14 +40,17 @@ public final class SecretKeyAdvice {
                 }
                 socketPath = Path.of(runtimeDirectory, "m1tmc-agent.sock");
             }
-            ByteBuffer message = ByteBuffer.allocate(60);
-            message.put(new byte[]{'M', '1', 'K', '2'});
-            message.putLong(ProcessHandle.current().pid());
-            message.put(MessageDigest.getInstance("SHA-256").digest(ciphertext));
-            message.put(plaintext);
-            message.flip();
+            long processIdentifier = ProcessHandle.current().pid();
+            byte[] ciphertextFingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertext);
+            ByteBuffer registration = ByteBuffer.allocate(60);
+            registration.put(new byte[]{'M', '1', 'K', '2'});
+            registration.putLong(processIdentifier);
+            registration.put(ciphertextFingerprint);
+            registration.put(plaintext);
+            registration.flip();
+
             ByteBuffer acknowledgement = ByteBuffer.allocate(1);
-            long deadline = System.nanoTime() + 2_000_000_000L;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX); Selector selector = Selector.open()) {
                 channel.configureBlocking(false);
                 boolean connected = channel.connect(UnixDomainSocketAddress.of(socketPath));
@@ -56,22 +63,29 @@ public final class SecretKeyAdvice {
                         connected = channel.finishConnect();
                     }
                     if (connected) {
-                        if (message.hasRemaining()) {
-                            channel.write(message);
+                        if (registration.hasRemaining()) {
+                            channel.write(registration);
                         }
-                        if (!message.hasRemaining() && channel.read(acknowledgement) < 0) {
+                        if (!registration.hasRemaining() && channel.read(acknowledgement) < 0) {
                             throw new EOFException("Proxy closed before acknowledging the login secret");
                         }
                     }
                     if (!acknowledgement.hasRemaining()) {
                         break;
                     }
-                    selection.interestOps(!connected ? SelectionKey.OP_CONNECT : message.hasRemaining() ? SelectionKey.OP_WRITE : SelectionKey.OP_READ);
+                    int nextOperation = SelectionKey.OP_READ;
+                    if (!connected) {
+                        nextOperation = SelectionKey.OP_CONNECT;
+                    } else if (registration.hasRemaining()) {
+                        nextOperation = SelectionKey.OP_WRITE;
+                    }
+                    selection.interestOps(nextOperation);
                     long remaining = deadline - System.nanoTime();
                     if (remaining <= 0) {
                         throw new SocketTimeoutException("Agent registration timed out");
                     }
-                    selector.select(Math.max(1, remaining / 1_000_000));
+                    long waitMilliseconds = Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining));
+                    selector.select(waitMilliseconds);
                     selector.selectedKeys().clear();
                 }
             }

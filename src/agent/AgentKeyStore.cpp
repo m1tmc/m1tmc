@@ -37,7 +37,10 @@ bool AgentKeyStore::store(AgentKey key) {
     lock_guard lock(store_mutex);
     const auto time = now();
     expire(time);
-    if (key.process_identifier == 0 || key.process_identifier > static_cast<uint64_t>(numeric_limits<int64_t>::max()) || entries.size() >= capacity || entries.contains(key.fingerprint)) {
+    if (key.process_identifier == 0 || key.process_identifier > static_cast<uint64_t>(numeric_limits<int64_t>::max())) {
+        return false;
+    }
+    if (entries.size() >= capacity || entries.contains(key.fingerprint)) {
         return false;
     }
     const auto fingerprint = key.fingerprint;

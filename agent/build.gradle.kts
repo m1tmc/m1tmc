@@ -29,11 +29,9 @@ tasks.jar {
 
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
-    from(
-        configurations.runtimeClasspath.get().map {
-            if (it.isDirectory) it else zipTree(it)
-        }
-    )
+    from(configurations.runtimeClasspath.get().map { dependency ->
+        if (dependency.isDirectory) dependency else zipTree(dependency)
+    })
 }
 
 val agentProtocolTests = tasks.register<JavaExec>("agentProtocolTests") {

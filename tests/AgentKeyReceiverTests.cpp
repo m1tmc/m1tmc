@@ -99,7 +99,10 @@ void test_fragmented_message_and_repeated_start() {
     SocketDirectory directory;
     io_context context;
     vector<pair<uint64_t, MinecraftSharedSecret>> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.emplace_back(key.process_identifier, key.shared_secret); return true; });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+        received.emplace_back(key.process_identifier, key.shared_secret);
+        return true;
+    });
     require((std::filesystem::status(directory.socket_path()).permissions() & perms::all) == (perms::owner_read | perms::owner_write), "Agent socket must be owner-only.");
     receiver.start();
     receiver.start();
@@ -133,7 +136,10 @@ void test_invalid_and_truncated_messages() {
     SocketDirectory directory;
     io_context context;
     vector<uint64_t> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.push_back(key.process_identifier); return true; });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+        received.push_back(key.process_identifier);
+        return true;
+    });
     receiver.start();
     auto invalid_magic = message_for(1);
     invalid_magic[3] = byte{'1'};
@@ -152,7 +158,10 @@ void test_idle_and_partial_connections_expire() {
         SocketDirectory directory;
         io_context context;
         vector<uint64_t> received;
-        AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.push_back(key.process_identifier); return true; }, milliseconds(40), 1);
+        AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+            received.push_back(key.process_identifier);
+            return true;
+        }, milliseconds(40), 1);
         receiver.start();
         stream_protocol::socket stalled(context);
         stalled.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -176,7 +185,10 @@ void test_connection_limit_waits_for_a_slot() {
     SocketDirectory directory;
     io_context context;
     vector<uint64_t> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { received.push_back(key.process_identifier); return true; }, milliseconds(2000), 1);
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+        received.push_back(key.process_identifier);
+        return true;
+    }, milliseconds(2000), 1);
     receiver.start();
     stream_protocol::socket first(context);
     first.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -193,7 +205,10 @@ void test_destroy_with_pending_operations_and_rebind() {
     SocketDirectory directory;
     io_context context;
     size_t callbacks = 0;
-    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) { ++callbacks; return true; });
+    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        return true;
+    });
     receiver->start();
     stream_protocol::socket partial(context);
     partial.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -202,7 +217,10 @@ void test_destroy_with_pending_operations_and_rebind() {
     pump(context);
     receiver.reset();
     require(!std::filesystem::exists(directory.socket_path()), "Destruction must release the socket path immediately.");
-    AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey) { ++callbacks; return true; });
+    AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        return true;
+    });
     replacement.start();
     send_message(context, directory.socket_path(), message_for(2));
     pump(context);
@@ -233,7 +251,10 @@ void test_stop_with_ready_message() {
     SocketDirectory directory;
     io_context context;
     size_t callbacks = 0;
-    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) { ++callbacks; return true; });
+    auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        return true;
+    });
     receiver->start();
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -251,7 +272,17 @@ void test_invalid_configuration_and_existing_path() {
     for (int invalid = 0; invalid < 3; ++invalid) {
         bool rejected = false;
         try {
-            AgentKeyReceiver receiver(context, directory.socket_path(), invalid == 0 ? AgentKeyReceiver::KeyHandler{} : handler, invalid == 1 ? milliseconds(0) : milliseconds(100), invalid == 2 ? 0 : 1);
+            AgentKeyReceiver::KeyHandler key_handler = handler;
+            milliseconds timeout(100);
+            size_t connection_limit = 1;
+            if (invalid == 0) {
+                key_handler = {};
+            } else if (invalid == 1) {
+                timeout = milliseconds(0);
+            } else {
+                connection_limit = 0;
+            }
+            AgentKeyReceiver receiver(context, directory.socket_path(), key_handler, timeout, connection_limit);
         } catch (const invalid_argument&) {
             rejected = true;
         }

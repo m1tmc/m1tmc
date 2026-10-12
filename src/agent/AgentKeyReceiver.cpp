@@ -46,8 +46,11 @@ using std::unordered_set;
 
 namespace {
 
-constexpr size_t AGENT_MESSAGE_BYTE_COUNT = 60;
 constexpr array<byte, 4> AGENT_MESSAGE_MAGIC{byte{'M'}, byte{'1'}, byte{'K'}, byte{'2'}};
+constexpr size_t PROCESS_IDENTIFIER_OFFSET = AGENT_MESSAGE_MAGIC.size();
+constexpr size_t FINGERPRINT_OFFSET = PROCESS_IDENTIFIER_OFFSET + sizeof(uint64_t);
+constexpr size_t SHARED_SECRET_OFFSET = FINGERPRINT_OFFSET + AgentKeyFingerprint{}.size();
+constexpr size_t AGENT_MESSAGE_BYTE_COUNT = SHARED_SECRET_OFFSET + MinecraftSharedSecret{}.size();
 using AgentMessage = array<byte, AGENT_MESSAGE_BYTE_COUNT>;
 
 optional<AgentKey> decode_agent_message(const AgentMessage& message) {
@@ -57,7 +60,7 @@ optional<AgentKey> decode_agent_message(const AgentMessage& message) {
         }
     }
     uint64_t process_identifier = 0;
-    for (size_t index = 4; index < 12; ++index) {
+    for (size_t index = PROCESS_IDENTIFIER_OFFSET; index < FINGERPRINT_OFFSET; ++index) {
         process_identifier = (process_identifier << 8) | to_integer<uint64_t>(message[index]);
     }
     if (process_identifier == 0 || process_identifier > static_cast<uint64_t>(numeric_limits<int64_t>::max())) {
@@ -65,10 +68,10 @@ optional<AgentKey> decode_agent_message(const AgentMessage& message) {
     }
     AgentKey key{process_identifier, {}, {}};
     for (size_t index = 0; index < key.fingerprint.size(); ++index) {
-        key.fingerprint[index] = message[12 + index];
+        key.fingerprint[index] = message[FINGERPRINT_OFFSET + index];
     }
     for (size_t index = 0; index < key.shared_secret.size(); ++index) {
-        key.shared_secret[index] = message[44 + index];
+        key.shared_secret[index] = message[SHARED_SECRET_OFFSET + index];
     }
     return key;
 }
@@ -86,16 +89,25 @@ struct AgentConnection {
 }
 
 struct AgentKeyReceiver::State : enable_shared_from_this<State> {
-    State(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds read_timeout, size_t maximum_connections) : socket_path(move(socket_path)), acceptor(input_output_context), key_handler(move(key_handler)), read_timeout(read_timeout), maximum_connections(maximum_connections) {}
+    State(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds read_timeout, size_t maximum_connections)
+        : socket_path(move(socket_path)), acceptor(input_output_context), key_handler(move(key_handler)),
+          read_timeout(read_timeout), maximum_connections(maximum_connections) {}
 
     ~State() {
         stop();
     }
 
-    void open() {
-        if (!key_handler || read_timeout <= milliseconds::zero() || maximum_connections == 0 || maximum_connections > static_cast<size_t>(numeric_limits<int>::max())) {
+    void validate_configuration() const {
+        if (!key_handler || read_timeout <= milliseconds::zero() || maximum_connections == 0) {
             throw invalid_argument("Agent receiver requires a handler, a positive timeout and a positive connection limit");
         }
+        if (maximum_connections > static_cast<size_t>(numeric_limits<int>::max())) {
+            throw invalid_argument("Agent receiver requires a handler, a positive timeout and a positive connection limit");
+        }
+    }
+
+    void open() {
+        validate_configuration();
         acceptor.open();
         acceptor.bind(stream_protocol::endpoint(socket_path.string()));
         socket_bound = true;
@@ -161,31 +173,47 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
         accept_connection();
     }
 
-    void read_message(const shared_ptr<AgentConnection>& connection) {
+    void start_deadline(const shared_ptr<AgentConnection>& connection) {
         connection->deadline.expires_after(read_timeout);
         connection->deadline.async_wait([self = shared_from_this(), connection](const error_code& error) {
             if (!error && !self->stopping) {
                 self->finish_connection(connection);
             }
         });
+    }
+
+    void write_acknowledgement(const shared_ptr<AgentConnection>& connection, bool accepted) {
+        connection->acknowledgement[0] = accepted ? byte{1} : byte{0};
+        async_write(connection->socket, buffer(connection->acknowledgement), [self = shared_from_this(), connection](const error_code&, size_t) {
+            self->finish_connection(connection);
+        });
+    }
+
+    void receive_message(const shared_ptr<AgentConnection>& connection, const error_code& error, size_t bytes_read) {
+        if (stopping || connection->finished) {
+            return;
+        }
+        if (error || bytes_read != AGENT_MESSAGE_BYTE_COUNT) {
+            finish_connection(connection);
+            return;
+        }
+        const auto key = decode_agent_message(connection->message);
+        if (!key) {
+            finish_connection(connection);
+            return;
+        }
+        KeyHandler handler = key_handler;
+        const bool accepted = handler(*key);
+        if (stopping || connection->finished) {
+            return;
+        }
+        write_acknowledgement(connection, accepted);
+    }
+
+    void read_message(const shared_ptr<AgentConnection>& connection) {
+        start_deadline(connection);
         async_read(connection->socket, buffer(connection->message), [self = shared_from_this(), connection](const error_code& error, size_t bytes_read) {
-            if (self->stopping || connection->finished) {
-                return;
-            }
-            const auto message = !error && bytes_read == AGENT_MESSAGE_BYTE_COUNT ? decode_agent_message(connection->message) : nullopt;
-            if (!message) {
-                self->finish_connection(connection);
-                return;
-            }
-            auto handler = self->key_handler;
-            const bool accepted = handler(*message);
-            if (self->stopping || connection->finished) {
-                return;
-            }
-            connection->acknowledgement[0] = accepted ? byte{1} : byte{0};
-            async_write(connection->socket, buffer(connection->acknowledgement), [self, connection](const error_code&, size_t) {
-                self->finish_connection(connection);
-            });
+            self->receive_message(connection, error, bytes_read);
         });
     }
 
@@ -201,7 +229,8 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     bool accepting = false;
 };
 
-AgentKeyReceiver::AgentKeyReceiver(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds read_timeout, size_t maximum_connections) : state(make_shared<State>(input_output_context, move(socket_path), move(key_handler), read_timeout, maximum_connections)) {
+AgentKeyReceiver::AgentKeyReceiver(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds read_timeout, size_t maximum_connections)
+    : state(make_shared<State>(input_output_context, move(socket_path), move(key_handler), read_timeout, maximum_connections)) {
     state->open();
 }
 

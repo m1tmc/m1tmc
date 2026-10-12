@@ -38,12 +38,24 @@ public final class AgentProtocolTests {
             return cipher.doFinal(plaintext);
         }
 
-        public static byte[] a(Key key, byte[] plaintext) { return plaintext; }
-        public static byte[] method_15238(Key key, byte[] plaintext) { return plaintext; }
-        public static byte[] encryptUsingKey(Key key, byte[] plaintext) { return plaintext; }
-        public static byte[] decrypt(Key key, byte[] plaintext) { return plaintext; }
-        public static byte[] encrypt(byte[] plaintext) { return plaintext; }
-        public static byte[] generateSecretKey() { return new byte[16]; }
+        public static byte[] a(Key key, byte[] plaintext) {
+            return plaintext;
+        }
+        public static byte[] method_15238(Key key, byte[] plaintext) {
+            return plaintext;
+        }
+        public static byte[] encryptUsingKey(Key key, byte[] plaintext) {
+            return plaintext;
+        }
+        public static byte[] decrypt(Key key, byte[] plaintext) {
+            return plaintext;
+        }
+        public static byte[] encrypt(byte[] plaintext) {
+            return plaintext;
+        }
+        public static byte[] generateSecretKey() {
+            return new byte[16];
+        }
     }
 
     private static void require(boolean condition, String message) {
@@ -53,7 +65,10 @@ public final class AgentProtocolTests {
     }
 
     private static Method instrumentedEncryption() throws Exception {
-        Class<?> instrumented = new ByteBuddy().redefine(EncryptionFixture.class).name("dev.m1tmc.agent.InstrumentedEncryptionFixture").visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods())).make().load(AgentProtocolTests.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER).getLoaded();
+        Class<?> instrumented = new ByteBuddy().redefine(EncryptionFixture.class)
+            .name("dev.m1tmc.agent.InstrumentedEncryptionFixture")
+            .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods()))
+            .make().load(AgentProtocolTests.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER).getLoaded();
         return instrumented.getMethod("encrypt", Key.class, byte[].class);
     }
 
@@ -92,11 +107,32 @@ public final class AgentProtocolTests {
         } finally {
             System.setErr(originalError);
             Files.delete(missingDirectory);
-            if (previous == null) {
-                System.clearProperty("m1tmc.agent.socket");
-            } else {
-                System.setProperty("m1tmc.agent.socket", previous);
+            restoreSocketProperty(previous);
+        }
+    }
+
+    private static void restoreSocketProperty(String previous) {
+        if (previous == null) {
+            System.clearProperty("m1tmc.agent.socket");
+        } else {
+            System.setProperty("m1tmc.agent.socket", previous);
+        }
+    }
+
+    private static byte[] readRegistration(SocketChannel connection, String incompleteMessage) throws IOException {
+        ByteBuffer message = ByteBuffer.allocate(60);
+        while (message.hasRemaining()) {
+            if (connection.read(message) < 0) {
+                throw new AssertionError(incompleteMessage);
             }
+        }
+        return message.array();
+    }
+
+    private static void acknowledgeRegistration(SocketChannel connection, byte acknowledgement) throws IOException {
+        ByteBuffer reply = ByteBuffer.wrap(new byte[]{acknowledgement});
+        while (reply.hasRemaining()) {
+            connection.write(reply);
         }
     }
 
@@ -112,21 +148,13 @@ public final class AgentProtocolTests {
             server.bind(UnixDomainSocketAddress.of(socketPath));
             Future<?> serverTask = executor.submit(() -> {
                 try (SocketChannel connection = server.accept()) {
-                    ByteBuffer message = ByteBuffer.allocate(60);
-                    while (message.hasRemaining()) {
-                        if (connection.read(message) < 0) {
-                            throw new AssertionError("Incomplete agent message");
-                        }
-                    }
-                    received.complete(message.array());
+                    byte[] message = readRegistration(connection, "Incomplete agent message");
+                    received.complete(message);
                     releaseAcknowledgement.get(3, TimeUnit.SECONDS);
                     if (acknowledgement < 0) {
                         require(connection.read(ByteBuffer.allocate(1)) < 0, "Agent must close when acknowledgement times out.");
                     } else {
-                        ByteBuffer reply = ByteBuffer.wrap(new byte[]{acknowledgement});
-                        while (reply.hasRemaining()) {
-                            connection.write(reply);
-                        }
+                        acknowledgeRegistration(connection, acknowledgement);
                     }
                 } catch (Exception exception) {
                     received.completeExceptionally(exception);
@@ -154,11 +182,7 @@ public final class AgentProtocolTests {
             executor.awaitTermination(4, TimeUnit.SECONDS);
             Files.deleteIfExists(socketPath);
             Files.delete(directory);
-            if (previous == null) {
-                System.clearProperty("m1tmc.agent.socket");
-            } else {
-                System.setProperty("m1tmc.agent.socket", previous);
-            }
+            restoreSocketProperty(previous);
         }
     }
 
@@ -178,21 +202,12 @@ public final class AgentProtocolTests {
                     byte[][] messages = new byte[2][];
                     for (int index = 0; index < connections.length; ++index) {
                         connections[index] = server.accept();
-                        ByteBuffer message = ByteBuffer.allocate(60);
-                        while (message.hasRemaining()) {
-                            if (connections[index].read(message) < 0) {
-                                throw new AssertionError("Incomplete concurrent registration");
-                            }
-                        }
-                        messages[index] = message.array();
+                        messages[index] = readRegistration(connections[index], "Incomplete concurrent registration");
                     }
                     received.complete(messages);
                     releaseAcknowledgements.get(3, TimeUnit.SECONDS);
                     for (int index = connections.length - 1; index >= 0; --index) {
-                        ByteBuffer reply = ByteBuffer.wrap(new byte[]{1});
-                        while (reply.hasRemaining()) {
-                            connections[index].write(reply);
-                        }
+                        acknowledgeRegistration(connections[index], (byte) 1);
                     }
                 } catch (Exception exception) {
                     received.completeExceptionally(exception);
@@ -242,11 +257,7 @@ public final class AgentProtocolTests {
             executor.awaitTermination(4, TimeUnit.SECONDS);
             Files.deleteIfExists(socketPath);
             Files.delete(directory);
-            if (previous == null) {
-                System.clearProperty("m1tmc.agent.socket");
-            } else {
-                System.setProperty("m1tmc.agent.socket", previous);
-            }
+            restoreSocketProperty(previous);
         }
     }
 
