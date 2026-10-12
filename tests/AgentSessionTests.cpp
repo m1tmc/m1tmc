@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 #include "agent/AgentKeyStore.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
@@ -19,6 +20,7 @@
 
 namespace {
 
+using m1tmc::test::require;
 using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::local::stream_protocol;
@@ -36,18 +38,11 @@ using std::chrono::steady_clock;
 using std::filesystem::path;
 using std::make_unique;
 using std::move;
-using std::runtime_error;
 using std::size_t;
 using std::string;
 using std::to_string;
 using std::uint64_t;
 using std::vector;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 class SocketDirectory {
 public:

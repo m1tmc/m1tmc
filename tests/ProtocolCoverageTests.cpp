@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -10,6 +11,7 @@
 #include <stdexcept>
 #include <utility>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -26,17 +28,10 @@ using std::byte;
 using std::int32_t;
 using std::ostringstream;
 using std::pair;
-using std::runtime_error;
 using std::set;
 using std::string;
 using std::string_view;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
 
 void test_registry_coverage() {
     const auto rows = audit_play_schema();

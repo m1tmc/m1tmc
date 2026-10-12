@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/login/LoginPacketDecoder.hpp"
 
 #include "codec/VarInt.hpp"
@@ -9,21 +10,15 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::decode_encryption_request_packet;
 using m1tmc::decode_encryption_response_packet;
 using m1tmc::decode_login_start_packet;
 using m1tmc::decode_set_compression_packet;
 using m1tmc::encode_varint;
 using std::byte;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void append_string(vector<byte>& packet_data, const string& value) {
     const vector<byte> encoded_length = encode_varint(static_cast<std::int32_t>(value.size()));

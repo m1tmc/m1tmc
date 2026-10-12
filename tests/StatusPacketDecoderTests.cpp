@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 
 #include <array>
@@ -8,20 +9,14 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::decode_status_ping_packet;
 using m1tmc::decode_status_request_packet;
 using m1tmc::decode_status_response_packet;
 using std::array;
 using std::byte;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 vector<byte> create_status_response_packet_data(const string& response_json) {
     require(response_json.size() < 128, "Status response fixture must use a single-byte string length.");

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "codec/VarInt.hpp"
@@ -6,6 +7,7 @@
 
 #include <stdexcept>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -27,12 +29,6 @@ using std::size_t;
 using std::string;
 using std::string_view;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
 
 void text(vector<byte>& bytes, string_view value) {
     const auto length = encode_varint(static_cast<int32_t>(value.size()));

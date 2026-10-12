@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
@@ -7,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -17,14 +19,7 @@ using m1tmc::decode_handshake_packet;
 using m1tmc::encode_handshake_packet;
 using std::array;
 using std::byte;
-using std::runtime_error;
 using std::string;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_status_handshake() {
     const array packet_data{

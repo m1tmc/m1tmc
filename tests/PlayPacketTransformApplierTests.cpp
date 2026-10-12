@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/play/PlayPacketTransformAction.hpp"
@@ -13,6 +14,7 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::apply_play_packet_transform;
 using m1tmc::decode_compressed_packet;
 using m1tmc::MinecraftPacket;
@@ -21,15 +23,8 @@ using m1tmc::PlayPacketTransformApplyError;
 using m1tmc::PlayPacketTransformResult;
 using std::byte;
 using std::nullopt;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_pass_preserves_uncompressed_wire_packet() {
     const vector<byte> wire_packet{byte{0x34}, byte{0x00}, byte{0x05}};

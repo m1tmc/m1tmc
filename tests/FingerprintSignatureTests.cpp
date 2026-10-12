@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "research/FingerprintSignatures.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "research/FingerprintArchive.hpp"
@@ -14,6 +15,9 @@
 #include <iostream>
 #include <stdexcept>
 
+using m1tmc::test::encode_minecraft_string;
+using m1tmc::test::packet_bytes;
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -24,7 +28,6 @@ using m1tmc::FingerprintConfidence;
 using m1tmc::FingerprintFinding;
 using m1tmc::FingerprintFindingKind;
 using m1tmc::FingerprintReport;
-using m1tmc::FingerprintSignal;
 using m1tmc::FingerprintSource;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
@@ -43,7 +46,6 @@ using std::cerr;
 using std::cout;
 using std::exception;
 using std::int32_t;
-using std::runtime_error;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -51,30 +53,9 @@ using std::to_string;
 using std::uint64_t;
 using std::vector;
 
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
-
-vector<byte> make_bytes(string_view value) {
-    vector<byte> result;
-    for (const unsigned char character : value) {
-        result.push_back(static_cast<byte>(character));
-    }
-    return result;
-}
-
 void append_varint(vector<byte>& result, int32_t value) {
     const auto data = encode_varint(value);
     result.insert(result.end(), data.begin(), data.end());
-}
-
-vector<byte> encode_string(string_view value) {
-    auto result = encode_varint(static_cast<int32_t>(value.size()));
-    const auto data = make_bytes(value);
-    result.insert(result.end(), data.begin(), data.end());
-    return result;
 }
 
 MinecraftPacket tree(const vector<string>& roots) {
@@ -87,7 +68,7 @@ MinecraftPacket tree(const vector<string>& roots) {
     }
     for (const auto& root : roots) {
         payload.insert(payload.end(), {byte{1}, byte{0}});
-        const auto data = encode_string(root);
+        const auto data = encode_minecraft_string(root);
         payload.insert(payload.end(), data.begin(), data.end());
     }
     payload.push_back(byte{0});
@@ -104,7 +85,7 @@ void roots(FingerprintCollector& collector, const vector<string>& names, uint64_
 }
 
 void custom(FingerprintCollector& collector, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Play, uint64_t sequence = 20) {
-    auto payload = encode_string(channel);
+    auto payload = encode_minecraft_string(channel);
     payload.insert(payload.end(), data.begin(), data.end());
     collector.record(payload, source(7, state == ProtocolState::Play ? m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER, state, sequence));
 }
@@ -150,7 +131,7 @@ void test_names_and_suggestions() {
     }
     vector<byte> response{byte{1}, byte{0}, byte{0}, byte{3}};
     for (const string_view value : {"vulcan", "luckperms", "essentials:home"}) {
-        const auto data = encode_string(value);
+        const auto data = encode_minecraft_string(value);
         response.insert(response.end(), data.begin(), data.end());
         response.push_back(byte{0});
     }
@@ -182,7 +163,7 @@ void test_repetition_and_sessions() {
 
 void test_channels_and_original_validation() {
     FingerprintCollector collector;
-    custom(collector, "minecraft:register", make_bytes("bungeecord:main"), ProtocolState::Configuration);
+    custom(collector, "minecraft:register", packet_bytes("bungeecord:main"), ProtocolState::Configuration);
     auto report = analyze_fingerprint(collector.snapshot());
     require(finding(report, "integration.candidate", "BungeeCord-compatible messaging").confidence == FingerprintConfidence::Low, "Registration without observed use must remain a low-confidence integration hint.");
     custom(collector, "bungeecord:main", {byte{255}, byte{0}});
@@ -195,11 +176,11 @@ void test_channels_and_original_validation() {
     altered.entries[0].value = "bungeecord:main";
     require(!find(analyze_fingerprint(altered), "integration.candidate", "BungeeCord-compatible messaging"), "A metadata value unsupported by its original channel bytes cannot create a signature.");
     altered.entries = {collector.snapshot().entries[1]};
-    altered.entries[0].sample.payload = encode_string("minecraft:register");
+    altered.entries[0].sample.payload = encode_minecraft_string("minecraft:register");
     string registration = "wrong::channel";
     registration.push_back('\0');
     registration += "bungeecord:main";
-    const auto invalid = make_bytes(registration);
+    const auto invalid = packet_bytes(registration);
     altered.entries[0].sample.payload.insert(altered.entries[0].sample.payload.end(), invalid.begin(), invalid.end());
     require(!find(analyze_fingerprint(altered), "integration.candidate", "BungeeCord-compatible messaging"), "Malformed registration lists must not support integration inference.");
 }

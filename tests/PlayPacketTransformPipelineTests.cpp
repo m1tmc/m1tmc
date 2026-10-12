@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
@@ -14,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -39,7 +41,6 @@ using std::byte;
 using std::expected;
 using std::move;
 using std::nullopt;
-using std::runtime_error;
 using std::string;
 using std::unexpected;
 using std::vector;
@@ -50,12 +51,6 @@ constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 const MinecraftPacket ORIGINAL{0x7FFF, {byte{1}}};
 int calls = 0;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 RuleResult pass_rule(const MinecraftPacket&, const PacketContext&, const PlayPacketTransformConfig&) {
     ++calls;

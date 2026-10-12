@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "research/FingerprintComparison.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/FingerprintFiles.hpp"
@@ -13,6 +14,8 @@
 #include <sstream>
 #include <stdexcept>
 
+using m1tmc::test::encode_minecraft_string;
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -22,7 +25,6 @@ using m1tmc::FingerprintChangeKind;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintComparison;
 using m1tmc::FingerprintFindingKind;
-using m1tmc::FingerprintSignal;
 using m1tmc::FingerprintSource;
 using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
@@ -31,35 +33,17 @@ using m1tmc::decode_fingerprint_archive;
 using m1tmc::describe_fingerprint_comparison;
 using m1tmc::describe_fingerprint_packet;
 using m1tmc::encode_fingerprint_archive;
-using m1tmc::encode_varint;
 using m1tmc::load_fingerprint_archive;
 using m1tmc::make_fingerprint_archive;
 using m1tmc::save_fingerprint_archive;
 using nlohmann::json;
 using std::byte;
 using std::filesystem::path;
-using std::int32_t;
 using std::ostringstream;
-using std::runtime_error;
-using std::size_t;
 using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
-
-vector<byte> encode_string(string_view value) {
-    auto bytes = encode_varint(static_cast<int32_t>(value.size()));
-    for (const unsigned char character : value) {
-        bytes.push_back(static_cast<byte>(character));
-    }
-    return bytes;
-}
 
 FingerprintSource source(uint64_t session, ProtocolState state, uint64_t sequence = 0) {
     FingerprintSource result{session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient}, state == ProtocolState::Status ? 0 : state == ProtocolState::Configuration ? 1 : 24, {}, 100};
@@ -70,14 +54,14 @@ FingerprintSource source(uint64_t session, ProtocolState state, uint64_t sequenc
 }
 
 void brand(FingerprintCollector& collector, uint64_t session, string_view name, ProtocolState state = ProtocolState::Configuration, uint64_t sequence = 0) {
-    auto payload = encode_string("minecraft:brand");
-    const auto data = encode_string(name);
+    auto payload = encode_minecraft_string("minecraft:brand");
+    const auto data = encode_minecraft_string(name);
     payload.insert(payload.end(), data.begin(), data.end());
     collector.record(payload, source(session, state, sequence));
 }
 
 void channel(FingerprintCollector& collector, uint64_t session, string_view name) {
-    auto payload = encode_string(name);
+    auto payload = encode_minecraft_string(name);
     payload.insert(payload.end(), {byte{255}, byte{0}, byte{128}});
     collector.record(payload, source(session, ProtocolState::Play, 19));
 }
@@ -85,7 +69,7 @@ void channel(FingerprintCollector& collector, uint64_t session, string_view name
 FingerprintArchive archive(string_view name = "Paper", uint64_t session = 1) {
     FingerprintCollector collector;
     const json status{{"version", {{"name", string(name) + " 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"enforcesSecureChat", true}, {"description", "original status"}};
-    collector.record(encode_string(status.dump()), source(session, ProtocolState::Status));
+    collector.record(encode_minecraft_string(status.dump()), source(session, ProtocolState::Status));
     brand(collector, session, name);
     brand(collector, session, name, ProtocolState::Play, 17);
     channel(collector, session, "example:opaque");
@@ -99,10 +83,10 @@ const m1tmc::FingerprintChange* find_change(const FingerprintComparison& compari
 
 void test_round_trip_and_originals() {
     FingerprintCollector collector;
-    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "first description"}}.dump()), source(1, ProtocolState::Status));
+    collector.record(encode_minecraft_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "first description"}}.dump()), source(1, ProtocolState::Status));
     auto later = source(1, ProtocolState::Status);
     later.timestamp_unix_us = 50;
-    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "later description"}}.dump()), later);
+    collector.record(encode_minecraft_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "later description"}}.dump()), later);
     brand(collector, 2, "Paper");
     brand(collector, 2, "Paper", ProtocolState::Play, 10);
     channel(collector, 2, "example:opaque");
@@ -151,7 +135,11 @@ void test_rejected_files() {
     rejected([](json& document) { document["evidence"].push_back(document["evidence"][0]); });
     rejected([](json& document) { document["report"]["findings"][0]["confidence"] = "high"; });
     rejected([](json& document) { document["report"]["findings"].clear(); });
-    rejected([](json& document) { while (document["evidence"].size() <= 128) document["evidence"].push_back(document["evidence"][0]); });
+    rejected([](json& document) {
+        while (document["evidence"].size() <= 128) {
+            document["evidence"].push_back(document["evidence"][0]);
+        }
+    });
     require(!decode_fingerprint_archive("{") && !decode_fingerprint_archive(string(4 * 1024 * 1024 + 1, ' ')), "Broken and oversized JSON must fail with a bounded reader.");
     require(!decode_fingerprint_archive(string(17, '[') + "0" + string(17, ']')), "Deep JSON must fail before recursive decoding.");
     auto duplicate = original.dump();
@@ -200,8 +188,13 @@ void test_comparison_semantics() {
 
 struct TemporaryDirectory {
     path directory = std::filesystem::temp_directory_path() / ("m1tmc-fingerprint-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    TemporaryDirectory() { std::filesystem::create_directory(directory); }
-    ~TemporaryDirectory() { std::error_code error; std::filesystem::remove_all(directory, error); }
+    TemporaryDirectory() {
+        std::filesystem::create_directory(directory);
+    }
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(directory, error);
+    }
 };
 
 void test_files_and_offline_commands() {

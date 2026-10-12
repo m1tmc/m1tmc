@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/play/PlayPacketObserver.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
@@ -7,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -21,15 +23,8 @@ constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 using std::byte;
 using std::move;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_known_clientbound_packet() {
     MinecraftPacket packet{0x2B, vector<byte>{byte{0x01}, byte{0x02}}};

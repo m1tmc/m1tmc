@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/status/StatusResponseModifier.hpp"
 
 #include <stdexcept>
@@ -5,16 +6,10 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::StatusResponsePacket;
 using m1tmc::replace_status_response_description;
-using std::runtime_error;
 using std::string;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_description_replacement() {
     const StatusResponsePacket status_response_packet{

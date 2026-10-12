@@ -60,7 +60,14 @@ CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions opt
 }
 
 TerminalView CaptureBrowser::view() {
-    return {[this](unsigned char value) { return key(value); }, [this](unsigned char value) { paste(value); }, [this] { back(); }, [this](int amount) { navigate(amount); }, [this](size_t columns, size_t rows) { return render(columns, rows); }, [this](string_view sequence) { escape(sequence); }};
+    TerminalView view;
+    view.key = [this](unsigned char value) { return key(value); };
+    view.paste = [this](unsigned char value) { paste(value); };
+    view.back = [this] { back(); };
+    view.navigate = [this](int amount) { navigate(amount); };
+    view.render = [this](size_t columns, size_t rows) { return render(columns, rows); };
+    view.escape = [this](string_view sequence) { escape(sequence); };
+    return view;
 }
 
 void CaptureBrowser::filter() {
@@ -427,7 +434,7 @@ bool CaptureBrowser::key(unsigned char value) {
         }
         return false;
     }
-    if (value == 'q' || value == 4) {
+    if (value == 'q' || value == TERMINAL_KEY_QUIT) {
         return true;
     }
     if (inspector.visible) {

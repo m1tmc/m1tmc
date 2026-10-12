@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "ui/TuiScripts.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -19,6 +20,7 @@
 #include <string_view>
 #include <unistd.h>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -44,12 +46,6 @@ using std::string_view;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 PlayPacketEvent packet(std::uint64_t sequence, PacketDirection direction, std::int32_t identifier, std::size_t bytes = 2) {
     PlayPacketEvent event;

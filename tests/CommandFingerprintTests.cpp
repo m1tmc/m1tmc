@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "research/CommandEvidence.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "research/FingerprintComparison.hpp"
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <utility>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -24,7 +26,6 @@ using m1tmc::FingerprintChangeKind;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintFindingKind;
 using m1tmc::FingerprintFinding;
-using m1tmc::FingerprintSignal;
 using m1tmc::FingerprintSource;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
@@ -49,7 +50,6 @@ using nlohmann::json;
 using std::byte;
 using std::int32_t;
 using std::optional;
-using std::runtime_error;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -57,12 +57,6 @@ using std::uint64_t;
 using std::vector;
 
 const PacketContext CONTEXT{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
 
 void append_varint(vector<byte>& payload, int32_t value) {
     const auto bytes = encode_varint(value);

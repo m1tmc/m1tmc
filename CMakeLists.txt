@@ -166,7 +166,7 @@ target_link_libraries(m1tmc PRIVATE m1tmc_app)
 
 if(BUILD_TESTING)
     function(m1tmc_add_test name source library)
-        add_executable(m1tmc_${name} ${source})
+        add_executable(m1tmc_${name} ${source} tests/TestSupport.hpp)
         target_link_libraries(m1tmc_${name} PRIVATE ${library})
         add_test(NAME ${name} COMMAND m1tmc_${name})
     endfunction()

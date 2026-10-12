@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/PacketFieldMap.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -8,6 +9,7 @@
 #include <stdexcept>
 #include <string_view>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -33,12 +35,6 @@ using std::string_view;
 using std::vector;
 
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
 
 int32_t identifier(string_view name) {
     const auto& names = m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;

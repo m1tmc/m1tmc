@@ -1,9 +1,11 @@
+#include "TestSupport.hpp"
 #include "protocol/play/PlayPacketLogging.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <stdexcept>
 #include <string>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -16,14 +18,7 @@ constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 using m1tmc::PlayLogMode;
 using m1tmc::should_log_play_packet;
-using std::runtime_error;
 using std::string;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_all_mode_logs_everything() {
     require(should_log_play_packet(0x2E, CLIENTBOUND, PlayLogMode::All), "All mode should log noisy packets.");

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "research/EntityTracker.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -26,12 +28,6 @@ using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::vector;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw std::runtime_error(message);
-    }
-}
 
 void varint(vector<byte>& output, int32_t value) {
     auto remaining = std::bit_cast<std::uint32_t>(value);

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/play/PlayPacketTransformer.hpp"
@@ -11,6 +12,7 @@
 #include <vector>
 #include <utility>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -38,15 +40,8 @@ using m1tmc::PlayPacketTransformConfig;
 using std::byte;
 using std::get;
 using std::holds_alternative;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void append_signed_64_bit_integer(vector<byte>& payload, std::int64_t value) {
     const std::uint64_t encoded_value = static_cast<std::uint64_t>(value);

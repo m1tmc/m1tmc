@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 
 #include <boost/asio/buffer.hpp>
@@ -19,6 +20,7 @@
 
 namespace {
 
+using m1tmc::test::require;
 using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::local::stream_protocol;
@@ -38,7 +40,6 @@ using std::invalid_argument;
 using std::make_unique;
 using std::ofstream;
 using std::pair;
-using std::runtime_error;
 using std::size_t;
 using std::string;
 using std::to_string;
@@ -46,12 +47,6 @@ using std::uint64_t;
 using std::vector;
 
 using Message = array<byte, 60>;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 class SocketDirectory {
 public:

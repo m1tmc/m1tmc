@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
@@ -10,6 +11,7 @@
 #include <vector>
 #include <utility>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -27,7 +29,6 @@ using m1tmc::ProtocolState;
 using m1tmc::serialize_play_packet_event_json;
 using nlohmann::json;
 using std::byte;
-using std::runtime_error;
 using std::size_t;
 using std::move;
 using std::vector;
@@ -35,12 +36,6 @@ using std::string;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 void test_pass_capture_and_context() {
     PlayPacketEventSource source;

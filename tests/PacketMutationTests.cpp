@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "control/PacketMutation.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/PacketMutationArchive.hpp"
@@ -19,12 +20,12 @@
 #include <set>
 #include <stdexcept>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
 using m1tmc::MutationWorkspace;
-using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketDraftStore;
 using m1tmc::PacketHistoryEntry;
@@ -54,12 +55,6 @@ using std::size_t;
 using std::string;
 using std::string_view;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 PacketMutationSource slot() {
     return {1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "ui/TuiInterception.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/PacketInterception.hpp"
@@ -7,6 +8,7 @@
 #include <stdexcept>
 #include <string_view>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -32,12 +34,6 @@ using std::chrono::milliseconds;
 
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 const PacketHistoryEntry SELECTED{20, C2S, {0x34, {byte{0}, byte{7}}}, false};
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 bool contains(const vector<string>& lines, string_view value) {
     for (const auto& line : lines) {

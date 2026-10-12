@@ -27,6 +27,7 @@ using std::vector;
 
 namespace {
 
+constexpr unsigned char FINISH_SCRIPT_EDIT_KEY = 5;
 constexpr size_t MAXIMUM_SCRIPT_NAME_CHARACTERS = 64;
 constexpr size_t MAXIMUM_SAVED_SCRIPTS = 128;
 
@@ -262,7 +263,7 @@ void TuiScripts::name_key(unsigned char value) {
 }
 
 void TuiScripts::edit_key(unsigned char value) {
-    if (value == 5) {
+    if (value == FINISH_SCRIPT_EDIT_KEY) {
         editing = false;
         return;
     }

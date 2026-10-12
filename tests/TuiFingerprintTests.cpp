@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "ui/TuiFingerprint.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
@@ -19,6 +20,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -51,7 +53,6 @@ using std::exception;
 using std::expected;
 using std::int32_t;
 using std::int64_t;
-using std::move;
 using std::optional;
 using std::runtime_error;
 using std::size_t;
@@ -61,12 +62,6 @@ using std::to_string;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw runtime_error(string(message));
-    }
-}
 
 bool contains(const vector<string>& screen, string_view text) {
     return std::ranges::any_of(screen, [&](const auto& line) { return line.contains(text); });

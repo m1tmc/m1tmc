@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <thread>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -38,15 +40,8 @@ using m1tmc::MinecraftPacket;
 using std::byte;
 using std::filesystem::path;
 using std::ifstream;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_writer_writes_json_lines() {
     const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-play-packet-capture-writer-test.jsonl";

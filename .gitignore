@@ -1,6 +1,6 @@
 build/
 cmake-build-*/
-build-sanitized/
+build-*/
 bin/
 
 .vscode/

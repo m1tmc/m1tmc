@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "control/PacketInjection.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "transport/PacketWriteQueue.hpp"
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -36,18 +38,11 @@ using std::int32_t;
 using std::make_shared;
 using std::nullopt;
 using std::optional;
-using std::runtime_error;
 using std::string;
 using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 void test_selectors() {
     const auto selector = m1tmc::parse_packet_selector("c2s", "0x34");

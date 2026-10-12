@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "control/ExperimentRunner.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/ExperimentValue.hpp"
@@ -11,6 +12,7 @@
 #include <stdexcept>
 #include <unistd.h>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -24,12 +26,6 @@ using std::uint64_t;
 using m1tmc::parse_experiment_script;
 using std::string;
 using std::string_view;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 struct ScriptFileFixture {
     string source;
@@ -663,8 +659,7 @@ void test_packet_capture_multiple_matches() {
     ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
         if (sends == 0) {
             require(packet.identifier == 52 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}} && direction == PacketDirection::ClientToServer, "A later await must not overwrite an earlier template.");
-        }
-        else {
+        } else {
             require(packet.identifier == 32767 && packet.payload.empty() && direction == PacketDirection::ServerToClient, "A second capture must use its own match context.");
         }
         return ++sends;

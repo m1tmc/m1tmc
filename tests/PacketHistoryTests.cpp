@@ -1,8 +1,10 @@
+#include "TestSupport.hpp"
 #include "control/PacketHistory.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <stdexcept>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -13,14 +15,7 @@ using m1tmc::PacketHistoryFilter;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
 using std::byte;
-using std::string;
 using std::uint64_t;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw std::runtime_error(message);
-    }
-}
 
 PlayPacketEvent event(uint64_t sequence, std::size_t size) {
     PlayPacketEvent result;

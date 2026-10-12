@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
@@ -7,6 +8,7 @@
 #include <stdexcept>
 #include <limits>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -29,19 +31,12 @@ using nlohmann::json;
 using std::byte;
 using std::istringstream;
 using std::ostringstream;
-using std::runtime_error;
 using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::vector;
 
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 json fixture() {
     PlayPacketEventSource source;

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 
 #include <cstddef>
@@ -7,18 +8,12 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::decode_configuration_packet_identifier;
 using m1tmc::decode_finish_configuration_packet;
 using std::byte;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_configuration_packet_identifier() {
     const vector<byte> packet_data{

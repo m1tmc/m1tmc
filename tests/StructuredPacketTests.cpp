@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -7,11 +8,12 @@
 #include <stdexcept>
 #include <string_view>
 
+using m1tmc::test::append_big_endian;
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
-using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketField;
@@ -27,20 +29,16 @@ using std::vector;
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 
-void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
-}
-
-void append(vector<byte>& bytes, std::uint64_t value, size_t count) {
-    for (size_t index = count; index > 0; --index) bytes.push_back(static_cast<byte>((value >> ((index - 1) * 8)) & 255));
-}
-
 void number(vector<byte>& bytes, double value) {
-    append(bytes, std::bit_cast<std::uint64_t>(value), 8);
+    append_big_endian(bytes, std::bit_cast<std::uint64_t>(value), 8);
 }
 
 const PacketField& field(const vector<PacketField>& fields, string_view name) {
-    for (const auto& item : fields) if (item.name == name) return item;
+    for (const auto& item : fields) {
+        if (item.name == name) {
+            return item;
+        }
+    }
     throw std::runtime_error("Missing field: " + string(name));
 }
 
@@ -64,8 +62,8 @@ void test_movement() {
     const auto& flags = field(result.fields, "flags");
     require(field(flags.children, "onGround").value == "true" && field(flags.children, "hasHorizontalCollision").value == "true", "Movement flags are separate bits.");
     payload.pop_back();
-    append(payload, std::bit_cast<std::uint32_t>(90.0f), 4);
-    append(payload, std::bit_cast<std::uint32_t>(-45.0f), 4);
+    append_big_endian(payload, std::bit_cast<std::uint32_t>(90.0f), 4);
+    append_big_endian(payload, std::bit_cast<std::uint32_t>(-45.0f), 4);
     payload.push_back(byte{0});
     result = decode_packet_structure({0x1e, payload}, C2S);
     require(result.status == StructuredDecodeStatus::Complete && field(result.fields, "yaw").value == "90" && field(result.fields, "pitch").value == "-45", "Position/look layout must decode rotation.");
@@ -77,10 +75,12 @@ void test_movement() {
     payload.push_back(byte{0});
     require(decode_packet_structure({0x1e, payload}, C2S).status == StructuredDecodeStatus::Malformed, "Trailing bytes must not be silently ignored.");
     vector<byte> correction{byte{7}};
-    for (double value : {1.0, 2.0, 3.0, 0.1, 0.2, 0.3}) number(correction, value);
-    append(correction, std::bit_cast<std::uint32_t>(180.0f), 4);
-    append(correction, 0, 4);
-    append(correction, 0x101, 4);
+    for (double value : {1.0, 2.0, 3.0, 0.1, 0.2, 0.3}) {
+        number(correction, value);
+    }
+    append_big_endian(correction, std::bit_cast<std::uint32_t>(180.0f), 4);
+    append_big_endian(correction, 0, 4);
+    append_big_endian(correction, 0x101, 4);
     result = decode_packet_structure({0x41, correction}, S2C);
     require(result.status == StructuredDecodeStatus::Complete && field(result.fields, "teleportId").value == "7", "Clientbound position must use its own schema.");
     require(field(field(result.fields, "flags").children, "x").value == "true" && field(field(result.fields, "flags").children, "yawDelta").value == "true", "Relative flags must be visible rather than presented as absolute positions.");
@@ -88,14 +88,14 @@ void test_movement() {
 
 void test_other_layouts() {
     vector<byte> health;
-    append(health, std::bit_cast<std::uint32_t>(18.5f), 4);
+    append_big_endian(health, std::bit_cast<std::uint32_t>(18.5f), 4);
     health.push_back(byte{20});
-    append(health, std::bit_cast<std::uint32_t>(5.0f), 4);
+    append_big_endian(health, std::bit_cast<std::uint32_t>(5.0f), 4);
     auto result = decode_packet_structure({0x61, health}, S2C);
     require(result.status == StructuredDecodeStatus::Complete && field(result.fields, "health").value == "18.5", "Health must decode through the shared schema.");
     vector<byte> block;
     const auto packed = (std::uint64_t{0x3ffffff} << 38) | (std::uint64_t{2} << 12) | 0xfc0;
-    append(block, packed, 8);
+    append_big_endian(block, packed, 8);
     block.push_back(byte{1});
     result = decode_packet_structure({8, block}, S2C);
     const auto& location = field(result.fields, "location");
@@ -143,7 +143,9 @@ void test_item_component_counts() {
 void test_custom_payload_and_unknown() {
     const string channel = "lab:test";
     vector<byte> bytes{static_cast<byte>(channel.size())};
-    for (char value : channel) bytes.push_back(static_cast<byte>(value));
+    for (char value : channel) {
+        bytes.push_back(static_cast<byte>(value));
+    }
     bytes.push_back(byte{0x1b});
     auto result = decode_packet_structure({0x15, bytes}, C2S);
     require(result.status == StructuredDecodeStatus::Partial && result.consumed == bytes.size(), "Custom Payload envelope must decode while its channel data stays opaque.");
@@ -169,7 +171,10 @@ void test_schema_bounds() {
         for (size_t id = 0; id < count; ++id) {
             for (size_t sample = 0; sample < 24; ++sample) {
                 vector<byte> payload(sample * 3);
-                for (auto& item : payload) { random = random * 1664525 + 1013904223; item = static_cast<byte>(sample % 3 == 0 ? 0 : random >> 24); }
+                for (auto& item : payload) {
+                    random = random * 1664525 + 1013904223;
+                    item = static_cast<byte>(sample % 3 == 0 ? 0 : random >> 24);
+                }
                 const auto saved = payload;
                 const auto result = decode_packet_structure({static_cast<std::int32_t>(id), payload}, context);
                 require(result.status != StructuredDecodeStatus::Unknown, "All registered Play packet names must have a schema lookup.");

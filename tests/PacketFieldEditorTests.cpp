@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
@@ -6,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -27,12 +29,6 @@ using std::vector;
 
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 void test_scalars_and_flags() {
     MinecraftPacket position{0x1d, vector<byte>(25)};

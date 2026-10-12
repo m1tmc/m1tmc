@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/PacketFieldEditor.hpp"
@@ -11,6 +12,10 @@
 #include <stdexcept>
 #include <span>
 
+using m1tmc::test::append_big_endian;
+using m1tmc::test::append_nbt_tag;
+using m1tmc::test::append_nbt_text;
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -31,28 +36,14 @@ using std::vector;
 constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
-void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
-}
-
 std::int32_t identifier(string_view name, PacketDirection direction = PacketDirection::ServerToClient) {
     const auto names = direction == PacketDirection::ServerToClient ? std::span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES) : std::span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES);
-    for (size_t index = 0; index < names.size(); ++index) if (names[index] == name) return static_cast<std::int32_t>(index);
+    for (size_t index = 0; index < names.size(); ++index) {
+        if (names[index] == name) {
+            return static_cast<std::int32_t>(index);
+        }
+    }
     throw std::runtime_error("Fixture name missing.");
-}
-
-void put(vector<byte>& bytes, std::uint64_t value, size_t count) {
-    for (size_t remaining = count; remaining; --remaining) bytes.push_back(static_cast<byte>(value >> ((remaining - 1) * 8)));
-}
-
-void text(vector<byte>& bytes, string_view value) {
-    put(bytes, value.size(), 2);
-    for (const unsigned char item : value) bytes.push_back(static_cast<byte>(item));
-}
-
-void tag(vector<byte>& bytes, unsigned type, string_view name) {
-    put(bytes, type, 1);
-    text(bytes, name);
 }
 
 json read(const MinecraftPacket& packet, string_view path, const PacketContext& context = S2C) {
@@ -69,13 +60,26 @@ MinecraftPacket replaced(const MinecraftPacket& packet, string_view path, const 
 
 void test_compound_round_trip() {
     vector<byte> bytes{byte{10}};
-    tag(bytes, 8, "duplicate"); text(bytes, string(400, 'x'));
-    tag(bytes, 4, "duplicate"); put(bytes, 0x7fffffffffffffffULL, 8);
-    tag(bytes, 7, "array"); put(bytes, 200, 4);
-    for (unsigned index = 0; index < 200; ++index) put(bytes, index & 127, 1);
-    tag(bytes, 9, "list"); put(bytes, 3, 1); put(bytes, 2, 4); put(bytes, 1, 4); put(bytes, 2, 4);
-    tag(bytes, 10, "nested"); tag(bytes, 8, "text"); text(bytes, "hello"); put(bytes, 0, 1);
-    put(bytes, 0, 1); put(bytes, 1, 1);
+    append_nbt_tag(bytes, 8, "duplicate");
+    append_nbt_text(bytes, string(400, 'x'));
+    append_nbt_tag(bytes, 4, "duplicate");
+    append_big_endian(bytes, 0x7fffffffffffffffULL, 8);
+    append_nbt_tag(bytes, 7, "array");
+    append_big_endian(bytes, 200, 4);
+    for (unsigned index = 0; index < 200; ++index) {
+        append_big_endian(bytes, index & 127, 1);
+    }
+    append_nbt_tag(bytes, 9, "list");
+    append_big_endian(bytes, 3, 1);
+    append_big_endian(bytes, 2, 4);
+    append_big_endian(bytes, 1, 4);
+    append_big_endian(bytes, 2, 4);
+    append_nbt_tag(bytes, 10, "nested");
+    append_nbt_tag(bytes, 8, "text");
+    append_nbt_text(bytes, "hello");
+    append_big_endian(bytes, 0, 1);
+    append_big_endian(bytes, 0, 1);
+    append_big_endian(bytes, 1, 1);
     MinecraftPacket packet{identifier("system_chat"), bytes};
     require(m1tmc::decode_packet_structure(packet, S2C).status == m1tmc::StructuredDecodeStatus::Partial, "Normal inspection must retain its small preview budget.");
     const auto paths = m1tmc::packet_document_paths(packet, S2C);
@@ -97,9 +101,9 @@ void test_compound_round_trip() {
 
 void test_nested_item_document() {
     vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}};
-    text(bytes, "test");
-    put(bytes, 2, 1);
-    put(bytes, 0, 1);
+    append_nbt_text(bytes, "test");
+    append_big_endian(bytes, 2, 1);
+    append_big_endian(bytes, 0, 1);
     const MinecraftPacket packet{identifier("window_items"), bytes};
     const string path = "items[0].anonymous.components[0].data";
     const auto paths = m1tmc::packet_document_paths(packet, S2C);
@@ -117,12 +121,21 @@ void test_nested_item_document() {
 }
 
 void test_scalar_types_and_unicode() {
+    constexpr size_t SCALAR_BYTE_COUNTS[]{0, 1, 2, 4, 8, 4, 8};
     for (unsigned type = 0; type <= 12; ++type) {
         vector<byte> bytes{static_cast<byte>(type)};
-        if (type <= 6 && type) put(bytes, 0, type == 1 ? 1 : type == 2 ? 2 : type == 3 || type == 5 ? 4 : 8);
-        else if (type == 8) text(bytes, "x");
-        else if (type == 10) put(bytes, 0, 1);
-        else if (type != 0) { if (type == 9) put(bytes, 0, 1); put(bytes, 0, 4); }
+        if (type <= 6 && type) {
+            append_big_endian(bytes, 0, SCALAR_BYTE_COUNTS[type]);
+        } else if (type == 8) {
+            append_nbt_text(bytes, "x");
+        } else if (type == 10) {
+            append_big_endian(bytes, 0, 1);
+        } else if (type != 0) {
+            if (type == 9) {
+                append_big_endian(bytes, 0, 1);
+            }
+            append_big_endian(bytes, 0, 4);
+        }
         const MinecraftPacket packet{identifier("kick_disconnect"), bytes};
         const auto document = read(packet, "reason");
         require(replaced(packet, "reason", document).payload == bytes, "Every NBT type must support an exact unchanged round-trip.");
@@ -144,10 +157,13 @@ void test_scalar_types_and_unicode() {
 
 void test_float_bits() {
     vector<byte> bytes{byte{10}};
-    tag(bytes, 5, "nan"); put(bytes, 0x7fc01234, 4);
-    tag(bytes, 6, "infinity"); put(bytes, 0x7ff0000000000000ULL, 8);
-    tag(bytes, 5, "zero"); put(bytes, 0x80000000, 4);
-    put(bytes, 0, 1);
+    append_nbt_tag(bytes, 5, "nan");
+    append_big_endian(bytes, 0x7fc01234, 4);
+    append_nbt_tag(bytes, 6, "infinity");
+    append_big_endian(bytes, 0x7ff0000000000000ULL, 8);
+    append_nbt_tag(bytes, 5, "zero");
+    append_big_endian(bytes, 0x80000000, 4);
+    append_big_endian(bytes, 0, 1);
     const MinecraftPacket packet{identifier("kick_disconnect"), bytes};
     auto document = read(packet, "reason");
     require(document["value"][0]["value"] == "bits:0x7fc01234" && document["value"][1]["value"] == "bits:0x7ff0000000000000", "Nonfinite floats must expose exact bits.");
@@ -162,9 +178,13 @@ MinecraftPacket string_packet(string_view value) {
     for (size_t length = value.size();;) {
         bytes.push_back(static_cast<byte>((length & 127) | (length >= 128 ? 128 : 0)));
         length >>= 7;
-        if (!length) break;
+        if (!length) {
+            break;
+        }
     }
-    for (unsigned char item : value) bytes.push_back(static_cast<byte>(item));
+    for (unsigned char item : value) {
+        bytes.push_back(static_cast<byte>(item));
+    }
     return {identifier("name_item", PacketDirection::ClientToServer), bytes};
 }
 
@@ -215,9 +235,9 @@ void test_rejections() {
 
 MinecraftPacket block_dig_packet() {
     vector<byte> bytes{byte{0}};
-    put(bytes, (std::uint64_t{915} << 38) | (std::uint64_t{419} << 12) | 114, 8);
-    put(bytes, 1, 1);
-    put(bytes, 1, 1);
+    append_big_endian(bytes, (std::uint64_t{915} << 38) | (std::uint64_t{419} << 12) | 114, 8);
+    append_big_endian(bytes, 1, 1);
+    append_big_endian(bytes, 1, 1);
     return {identifier("block_dig", PacketDirection::ClientToServer), bytes};
 }
 
@@ -237,10 +257,10 @@ void test_packet_json_coordinates() {
     value["face"] = 5;
     value["sequence"] = 300;
     vector<byte> expected{byte{0x80}, byte{1}};
-    put(expected, (std::uint64_t{916} << 38) | ((static_cast<std::uint64_t>(-419) & 0x3ffffff) << 12) | 115, 8);
-    put(expected, 5, 1);
-    put(expected, 0xac, 1);
-    put(expected, 2, 1);
+    append_big_endian(expected, (std::uint64_t{916} << 38) | ((static_cast<std::uint64_t>(-419) & 0x3ffffff) << 12) | 115, 8);
+    append_big_endian(expected, 5, 1);
+    append_big_endian(expected, 0xac, 1);
+    append_big_endian(expected, 2, 1);
     const auto edited = m1tmc::edit_packet_json(packet, C2S, value.dump());
     require(edited && *edited == expected, "Shared packed coordinates and several resized VarInts must serialize to independently calculated bytes.");
     require(packet_json({packet.identifier, *edited}) == value && packet.payload == block_dig_packet().payload, "All edited fields must round-trip while the original packet stays unchanged.");
@@ -267,10 +287,10 @@ void test_packet_json_coordinates() {
 
 void test_packet_json_flags_and_numbers() {
     vector<byte> bytes;
-    put(bytes, std::bit_cast<std::uint64_t>(1.25), 8);
-    put(bytes, std::bit_cast<std::uint64_t>(64.0), 8);
-    put(bytes, std::bit_cast<std::uint64_t>(-2.5), 8);
-    put(bytes, 0xa2, 1);
+    append_big_endian(bytes, std::bit_cast<std::uint64_t>(1.25), 8);
+    append_big_endian(bytes, std::bit_cast<std::uint64_t>(64.0), 8);
+    append_big_endian(bytes, std::bit_cast<std::uint64_t>(-2.5), 8);
+    append_big_endian(bytes, 0xa2, 1);
     const MinecraftPacket position{identifier("position", PacketDirection::ClientToServer), bytes};
     auto value = packet_json(position);
     require(value["flags"] == json{{"onGround", false}, {"hasHorizontalCollision", true}}, "Known flags must be readable booleans without a conflicting raw field.");
@@ -282,20 +302,20 @@ void test_packet_json_flags_and_numbers() {
     value["flags"]["onGround"] = 1;
     require(!m1tmc::edit_packet_json(position, C2S, value.dump()), "Boolean flags must reject integers.");
     bytes.clear();
-    put(bytes, 0x7fc00123, 4);
-    put(bytes, 0, 4);
-    put(bytes, 0, 1);
+    append_big_endian(bytes, 0x7fc00123, 4);
+    append_big_endian(bytes, 0, 4);
+    append_big_endian(bytes, 0, 1);
     const MinecraftPacket look{identifier("look", PacketDirection::ClientToServer), bytes};
     value = packet_json(look);
     require(value["yaw"].is_string() && m1tmc::edit_packet_json(look, C2S, value.dump()) == bytes, "Non-finite floats must keep their exact original bits when unchanged.");
     value["pitch"] = 0.1;
     const auto rounded = m1tmc::edit_packet_json(look, C2S, value.dump());
     vector<byte> expected(bytes.begin(), bytes.begin() + 4);
-    put(expected, std::bit_cast<std::uint32_t>(0.1f), 4);
-    put(expected, 0, 1);
+    append_big_endian(expected, std::bit_cast<std::uint32_t>(0.1f), 4);
+    append_big_endian(expected, 0, 1);
     require(rounded && *rounded == expected, "Float edits must accept normal f32 rounding without altering another field's NaN bits.");
     bytes.clear();
-    put(bytes, 0x7fffffffffffffffULL, 8);
+    append_big_endian(bytes, 0x7fffffffffffffffULL, 8);
     const MinecraftPacket keep_alive{identifier("keep_alive", PacketDirection::ClientToServer), bytes};
     value = packet_json(keep_alive);
     require(value["keepAliveId"] == 9223372036854775807LL, "Packet JSON must preserve exact integers larger than double precision.");

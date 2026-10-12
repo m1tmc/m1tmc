@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 
 #include <cstddef>
@@ -8,20 +9,14 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::MinecraftSharedSecret;
 using std::byte;
-using std::runtime_error;
 using std::size_t;
 using std::span;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 MinecraftSharedSecret create_fixed_shared_secret() {
     MinecraftSharedSecret shared_secret{};

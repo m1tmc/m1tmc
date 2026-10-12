@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "ui/CaptureBrowser.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
@@ -8,23 +9,17 @@
 #include <stdexcept>
 #include <unistd.h>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
 using m1tmc::CaptureBrowser;
 using m1tmc::CaptureIndex;
-using m1tmc::CaptureInspectionOptions;
 using nlohmann::json;
 using std::string;
 using std::string_view;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 bool contains(const vector<string>& screen, string_view needle) {
     return std::any_of(screen.begin(), screen.end(), [&](const auto& line) { return line.contains(needle); });

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -28,7 +30,6 @@ using m1tmc::ProtocolState;
 using std::byte;
 using std::chrono::seconds;
 using std::future_status;
-using std::move;
 using std::promise;
 using std::runtime_error;
 using std::string;
@@ -36,12 +37,6 @@ using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 void test_interception_write_receipts() {
     PlayPacketEventSource source;

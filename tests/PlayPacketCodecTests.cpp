@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
@@ -16,6 +17,7 @@
 #include <string>
 #include <vector>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -49,19 +51,12 @@ using std::byte;
 using std::int32_t;
 using std::nullopt;
 using std::optional;
-using std::runtime_error;
 using std::string;
 using std::uint16_t;
 using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 void test_difficulty_wire_bytes_and_round_trips() {
     for (int32_t value = 0; value <= 3; ++value) {

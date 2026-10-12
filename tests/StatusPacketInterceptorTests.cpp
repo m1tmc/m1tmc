@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "interception/StatusPacketInterceptor.hpp"
 
 #include "protocol/status/StatusPacketDecoder.hpp"
@@ -9,18 +10,12 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::decode_status_response_packet;
 using m1tmc::intercept_server_status_packet;
 using std::byte;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 vector<byte> create_status_response_packet(const string& response_json) {
     vector<byte> packet_data{byte{0x00}, byte{static_cast<unsigned char>(response_json.size())}};

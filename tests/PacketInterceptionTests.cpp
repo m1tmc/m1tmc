@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "control/PacketInterception.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/InterceptionWorkspace.hpp"
@@ -11,6 +12,7 @@
 #include <stdexcept>
 #include <utility>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -32,7 +34,6 @@ using std::byte;
 using std::int32_t;
 using std::nullopt;
 using std::optional;
-using std::runtime_error;
 using std::string;
 using std::vector;
 using std::chrono::milliseconds;
@@ -41,10 +42,6 @@ constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::
 constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 const MinecraftPacket SLOT{0x34, {byte{0}, byte{5}}};
 const PacketInterception::Clock::time_point NOW{};
-
-void require(bool condition, const string& message) {
-    if (!condition) throw runtime_error(message);
-}
 
 void test_rules() {
     const auto armed = m1tmc::parse_interception_rule("c2s 0x34 30000");
@@ -96,7 +93,9 @@ void test_limits_and_deadline() {
     for (const bool byte_limit : {false, true}) {
         require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Limit test should arm.");
         queue.offer(SLOT, C2S, 4, {byte{4}}, NOW);
-        if (!byte_limit) queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW);
+        if (!byte_limit) {
+            queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW);
+        }
         const auto result = queue.offer({99, {}}, C2S, 6, byte_limit ? vector<byte>{byte{5}, byte{6}, byte{7}} : vector<byte>{byte{6}}, NOW);
         require(result.step == InterceptionStep::OverflowForward, "Both frame and byte limits must forward on overflow.");
         require(result.output == (byte_limit ? vector<byte>{byte{4}, byte{5}, byte{6}, byte{7}} : vector<byte>{byte{4}, byte{5}, byte{6}}), "Overflow must preserve the full prefix and current frame in order.");
@@ -121,7 +120,9 @@ void test_small_packet_burst() {
         require(step.step == InterceptionStep::Buffered, "1000 tiny packets over 20 seconds must not trigger the previous 128-frame overflow.");
     }
     require(queue.head() && queue.queued_bytes() == 1000, "Tiny packet inspection must remain available within its timeout.");
-    for (std::uint64_t sequence = 1001; sequence <= 4096; ++sequence) queue.offer({99, {}}, C2S, sequence, {byte{2}}, NOW + milliseconds(20000));
+    for (std::uint64_t sequence = 1001; sequence <= 4096; ++sequence) {
+        queue.offer({99, {}}, C2S, sequence, {byte{2}}, NOW + milliseconds(20000));
+    }
     const auto overflow = queue.offer({99, {}}, C2S, 4097, {byte{3}}, NOW + milliseconds(20000));
     require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} && overflow.output.back() == byte{3}, "The larger frame budget must still enforce ordered overflow release.");
 }
@@ -204,7 +205,9 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
     const auto buffered = queue.offer(follower, context, 3, frame(follower), NOW);
     require(held.output.empty() && buffered.output.empty(), "Held packets must not advance the destination cipher.");
     const MinecraftPacket edited_target{target.identifier, vector<byte>(17, byte{9})};
-    if (edit) require(queue.edit(2, edited_target.payload).has_value(), "Stream fixture must save an edit across the compression threshold.");
+    if (edit) {
+        require(queue.edit(2, edited_target.payload).has_value(), "Stream fixture must save an edit across the compression threshold.");
+    }
     const auto released = drop ? queue.release(2, true) : queue.forward(2, threshold);
     require(released.has_value(), "Stream release should succeed.");
     write(*released);

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
@@ -5,6 +6,10 @@
 #include <algorithm>
 #include <stdexcept>
 
+using m1tmc::test::append_big_endian;
+using m1tmc::test::append_nbt_tag;
+using m1tmc::test::append_nbt_text;
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -24,27 +29,13 @@ using std::vector;
 
 constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 
-void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
-}
-
-void append(vector<byte>& bytes, std::uint64_t value, size_t count) {
-    for (size_t remaining = count; remaining; --remaining) bytes.push_back(static_cast<byte>(value >> ((remaining - 1) * 8)));
-}
-
-void text(vector<byte>& bytes, string_view value) {
-    append(bytes, value.size(), 2);
-    for (unsigned char item : value) bytes.push_back(static_cast<byte>(item));
-}
-
-void tag(vector<byte>& bytes, unsigned int kind, string_view name) {
-    bytes.push_back(static_cast<byte>(kind));
-    text(bytes, name);
-}
-
 std::int32_t packet_id(string_view name) {
     const auto& names = m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
-    for (size_t id = 0; id < names.size(); ++id) if (names[id] == name) return static_cast<std::int32_t>(id);
+    for (size_t id = 0; id < names.size(); ++id) {
+        if (names[id] == name) {
+            return static_cast<std::int32_t>(id);
+        }
+    }
     throw std::runtime_error("Unknown fixture packet");
 }
 
@@ -52,7 +43,8 @@ void test_numeric_values() {
     const vector<string> values{"-128", "-32768", "-2147483648", "-9223372036854775808", "1.5", "-2.25"};
     const vector<size_t> widths{1, 2, 4, 8, 4, 8};
     for (size_t index = 0; index < widths.size(); ++index) {
-        vector<byte> bytes{static_cast<byte>(index + 1)}; append(bytes, 0, widths[index]);
+        vector<byte> bytes{static_cast<byte>(index + 1)};
+        append_big_endian(bytes, 0, widths[index]);
         MinecraftPacket packet{packet_id("kick_disconnect"), bytes};
         const auto edited = edit_packet_field(packet, S2C, "reason.value=" + values[index]);
         require(edited && (*edited)[0] == bytes[0] && edited->size() == bytes.size(), "NBT scalar edits must preserve tag ID and width.");
@@ -76,17 +68,22 @@ void test_modified_utf8() {
     const auto decoded = decode_packet_structure({packet.identifier, *edited}, S2C);
     require(decoded.status == StructuredDecodeStatus::Complete && decoded.fields[0].children[1].value == "\"\\u0000\\u00e9\\u20ac\\ud83d\\ude00\"", "Unicode values must round-trip in escaped display.");
     require(edit_packet_field(packet, S2C, "reason.value=\"\"") == vector<byte>{byte{8}, byte{0}, byte{0}}, "Empty strings must remove bytes and rewrite length.");
-    for (const auto& value : {"reason.value=hello", "reason.value=123", "reason.value=\"\\ud800\""}) require(!edit_packet_field(packet, S2C, value), "String edits must require valid Unicode JSON strings.");
+    for (const auto& value : {"reason.value=hello", "reason.value=123", "reason.value=\"\\ud800\""}) {
+        require(!edit_packet_field(packet, S2C, value), "String edits must require valid Unicode JSON strings.");
+    }
     const auto long_edit = edit_packet_field(packet, S2C, "reason.value=\"" + string(300, 'a') + "\"");
     require(long_edit && (*long_edit)[1] == byte{1} && (*long_edit)[2] == byte{44}, "Lengths above 255 must remain big-endian unsigned shorts.");
 }
 
 void test_nested_preservation() {
     vector<byte> bytes{byte{10}};
-    tag(bytes, 8, "text"); text(bytes, "a");
+    append_nbt_tag(bytes, 8, "text");
+    append_nbt_text(bytes, "a");
     const auto suffix_start = bytes.size();
-    tag(bytes, 3, "counter"); append(bytes, 9, 4);
-    bytes.push_back(byte{0}); bytes.push_back(byte{1});
+    append_nbt_tag(bytes, 3, "counter");
+    append_big_endian(bytes, 9, 4);
+    bytes.push_back(byte{0});
+    bytes.push_back(byte{1});
     MinecraftPacket packet{packet_id("system_chat"), bytes};
     const auto edited = edit_packet_field(packet, S2C, "content.value[0].value=\"longer\"");
     require(edited && edited->size() == bytes.size() + 5, "Nested string edits must resize the payload.");
@@ -97,8 +94,10 @@ void test_nested_preservation() {
     require(!edit_packet_field(packet, S2C, "content.value[0].tag=3"), "Changing tag types must be rejected.");
     bytes.pop_back();
     bytes.pop_back();
-    tag(bytes, 8, "large"); text(bytes, string(59000, 'z'));
-    bytes.push_back(byte{0}); bytes.push_back(byte{1});
+    append_nbt_tag(bytes, 8, "large");
+    append_nbt_text(bytes, string(59000, 'z'));
+    bytes.push_back(byte{0});
+    bytes.push_back(byte{1});
     require(!edit_packet_field({packet.identifier, bytes}, S2C, "content.value[0].value=\"" + string(7000, 'x') + "\""), "Edited packets must retain the 64 KiB limit.");
 }
 

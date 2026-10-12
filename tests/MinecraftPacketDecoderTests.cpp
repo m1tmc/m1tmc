@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 
@@ -10,21 +11,15 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::decode_minecraft_packet;
 using m1tmc::encode_varint;
 using m1tmc::encode_minecraft_packet;
 using m1tmc::MinecraftPacket;
 using m1tmc::MinecraftPacketEncodeError;
 using std::byte;
-using std::runtime_error;
 using std::string;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_packet_identifier_and_payload() {
     const vector<byte> packet_data{byte{0x05},byte{0x10},byte{0x20},byte{0x30}};

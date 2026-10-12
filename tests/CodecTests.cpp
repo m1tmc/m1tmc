@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
@@ -13,6 +14,7 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::MinecraftFrameDecoder;
 using m1tmc::MinecraftFrameDecodeError;
 using m1tmc::VarIntError;
@@ -23,17 +25,10 @@ using std::array;
 using std::byte;
 using std::int32_t;
 using std::numeric_limits;
-using std::runtime_error;
 using std::string;
 using std::size_t;
 using std::span;
 using std::vector;
-
-void require(bool condition, const string& failure_message) {
-    if (!condition) {
-        throw runtime_error(failure_message);
-    }
-}
 
 void test_single_byte_varint() {
     const array encoded_data{byte{0x7F}};

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "app/ProxyOptions.hpp"
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxySession.hpp"
@@ -15,6 +16,7 @@
 
 namespace {
 
+using m1tmc::test::require;
 using boost::asio::io_context;
 using boost::asio::buffer;
 using boost::asio::ip::address_v4;
@@ -22,7 +24,6 @@ using boost::asio::ip::tcp;
 using boost::system::error_code;
 using m1tmc::DraftAction;
 using m1tmc::InterceptionAction;
-using m1tmc::InterceptionCommand;
 using m1tmc::PacketDirection;
 using m1tmc::PlayLogMode;
 using m1tmc::PlayPacketTransformConfig;
@@ -41,12 +42,6 @@ using std::size_t;
 using std::weak_ptr;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 auto options(std::initializer_list<string_view> arguments) {
     return parse_proxy_options({arguments.begin(), arguments.size()});

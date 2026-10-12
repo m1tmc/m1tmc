@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "control/PacketDraftStore.hpp"
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
@@ -7,6 +8,7 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::describe_packet;
 using m1tmc::compare_packet_payloads;
 using m1tmc::packet_name;
@@ -19,16 +21,9 @@ using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
 using m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
 using std::byte;
-using std::runtime_error;
 using std::string;
 using std::uint64_t;
 using std::vector;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 PacketHistoryEntry slot(uint64_t sequence) {
     return {sequence, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}, false};

@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "ui/TuiEntities.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
@@ -14,6 +15,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -33,12 +35,6 @@ using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 bool contains(const vector<string>& screen, string_view text) {
     return std::ranges::any_of(screen, [&](const auto& line) { return line.contains(text); });

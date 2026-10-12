@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "transport/ProxyServer.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "codec/MinecraftCompression.hpp"
@@ -22,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -62,12 +64,10 @@ using std::make_shared;
 using std::move;
 using std::nullopt;
 using std::optional;
-using std::runtime_error;
 using std::shared_ptr;
 using std::size_t;
 using std::span;
 using std::string;
-using std::string_view;
 using std::uint64_t;
 using std::vector;
 
@@ -75,10 +75,6 @@ constexpr MinecraftSharedSecret SECRET{byte{1}, byte{2}, byte{3}, byte{4}};
 constexpr int32_t COMPRESSION = 8;
 constexpr PacketDirection C2S = PacketDirection::ClientToServer;
 constexpr PacketDirection S2C = PacketDirection::ServerToClient;
-
-void require(bool condition, string_view message) {
-    if (!condition) throw runtime_error(string(message));
-}
 
 vector<byte> joined(span<const byte> first, span<const byte> second) {
     vector<byte> result(first.begin(), first.end());

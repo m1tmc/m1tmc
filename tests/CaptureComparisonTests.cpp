@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "capture/CaptureComparison.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
@@ -6,6 +7,7 @@
 #include <stdexcept>
 #include <unistd.h>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -20,12 +22,6 @@ using nlohmann::json;
 using std::string;
 using std::string_view;
 using std::vector;
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 json packet(string hex = "0005") {
     return {
@@ -86,7 +82,6 @@ void test_comparison() {
     require(escaped.find('\x1b') == string::npos && escaped.contains("\\u001b"), "Captured labels must not inject terminal controls.");
 }
 
-
 void test_variable_fields() {
     auto source = parse_capture_record(packet().dump());
     auto left = *snapshot_capture_packet(*source, CapturePayloadSelection::Original, "left", 1);
@@ -126,8 +121,17 @@ void test_selected_lines() {
 
 void test_command() {
     const auto path = std::filesystem::temp_directory_path() / ("m1tmc-comparison-" + std::to_string(getpid()) + ".jsonl");
-    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code error; std::filesystem::remove(path, error); } } cleanup{path};
-    { std::ofstream file(path); file << packet().dump() << '\n' << packet("0008").dump(); }
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    } cleanup{path};
+    {
+        std::ofstream file(path);
+        file << packet().dump() << '\n' << packet("0008").dump();
+    }
     const auto name = path.string();
     const vector<string_view> args{name, "1", name, "2", "--right-payload", "result"};
     std::ostringstream output, errors;

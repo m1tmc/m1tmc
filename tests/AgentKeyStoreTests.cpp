@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "agent/AgentKeyStore.hpp"
 
 #include <chrono>
@@ -9,22 +10,15 @@
 
 namespace {
 
+using m1tmc::test::require;
 using m1tmc::AgentKey;
 using m1tmc::AgentKeyStore;
 using m1tmc::fingerprint_agent_secret;
 using std::byte;
 using std::chrono::milliseconds;
-using std::runtime_error;
-using std::size_t;
 using std::string;
 using std::uint64_t;
 using std::vector;
-
-void require(bool condition, const string& message) {
-    if (!condition) {
-        throw runtime_error(message);
-    }
-}
 
 AgentKey make_key(uint64_t pid, byte ciphertext_byte, byte secret_byte) {
     const auto fingerprint = fingerprint_agent_secret(vector<byte>(128, ciphertext_byte));

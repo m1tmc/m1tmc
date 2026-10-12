@@ -540,7 +540,7 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
 }
 
 bool TuiWorkspace::key(unsigned char value) {
-    if (value == 4) {
+    if (value == TERMINAL_KEY_QUIT) {
         return true;
     }
     if (value == TERMINAL_KEY_ESCAPE) {

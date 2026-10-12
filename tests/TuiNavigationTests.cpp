@@ -1,3 +1,4 @@
+#include "TestSupport.hpp"
 #include "ui/TuiWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
@@ -8,6 +9,7 @@
 #include <stdexcept>
 #include <utility>
 
+using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
@@ -42,12 +44,6 @@ using std::vector;
 
 constexpr array<string_view, 8> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~"};
 constexpr array<string_view, 8> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status"};
-
-void require(bool condition, string_view message) {
-    if (!condition) {
-        throw std::runtime_error(string(message));
-    }
-}
 
 bool contains(const vector<string>& screen, string_view text) {
     return std::ranges::any_of(screen, [text](const auto& line) { return line.contains(text); });
