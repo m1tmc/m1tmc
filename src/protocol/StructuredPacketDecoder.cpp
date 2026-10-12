@@ -1,29 +1,39 @@
 #include "protocol/StructuredPacketDecoder.hpp"
+
+#include "PlayPacketSchemaData.hpp"
 #include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
-#include "PlayPacketSchemaData.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <iomanip>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <unordered_map>
+
+#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
 using nlohmann::json;
 using std::bit_cast;
 using std::byte;
+using std::errc;
+using std::from_chars;
+using std::hex;
 using std::int32_t;
 using std::int64_t;
+using std::map;
 using std::min;
 using std::move;
+using std::numeric_limits;
 using std::optional;
 using std::ostringstream;
+using std::setfill;
+using std::setprecision;
+using std::setw;
 using std::size_t;
 using std::span;
 using std::string;
@@ -39,55 +49,121 @@ namespace {
 
 using Symbols = unordered_map<string, string>;
 
+constexpr size_t PREVIEW_LENGTH = 64;
+
 string byte_text(span<const byte> bytes, bool quoted) {
     ostringstream text;
-    if (quoted) text << '"';
-    for (byte item : bytes.first(min(bytes.size(), size_t{64}))) {
-        const auto value = to_integer<unsigned int>(item);
-        if (quoted && value >= 32 && value <= 126 && value != '"' && value != '\\') text << static_cast<char>(value);
-        else if (quoted) text << "\\x" << std::hex << std::setfill('0') << std::setw(2) << value;
-        else text << std::hex << std::setfill('0') << std::setw(2) << value;
+    if (quoted) {
+        text << '"';
     }
-    if (bytes.size() > 64) text << "... (preview)";
-    if (quoted) text << '"';
+    for (byte item : bytes.first(min(bytes.size(), PREVIEW_LENGTH))) {
+        const unsigned int value = to_integer<unsigned int>(item);
+        const bool printable = value >= 32 && value <= 126 && value != '"' && value != '\\';
+        if (quoted && printable) {
+            text << static_cast<char>(value);
+        } else if (quoted) {
+            text << "\\x" << hex << setfill('0') << setw(2) << value;
+        } else {
+            text << hex << setfill('0') << setw(2) << value;
+        }
+    }
+    if (bytes.size() > PREVIEW_LENGTH) {
+        text << "... (preview)";
+    }
+    if (quoted) {
+        text << '"';
+    }
     return text.str();
 }
 
 bool valid_utf8(span<const byte> bytes) {
-    size_t index = 0;
-    while (index < bytes.size()) {
-        const auto lead = to_integer<unsigned int>(bytes[index++]);
-        if (lead < 128) continue;
-        const size_t count = lead >= 0xc2 && lead <= 0xdf ? 1 : lead >= 0xe0 && lead <= 0xef ? 2 : lead >= 0xf0 && lead <= 0xf4 ? 3 : 0;
-        if (!count || count > bytes.size() - index) return false;
-        uint32_t value = lead & (0x7f >> count);
-        for (size_t part = 0; part < count; ++part) {
-            const auto next = to_integer<unsigned int>(bytes[index++]);
-            if ((next & 0xc0) != 0x80) return false;
-            value = (value << 6) | (next & 0x3f);
+    size_t position = 0;
+    while (position < bytes.size()) {
+        const unsigned int lead = to_integer<unsigned int>(bytes[position++]);
+        if (lead < 128) {
+            continue;
         }
-        if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff) || (count == 2 && value < 0x800) || (count == 3 && value < 0x10000)) return false;
+
+        size_t continuation_count = 0;
+        if (lead >= 0xc2 && lead <= 0xdf) {
+            continuation_count = 1;
+        } else if (lead >= 0xe0 && lead <= 0xef) {
+            continuation_count = 2;
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            continuation_count = 3;
+        }
+        if (continuation_count == 0 || continuation_count > bytes.size() - position) {
+            return false;
+        }
+
+        uint32_t codepoint = lead & (0x7f >> continuation_count);
+        for (size_t index = 0; index < continuation_count; ++index) {
+            const unsigned int next = to_integer<unsigned int>(bytes[position++]);
+            if ((next & 0xc0) != 0x80) {
+                return false;
+            }
+            codepoint = (codepoint << 6) | (next & 0x3f);
+        }
+        if (codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+            return false;
+        }
+        if ((continuation_count == 2 && codepoint < 0x800) || (continuation_count == 3 && codepoint < 0x10000)) {
+            return false;
+        }
     }
     return true;
 }
 
-class Decoder {
+size_t fixed_field_width(string_view kind) {
+    if (kind == "bool" || kind == "i8" || kind == "u8") {
+        return 1;
+    }
+    if (kind == "i16" || kind == "u16") {
+        return 2;
+    }
+    if (kind == "i32" || kind == "u32" || kind == "f32") {
+        return 4;
+    }
+    if (kind == "i64" || kind == "u64" || kind == "f64") {
+        return 8;
+    }
+    return 0;
+}
+
+uint64_t sign_extend(uint64_t value, size_t bits) {
+    if (bits < 64 && (value & (uint64_t{1} << (bits - 1)))) {
+        value |= ~uint64_t{0} << bits;
+    }
+    return value;
+}
+
+bool has_scalar_encoding(string_view kind) {
+    return kind == "varint" || kind == "varlong" || kind == "UUID" || fixed_field_width(kind) != 0;
+}
+
+class PacketStructureDecoder {
 public:
-    Decoder(span<const byte> bytes, const json& types, const json& common, StructuredDecodeLimits limits) : bytes(bytes), types(types), common(common), limits(limits) {}
+    PacketStructureDecoder(span<const byte> bytes, const json& direction_types, const json& common_types, StructuredDecodeLimits limits)
+        : bytes(bytes), direction_types(direction_types), common_types(common_types), limits(limits) {}
 
     PacketField read(const json& definition, string name, Symbols& symbols, size_t depth = 0) {
         PacketField field;
         field.name = move(name);
         field.offset = position;
-        if (stopped) return field;
-        if (++nodes > limits.nodes || depth > limits.depth) {
+        if (stopped) {
+            return field;
+        }
+        ++nodes;
+        if (nodes > limits.nodes || depth > limits.depth) {
             fail(StructuredDecodeStatus::Partial, "Inspection node/depth limit reached");
             return field;
         }
+
         string kind;
         const json* parameters = nullptr;
-        if (definition.is_string()) kind = definition.get<string>();
-        else if (definition.is_array() && definition.size() == 2 && definition[0].is_string()) {
+        if (definition.is_string()) {
+            kind = definition.get<string>();
+        } else if (definition.is_array() && definition.size() == 2 && definition[0].is_string()) {
             kind = definition[0].get<string>();
             parameters = &definition[1];
         } else {
@@ -95,187 +171,54 @@ public:
             return field;
         }
         field.type = kind;
+
         if (!parameters) {
-            const json* alias = types.contains(kind) ? &types.at(kind) : common.contains(kind) ? &common.at(kind) : nullptr;
+            const json* alias = find_alias(kind);
             if (alias && *alias != "native") {
                 auto expanded = read(*alias, field.name, symbols, depth + 1);
                 expanded.type = kind + " / " + expanded.type;
                 return expanded;
             }
         }
+
         if (kind == "container" && parameters) {
-            Symbols local;
-            for (const auto& [path, value] : symbols) local["../" + path] = value;
-            for (const auto& child : *parameters) {
-                auto value = read(child.at("type"), child.value("name", string{"anonymous"}), local, depth + 1);
-                bind(local, value.name, value);
-                field.children.push_back(move(value));
-                if (stopped) break;
-            }
+            read_container(field, *parameters, symbols, depth);
         } else if (kind == "mapper" && parameters) {
-            field = read(parameters->at("type"), field.name, symbols, depth + 1);
-            field.type = "enum / " + field.type;
-            if (field.encoding) field.encoding->choices = parameters->at("mappings").get<std::map<string, string>>();
-            if (!stopped && parameters->at("mappings").contains(field.value)) {
-                const auto label = parameters->at("mappings").at(field.value).get<string>();
-                field.value = label + " (" + field.value + ")";
-                enum_values[field.offset] = label;
-            }
+            read_mapper(field, *parameters, symbols, depth);
         } else if (kind == "switch" && parameters) {
-            const auto selector = parameters->value("compareTo", string{});
-            const auto found = symbols.find(selector);
-            if (found == symbols.end()) fail(StructuredDecodeStatus::Partial, "Unresolved conditional field: " + selector);
-            else {
-                const auto& cases = parameters->at("fields");
-                if (cases.contains(found->second)) field = read(cases.at(found->second), field.name, symbols, depth + 1);
-                else if (parameters->contains("default")) field = read(parameters->at("default"), field.name, symbols, depth + 1);
-                else fail(StructuredDecodeStatus::Partial, "Unknown conditional value: " + found->second);
-            }
+            read_switch(field, *parameters, symbols, depth);
         } else if (kind == "option" && parameters) {
-            auto present = read("bool", "present", symbols, depth + 1);
-            const bool enabled = present.integer.value_or(0) != 0;
-            present.encoding.reset();
-            field.children.push_back(move(present));
-            field.value = enabled ? "present" : "absent";
-            if (!stopped && enabled) field.children.push_back(read(*parameters, "value", symbols, depth + 1));
+            read_option(field, *parameters, symbols, depth);
         } else if ((kind == "array" || kind == "buffer" || kind == "pstring") && parameters) {
-            optional<size_t> count;
-            if (parameters->contains("countType")) {
-                auto length = read(parameters->at("countType"), "length", symbols, depth + 1);
-                if (!stopped && (!length.integer || *length.integer < 0)) fail(StructuredDecodeStatus::Malformed, "Negative or invalid length");
-                if (!stopped) count = static_cast<size_t>(*length.integer);
-                length.encoding.reset();
-                field.children.push_back(move(length));
-            } else if (parameters->contains("count") && parameters->at("count").is_number_unsigned()) count = parameters->at("count").get<size_t>();
-            else if (parameters->contains("count") && parameters->at("count").is_number_integer() && parameters->at("count").get<int64_t>() >= 0) count = parameters->at("count").get<size_t>();
-            else if (parameters->contains("count") && parameters->at("count").is_string()) {
-                const auto& name = parameters->at("count").get_ref<const string&>();
-                const auto found = symbols.find(name);
-                if (found == symbols.end()) fail(StructuredDecodeStatus::Partial, "Unresolved dependent length: " + name);
-                else {
-                    size_t length = 0;
-                    const auto parsed = std::from_chars(found->second.data(), found->second.data() + found->second.size(), length);
-                    if (parsed.ec != std::errc{} || parsed.ptr != found->second.data() + found->second.size()) fail(StructuredDecodeStatus::Malformed, "Negative or invalid dependent length: " + name);
-                    else count = length;
-                }
-            }
-            else fail(StructuredDecodeStatus::Partial, "Unsupported dependent length");
-            if (count && !stopped) {
-                field.value = to_string(*count) + (kind == "array" ? " entries" : " bytes");
-                if (kind == "array") {
-                    if (*count > limits.entries) fail(StructuredDecodeStatus::Partial, "Array inspection limit (" + to_string(limits.entries) + " entries)");
-                    else for (size_t index = 0; index < *count && !stopped; ++index) field.children.push_back(read(parameters->at("type"), "[" + to_string(index) + "]", symbols, depth + 1));
-                } else if (available(*count)) {
-                    const auto data = bytes.subspan(position, *count);
-                    if (kind == "pstring" && !valid_utf8(data)) fail(StructuredDecodeStatus::Malformed, "Invalid UTF-8 string");
-                    else {
-                        field.value = byte_text(data, kind == "pstring");
-                        position += *count;
-                        if (kind == "pstring" && parameters->value("countType", string{}) == "varint") field.encoding = PacketFieldEncoding{"string", field.offset, position - field.offset, 0, 0, {}};
-                    }
-                }
-            }
+            read_sized_field(field, kind, *parameters, symbols, depth);
         } else if (kind == "bitflags" && parameters) {
-            auto raw = read(parameters->at("type"), "raw", symbols, depth + 1);
-            field.integer = raw.integer;
-            field.encoding = raw.encoding;
-            field.value = raw.value;
-            const auto start = raw.offset;
-            const auto length = raw.length;
-            field.children.push_back(move(raw));
-            const auto& flags = parameters->at("flags");
-            if (!stopped && flags.is_array() && flags.size() <= length * 8) {
-                for (size_t index = 0; index < flags.size(); ++index) {
-                    if (++nodes > limits.nodes) { fail(StructuredDecodeStatus::Partial, "Inspection node limit reached"); break; }
-                    PacketField flag;
-                    flag.name = flags[index].get<string>();
-                    flag.type = "bit " + to_string(index);
-                    flag.offset = start + length - 1 - index / 8;
-                    flag.length = 1;
-                    flag.integer = (static_cast<uint64_t>(*field.integer) >> index) & 1;
-                    flag.value = *flag.integer ? "true" : "false";
-                    flag.encoding = PacketFieldEncoding{"bit", flag.offset, 1, 1, index % 8, {}};
-                    field.children.push_back(move(flag));
-                }
-            } else if (!stopped) fail(StructuredDecodeStatus::Partial, "Unsupported flag mapping");
+            read_bitflags(field, *parameters, symbols, depth);
         } else if (kind == "bitfield" && parameters) {
-            size_t total = 0;
-            for (const auto& part : *parameters) total += part.at("size").get<size_t>();
-            if (total > 64 || total == 0 || total % 8) fail(StructuredDecodeStatus::Partial, "Unsupported packed bitfield width");
-            else if (available(total / 8)) {
-                const auto raw = fixed(total / 8);
-                size_t remaining = total;
-                for (const auto& part : *parameters) {
-                    if (++nodes > limits.nodes) { fail(StructuredDecodeStatus::Partial, "Inspection node limit reached"); break; }
-                    const auto size = part.at("size").get<size_t>();
-                    if (!size || size > remaining) { fail(StructuredDecodeStatus::Partial, "Invalid packed field schema"); break; }
-                    remaining -= size;
-                    const auto mask = size == 64 ? ~uint64_t{0} : (uint64_t{1} << size) - 1;
-                    const auto value = (raw >> remaining) & mask;
-                    const auto extended = size < 64 && part.value("signed", false) && (value & (uint64_t{1} << (size - 1))) ? value | ~mask : value;
-                    PacketField child;
-                    child.name = part.at("name").get<string>();
-                    child.type = string(part.value("signed", false) ? "signed " : "unsigned ") + to_string(size) + " bits, lsb=" + to_string(remaining);
-                    child.offset = field.offset + (total - remaining - size) / 8;
-                    child.length = (total - remaining + 7) / 8 - (total - remaining - size) / 8;
-                    child.integer = bit_cast<int64_t>(extended);
-                    child.value = part.value("signed", false) ? to_string(*child.integer) : to_string(value);
-                    child.encoding = PacketFieldEncoding{part.value("signed", false) ? "packed_i" : "packed_u", field.offset, total / 8, size, remaining, {}};
-                    field.children.push_back(move(child));
-                }
-            }
+            read_bitfield(field, *parameters);
         } else if (kind == "anonymousNbt" || kind == "anonOptionalNbt") {
-            field = nbt_tag(field.name, false, depth + 1);
-            if (!stopped && kind == "anonOptionalNbt" && field.integer == 0) field.value = "absent";
+            field = read_nbt_tag(field.name, false, depth + 1);
+            if (!stopped && kind == "anonOptionalNbt" && field.integer == 0) {
+                field.value = "absent";
+            }
         } else if (kind == "varint" || kind == "varlong") {
-            const size_t maximum = kind == "varint" ? 5 : 10;
-            uint64_t result = 0;
-            for (size_t index = 0; index < maximum; ++index) {
-                if (!available(1)) break;
-                const auto part = to_integer<unsigned int>(bytes[position++]);
-                if (index == maximum - 1 && ((part & 0x80) || (part & 0x7f) > (maximum == 5 ? 15U : 1U))) { fail(StructuredDecodeStatus::Malformed, "Variable integer overflow"); break; }
-                result |= static_cast<uint64_t>(part & 0x7f) << (index * 7);
-                if (!(part & 0x80)) {
-                    field.integer = maximum == 5 ? static_cast<int64_t>(bit_cast<int32_t>(static_cast<uint32_t>(result))) : bit_cast<int64_t>(result);
-                    field.value = to_string(*field.integer);
-                    break;
-                }
-            }
+            read_variable_integer(field, kind);
         } else if (kind == "UUID") {
-            if (available(16)) {
-                const auto raw = byte_text(bytes.subspan(position, 16), false);
-                field.value = raw.substr(0, 8) + "-" + raw.substr(8, 4) + "-" + raw.substr(12, 4) + "-" + raw.substr(16, 4) + "-" + raw.substr(20);
-                position += 16;
-            }
+            read_uuid(field);
         } else if (kind == "restBuffer") {
             field.value = to_string(bytes.size() - position) + " opaque bytes: " + byte_text(bytes.subspan(position), false);
             position = bytes.size();
             status = StructuredDecodeStatus::Partial;
             message = "Opaque payload content has no channel-specific decoder";
-        } else if (kind == "void") field.value = "no bytes";
-        else {
-            const size_t width = kind == "bool" || kind == "i8" || kind == "u8" ? 1 : kind == "i16" || kind == "u16" ? 2 : kind == "i32" || kind == "u32" || kind == "f32" ? 4 : kind == "i64" || kind == "u64" || kind == "f64" ? 8 : 0;
-            if (!width) fail(StructuredDecodeStatus::Partial, "Unsupported field type: " + kind);
-            else if (available(width)) {
-                const auto value = fixed(width);
-                if (kind == "bool") {
-                    if (value > 1) fail(StructuredDecodeStatus::Malformed, "Invalid boolean byte");
-                    else { field.integer = value; field.value = value ? "true" : "false"; }
-                } else if (kind.front() == 'f') {
-                    ostringstream text;
-                    text << std::setprecision(std::numeric_limits<double>::max_digits10);
-                    if (width == 4) text << bit_cast<float>(static_cast<uint32_t>(value));
-                    else text << bit_cast<double>(value);
-                    field.value = text.str();
-                } else {
-                    const auto extended = kind.front() == 'i' && width < 8 && (value & (uint64_t{1} << (width * 8 - 1))) ? value | (~uint64_t{0} << (width * 8)) : value;
-                    field.integer = bit_cast<int64_t>(extended);
-                    field.value = kind.front() == 'i' ? to_string(*field.integer) : to_string(value);
-                }
-            }
+        } else if (kind == "void") {
+            field.value = "no bytes";
+        } else {
+            read_fixed_field(field, kind);
         }
+
         field.length = position - field.offset;
-        if (!stopped && (kind == "varint" || kind == "varlong" || kind == "bool" || kind == "UUID" || kind == "f32" || kind == "f64" || kind == "i8" || kind == "i16" || kind == "i32" || kind == "i64" || kind == "u8" || kind == "u16" || kind == "u32" || kind == "u64")) field.encoding = PacketFieldEncoding{kind, field.offset, field.length, 0, 0, {}};
+        if (!stopped && has_scalar_encoding(kind)) {
+            field.encoding = PacketFieldEncoding{kind, field.offset, field.length, 0, 0, {}};
+        }
         return field;
     }
 
@@ -287,18 +230,23 @@ public:
         auto channel = read("string", "channel", symbols, 1);
         optional<string_view> definition;
         if (!stopped) {
-            const auto length = static_cast<size_t>(*channel.children.front().integer);
-            const auto data = bytes.subspan(position - length, length);
-            const string name(reinterpret_cast<const char*>(data.data()), data.size());
+            const size_t length = static_cast<size_t>(*channel.children.front().integer);
+            const auto channel_bytes = bytes.subspan(position - length, length);
+            const string name(reinterpret_cast<const char*>(channel_bytes.data()), channel_bytes.size());
             definition = find_custom_payload_schema(context, name);
         }
         channel.encoding.reset();
         root.children.push_back(move(channel));
+
         if (!stopped) {
             if (definition) {
                 root.children.push_back(read(json::parse(*definition), "data", symbols, 1));
-                if (!stopped) message = "Custom Payload channel decoder applied";
-            } else root.children.push_back(read("restBuffer", "data", symbols, 1));
+                if (!stopped) {
+                    message = "Custom Payload channel decoder applied";
+                }
+            } else {
+                root.children.push_back(read("restBuffer", "data", symbols, 1));
+            }
         }
         root.length = position;
         return root;
@@ -310,151 +258,544 @@ public:
     string message;
 
 private:
+    const json* find_alias(const string& name) const {
+        if (direction_types.contains(name)) {
+            return &direction_types.at(name);
+        }
+        if (common_types.contains(name)) {
+            return &common_types.at(name);
+        }
+        return nullptr;
+    }
+
+    void read_container(PacketField& field, const json& parameters, const Symbols& parent_symbols, size_t depth) {
+        Symbols symbols;
+        for (const auto& [path, value] : parent_symbols) {
+            symbols["../" + path] = value;
+        }
+        for (const auto& definition : parameters) {
+            auto child = read(definition.at("type"), definition.value("name", string{"anonymous"}), symbols, depth + 1);
+            bind(symbols, child.name, child);
+            field.children.push_back(move(child));
+            if (stopped) {
+                break;
+            }
+        }
+    }
+
+    void read_mapper(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
+        field = read(parameters.at("type"), field.name, symbols, depth + 1);
+        field.type = "enum / " + field.type;
+        const auto& mappings = parameters.at("mappings");
+        if (field.encoding) {
+            field.encoding->choices = mappings.get<map<string, string>>();
+        }
+        if (!stopped && mappings.contains(field.value)) {
+            const string label = mappings.at(field.value).get<string>();
+            field.value = label + " (" + field.value + ")";
+            enum_values[field.offset] = label;
+        }
+    }
+
+    void read_switch(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
+        const string selector = parameters.value("compareTo", string{});
+        const auto found = symbols.find(selector);
+        if (found == symbols.end()) {
+            fail(StructuredDecodeStatus::Partial, "Unresolved conditional field: " + selector);
+            return;
+        }
+
+        const auto& cases = parameters.at("fields");
+        if (cases.contains(found->second)) {
+            field = read(cases.at(found->second), field.name, symbols, depth + 1);
+        } else if (parameters.contains("default")) {
+            field = read(parameters.at("default"), field.name, symbols, depth + 1);
+        } else {
+            fail(StructuredDecodeStatus::Partial, "Unknown conditional value: " + found->second);
+        }
+    }
+
+    void read_option(PacketField& field, const json& definition, Symbols& symbols, size_t depth) {
+        auto present = read("bool", "present", symbols, depth + 1);
+        const bool enabled = present.integer.value_or(0) != 0;
+        present.encoding.reset();
+        field.children.push_back(move(present));
+        field.value = enabled ? "present" : "absent";
+        if (!stopped && enabled) {
+            field.children.push_back(read(definition, "value", symbols, depth + 1));
+        }
+    }
+
+    optional<size_t> read_count(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
+        if (parameters.contains("countType")) {
+            auto length = read(parameters.at("countType"), "length", symbols, depth + 1);
+            if (!stopped && (!length.integer || *length.integer < 0)) {
+                fail(StructuredDecodeStatus::Malformed, "Negative or invalid length");
+            }
+            optional<size_t> count;
+            if (!stopped) {
+                count = static_cast<size_t>(*length.integer);
+            }
+            length.encoding.reset();
+            field.children.push_back(move(length));
+            return count;
+        }
+        if (!parameters.contains("count")) {
+            fail(StructuredDecodeStatus::Partial, "Unsupported dependent length");
+            return {};
+        }
+
+        const auto& count = parameters.at("count");
+        if (count.is_number_unsigned()) {
+            return count.get<size_t>();
+        }
+        if (count.is_number_integer() && count.get<int64_t>() >= 0) {
+            return count.get<size_t>();
+        }
+        if (!count.is_string()) {
+            fail(StructuredDecodeStatus::Partial, "Unsupported dependent length");
+            return {};
+        }
+
+        const string& name = count.get_ref<const string&>();
+        const auto found = symbols.find(name);
+        if (found == symbols.end()) {
+            fail(StructuredDecodeStatus::Partial, "Unresolved dependent length: " + name);
+            return {};
+        }
+        const string& text = found->second;
+        size_t length = 0;
+        const auto parsed = from_chars(text.data(), text.data() + text.size(), length);
+        if (parsed.ec != errc{} || parsed.ptr != text.data() + text.size()) {
+            fail(StructuredDecodeStatus::Malformed, "Negative or invalid dependent length: " + name);
+            return {};
+        }
+        return length;
+    }
+
+    void read_sized_field(PacketField& field, string_view kind, const json& parameters, Symbols& symbols, size_t depth) {
+        const auto count = read_count(field, parameters, symbols, depth);
+        if (!count || stopped) {
+            return;
+        }
+        field.value = to_string(*count) + (kind == "array" ? " entries" : " bytes");
+
+        if (kind == "array") {
+            if (*count > limits.entries) {
+                fail(StructuredDecodeStatus::Partial, "Array inspection limit (" + to_string(limits.entries) + " entries)");
+                return;
+            }
+            for (size_t index = 0; index < *count && !stopped; ++index) {
+                field.children.push_back(read(parameters.at("type"), "[" + to_string(index) + "]", symbols, depth + 1));
+            }
+            return;
+        }
+        if (!available(*count)) {
+            return;
+        }
+
+        const auto data = bytes.subspan(position, *count);
+        if (kind == "pstring" && !valid_utf8(data)) {
+            fail(StructuredDecodeStatus::Malformed, "Invalid UTF-8 string");
+            return;
+        }
+        field.value = byte_text(data, kind == "pstring");
+        position += *count;
+        if (kind == "pstring" && parameters.value("countType", string{}) == "varint") {
+            field.encoding = PacketFieldEncoding{"string", field.offset, position - field.offset, 0, 0, {}};
+        }
+    }
+
+    void read_bitflags(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
+        auto raw = read(parameters.at("type"), "raw", symbols, depth + 1);
+        field.integer = raw.integer;
+        field.encoding = raw.encoding;
+        field.value = raw.value;
+        const size_t start = raw.offset;
+        const size_t length = raw.length;
+        field.children.push_back(move(raw));
+        const auto& flags = parameters.at("flags");
+        if (stopped) {
+            return;
+        }
+        if (!flags.is_array() || flags.size() > length * 8) {
+            fail(StructuredDecodeStatus::Partial, "Unsupported flag mapping");
+            return;
+        }
+
+        for (size_t index = 0; index < flags.size(); ++index) {
+            ++nodes;
+            if (nodes > limits.nodes) {
+                fail(StructuredDecodeStatus::Partial, "Inspection node limit reached");
+                break;
+            }
+            PacketField flag;
+            flag.name = flags[index].get<string>();
+            flag.type = "bit " + to_string(index);
+            flag.offset = start + length - 1 - index / 8;
+            flag.length = 1;
+            flag.integer = (static_cast<uint64_t>(*field.integer) >> index) & 1;
+            flag.value = *flag.integer ? "true" : "false";
+            flag.encoding = PacketFieldEncoding{"bit", flag.offset, 1, 1, index % 8, {}};
+            field.children.push_back(move(flag));
+        }
+    }
+
+    void read_bitfield(PacketField& field, const json& parameters) {
+        size_t total_bits = 0;
+        for (const auto& part : parameters) {
+            total_bits += part.at("size").get<size_t>();
+        }
+        if (total_bits == 0 || total_bits > 64 || total_bits % 8 != 0) {
+            fail(StructuredDecodeStatus::Partial, "Unsupported packed bitfield width");
+            return;
+        }
+        if (!available(total_bits / 8)) {
+            return;
+        }
+
+        const uint64_t raw = fixed(total_bits / 8);
+        size_t remaining_bits = total_bits;
+        for (const auto& part : parameters) {
+            ++nodes;
+            if (nodes > limits.nodes) {
+                fail(StructuredDecodeStatus::Partial, "Inspection node limit reached");
+                break;
+            }
+            const size_t bits = part.at("size").get<size_t>();
+            if (bits == 0 || bits > remaining_bits) {
+                fail(StructuredDecodeStatus::Partial, "Invalid packed field schema");
+                break;
+            }
+            remaining_bits -= bits;
+            const uint64_t mask = bits == 64 ? ~uint64_t{0} : (uint64_t{1} << bits) - 1;
+            const uint64_t value = (raw >> remaining_bits) & mask;
+            const bool signed_value = part.value("signed", false);
+            const uint64_t extended = signed_value ? sign_extend(value, bits) : value;
+
+            PacketField child;
+            child.name = part.at("name").get<string>();
+            child.type = string(signed_value ? "signed " : "unsigned ") + to_string(bits) + " bits, lsb=" + to_string(remaining_bits);
+            child.offset = field.offset + (total_bits - remaining_bits - bits) / 8;
+            child.length = (total_bits - remaining_bits + 7) / 8 - (total_bits - remaining_bits - bits) / 8;
+            child.integer = bit_cast<int64_t>(extended);
+            child.value = signed_value ? to_string(*child.integer) : to_string(value);
+            child.encoding = PacketFieldEncoding{signed_value ? "packed_i" : "packed_u", field.offset, total_bits / 8, bits, remaining_bits, {}};
+            field.children.push_back(move(child));
+        }
+    }
+
+    void read_variable_integer(PacketField& field, string_view kind) {
+        const size_t maximum_bytes = kind == "varint" ? 5 : 10;
+        const unsigned int final_data_mask = kind == "varint" ? 15 : 1;
+        uint64_t value = 0;
+        for (size_t index = 0; index < maximum_bytes; ++index) {
+            if (!available(1)) {
+                break;
+            }
+            const unsigned int part = to_integer<unsigned int>(bytes[position++]);
+            const bool final_byte = index == maximum_bytes - 1;
+            if (final_byte && ((part & 0x80) || (part & 0x7f) > final_data_mask)) {
+                fail(StructuredDecodeStatus::Malformed, "Variable integer overflow");
+                break;
+            }
+            value |= static_cast<uint64_t>(part & 0x7f) << (index * 7);
+            if ((part & 0x80) == 0) {
+                if (kind == "varint") {
+                    field.integer = static_cast<int64_t>(bit_cast<int32_t>(static_cast<uint32_t>(value)));
+                } else {
+                    field.integer = bit_cast<int64_t>(value);
+                }
+                field.value = to_string(*field.integer);
+                break;
+            }
+        }
+    }
+
+    void read_uuid(PacketField& field) {
+        if (!available(16)) {
+            return;
+        }
+        const string raw = byte_text(bytes.subspan(position, 16), false);
+        field.value = raw.substr(0, 8) + "-" + raw.substr(8, 4) + "-" + raw.substr(12, 4) + "-" + raw.substr(16, 4) + "-" + raw.substr(20);
+        position += 16;
+    }
+
+    void read_fixed_field(PacketField& field, string_view kind) {
+        const size_t width = fixed_field_width(kind);
+        if (width == 0) {
+            fail(StructuredDecodeStatus::Partial, "Unsupported field type: " + string(kind));
+            return;
+        }
+        if (!available(width)) {
+            return;
+        }
+
+        const uint64_t value = fixed(width);
+        if (kind == "bool") {
+            if (value > 1) {
+                fail(StructuredDecodeStatus::Malformed, "Invalid boolean byte");
+            } else {
+                field.integer = value;
+                field.value = value ? "true" : "false";
+            }
+            return;
+        }
+        if (kind.front() == 'f') {
+            ostringstream text;
+            text << setprecision(numeric_limits<double>::max_digits10);
+            if (width == 4) {
+                text << bit_cast<float>(static_cast<uint32_t>(value));
+            } else {
+                text << bit_cast<double>(value);
+            }
+            field.value = text.str();
+            return;
+        }
+
+        const bool signed_value = kind.front() == 'i';
+        const uint64_t extended = signed_value ? sign_extend(value, width * 8) : value;
+        field.integer = bit_cast<int64_t>(extended);
+        field.value = signed_value ? to_string(*field.integer) : to_string(value);
+    }
+
     bool nbt_budget(size_t depth) {
-        if (stopped) return false;
-        if (++nodes > limits.nodes || depth > limits.depth) {
+        if (stopped) {
+            return false;
+        }
+        ++nodes;
+        if (nodes > limits.nodes || depth > limits.depth) {
             fail(StructuredDecodeStatus::Partial, "NBT inspection node/depth limit reached");
             return false;
         }
         return true;
     }
 
-    PacketField nbt_scalar(string_view kind, string name, size_t depth) {
+    PacketField read_nbt_scalar(string_view kind, string name, size_t depth) {
         Symbols symbols;
         auto result = read(string(kind), move(name), symbols, depth);
         result.encoding.reset();
         return result;
     }
 
-    PacketField nbt_string(string name, size_t depth, bool editable = false) {
-        PacketField result;
-        result.name = move(name);
-        result.type = "NBT string (modified UTF-8)";
-        result.offset = position;
-        if (!nbt_budget(depth)) return result;
-        const auto length = nbt_scalar("u16", "length", depth + 1);
+    PacketField read_nbt_string(string name, size_t depth, bool editable = false) {
+        PacketField field;
+        field.name = move(name);
+        field.type = "NBT string (modified UTF-8)";
+        field.offset = position;
+        if (!nbt_budget(depth)) {
+            return field;
+        }
+
+        const auto length = read_nbt_scalar("u16", "length", depth + 1);
         if (!stopped && available(static_cast<size_t>(*length.integer))) {
-            const auto end = position + static_cast<size_t>(*length.integer);
+            const size_t end = position + static_cast<size_t>(*length.integer);
             ostringstream text;
             text << '"';
             size_t characters = 0;
             while (position < end && !stopped) {
-                const auto lead = to_integer<unsigned int>(bytes[position++]);
-                uint32_t value = lead;
-                const size_t extra = lead < 128 ? 0 : (lead & 0xe0) == 0xc0 ? 1 : (lead & 0xf0) == 0xe0 ? 2 : 3;
-                if (extra == 3 || extra > end - position) { fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8"); break; }
-                if (extra) value = lead & (extra == 1 ? 0x1f : 0x0f);
-                for (size_t index = 0; index < extra; ++index) {
-                    const auto next = to_integer<unsigned int>(bytes[position++]);
-                    if ((next & 0xc0) != 0x80) { fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8 continuation"); break; }
-                    value = (value << 6) | (next & 0x3f);
+                const unsigned int lead = to_integer<unsigned int>(bytes[position++]);
+                size_t continuation_count = 3;
+                if (lead < 128) {
+                    continuation_count = 0;
+                } else if ((lead & 0xe0) == 0xc0) {
+                    continuation_count = 1;
+                } else if ((lead & 0xf0) == 0xe0) {
+                    continuation_count = 2;
                 }
-                if (stopped) break;
-                if (characters++ >= 64) continue;
-                if (value >= 32 && value <= 126 && value != '"' && value != '\\') text << static_cast<char>(value);
-                else text << "\\u" << std::hex << std::setfill('0') << std::setw(4) << value;
+                if (continuation_count == 3 || continuation_count > end - position) {
+                    fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8");
+                    break;
+                }
+
+                uint32_t code_unit = lead;
+                if (continuation_count != 0) {
+                    code_unit = lead & (continuation_count == 1 ? 0x1f : 0x0f);
+                }
+                for (size_t index = 0; index < continuation_count; ++index) {
+                    const unsigned int next = to_integer<unsigned int>(bytes[position++]);
+                    if ((next & 0xc0) != 0x80) {
+                        fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8 continuation");
+                        break;
+                    }
+                    code_unit = (code_unit << 6) | (next & 0x3f);
+                }
+                if (stopped) {
+                    break;
+                }
+                if (characters++ >= PREVIEW_LENGTH) {
+                    continue;
+                }
+                const bool printable = code_unit >= 32 && code_unit <= 126 && code_unit != '"' && code_unit != '\\';
+                if (printable) {
+                    text << static_cast<char>(code_unit);
+                } else {
+                    text << "\\u" << hex << setfill('0') << setw(4) << code_unit;
+                }
             }
-            if (characters > 64) text << "... (preview)";
+            if (characters > PREVIEW_LENGTH) {
+                text << "... (preview)";
+            }
             text << '"';
-            result.value = text.str();
+            field.value = text.str();
         }
-        result.length = position - result.offset;
-        if (!stopped && editable) result.encoding = PacketFieldEncoding{"nbt_string", result.offset, result.length, 0, 0, {}};
-        return result;
+        field.length = position - field.offset;
+        if (!stopped && editable) {
+            field.encoding = PacketFieldEncoding{"nbt_string", field.offset, field.length, 0, 0, {}};
+        }
+        return field;
     }
 
-    PacketField nbt_tag(string name, bool named, size_t depth) {
-        PacketField result;
-        result.name = move(name);
-        result.type = named ? "NBT named tag" : "NBT anonymous tag";
-        result.offset = position;
-        if (!nbt_budget(depth)) return result;
-        auto tag = nbt_scalar("u8", "tag", depth + 1);
-        const auto kind = tag.integer.value_or(0);
-        result.children.push_back(move(tag));
-        if (!stopped && kind > 12) fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
-        if (!stopped && named && kind) result.children.push_back(nbt_string("name", depth + 1));
-        if (!stopped) result.children.push_back(nbt_value(static_cast<unsigned int>(kind), "value", depth + 1));
-        result.integer = kind;
-        result.length = position - result.offset;
-        return result;
+    PacketField read_nbt_tag(string name, bool named, size_t depth) {
+        PacketField field;
+        field.name = move(name);
+        field.type = named ? "NBT named tag" : "NBT anonymous tag";
+        field.offset = position;
+        if (!nbt_budget(depth)) {
+            return field;
+        }
+
+        auto tag = read_nbt_scalar("u8", "tag", depth + 1);
+        const int64_t kind = tag.integer.value_or(0);
+        field.children.push_back(move(tag));
+        if (!stopped && kind > 12) {
+            fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
+        }
+        if (!stopped && named && kind != 0) {
+            field.children.push_back(read_nbt_string("name", depth + 1));
+        }
+        if (!stopped) {
+            field.children.push_back(read_nbt_value(static_cast<unsigned int>(kind), "value", depth + 1));
+        }
+        field.integer = kind;
+        field.length = position - field.offset;
+        return field;
     }
 
-    PacketField nbt_value(unsigned int tag, string name, size_t depth) {
-        PacketField result;
-        result.name = move(name);
-        result.offset = position;
+    PacketField read_nbt_value(unsigned int tag, string name, size_t depth) {
         static constexpr string_view labels[]{"End", "Byte", "Short", "Int", "Long", "Float", "Double", "ByteArray", "String", "List", "Compound", "IntArray", "LongArray"};
-        result.type = "NBT " + string(tag <= 12 ? labels[tag] : "invalid");
-        if (!nbt_budget(depth)) return result;
-        if (tag == 0) result.value = "end";
-        else if (tag <= 6) {
-            static constexpr string_view kinds[]{"void", "i8", "i16", "i32", "i64", "f32", "f64"};
-            auto value = nbt_scalar(kinds[tag], result.name, depth + 1);
-            value.type = result.type;
-            if (!stopped) value.encoding = PacketFieldEncoding{string(kinds[tag]), value.offset, value.length, 0, 0, {}};
-            return value;
-        } else if (tag == 8) return nbt_string(result.name, depth + 1, true);
-        else if (tag == 10) {
-            size_t entries = 0;
-            while (!stopped) {
-                if (!available(1)) break;
-                if (entries >= limits.entries && bytes[position] != byte{0}) { fail(StructuredDecodeStatus::Partial, "NBT compound inspection limit (" + to_string(limits.entries) + " entries)"); break; }
-                const bool end = bytes[position] == byte{0};
-                result.children.push_back(nbt_tag(end ? "end" : "[" + to_string(entries) + "]", true, depth + 1));
-                if (end) break;
-                ++entries;
-            }
-            result.value = to_string(entries) + " entries";
-        } else if (tag == 7 || tag == 9 || tag == 11 || tag == 12) {
-            unsigned int element = tag == 7 ? 1 : tag == 11 ? 3 : 4;
-            if (tag == 9) {
-                auto type = nbt_scalar("u8", "element_type", depth + 1);
-                element = static_cast<unsigned int>(type.integer.value_or(0));
-                result.children.push_back(move(type));
-            }
-            auto count = nbt_scalar("i32", "length", depth + 1);
-            const auto length = count.integer.value_or(0);
-            result.children.push_back(move(count));
-            if (!stopped && (length < 0 || element > 12 || (element == 0 && length != 0))) fail(StructuredDecodeStatus::Malformed, "Invalid NBT array/list length or element tag");
-            if (!stopped && static_cast<uint64_t>(length) > limits.entries) fail(StructuredDecodeStatus::Partial, "NBT array/list inspection limit (" + to_string(limits.entries) + " entries)");
+        static constexpr string_view scalar_kinds[]{"void", "i8", "i16", "i32", "i64", "f32", "f64"};
+
+        PacketField field;
+        field.name = move(name);
+        field.offset = position;
+        field.type = "NBT " + string(tag <= 12 ? labels[tag] : "invalid");
+        if (!nbt_budget(depth)) {
+            return field;
+        }
+
+        if (tag == 0) {
+            field.value = "end";
+        } else if (tag <= 6) {
+            auto scalar = read_nbt_scalar(scalar_kinds[tag], field.name, depth + 1);
+            scalar.type = field.type;
             if (!stopped) {
-                result.value = to_string(length) + " entries";
-                for (int64_t index = 0; index < length && !stopped; ++index) result.children.push_back(nbt_value(element, "[" + to_string(index) + "]", depth + 1));
+                scalar.encoding = PacketFieldEncoding{string(scalar_kinds[tag]), scalar.offset, scalar.length, 0, 0, {}};
             }
-        } else fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
-        result.length = position - result.offset;
-        return result;
+            return scalar;
+        } else if (tag == 8) {
+            return read_nbt_string(field.name, depth + 1, true);
+        } else if (tag == 10) {
+            read_nbt_compound(field, depth);
+        } else if (tag == 7 || tag == 9 || tag == 11 || tag == 12) {
+            read_nbt_collection(field, tag, depth);
+        } else {
+            fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
+        }
+        field.length = position - field.offset;
+        return field;
+    }
+
+    void read_nbt_compound(PacketField& field, size_t depth) {
+        size_t entries = 0;
+        while (!stopped) {
+            if (!available(1)) {
+                break;
+            }
+            if (entries >= limits.entries && bytes[position] != byte{0}) {
+                fail(StructuredDecodeStatus::Partial, "NBT compound inspection limit (" + to_string(limits.entries) + " entries)");
+                break;
+            }
+            const bool end_tag = bytes[position] == byte{0};
+            const string name = end_tag ? "end" : "[" + to_string(entries) + "]";
+            field.children.push_back(read_nbt_tag(name, true, depth + 1));
+            if (end_tag) {
+                break;
+            }
+            ++entries;
+        }
+        field.value = to_string(entries) + " entries";
+    }
+
+    void read_nbt_collection(PacketField& field, unsigned int tag, size_t depth) {
+        unsigned int element = 4;
+        if (tag == 7) {
+            element = 1;
+        } else if (tag == 11) {
+            element = 3;
+        }
+        if (tag == 9) {
+            auto element_type = read_nbt_scalar("u8", "element_type", depth + 1);
+            element = static_cast<unsigned int>(element_type.integer.value_or(0));
+            field.children.push_back(move(element_type));
+        }
+        auto count = read_nbt_scalar("i32", "length", depth + 1);
+        const int64_t length = count.integer.value_or(0);
+        field.children.push_back(move(count));
+        if (!stopped && (length < 0 || element > 12 || (element == 0 && length != 0))) {
+            fail(StructuredDecodeStatus::Malformed, "Invalid NBT array/list length or element tag");
+        }
+        if (!stopped && static_cast<uint64_t>(length) > limits.entries) {
+            fail(StructuredDecodeStatus::Partial, "NBT array/list inspection limit (" + to_string(limits.entries) + " entries)");
+        }
+        if (!stopped) {
+            field.value = to_string(length) + " entries";
+            for (int64_t index = 0; index < length && !stopped; ++index) {
+                field.children.push_back(read_nbt_value(element, "[" + to_string(index) + "]", depth + 1));
+            }
+        }
     }
 
     bool available(size_t count) {
-        if (count <= bytes.size() - position) return true;
+        if (count <= bytes.size() - position) {
+            return true;
+        }
         fail(StructuredDecodeStatus::Malformed, "Truncated field at payload offset " + to_string(position));
         return false;
     }
 
     uint64_t fixed(size_t count) {
         uint64_t value = 0;
-        for (size_t index = 0; index < count; ++index) value = (value << 8) | to_integer<unsigned int>(bytes[position++]);
+        for (size_t index = 0; index < count; ++index) {
+            value = (value << 8) | to_integer<unsigned int>(bytes[position++]);
+        }
         return value;
     }
 
-    void fail(StructuredDecodeStatus value, string reason) {
-        if (stopped) return;
+    void fail(StructuredDecodeStatus failure_status, string reason) {
+        if (stopped) {
+            return;
+        }
         stopped = true;
-        status = value;
+        status = failure_status;
         message = move(reason);
     }
 
     void bind(Symbols& symbols, const string& path, const PacketField& field) {
         const auto found = enum_values.find(field.offset);
-        symbols[path] = found != enum_values.end() && field.type.find("enum / ") != string::npos ? found->second : field.value;
-        for (const auto& child : field.children) bind(symbols, path + "/" + child.name, child);
+        if (found != enum_values.end() && field.type.contains("enum / ")) {
+            symbols[path] = found->second;
+        } else {
+            symbols[path] = field.value;
+        }
+        for (const auto& child : field.children) {
+            bind(symbols, path + "/" + child.name, child);
+        }
     }
 
     span<const byte> bytes;
-    const json& types;
-    const json& common;
+    const json& direction_types;
+    const json& common_types;
     StructuredDecodeLimits limits;
     size_t nodes = 0;
     unordered_map<size_t, string> enum_values;
@@ -462,9 +803,23 @@ private:
 
 void format_fields(ostringstream& text, const vector<PacketField>& fields, size_t depth, const string& prefix = {}) {
     for (const auto& field : fields) {
-        const string path = prefix.empty() ? field.name : prefix + (field.name.starts_with('[') ? "" : ".") + field.name;
-        text << string(depth * 2, ' ') << path << ": " << field.value << " [" << field.type << ", @" << field.offset << "+" << field.length << "]\n";
+        const string path = packet_field_path(prefix, field.name);
+        text << string(depth * 2, ' ') << path << ": " << field.value
+             << " [" << field.type << ", @" << field.offset << "+" << field.length << "]\n";
         format_fields(text, field.children, depth + 1, path);
+    }
+}
+
+string_view decode_status_description(StructuredDecodeStatus status) {
+    switch (status) {
+        case StructuredDecodeStatus::Complete:
+            return "fully decoded layout";
+        case StructuredDecodeStatus::Partial:
+            return "partially decoded";
+        case StructuredDecodeStatus::Malformed:
+            return "malformed layout";
+        default:
+            return "unknown layout";
     }
 }
 
@@ -472,18 +827,43 @@ void format_fields(ostringstream& text, const vector<PacketField>& fields, size_
 
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits) {
     StructuredPacket result;
-    if (!v772::supports_play_context(context)) { result.message = "No schema for this protocol/state/direction"; return result; }
-    const auto names = context.direction == PacketDirection::ClientToServer ? span<const string_view>(v772::SERVERBOUND_PLAY_PACKET_NAMES) : span<const string_view>(v772::CLIENTBOUND_PLAY_PACKET_NAMES);
-    if (packet.identifier < 0 || static_cast<size_t>(packet.identifier) >= names.size()) { result.message = "Unknown packet ID"; return result; }
+    if (!v772::supports_play_context(context)) {
+        result.message = "No schema for this protocol/state/direction";
+        return result;
+    }
+
+    const bool to_server = context.direction == PacketDirection::ClientToServer;
+    const span<const string_view> names = to_server
+        ? span<const string_view>(v772::SERVERBOUND_PLAY_PACKET_NAMES)
+        : span<const string_view>(v772::CLIENTBOUND_PLAY_PACKET_NAMES);
+    if (packet.identifier < 0 || static_cast<size_t>(packet.identifier) >= names.size()) {
+        result.message = "Unknown packet ID";
+        return result;
+    }
+
     static const json schema = json::parse(PLAY_PACKET_SCHEMA);
-    const auto& types = schema.at("directions").at(context.direction == PacketDirection::ClientToServer ? "toServer" : "toClient");
-    const auto& packets = schema.at("packets").at(context.direction == PacketDirection::ClientToServer ? "toServer" : "toClient");
+    const char* direction = to_server ? "toServer" : "toClient";
+    const auto& types = schema.at("directions").at(direction);
+    const auto& packets = schema.at("packets").at(direction);
     const string name(names[packet.identifier]);
-    if (!packets.contains(name)) { result.message = "No packet schema"; return result; }
-    if (packet.payload.size() > limits.packet_bytes) { result.status = StructuredDecodeStatus::Partial; result.message = "Payload exceeds " + to_string(limits.packet_bytes / 1024) + " KiB inspection limit"; return result; }
-    Decoder decoder(packet.payload, types, schema.at("types"), limits);
+    if (!packets.contains(name)) {
+        result.message = "No packet schema";
+        return result;
+    }
+    if (packet.payload.size() > limits.packet_bytes) {
+        result.status = StructuredDecodeStatus::Partial;
+        result.message = "Payload exceeds " + to_string(limits.packet_bytes / 1024) + " KiB inspection limit";
+        return result;
+    }
+
+    PacketStructureDecoder decoder(packet.payload, types, schema.at("types"), limits);
     Symbols symbols;
-    auto root = name == "custom_payload" ? decoder.read_custom_payload(context) : decoder.read(packets.at(name), "packet", symbols);
+    PacketField root;
+    if (name == "custom_payload") {
+        root = decoder.read_custom_payload(context);
+    } else {
+        root = decoder.read(packets.at(name), "packet", symbols);
+    }
     result.fields = move(root.children);
     result.consumed = decoder.position;
     result.status = decoder.status;
@@ -497,13 +877,46 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
 
 string describe_packet_structure(const StructuredPacket& decoded, size_t payload_size) {
     ostringstream text;
-    const char* status = decoded.status == StructuredDecodeStatus::Complete ? "fully decoded layout" : decoded.status == StructuredDecodeStatus::Partial ? "partially decoded" : decoded.status == StructuredDecodeStatus::Malformed ? "malformed layout" : "unknown layout";
-    text << "Structure: " << status << " (" << decoded.consumed << '/' << payload_size << " bytes consumed)\n";
-    if (!decoded.message.empty()) text << decoded.message << '\n';
+    text << "Structure: " << decode_status_description(decoded.status)
+         << " (" << decoded.consumed << '/' << payload_size << " bytes consumed)\n";
+    if (!decoded.message.empty()) {
+        text << decoded.message << '\n';
+    }
     text << "Ranges: @payload offset + byte count; packed fields may overlap.\n";
     format_fields(text, decoded.fields, 0);
-    if (decoded.consumed < payload_size) text << "Undecoded bytes: @" << decoded.consumed << '+' << payload_size - decoded.consumed << '\n';
+    if (decoded.consumed < payload_size) {
+        text << "Undecoded bytes: @" << decoded.consumed << '+' << payload_size - decoded.consumed << '\n';
+    }
     return text.str();
+}
+
+string packet_field_path(string_view prefix, string_view name) {
+    if (prefix.empty()) {
+        return string(name);
+    }
+    string path(prefix);
+    if (!name.starts_with('[')) {
+        path += '.';
+    }
+    path += name;
+    return path;
+}
+
+bool same_packet_field_layout(const vector<PacketField>& before, const vector<PacketField>& after) {
+    if (before.size() != after.size()) {
+        return false;
+    }
+    for (size_t index = 0; index < before.size(); ++index) {
+        const auto& original = before[index];
+        const auto& edited = after[index];
+        if (original.name != edited.name || original.type != edited.type) {
+            return false;
+        }
+        if (!same_packet_field_layout(original.children, edited.children)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }

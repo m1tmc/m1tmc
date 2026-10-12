@@ -7,7 +7,12 @@
 
 namespace m1tmc {
 
-enum class PacketDocumentFormat { Nbt, Json, String, NbtString };
+enum class PacketDocumentFormat {
+    Nbt,
+    Json,
+    String,
+    NbtString
+};
 
 struct PacketDocument {
     PacketDocumentFormat format;

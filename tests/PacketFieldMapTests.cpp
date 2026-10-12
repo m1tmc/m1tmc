@@ -20,6 +20,10 @@ using m1tmc::make_packet_field_map;
 using m1tmc::packet_field_byte_mask;
 using m1tmc::packet_fields_overlapping;
 using std::byte;
+using std::find_if;
+using std::int32_t;
+using std::numeric_limits;
+using std::runtime_error;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -28,24 +32,32 @@ using std::vector;
 constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
 }
 
-std::int32_t identifier(string_view name) {
+int32_t identifier(string_view name) {
     const auto& names = m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
-    for (size_t index = 0; index < names.size(); ++index) if (names[index] == name) return static_cast<std::int32_t>(index);
-    throw std::runtime_error("Fixture packet name is missing.");
+    for (size_t index = 0; index < names.size(); ++index) {
+        if (names[index] == name) {
+            return static_cast<int32_t>(index);
+        }
+    }
+    throw runtime_error("Fixture packet name is missing.");
 }
 
 const PacketFieldRange& field(const PacketFieldMap& map, string_view path) {
-    const auto found = std::find_if(map.fields.begin(), map.fields.end(), [&](const auto& item) { return item.path == path; });
+    const auto found = find_if(map.fields.begin(), map.fields.end(), [&](const auto& item) { return item.path == path; });
     require(found != map.fields.end(), "Expected mapped field is missing.");
     return *found;
 }
 
 vector<string> overlapping(const PacketFieldMap& map, size_t offset, size_t length = 1) {
     vector<string> paths;
-    for (const auto index : packet_fields_overlapping(map, offset, length)) paths.push_back(map.fields[index].path);
+    for (const auto index : packet_fields_overlapping(map, offset, length)) {
+        paths.push_back(map.fields[index].path);
+    }
     return paths;
 }
 
@@ -65,7 +77,7 @@ void test_packed_coordinates() {
     require(packet_field_byte_mask(y, 7) == 0x0f && packet_field_byte_mask(y, 8) == 255, "Y must own exactly twelve bits.");
     require(overlapping(map, 4) == vector<string>{"location.x", "location.z"} && overlapping(map, 7) == vector<string>{"location.z", "location.y"}, "Shared bytes must list both owners rather than choosing one field.");
     require(overlapping(map, 4, 4) == vector<string>{"location.x", "location.z", "location.y"} && overlapping(map, 0) == vector<string>{"status"}, "Multi-byte selections must report every overlapping field.");
-    require(overlapping(map, 11).empty() && overlapping(map, 0, 0).empty() && overlapping(map, std::numeric_limits<size_t>::max()).empty(), "Empty or out-of-range selections must not match.");
+    require(overlapping(map, 11).empty() && overlapping(map, 0, 0).empty() && overlapping(map, numeric_limits<size_t>::max()).empty(), "Empty or out-of-range selections must not match.");
     auto resized = digging();
     resized.payload.erase(resized.payload.begin());
     resized.payload.insert(resized.payload.begin(), {byte{0xac}, byte{2}});
@@ -106,7 +118,9 @@ void test_unknown_and_invalid_layouts() {
 
 void test_mask_boundaries() {
     PacketFieldRange range{"word", "packed", "0", 0, 8, m1tmc::PacketFieldEncoding{"packed_u", 0, 8, 64, 0, {}}};
-    for (size_t offset = 0; offset < 8; ++offset) require(packet_field_byte_mask(range, offset) == 255, "Full-width 64-bit masks must avoid undefined shifts.");
+    for (size_t offset = 0; offset < 8; ++offset) {
+        require(packet_field_byte_mask(range, offset) == 255, "Full-width 64-bit masks must avoid undefined shifts.");
+    }
     range.encoding->bits = 65;
     require(packet_field_byte_mask(range, 0) == 0, "Oversized bit masks must be rejected.");
     range.encoding->bits = 1;

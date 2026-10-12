@@ -327,6 +327,31 @@ void test_packet_json_arrays() {
     require(text["name"] == "{\"text\":\"existing\"}", "Packet JSON strings must come from their entire wire value rather than an inspection preview.");
 }
 
+void test_adjacent_string_edits_preserve_original_bytes() {
+    vector<byte> bytes(8, byte{0});
+    bytes.push_back(byte{1});
+    bytes.insert(bytes.end(), {
+        byte{0x81}, byte{0}, byte{'a'},
+        byte{0x81}, byte{0}, byte{'b'},
+        byte{0x80}, byte{0},
+        byte{3}, byte{'e'}, byte{'n'}, byte{'d'}
+    });
+    const MinecraftPacket packet{identifier("update_sign", PacketDirection::ClientToServer), bytes};
+    auto value = packet_json(packet);
+    value["text1"] = string(128, 'x');
+    value["text4"] = string("\xc3\xa9\0", 3);
+
+    vector<byte> expected(bytes.begin(), bytes.begin() + 9);
+    expected.insert(expected.end(), {byte{0x80}, byte{1}});
+    expected.insert(expected.end(), 128, byte{'x'});
+    expected.insert(expected.end(), {byte{0x81}, byte{0}, byte{'b'}, byte{0x80}, byte{0}});
+    expected.insert(expected.end(), {byte{3}, byte{0xc3}, byte{0xa9}, byte{0}});
+    const auto edited = m1tmc::edit_packet_json(packet, C2S, value.dump());
+    require(edited && *edited == expected, "Resized adjacent strings must preserve untouched noncanonical prefixes and the packet header.");
+    require(packet_json({packet.identifier, *edited}) == value && packet.payload == bytes,
+        "Unicode and NUL string edits must round-trip without changing the original packet.");
+}
+
 }
 
 int main() {
@@ -339,4 +364,5 @@ int main() {
     test_packet_json_coordinates();
     test_packet_json_flags_and_numbers();
     test_packet_json_arrays();
+    test_adjacent_string_edits_preserve_original_bytes();
 }

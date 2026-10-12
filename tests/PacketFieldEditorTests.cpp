@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -9,10 +10,14 @@ namespace {
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
+using m1tmc::PacketFieldEncoding;
 using m1tmc::ProtocolState;
 using m1tmc::decode_packet_structure;
 using m1tmc::edit_packet_field;
+using m1tmc::encode_packet_field_value;
 using std::byte;
+using std::numeric_limits;
+using std::size_t;
 using std::string;
 using std::string_view;
 using std::vector;
@@ -21,7 +26,9 @@ constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToS
 constexpr PacketContext S2C{772, ProtocolState::Play, PacketDirection::ServerToClient};
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 void test_scalars_and_flags() {
@@ -33,7 +40,9 @@ void test_scalars_and_flags() {
     require(std::equal(edited->begin() + 8, edited->end(), position.payload.begin() + 8), "Unrelated bytes must remain exact.");
     auto decoded = decode_packet_structure({0x1d, *edited}, C2S);
     require(decoded.fields[0].value == "101.5", "Edited coordinates must round-trip.");
-    for (const auto text : {"x=nan", "x=inf", "x=1e9999", "x=1junk", "missing=3", "x", "=1", "x="}) require(!edit_packet_field(position, C2S, text), "Invalid scalar input must be rejected.");
+    for (const auto text : {"x=nan", "x=inf", "x=1e9999", "x=1junk", "missing=3", "x", "=1", "x="}) {
+        require(!edit_packet_field(position, C2S, text), "Invalid scalar input must be rejected.");
+    }
     edited = edit_packet_field(position, C2S, "flags.onGround=true");
     require(edited && edited->back() == byte{0x83}, "Bit edits must preserve other known and unknown bits.");
     edited = edit_packet_field(position, C2S, "flags.hasHorizontalCollision=false");
@@ -93,9 +102,25 @@ void test_variable_width_and_structure() {
     require(!edit_packet_field(rename, C2S, string(8193, 'x')), "Field edit input must be bounded.");
 }
 
+void test_invalid_encoding_descriptors() {
+    const vector<byte> payload(9, byte{0xaa});
+    const vector<PacketFieldEncoding> encodings{
+        {"packed_u", 0, 1, 1, numeric_limits<size_t>::max(), {}},
+        {"bit", 0, 1, 1, numeric_limits<size_t>::max(), {}},
+        {"bool", 0, 9, 0, 0, {}}
+    };
+    for (const auto& encoding : encodings) {
+        const string_view value = encoding.kind == "packed_u" ? "0" : "true";
+        const auto encoded = encode_packet_field_value(encoding, value, payload);
+        require(!encoded, "Invalid bit shifts and oversized fixed fields must fail before byte encoding.");
+        require(encoded.error().contains("Unsupported"), "Invalid encodings must return a useful error.");
+    }
+}
+
 }
 
 int main() {
     test_scalars_and_flags();
     test_variable_width_and_structure();
+    test_invalid_encoding_descriptors();
 }

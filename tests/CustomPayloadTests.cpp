@@ -1,4 +1,5 @@
 #include "protocol/CustomPayloadSchemas.hpp"
+#include "codec/VarInt.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
@@ -14,28 +15,41 @@ using m1tmc::StructuredDecodeStatus;
 using m1tmc::decode_packet_structure;
 using m1tmc::edit_packet_field;
 using m1tmc::find_custom_payload_schema;
+using m1tmc::encode_varint;
 using std::byte;
+using std::int32_t;
+using std::runtime_error;
+using std::span;
 using std::size_t;
 using std::string;
 using std::string_view;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
 }
 
 void text(vector<byte>& bytes, string_view value) {
-    auto length = value.size();
-    do { auto next = length & 127; length >>= 7; bytes.push_back(static_cast<byte>(next | (length ? 128 : 0))); } while (length);
-    for (unsigned char character : value) bytes.push_back(static_cast<byte>(character));
+    const auto length = encode_varint(static_cast<int32_t>(value.size()));
+    bytes.insert(bytes.end(), length.begin(), length.end());
+    for (unsigned char character : value) {
+        bytes.push_back(static_cast<byte>(character));
+    }
 }
 
 MinecraftPacket packet(PacketDirection direction, string_view channel, string_view value) {
-    const auto names = direction == PacketDirection::ClientToServer ? std::span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES) : std::span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
+    const auto names = direction == PacketDirection::ClientToServer ? span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES) : span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
     vector<byte> bytes;
-    text(bytes, channel); text(bytes, value);
-    for (size_t id = 0; id < names.size(); ++id) if (names[id] == "custom_payload") return {static_cast<std::int32_t>(id), bytes};
-    throw std::runtime_error("Missing Custom Payload packet");
+    text(bytes, channel);
+    text(bytes, value);
+    for (size_t id = 0; id < names.size(); ++id) {
+        if (names[id] == "custom_payload") {
+            return {static_cast<int32_t>(id), bytes};
+        }
+    }
+    throw runtime_error("Missing Custom Payload packet");
 }
 
 void test_known_channels() {
@@ -55,12 +69,15 @@ void test_known_channels() {
         const auto expected = packet(direction, "minecraft:brand", "test");
         require(edited && *edited == expected.payload, "Explicit brand edits must rebuild only the selected string.");
         for (size_t size = 0; size < original.payload.size(); ++size) {
-            auto truncated = original; truncated.payload.resize(size);
+            auto truncated = original;
+            truncated.payload.resize(size);
             require(decode_packet_structure(truncated, context).status == StructuredDecodeStatus::Malformed, "Truncated envelope or brand data must fail explicitly.");
         }
-        auto trailing = original; trailing.payload.push_back(byte{0});
+        auto trailing = original;
+        trailing.payload.push_back(byte{0});
         require(decode_packet_structure(trailing, context).status == StructuredDecodeStatus::Malformed, "Brand trailing data must not be silently consumed.");
-        auto invalid = original; invalid.payload.back() = byte{0xff};
+        auto invalid = original;
+        invalid.payload.back() = byte{0xff};
         require(decode_packet_structure(invalid, context).status == StructuredDecodeStatus::Malformed, "Brand strings require valid UTF-8.");
     }
 }
