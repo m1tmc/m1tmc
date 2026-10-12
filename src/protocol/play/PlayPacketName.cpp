@@ -21,9 +21,16 @@ optional<string_view> get_play_packet_name(int32_t packet_identifier, const Pack
 
     const size_t index = static_cast<size_t>(packet_identifier);
     if (context.direction == PacketDirection::ServerToClient) {
-        return index < CLIENTBOUND_PLAY_PACKET_NAMES.size() ? optional<string_view>{CLIENTBOUND_PLAY_PACKET_NAMES[index]} : nullopt;
+        if (index >= CLIENTBOUND_PLAY_PACKET_NAMES.size()) {
+            return nullopt;
+        }
+        return CLIENTBOUND_PLAY_PACKET_NAMES[index];
     }
-    return index < SERVERBOUND_PLAY_PACKET_NAMES.size() ? optional<string_view>{SERVERBOUND_PLAY_PACKET_NAMES[index]} : nullopt;
+
+    if (index >= SERVERBOUND_PLAY_PACKET_NAMES.size()) {
+        return nullopt;
+    }
+    return SERVERBOUND_PLAY_PACKET_NAMES[index];
 }
 
 }

@@ -12,6 +12,7 @@ using m1tmc::AesCfb8Cipher;
 using m1tmc::MinecraftSharedSecret;
 using std::byte;
 using std::runtime_error;
+using std::size_t;
 using std::span;
 using std::string;
 using std::vector;
@@ -25,7 +26,7 @@ void require(bool condition, const string& failure_message) {
 MinecraftSharedSecret create_fixed_shared_secret() {
     MinecraftSharedSecret shared_secret{};
 
-    for (std::size_t byte_index = 0; byte_index < shared_secret.size(); ++byte_index) {
+    for (size_t byte_index = 0; byte_index < shared_secret.size(); ++byte_index) {
         shared_secret[byte_index] = static_cast<byte>(byte_index);
     }
 
@@ -107,10 +108,50 @@ void test_aes_cfb8_transparent_reencryption() {
     require(reencrypted_ciphertext == *original_ciphertext, "Transparent AES-CFB8 re-encryption should reproduce the original ciphertext.");
 }
 
+void test_aes_cfb8_wire_bytes_at_every_split() {
+    const MinecraftSharedSecret secret = create_fixed_shared_secret();
+    vector<byte> plaintext(32);
+    for (size_t index = 0; index < plaintext.size(); ++index) {
+        plaintext[index] = static_cast<byte>(index);
+    }
+
+    const vector<byte> expected_ciphertext{
+        byte{0x0a}, byte{0x22}, byte{0xf7}, byte{0x96}, byte{0xe1}, byte{0xb9}, byte{0x3e}, byte{0x90},
+        byte{0x32}, byte{0xcf}, byte{0xf8}, byte{0x04}, byte{0x83}, byte{0x8a}, byte{0xdf}, byte{0xc3},
+        byte{0xa5}, byte{0xe4}, byte{0xb3}, byte{0xff}, byte{0xdd}, byte{0x47}, byte{0x10}, byte{0x85},
+        byte{0x75}, byte{0x53}, byte{0x3e}, byte{0x67}, byte{0x2e}, byte{0xf5}, byte{0xd8}, byte{0xef}
+    };
+
+    for (size_t split = 0; split <= plaintext.size(); ++split) {
+        auto encryptor = AesCfb8Cipher::create_encryptor(secret);
+        require(encryptor.has_value(), "The fixture encryptor must initialize.");
+        const auto first = encryptor->process(span(plaintext).first(split));
+        const auto empty = encryptor->process({});
+        const auto second = encryptor->process(span(plaintext).subspan(split));
+        require(first && empty && second, "Every AES chunk, including an empty chunk, must encrypt.");
+        require(first->size() == split && empty->empty(), "CFB8 must preserve byte counts without padding.");
+
+        vector<byte> ciphertext = *first;
+        ciphertext.insert(ciphertext.end(), second->begin(), second->end());
+        require(ciphertext == expected_ciphertext, "Every chunk boundary must reproduce the expected AES-CFB8 wire bytes.");
+
+        auto decryptor = AesCfb8Cipher::create_decryptor(secret);
+        require(decryptor.has_value(), "The fixture decryptor must initialize.");
+        const size_t decryption_split = ciphertext.size() - split;
+        const auto decrypted_first = decryptor->process(span(ciphertext).first(decryption_split));
+        const auto decrypted_second = decryptor->process(span(ciphertext).subspan(decryption_split));
+        require(decrypted_first && decrypted_second, "Different decryption chunk boundaries must succeed.");
+        vector<byte> recovered = *decrypted_first;
+        recovered.insert(recovered.end(), decrypted_second->begin(), decrypted_second->end());
+        require(recovered == plaintext, "Every decryption boundary must reproduce the plaintext.");
+    }
+}
+
 }
 
 int main() {
     test_aes_cfb8_stream();
     test_aes_cfb8_transparent_reencryption();
+    test_aes_cfb8_wire_bytes_at_every_split();
     return 0;
 }

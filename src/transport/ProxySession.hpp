@@ -41,6 +41,8 @@
 
 namespace m1tmc {
 
+struct EncryptionResponsePacket;
+
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
     using PacketObserver = std::function<void(const PlayPacketEvent&)>;
@@ -103,15 +105,20 @@ private:
     void inspect_received_data(std::span<const std::byte> received_data, PacketDirection direction);
     void disable_frame_inspection();
     void handle_inspection_failure();
-    void inspect_client_frame(const MinecraftFrame& frame);
+    void inspect_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_handshake_frame(const MinecraftFrame& frame);
     void inspect_client_status_frame(const MinecraftFrame& frame);
     void inspect_client_login_frame(const MinecraftFrame& frame);
+    void inspect_login_start(const MinecraftFrame& frame);
+    void inspect_encryption_response(const MinecraftFrame& frame);
+    void enable_agent_encryption(const EncryptionResponsePacket& response);
+    void inspect_login_acknowledged(const MinecraftFrame& frame);
     void inspect_client_configuration_frame(const MinecraftFrame& frame);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_server_status_frame(const MinecraftFrame& frame);
-    void inspect_server_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
+    void inspect_encryption_request(const MinecraftFrame& frame);
+    void inspect_set_compression(const MinecraftFrame& frame);
     void inspect_server_configuration_frame(const MinecraftFrame& frame);
     void process_server_status_data(std::span<const std::byte> received_data);
     std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
@@ -161,7 +168,7 @@ private:
     std::optional<std::int32_t> client_protocol_version;
     std::optional<std::int32_t> compression_threshold;
     bool set_compression_received = false;
-    bool relay_encryption_request_received = false;
+    bool encryption_request_received = false;
     bool login_success_received = false;
     bool finish_configuration_received = false;
     std::uint64_t client_to_server_byte_count = 0;

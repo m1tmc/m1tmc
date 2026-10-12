@@ -11,7 +11,12 @@
 
 namespace m1tmc {
 
-enum class SchemaCoverage { Supported, Conditional, Gaps, Missing };
+enum class SchemaCoverage {
+    Supported,
+    Conditional,
+    Gaps,
+    Missing
+};
 
 struct PacketSchemaCoverage {
     PacketDirection direction;

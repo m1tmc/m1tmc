@@ -3,24 +3,27 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <iostream>
 #include <span>
 #include <string>
-#include <iostream>
 #include <string_view>
 #include <syncstream>
 #include <variant>
-#include <type_traits>
+
 namespace m1tmc {
 
-using std::cout;
-using std::osyncstream;
-using std::string_view;
 using std::byte;
+using std::cout;
+using std::get_if;
+using std::int32_t;
 using std::min;
+using std::osyncstream;
+using std::size_t;
 using std::span;
 using std::string;
+using std::string_view;
 using std::to_integer;
-using std::visit;
 
 namespace {
 
@@ -85,20 +88,34 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
 void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     const auto direction = event.original.context.direction;
     if (event.interception) {
-        osyncstream(cout) << "Interception " << event.interception->held_sequence << ": " << event.interception->action << ", " << get_direction_name(direction) << ", buffered=" << event.interception->buffered_frames << " frames/" << event.interception->buffered_bytes << " bytes, session=" << event.session_id << '\n';
+        const auto& decision = *event.interception;
+        osyncstream(cout)
+            << "Interception " << decision.held_sequence << ": " << decision.action
+            << ", " << get_direction_name(direction)
+            << ", buffered=" << decision.buffered_frames << " frames/" << decision.buffered_bytes
+            << " bytes, session=" << event.session_id << '\n';
         return;
     }
     if (event.delivery) {
         osyncstream output(cout);
-        if (event.delivery->held_sequence) output << "Interception release " << event.delivery->send_sequence << " (held " << *event.delivery->held_sequence << ")";
-        else output << "Send " << event.delivery->send_sequence;
-        output << (event.delivery->written ? " written to socket" : " failed") << ", session=" << event.session_id;
-        if (!event.delivery->written) output << ": " << event.delivery->error;
+        const auto& delivery = *event.delivery;
+        if (delivery.held_sequence) {
+            output << "Interception release " << delivery.send_sequence << " (held " << *delivery.held_sequence << ")";
+        } else {
+            output << "Send " << delivery.send_sequence;
+        }
+        output << (delivery.written ? " written to socket" : " failed") << ", session=" << event.session_id;
+        if (!delivery.written) {
+            output << ": " << delivery.error;
+        }
         output << '\n';
         return;
     }
     if (event.injected) {
-        osyncstream(cout) << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
+        osyncstream(cout)
+            << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
+            << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id
+            << ", sequence=" << event.sequence << '\n';
         return;
     }
     if (event.decode_error) {
@@ -132,21 +149,22 @@ void log_play_packet_transform(const PlayPacketTransformResult& result, PacketDi
 }
 
 void log_typed_play_packet(const TypedPlayPacket& packet, PacketDirection direction) {
-    visit(
-        [direction](const auto& typed_packet) {
-            using Packet = std::decay_t<decltype(typed_packet)>;
-
-            osyncstream output(cout);
-            if constexpr (std::is_same_v<Packet, KeepAlivePacket>) {
-                output << get_direction_name(direction) << " KEEP ALIVE\n" << "  ID: " << typed_packet.identifier << '\n';
-            } else if constexpr (std::is_same_v<Packet, DifficultyPacket>) {
-                output << get_direction_name(direction) << " DIFFICULTY\n" << "  Difficulty: " << static_cast<std::int32_t>(typed_packet.difficulty) << '\n' << "  Locked:     " << (typed_packet.locked ? "yes" : "no") << '\n';
-            } else if constexpr (std::is_same_v<Packet, HeldItemSlotPacket>) {
-                output << get_direction_name(direction) << " HELD ITEM SLOT\n" << "  Slot: " << typed_packet.slot << '\n';
-            }
-        },
-        packet
-    );
+    osyncstream output(cout);
+    if (const KeepAlivePacket* keep_alive = get_if<KeepAlivePacket>(&packet)) {
+        output << get_direction_name(direction) << " KEEP ALIVE\n"
+               << "  ID: " << keep_alive->identifier << '\n';
+        return;
+    }
+    if (const DifficultyPacket* difficulty = get_if<DifficultyPacket>(&packet)) {
+        output << get_direction_name(direction) << " DIFFICULTY\n"
+               << "  Difficulty: " << static_cast<int32_t>(difficulty->difficulty) << '\n'
+               << "  Locked:     " << (difficulty->locked ? "yes" : "no") << '\n';
+        return;
+    }
+    if (const HeldItemSlotPacket* held_item = get_if<HeldItemSlotPacket>(&packet)) {
+        output << get_direction_name(direction) << " HELD ITEM SLOT\n"
+               << "  Slot: " << held_item->slot << '\n';
+    }
 }
 
 }

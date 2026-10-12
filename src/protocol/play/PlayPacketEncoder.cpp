@@ -31,7 +31,7 @@ expected<MinecraftPacket, PlayPacketEncodeError> encode_difficulty_packet(const 
     }
 
     auto payload = encode_varint(difficulty);
-    payload.push_back(byte{static_cast<unsigned char>(packet.locked ? 1 : 0)});
+    payload.push_back(packet.locked ? byte{1} : byte{0});
     return MinecraftPacket{CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, move(payload)};
 }
 
@@ -43,8 +43,9 @@ expected<MinecraftPacket, PlayPacketEncodeError> encode_held_item_slot_packet(co
         return unexpected(PlayPacketEncodeError::InvalidPacketData);
     }
 
-    vector<byte> payload{byte{static_cast<unsigned char>(packet.slot >> 8)}, byte{static_cast<unsigned char>(packet.slot & 0xFF)}};
-    return MinecraftPacket{SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, move(payload)};
+    const byte high_byte = static_cast<byte>(packet.slot >> 8);
+    const byte low_byte = static_cast<byte>(packet.slot & 0xFF);
+    return MinecraftPacket{SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {high_byte, low_byte}};
 }
 
 }

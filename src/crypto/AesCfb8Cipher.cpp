@@ -17,6 +17,7 @@ using std::expected;
 using std::make_unique;
 using std::move;
 using std::numeric_limits;
+using std::size_t;
 using std::span;
 using std::unexpected;
 using std::unique_ptr;
@@ -53,7 +54,10 @@ expected<AesCfb8Cipher, CryptoError> AesCfb8Cipher::create(const MinecraftShared
 
     const auto* shared_secret_data = reinterpret_cast<const unsigned char*>(shared_secret.data());
 
-    if (EVP_CipherInit_ex(implementation->cipher_context.get(), EVP_aes_128_cfb8(), nullptr, shared_secret_data, shared_secret_data, encrypt ? 1 : 0) != 1) {
+    auto* context = implementation->cipher_context.get();
+    const int cipher_mode = encrypt ? 1 : 0;
+    const int initialization_result = EVP_CipherInit_ex(context, EVP_aes_128_cfb8(), nullptr, shared_secret_data, shared_secret_data, cipher_mode);
+    if (initialization_result != 1) {
         return unexpected(CryptoError::CipherInitializationFailed);
     }
 
@@ -65,18 +69,23 @@ expected<vector<byte>, CryptoError> AesCfb8Cipher::process(span<const byte> inpu
         return vector<byte>{};
     }
 
-    if (input_data.size() > static_cast<std::size_t>(numeric_limits<int>::max())) {
+    if (input_data.size() > static_cast<size_t>(numeric_limits<int>::max())) {
         return unexpected(CryptoError::InputTooLarge);
     }
 
     vector<byte> output_data(input_data.size() + EVP_MAX_BLOCK_LENGTH);
     int output_byte_count = 0;
+    auto* context = implementation->cipher_context.get();
+    auto* output_bytes = reinterpret_cast<unsigned char*>(output_data.data());
+    const auto* input_bytes = reinterpret_cast<const unsigned char*>(input_data.data());
+    const int input_byte_count = static_cast<int>(input_data.size());
 
-    if (EVP_CipherUpdate(implementation->cipher_context.get(), reinterpret_cast<unsigned char*>(output_data.data()), &output_byte_count, reinterpret_cast<const unsigned char*>(input_data.data()), static_cast<int>(input_data.size())) != 1) {
+    const int update_result = EVP_CipherUpdate(context, output_bytes, &output_byte_count, input_bytes, input_byte_count);
+    if (update_result != 1) {
         return unexpected(CryptoError::CipherUpdateFailed);
     }
 
-    output_data.resize(static_cast<std::size_t>(output_byte_count));
+    output_data.resize(static_cast<size_t>(output_byte_count));
     return output_data;
 }
 

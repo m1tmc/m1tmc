@@ -12,6 +12,7 @@ namespace {
 using m1tmc::decode_compressed_packet;
 using m1tmc::decode_varint;
 using m1tmc::encode_compressed_packet;
+using m1tmc::MinecraftCompressionError;
 using std::byte;
 using std::runtime_error;
 using std::string;
@@ -125,6 +126,32 @@ void test_reject_negative_threshold() {
     require(!decode_compressed_packet(packet_data, -1).has_value(), "Negative compression threshold should be rejected when decoding.");
 }
 
+void test_reject_inexact_zlib_streams() {
+    const vector<byte> payload(32, byte{0x42});
+    const auto encoded = encode_compressed_packet(payload, 1);
+    require(encoded.has_value(), "The fixture must produce a valid compressed packet.");
+
+    for (const byte declared_size : {byte{31}, byte{33}}) {
+        vector<byte> wrong_size = *encoded;
+        wrong_size.front() = declared_size;
+        const auto decoded = decode_compressed_packet(wrong_size, 1);
+        require(!decoded && decoded.error() == MinecraftCompressionError::DecompressionFailed,
+            "The declared size must match the complete decompressed payload.");
+    }
+
+    vector<byte> trailing_data = *encoded;
+    trailing_data.push_back(byte{0});
+    const auto with_trailing_data = decode_compressed_packet(trailing_data, 1);
+    require(!with_trailing_data && with_trailing_data.error() == MinecraftCompressionError::DecompressionFailed,
+        "A zlib stream must consume every compressed input byte.");
+
+    vector<byte> truncated_data = *encoded;
+    truncated_data.pop_back();
+    const auto truncated = decode_compressed_packet(truncated_data, 1);
+    require(!truncated && truncated.error() == MinecraftCompressionError::DecompressionFailed,
+        "A truncated zlib stream must fail even when it produces all expected payload bytes.");
+}
+
 }
 
 int main() {
@@ -135,5 +162,6 @@ int main() {
     test_reject_uncompressed_packet_at_threshold();
     test_reject_invalid_compressed_data();
     test_reject_negative_threshold();
+    test_reject_inexact_zlib_streams();
     return 0;
 }

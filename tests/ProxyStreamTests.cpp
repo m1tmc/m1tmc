@@ -1,6 +1,7 @@
 #include "transport/ProxyServer.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
+#include "codec/VarInt.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
@@ -47,6 +48,7 @@ using m1tmc::encode_compressed_packet;
 using m1tmc::encode_handshake_packet;
 using m1tmc::encode_minecraft_frame;
 using m1tmc::encode_minecraft_packet;
+using m1tmc::encode_varint;
 using m1tmc::fingerprint_agent_secret;
 using std::byte;
 using std::expected;
@@ -164,7 +166,7 @@ struct Fixture {
         require(encrypted(client_decryptor, receive(client, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()), "Client plaintext must preserve frame boundaries, bytes and ordering.");
     }
 
-    void begin_encryption() {
+    void begin_login() {
         const auto handshake = encode_handshake_packet({772, "local.invalid", 25565, HandshakeIntent::Login});
         require(handshake.has_value(), "Fixture handshake must encode.");
         const auto frame = encode_minecraft_frame(*handshake).value();
@@ -178,7 +180,10 @@ struct Fixture {
         const auto login = framed({0, move(login_payload)});
         write(client, buffer(joined(span<const byte>(frame).subspan(1), login)));
         require(receive(peer, expected.size() + login.size()) == joined(expected, login), "Fragmented handshake and trailing Login Start must be rewritten and forwarded once.");
+    }
 
+    void begin_encryption() {
+        begin_login();
         const auto request = framed({1, {byte{0}, byte{1}, byte{42}, byte{1}, byte{43}, byte{1}}});
         write(peer, buffer(request));
         require(receive(client, request.size()) == request, "Encryption Request must remain unchanged.");
@@ -310,6 +315,79 @@ void test_duplicate_compression_closes_session() {
     fixture.begin_encryption();
     fixture.server_packet(joined(framed({3, {byte{COMPRESSION}}}), framed({3, {byte{COMPRESSION}}}, COMPRESSION)));
     fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+}
+
+void test_encryption_response_before_request_closes_session() {
+    Fixture fixture;
+    fixture.begin_login();
+    write(fixture.client, buffer(framed({1, {byte{1}, byte{44}, byte{1}, byte{45}}})));
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+}
+
+void test_login_acknowledged_before_success_closes_session() {
+    Fixture fixture;
+    fixture.begin_encryption();
+    fixture.client_packet(framed({3, {}}));
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+}
+
+void test_malformed_login_acknowledged_closes_session() {
+    Fixture fixture;
+    fixture.begin_encryption();
+    const auto success = framed({2, {}});
+    fixture.server_packet(success);
+    fixture.expect_client(success);
+    fixture.client_packet(framed({3, {byte{0}}}));
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+}
+
+void test_finish_configuration_before_request_closes_session() {
+    Fixture fixture;
+    fixture.begin_encryption();
+    const auto success = framed({2, {}});
+    fixture.server_packet(success);
+    fixture.expect_client(success);
+    const auto acknowledged = framed({3, {}});
+    fixture.client_packet(acknowledged);
+    fixture.expect_upstream(acknowledged);
+    fixture.client_packet(framed({3, {}}));
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+}
+
+void test_negative_compression_threshold_preserves_unwrapped_packets() {
+    Fixture fixture;
+    fixture.begin_encryption();
+    const auto disabled = framed({3, encode_varint(-1)});
+    const auto success = framed({2, {}});
+    fixture.server_packet(joined(disabled, success));
+    fixture.expect_client(joined(disabled, success));
+    const auto snapshot = fixture.server.session_snapshots().front();
+    require(!snapshot.compression_threshold, "A negative threshold must leave subsequent packets unwrapped.");
+
+    const auto acknowledged = framed({3, {}});
+    fixture.client_packet(acknowledged);
+    fixture.expect_upstream(acknowledged);
+    const auto finished = framed({3, {}});
+    fixture.server_packet(finished);
+    fixture.expect_client(finished);
+    fixture.client_packet(joined(finished, framed({0x34, {byte{0}, byte{5}}})));
+    fixture.expect_upstream(joined(finished, framed({0x34, {byte{0}, byte{2}}})));
+    require(fixture.server.session_snapshots().front().ready, "Uncompressed encrypted traffic must still reach an injectable Play session.");
+}
+
+void test_relay_inspection_failure_preserves_traffic() {
+    Fixture fixture(ProxyMode::Relay);
+    fixture.begin_login();
+    const auto premature_acknowledgement = framed({3, {}});
+    write(fixture.client, buffer(premature_acknowledgement));
+    require(fixture.receive(fixture.peer, premature_acknowledgement.size()) == premature_acknowledgement,
+        "Relay mode must preserve the packet that caused inspection to stop.");
+    require(!fixture.server.session_snapshots().front().inspecting, "A relay validation failure must disable inspection.");
+
+    const vector<byte> opaque_data(100, byte{0xff});
+    write(fixture.peer, buffer(opaque_data));
+    require(fixture.receive(fixture.client, opaque_data.size()) == opaque_data,
+        "Traffic must continue in both directions after relay inspection stops.");
 }
 
 void test_shutdown_with_pending_writes() {
@@ -502,6 +580,12 @@ int main() {
     test_raw_relay_bidirectional();
     test_encrypted_stream_and_interception();
     test_duplicate_compression_closes_session();
+    test_encryption_response_before_request_closes_session();
+    test_login_acknowledged_before_success_closes_session();
+    test_malformed_login_acknowledged_closes_session();
+    test_finish_configuration_before_request_closes_session();
+    test_negative_compression_threshold_preserves_unwrapped_packets();
+    test_relay_inspection_failure_preserves_traffic();
     test_shutdown_with_pending_writes();
     test_script_replacement_callback_binding();
     test_observer_stop_during_hold(false);

@@ -23,11 +23,8 @@ expected<vector<byte>, MinecraftFrameEncodeError> encode_minecraft_frame(span<co
         return unexpected(MinecraftFrameEncodeError::PacketTooLarge);
     }
 
-    const vector<byte> encoded_packet_length = encode_varint(static_cast<int32_t>(packet_data.size()));
-
-    vector<byte> encoded_frame;
-    encoded_frame.reserve(encoded_packet_length.size() + packet_data.size());
-    encoded_frame.insert(encoded_frame.end(), encoded_packet_length.begin(), encoded_packet_length.end());
+    vector<byte> encoded_frame = encode_varint(static_cast<int32_t>(packet_data.size()));
+    encoded_frame.reserve(encoded_frame.size() + packet_data.size());
     encoded_frame.insert(encoded_frame.end(), packet_data.begin(), packet_data.end());
 
     return encoded_frame;

@@ -13,12 +13,9 @@ using std::expected;
 using std::unexpected;
 using std::vector;
 
-expected<vector<byte>, MinecraftPacketEncodeError>
-encode_minecraft_packet(const MinecraftPacket& packet) {
+expected<vector<byte>, MinecraftPacketEncodeError> encode_minecraft_packet(const MinecraftPacket& packet) {
     if (packet.identifier < 0) {
-        return unexpected(
-            MinecraftPacketEncodeError::InvalidIdentifier
-        );
+        return unexpected(MinecraftPacketEncodeError::InvalidIdentifier);
     }
 
     vector<byte> encoded_packet = encode_varint(packet.identifier);

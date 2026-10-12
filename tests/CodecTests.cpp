@@ -4,6 +4,9 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -11,14 +14,19 @@
 namespace {
 
 using m1tmc::MinecraftFrameDecoder;
+using m1tmc::MinecraftFrameDecodeError;
 using m1tmc::VarIntError;
 using m1tmc::decode_varint;
 using m1tmc::encode_varint;
 using m1tmc::encode_minecraft_frame;
 using std::array;
 using std::byte;
+using std::int32_t;
+using std::numeric_limits;
 using std::runtime_error;
 using std::string;
+using std::size_t;
+using std::span;
 using std::vector;
 
 void require(bool condition, const string& failure_message) {
@@ -102,6 +110,59 @@ void test_varint_encoding() {
     require(encoded_data == vector<byte>({byte{0xAC}, byte{0x02}}), "VarInt 300 should encode correctly.");
 }
 
+void test_signed_varint_boundaries() {
+    const vector<int32_t> values{
+        numeric_limits<int32_t>::min(), -1, 0, 127, 128, numeric_limits<int32_t>::max()
+    };
+    const vector<vector<byte>> encoded_values{
+        {byte{0x80}, byte{0x80}, byte{0x80}, byte{0x80}, byte{0x08}},
+        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}},
+        {byte{0x00}},
+        {byte{0x7f}},
+        {byte{0x80}, byte{0x01}},
+        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x07}}
+    };
+
+    for (size_t index = 0; index < values.size(); ++index) {
+        require(encode_varint(values[index]) == encoded_values[index], "Signed VarInt boundaries must have the expected wire bytes.");
+        const auto decoded = decode_varint(encoded_values[index]);
+        require(decoded && decoded->has_value(), "Every signed VarInt boundary must decode.");
+        require((**decoded).value == values[index], "Decoding must preserve all 32 signed bits.");
+        require((**decoded).encoded_byte_count == encoded_values[index].size(), "Decoding must consume only the encoded VarInt.");
+    }
+}
+
+void test_frame_at_every_fragment_boundary() {
+    const vector<byte> payload(200, byte{0x42});
+    const vector<byte> encoded = encode_minecraft_frame(payload).value();
+
+    for (size_t split = 0; split < encoded.size(); ++split) {
+        MinecraftFrameDecoder decoder;
+        decoder.append(span(encoded).first(split));
+        const auto incomplete = decoder.next_frame();
+        require(incomplete && !incomplete->has_value(), "A partial length prefix or payload must wait for more bytes.");
+
+        decoder.append(span(encoded).subspan(split));
+        const auto complete = decoder.next_frame();
+        require(complete && complete->has_value(), "Every fragmentation boundary must recover a complete frame.");
+        require((**complete).packet_data == payload, "Fragmentation must preserve every payload byte.");
+        require(decoder.take_buffered_data().empty(), "A complete frame must consume its bytes exactly once.");
+    }
+}
+
+void test_invalid_frame_lengths() {
+    for (int32_t length : {0, -1, 8 * 1024 * 1024 + 1}) {
+        MinecraftFrameDecoder decoder;
+        decoder.append(encode_varint(length));
+        const auto result = decoder.next_frame();
+        require(!result, "Invalid frame lengths must fail before a payload is buffered.");
+        const auto expected_error = length > 0
+            ? MinecraftFrameDecodeError::PacketTooLarge
+            : MinecraftFrameDecodeError::InvalidPacketLength;
+        require(result.error() == expected_error, "Length validation must preserve its error category.");
+    }
+}
+
 void test_frame_encoding() {
     const array packet_data{byte{0x00}, byte{0x01}, byte{0x02}};
     const auto result = encode_minecraft_frame(packet_data);
@@ -136,6 +197,9 @@ int main() {
     test_fragmented_frame();
     test_coalesced_frames();
     test_varint_encoding();
+    test_signed_varint_boundaries();
+    test_frame_at_every_fragment_boundary();
+    test_invalid_frame_lengths();
     test_frame_encoding();
     test_take_buffered_frame_data();
     return 0;

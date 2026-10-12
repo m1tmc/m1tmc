@@ -2,29 +2,30 @@
 
 #include "codec/VarInt.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <string>
-#include <bit>
 
 namespace m1tmc {
 
 using std::byte;
+using std::bit_cast;
 using std::expected;
 using std::int32_t;
+using std::int64_t;
 using std::size_t;
+using std::span;
 using std::string;
 using std::to_integer;
 using std::uint16_t;
+using std::uint64_t;
 using std::uint8_t;
 using std::unexpected;
-using std::bit_cast;
-using std::int64_t;
-using std::uint64_t;
 using std::vector;
 
-PacketReader::PacketReader(std::span<const byte> packet_data) : packet_data(packet_data) {
+PacketReader::PacketReader(span<const byte> packet_data) : packet_data(packet_data) {
 }
 
 expected<int32_t, PacketReaderError> PacketReader::read_varint() {

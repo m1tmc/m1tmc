@@ -34,10 +34,7 @@ expected<MinecraftPacket, MinecraftPacketDecodeError> decode_minecraft_packet(sp
 
     const span<const byte> payload = packet_data.subspan(identifier.encoded_byte_count);
 
-    return MinecraftPacket{
-        identifier.value,
-        vector<byte>(payload.begin(), payload.end())
-    };
+    return MinecraftPacket{identifier.value, vector<byte>(payload.begin(), payload.end())};
 }
 
 }

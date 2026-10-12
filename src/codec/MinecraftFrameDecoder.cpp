@@ -31,8 +31,8 @@ expected<optional<MinecraftFrame>, MinecraftFrameDecodeError> MinecraftFrameDeco
         return nullopt;
     }
 
-    const span<const byte> remaining_data(buffered_data.data(), buffered_data.size());
-    const auto packet_length_result = decode_varint(remaining_data);
+    const span<const byte> buffered_bytes(buffered_data);
+    const auto packet_length_result = decode_varint(buffered_bytes);
 
     if (!packet_length_result) {
         return unexpected(MinecraftFrameDecodeError::MalformedVarInt);
@@ -48,19 +48,19 @@ expected<optional<MinecraftFrame>, MinecraftFrameDecodeError> MinecraftFrameDeco
         return unexpected(MinecraftFrameDecodeError::InvalidPacketLength);
     }
 
-    const auto packet_length_as_size = static_cast<size_t>(packet_length.value);
+    const size_t packet_byte_count = static_cast<size_t>(packet_length.value);
 
-    if (packet_length_as_size > MAXIMUM_INSPECTED_FRAME_SIZE) {
+    if (packet_byte_count > MAXIMUM_INSPECTED_FRAME_SIZE) {
         return unexpected(MinecraftFrameDecodeError::PacketTooLarge);
     }
 
-    const size_t complete_frame_size = packet_length.encoded_byte_count + packet_length_as_size;
+    const size_t complete_frame_size = packet_length.encoded_byte_count + packet_byte_count;
 
-    if (remaining_data.size() < complete_frame_size) {
+    if (buffered_bytes.size() < complete_frame_size) {
         return nullopt;
     }
 
-    const span<const byte> packet_data = remaining_data.subspan(packet_length.encoded_byte_count, packet_length_as_size);
+    const span<const byte> packet_data = buffered_bytes.subspan(packet_length.encoded_byte_count, packet_byte_count);
     MinecraftFrame decoded_frame{vector<byte>(packet_data.begin(), packet_data.end())};
 
     buffered_data.erase(buffered_data.begin(), buffered_data.begin() + static_cast<ptrdiff_t>(complete_frame_size));

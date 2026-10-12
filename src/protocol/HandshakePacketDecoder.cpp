@@ -25,19 +25,16 @@ constexpr int32_t TRANSFER_INTENT_IDENTIFIER = 3;
 constexpr size_t MAXIMUM_SERVER_ADDRESS_ENCODED_BYTE_COUNT = 1'020;
 
 expected<HandshakeIntent, HandshakePacketDecodeError> decode_handshake_intent(int32_t intent_identifier) {
-    if (intent_identifier == STATUS_INTENT_IDENTIFIER) {
-        return HandshakeIntent::Status;
+    switch (intent_identifier) {
+        case STATUS_INTENT_IDENTIFIER:
+            return HandshakeIntent::Status;
+        case LOGIN_INTENT_IDENTIFIER:
+            return HandshakeIntent::Login;
+        case TRANSFER_INTENT_IDENTIFIER:
+            return HandshakeIntent::Transfer;
+        default:
+            return unexpected(HandshakePacketDecodeError::InvalidIntent);
     }
-
-    if (intent_identifier == LOGIN_INTENT_IDENTIFIER) {
-        return HandshakeIntent::Login;
-    }
-
-    if (intent_identifier == TRANSFER_INTENT_IDENTIFIER) {
-        return HandshakeIntent::Transfer;
-    }
-
-    return unexpected(HandshakePacketDecodeError::InvalidIntent);
 }
 
 }

@@ -97,9 +97,7 @@ expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_pac
             return unexpected(difficulty.error());
         }
 
-        return optional<TypedPlayPacket>{
-            TypedPlayPacket{*difficulty}
-        };
+        return optional<TypedPlayPacket>{TypedPlayPacket{*difficulty}};
     }
 
     if (packet.identifier == get_keep_alive_packet_identifier(context)) {
@@ -109,9 +107,7 @@ expected<optional<TypedPlayPacket>, PlayPacketDecodeError> decode_typed_play_pac
             return unexpected(keep_alive.error());
         }
 
-        return optional<TypedPlayPacket>{
-            TypedPlayPacket{*keep_alive}
-        };
+        return optional<TypedPlayPacket>{TypedPlayPacket{*keep_alive}};
     }
 
     return optional<TypedPlayPacket>{};

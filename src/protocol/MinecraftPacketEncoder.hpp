@@ -9,7 +9,6 @@
 
 namespace m1tmc {
 
-std::expected<std::vector<std::byte>, MinecraftPacketEncodeError>
-encode_minecraft_packet(const MinecraftPacket& packet);
+std::expected<std::vector<std::byte>, MinecraftPacketEncodeError> encode_minecraft_packet(const MinecraftPacket& packet);
 
 }

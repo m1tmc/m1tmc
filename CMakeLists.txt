@@ -131,6 +131,7 @@ add_library(m1tmc_transport STATIC
     src/transport/ProxySession.cpp
     src/transport/ProxySessionRelay.cpp
     src/transport/ProxySessionProtocol.cpp
+    src/transport/ProxySessionLogin.cpp
     src/transport/ProxySessionInterception.cpp
     src/transport/ProxySessionDrafts.cpp
 )

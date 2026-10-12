@@ -29,14 +29,10 @@ expected<vector<byte>, MinecraftCompressionError> compress_packet(span<const byt
     uLongf compressed_size = compressBound(source_size);
 
     vector<byte> compressed_data(static_cast<size_t>(compressed_size));
+    auto* destination = reinterpret_cast<Bytef*>(compressed_data.data());
+    const auto* source = reinterpret_cast<const Bytef*>(packet_data.data());
 
-    const int compression_result = compress2(
-        reinterpret_cast<Bytef*>(compressed_data.data()),
-        &compressed_size,
-        reinterpret_cast<const Bytef*>(packet_data.data()),
-        source_size,
-        Z_DEFAULT_COMPRESSION
-    );
+    const int compression_result = compress2(destination, &compressed_size, source, source_size, Z_DEFAULT_COMPRESSION);
 
     if (compression_result != Z_OK) {
         return unexpected(MinecraftCompressionError::CompressionFailed);
@@ -134,13 +130,9 @@ expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<
         return unexpected(MinecraftCompressionError::PacketTooLarge);
     }
 
-    vector<byte> encoded_data;
-
     if (packet_data.size() < static_cast<size_t>(compression_threshold)) {
-        const vector<byte> encoded_data_length = encode_varint(0);
-
-        encoded_data.reserve(encoded_data_length.size() + packet_data.size());
-        encoded_data.insert(encoded_data.end(), encoded_data_length.begin(), encoded_data_length.end());
+        vector<byte> encoded_data{byte{0}};
+        encoded_data.reserve(1 + packet_data.size());
         encoded_data.insert(encoded_data.end(), packet_data.begin(), packet_data.end());
 
         return encoded_data;
@@ -152,10 +144,8 @@ expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<
         return unexpected(compressed_data.error());
     }
 
-    const vector<byte> encoded_data_length = encode_varint(static_cast<int32_t>(packet_data.size()));
-
-    encoded_data.reserve(encoded_data_length.size() + compressed_data->size());
-    encoded_data.insert(encoded_data.end(), encoded_data_length.begin(), encoded_data_length.end());
+    vector<byte> encoded_data = encode_varint(static_cast<int32_t>(packet_data.size()));
+    encoded_data.reserve(encoded_data.size() + compressed_data->size());
     encoded_data.insert(encoded_data.end(), compressed_data->begin(), compressed_data->end());
 
     return encoded_data;
