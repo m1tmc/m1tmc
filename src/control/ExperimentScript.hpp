@@ -3,16 +3,31 @@
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketDirection.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <expected>
-#include <optional>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace m1tmc {
 
-enum class ExperimentAction { Send, Packet, Set, SetValue, Capture, Let, If, Else, Replace, CapturePacket };
+enum class ExperimentAction {
+    Send,
+    Packet,
+    Set,
+    SetValue,
+    Capture,
+    Let,
+    If,
+    Else,
+    Replace,
+    CapturePacket,
+    Wait,
+    Await
+};
 
 struct ExperimentStep {
     ExperimentAction action = ExperimentAction::Send;

@@ -1,50 +1,49 @@
 #include "control/ExperimentScript.hpp"
-#include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
-#include "control/PacketInjection.hpp"
+#include "control/ExperimentValue.hpp"
 #include "control/PacketHex.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
+#include "control/PacketInjection.hpp"
 #include "protocol/PacketFieldEditor.hpp"
+#include "protocol/play/PlayPacketDecoder.hpp"
 
 #include <charconv>
 #include <fstream>
 #include <map>
 #include <set>
-#include <algorithm>
 #include <sstream>
 
 namespace m1tmc {
 
 using std::expected;
+using std::istringstream;
+using std::move;
+using std::optional;
+using std::size_t;
 using std::string;
 using std::string_view;
-using std::unexpected;
+using std::to_string;
 using std::uint64_t;
+using std::unexpected;
+using std::vector;
 
 namespace {
 
-bool template_name(string_view name) {
-    const auto letter = [](char value) { return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || value == '_'; };
-    return !name.empty() && name.size() <= 32 && letter(name.front()) && name != "c2s" && name != "s2c" && std::all_of(name.begin(), name.end(), [&](char value) { return letter(value) || (value >= '0' && value <= '9'); });
-}
+constexpr size_t maximum_script_bytes = 65536;
+constexpr size_t maximum_packet_bytes = 4096;
+constexpr size_t maximum_templates = 32;
+constexpr size_t maximum_variables = 32;
+constexpr size_t maximum_statements = 256;
+constexpr size_t maximum_sends = 64;
+constexpr uint64_t maximum_duration_ms = 60000;
+constexpr uint64_t send_spacing_ms = 100;
 
-struct ScriptPacket {
+struct PacketTemplate {
     PacketDirection direction = PacketDirection::ClientToServer;
     MinecraftPacket packet{};
 };
 
-expected<ScriptPacket, string> script_packet(string_view text) {
-    std::istringstream input{string(text)};
-    string direction, identifier, hex, extra;
-    if (!(input >> direction >> identifier >> hex) || (input >> extra)) return unexpected("Use <c2s|s2c> <packet-id> <hex-payload|->.");
-    const auto selector = parse_packet_selector(direction, identifier);
-    if (!selector) return unexpected(selector.error());
-    const auto payload = parse_packet_hex(hex);
-    if (!payload) return unexpected(payload.error());
-    if (payload->size() > 4096) return unexpected("Packet payload exceeds 4 KiB.");
-    ScriptPacket result{selector->direction, {selector->identifier, *payload}};
-    if (!decode_typed_play_packet(result.packet, {772, ProtocolState::Play, result.direction})) return unexpected("Known packet payload failed validation.");
-    return result;
+bool valid_template_name(string_view name) {
+    return experiment_name(name) && name != "c2s" && name != "s2c";
 }
 
 bool field_assignment(string_view text) {
@@ -52,230 +51,428 @@ bool field_assignment(string_view text) {
     return equals != string_view::npos && equals != 0 && equals + 1 != text.size();
 }
 
+bool parse_milliseconds(string_view text, uint64_t& milliseconds) {
+    if (text.empty()) {
+        return false;
+    }
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), milliseconds);
+    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
-expected<ExperimentScript, string> parse_experiment_script(string_view text) {
-    if (text.size() > 65536) return unexpected("Script exceeds 64 KiB.");
-    ExperimentScript script;
-    std::map<string, ScriptPacket> templates;
-    std::set<string> captured_templates;
-    std::size_t template_bytes = 0;
-    std::size_t statements = 0;
-    ExperimentVariables variables;
-    bool matched_packet = false;
+expected<PacketTemplate, string> parse_script_packet(string_view text) {
+    istringstream input{string(text)};
+    string direction;
+    string identifier;
+    string hex;
+    string extra;
+    if (!(input >> direction >> identifier >> hex) || (input >> extra)) {
+        return unexpected("Use <c2s|s2c> <packet-id> <hex-payload|->.");
+    }
+    const auto selector = parse_packet_selector(direction, identifier);
+    if (!selector) {
+        return unexpected(selector.error());
+    }
+    const auto payload = parse_packet_hex(hex);
+    if (!payload) {
+        return unexpected(payload.error());
+    }
+    if (payload->size() > maximum_packet_bytes) {
+        return unexpected("Packet payload exceeds 4 KiB.");
+    }
+    PacketTemplate result{selector->direction, {selector->identifier, *payload}};
+    const PacketContext context{772, ProtocolState::Play, result.direction};
+    if (!decode_typed_play_packet(result.packet, context)) {
+        return unexpected("Known packet payload failed validation.");
+    }
+    return result;
+}
+
+class ScriptParser {
+public:
+    expected<ExperimentScript, string> parse(const vector<ExperimentSourceLine>& lines) {
+        size_t statements = 0;
+        for (const auto& source : lines) {
+            const string& line = source.text;
+            const auto split = line.find_first_of(" \t");
+            const auto action = line.substr(0, split);
+            string argument;
+            if (split != string::npos) {
+                argument = line.substr(split + 1);
+            }
+            if (++statements > maximum_statements) {
+                return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 statements.");
+            }
+
+            ExperimentStep step;
+            step.line = source.number;
+            const auto parsed = parse_command(step, action, argument);
+            if (!parsed) {
+                return unexpected("Line " + to_string(source.number) + ": " + parsed.error());
+            }
+            if (action == "endif") {
+                continue;
+            }
+            if (script.duration_ms > maximum_duration_ms) {
+                return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
+            }
+            if (script.steps.size() == maximum_statements) {
+                return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 steps.");
+            }
+            script.steps.push_back(move(step));
+        }
+        if (script.steps.empty() || !script.sends) {
+            return unexpected("Script requires at least one send.");
+        }
+        return move(script);
+    }
+
+private:
     struct Branch {
-        std::size_t start;
-        std::optional<std::size_t> alternative;
+        size_t start;
+        optional<size_t> alternative;
         bool matched_before;
         bool matched_then = false;
     };
-    std::vector<Branch> branches;
-    const auto expanded = expand_experiment_repeats(text);
-    if (!expanded) return unexpected(expanded.error());
-    for (const auto& source : *expanded) {
-        const auto& line = source.text;
-        const auto number = source.number;
-        ExperimentStep step;
-        step.line = number;
-        const auto split = line.find_first_of(" \t");
-        const auto action = line.substr(0, split);
-        const auto argument = split == string::npos ? string{} : line.substr(split + 1);
-        const auto error = [&](string reason) { return unexpected("Line " + std::to_string(number) + ": " + reason); };
-        if (++statements > 256) return error("Script exceeds 256 statements.");
+
+    expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
         if (action == "if") {
-            const auto checked = evaluate_experiment_condition(argument, variables, true);
-            if (!checked) return error(checked.error());
-            step.action = ExperimentAction::If;
-            step.expression = argument;
-            branches.push_back({script.steps.size(), {}, matched_packet});
-            script.steps.push_back(std::move(step));
-            continue;
+            return begin_branch(step, argument);
         }
         if (action == "else") {
-            auto& branch = branches.back();
-            branch.matched_then = matched_packet;
-            matched_packet = branch.matched_before;
-            branch.alternative = script.steps.size();
-            script.steps[branch.start].jump = script.steps.size() + 1;
-            step.action = ExperimentAction::Else;
-            script.steps.push_back(std::move(step));
-            continue;
+            begin_alternative(step);
+            return {};
         }
         if (action == "endif") {
-            const auto branch = branches.back();
-            script.steps[branch.alternative.value_or(branch.start)].jump = script.steps.size();
-            matched_packet = matched_packet && (branch.alternative ? branch.matched_then : branch.matched_before);
-            branches.pop_back();
-            continue;
+            end_branch();
+            return {};
+        }
+        if (action == "packet") {
+            return declare_packet(step, argument);
+        }
+        if (action == "set") {
+            return edit_template(step, argument);
         }
         if (action == "capture-packet") {
-            std::istringstream tokens(argument);
-            string extra;
-            tokens >> step.name;
-            if (!matched_packet || !template_name(step.name) || (tokens >> extra)) return error("Use capture-packet <template> after an await.");
-            const auto found = templates.find(step.name);
-            if (found == templates.end()) {
-                if (!branches.empty()) return error("Create a template before updating it inside a conditional block.");
-                if (templates.size() == 32) return error("Script exceeds 32 templates.");
-                templates.emplace(step.name, ScriptPacket{});
-            } else {
-                template_bytes -= found->second.packet.payload.size();
-                found->second = ScriptPacket{};
-            }
-            captured_templates.insert(step.name);
-            step.action = ExperimentAction::CapturePacket;
-            script.steps.push_back(std::move(step));
-            continue;
+            return capture_packet(step, argument);
         }
         if (action == "capture" || action == "let" || action == "set-value") {
-            std::istringstream tokens(argument);
-            tokens >> step.name;
-            if (!experiment_name(step.name)) return error("Invalid variable or template name.");
-            if (action == "set-value") {
-                tokens >> step.field;
-                if (!templates.contains(step.name) || step.field.empty()) return error("set-value requires a declared template and field path.");
-                step.action = ExperimentAction::SetValue;
-                std::getline(tokens >> std::ws, step.expression);
-            } else if (action == "capture") {
-                string extra;
-                tokens >> step.field;
-                if (!matched_packet || step.field.empty() || (tokens >> extra)) return error("capture requires a preceding await and one field path.");
-                step.action = ExperimentAction::Capture;
-            } else {
-                string equals;
-                tokens >> equals;
-                if (equals != "=") return error("Use let <name> = <expression>.");
-                step.action = ExperimentAction::Let;
-                std::getline(tokens >> std::ws, step.expression);
-            }
-            if (action != "capture") {
-                const auto value = evaluate_experiment_value(step.expression, variables, true);
-                if (!value) return error(value.error());
-            }
-            if (action != "set-value") {
-                if (!branches.empty() && !variables.contains(step.name)) return error("Initialize variables before using them inside conditional blocks.");
-                if (!variables.contains(step.name) && variables.size() == 32) return error("Script exceeds 32 variables.");
-                variables[step.name] = 0;
-            }
-            script.steps.push_back(std::move(step));
-            continue;
-        }
-        if (action == "packet" || action == "set") {
-            std::istringstream tokens(argument);
-            string name, value;
-            tokens >> name;
-            std::getline(tokens >> std::ws, value);
-            if (!template_name(name)) return error("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
-            const auto found = templates.find(name);
-            if (action == "packet") {
-                if (found != templates.end()) return error("Template already exists: " + name);
-                if (templates.size() == 32) return error("Script exceeds 32 templates.");
-                const auto command = script_packet(value);
-                if (!command) return error(command.error());
-                if (template_bytes + command->packet.payload.size() > 65536) return error("Template payloads exceed 64 KiB.");
-                template_bytes += command->packet.payload.size();
-                templates.emplace(name, *command);
-                step.action = ExperimentAction::Packet;
-                step.name = name;
-                step.packet = command->packet;
-                step.direction = command->direction;
-            } else {
-                if (found == templates.end()) return error("Unknown template: " + name);
-                if (captured_templates.contains(name)) {
-                    if (!field_assignment(value)) return error("Use set <template> <path>=<value>.");
-                    step.action = ExperimentAction::Set;
-                    step.name = name;
-                    step.expression = value;
-                    script.steps.push_back(std::move(step));
-                    continue;
-                }
-                auto& command = found->second;
-                const PacketContext context{772, ProtocolState::Play, command.direction};
-                const auto edited = edit_packet_field(command.packet, context, value);
-                if (!edited) return error(edited.error());
-                if (edited->size() > 4096) return error("Edited template payload exceeds 4 KiB.");
-                if (!decode_typed_play_packet({command.packet.identifier, *edited}, context)) return error("Edited known packet payload failed validation.");
-                const auto size = template_bytes - command.packet.payload.size() + edited->size();
-                if (size > 65536) return error("Template payloads exceed 64 KiB.");
-                template_bytes = size;
-                command.packet.payload = *edited;
-                step.action = ExperimentAction::Set;
-                step.name = name;
-                step.expression = value;
-            }
-            script.steps.push_back(std::move(step));
-            continue;
+            return parse_variable_command(step, action, argument);
         }
         if (action == "replace-next") {
-            std::istringstream tokens(argument);
-            string timeout, extra;
-            tokens >> step.name >> timeout;
-            const auto parsed = std::from_chars(timeout.data(), timeout.data() + timeout.size(), step.wait_ms);
-            if (!templates.contains(step.name) || parsed.ec != std::errc{} || parsed.ptr != timeout.data() + timeout.size() || step.wait_ms < 100 || step.wait_ms > 10000 || (tokens >> extra)) return error("Use replace-next <template> <100..10000 timeout-ms>.");
-            step.action = ExperimentAction::Replace;
-            if (++script.sends > 64) return error("Script exceeds 64 sends/replacements.");
-            script.duration_ms += step.wait_ms + 100;
-        } else if (action == "await") {
-            std::istringstream tokens(argument);
-            string direction, identifier, timeout;
-            tokens >> direction >> identifier >> timeout;
-            uint64_t milliseconds = 0;
-            const auto parsed = std::from_chars(timeout.data(), timeout.data() + timeout.size(), milliseconds);
-            if (parsed.ec != std::errc{} || parsed.ptr != timeout.data() + timeout.size() || !milliseconds || milliseconds > 10000) return error("await requires a direction, packet ID and 1..10000 millisecond timeout.");
-            const auto command = parse_packet_selector(direction, identifier);
-            if (!command) return error(command.error());
-            std::getline(tokens >> std::ws, step.condition);
-            if (!step.condition.empty() && !field_assignment(step.condition)) return error("Condition requires path=value.");
-            step.direction = command->direction;
-            step.packet.identifier = command->identifier;
-            step.await_ms = milliseconds;
-            matched_packet = true;
-            script.duration_ms += milliseconds;
-        } else if (action == "wait") {
-            std::istringstream tokens(argument);
-            string value, extra;
-            tokens >> value;
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), step.wait_ms);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !step.wait_ms || step.wait_ms > 10000 || (tokens >> extra)) return error("wait requires 1..10000 milliseconds.");
-            script.duration_ms += step.wait_ms;
-        } else if (action == "send") {
-            std::istringstream tokens(argument);
-            string name, extra;
-            tokens >> name;
-            if (!(tokens >> extra)) {
-                const auto found = templates.find(name);
-                if (found == templates.end()) return error("Unknown template: " + name);
-                step.name = name;
-                step.direction = found->second.direction;
-                step.packet = found->second.packet;
-            } else {
-                const auto command = script_packet(argument);
-                if (!command) return error(command.error());
-                step.direction = command->direction;
-                step.packet = command->packet;
-            }
-            if (++script.sends > 64) return error("Script exceeds 64 sends.");
-            script.duration_ms += 100;
-        } else return error("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
-        if (script.duration_ms > 60000) return error("Scheduled waits and send spacing exceed 60 seconds.");
-        if (script.steps.size() == 256) return error("Script exceeds 256 steps.");
-        script.steps.push_back(std::move(step));
+            return replace_next(step, argument);
+        }
+        if (action == "await") {
+            return await_packet(step, argument);
+        }
+        if (action == "wait") {
+            return wait(step, argument);
+        }
+        if (action == "send") {
+            return send_packet(step, argument);
+        }
+        return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
     }
-    if (script.steps.empty() || !script.sends) return unexpected("Script requires at least one send.");
-    return script;
+
+    expected<void, string> begin_branch(ExperimentStep& step, const string& expression) {
+        const auto checked = evaluate_experiment_condition(expression, variables, true);
+        if (!checked) {
+            return unexpected(checked.error());
+        }
+        step.action = ExperimentAction::If;
+        step.expression = expression;
+        branches.push_back({script.steps.size(), {}, matched_packet});
+        return {};
+    }
+
+    void begin_alternative(ExperimentStep& step) {
+        auto& branch = branches.back();
+        branch.matched_then = matched_packet;
+        matched_packet = branch.matched_before;
+        branch.alternative = script.steps.size();
+        script.steps[branch.start].jump = script.steps.size() + 1;
+        step.action = ExperimentAction::Else;
+    }
+
+    void end_branch() {
+        const Branch branch = branches.back();
+        const size_t jump_from = branch.alternative.value_or(branch.start);
+        script.steps[jump_from].jump = script.steps.size();
+        if (branch.alternative) {
+            matched_packet = matched_packet && branch.matched_then;
+        } else {
+            matched_packet = matched_packet && branch.matched_before;
+        }
+        branches.pop_back();
+    }
+
+    expected<void, string> declare_packet(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string value;
+        tokens >> step.name;
+        std::getline(tokens >> std::ws, value);
+        if (!valid_template_name(step.name)) {
+            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+        }
+        if (templates.contains(step.name)) {
+            return unexpected("Template already exists: " + step.name);
+        }
+        if (templates.size() == maximum_templates) {
+            return unexpected("Script exceeds 32 templates.");
+        }
+        const auto packet = parse_script_packet(value);
+        if (!packet) {
+            return unexpected(packet.error());
+        }
+        if (template_bytes + packet->packet.payload.size() > maximum_script_bytes) {
+            return unexpected("Template payloads exceed 64 KiB.");
+        }
+        template_bytes += packet->packet.payload.size();
+        templates.emplace(step.name, *packet);
+        step.action = ExperimentAction::Packet;
+        step.packet = packet->packet;
+        step.direction = packet->direction;
+        return {};
+    }
+
+    expected<void, string> edit_template(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        tokens >> step.name;
+        std::getline(tokens >> std::ws, step.expression);
+        if (!valid_template_name(step.name)) {
+            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+        }
+        const auto found = templates.find(step.name);
+        if (found == templates.end()) {
+            return unexpected("Unknown template: " + step.name);
+        }
+        step.action = ExperimentAction::Set;
+        if (captured_templates.contains(step.name)) {
+            if (!field_assignment(step.expression)) {
+                return unexpected("Use set <template> <path>=<value>.");
+            }
+            return {};
+        }
+
+        auto& target = found->second;
+        const PacketContext context{772, ProtocolState::Play, target.direction};
+        const auto edited = edit_packet_field(target.packet, context, step.expression);
+        if (!edited) {
+            return unexpected(edited.error());
+        }
+        if (edited->size() > maximum_packet_bytes) {
+            return unexpected("Edited template payload exceeds 4 KiB.");
+        }
+        if (!decode_typed_play_packet({target.packet.identifier, *edited}, context)) {
+            return unexpected("Edited known packet payload failed validation.");
+        }
+        const size_t size = template_bytes - target.packet.payload.size() + edited->size();
+        if (size > maximum_script_bytes) {
+            return unexpected("Template payloads exceed 64 KiB.");
+        }
+        template_bytes = size;
+        target.packet.payload = *edited;
+        return {};
+    }
+
+    expected<void, string> capture_packet(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string extra;
+        tokens >> step.name;
+        if (!matched_packet || !valid_template_name(step.name) || (tokens >> extra)) {
+            return unexpected("Use capture-packet <template> after an await.");
+        }
+        const auto found = templates.find(step.name);
+        if (found == templates.end()) {
+            if (!branches.empty()) {
+                return unexpected("Create a template before updating it inside a conditional block.");
+            }
+            if (templates.size() == maximum_templates) {
+                return unexpected("Script exceeds 32 templates.");
+            }
+            templates.emplace(step.name, PacketTemplate{});
+        } else {
+            template_bytes -= found->second.packet.payload.size();
+            found->second = PacketTemplate{};
+        }
+        captured_templates.insert(step.name);
+        step.action = ExperimentAction::CapturePacket;
+        return {};
+    }
+
+    expected<void, string> parse_variable_command(ExperimentStep& step, string_view action, const string& argument) {
+        istringstream tokens(argument);
+        tokens >> step.name;
+        if (!experiment_name(step.name)) {
+            return unexpected("Invalid variable or template name.");
+        }
+        if (action == "set-value") {
+            tokens >> step.field;
+            if (!templates.contains(step.name) || step.field.empty()) {
+                return unexpected("set-value requires a declared template and field path.");
+            }
+            step.action = ExperimentAction::SetValue;
+            std::getline(tokens >> std::ws, step.expression);
+        } else if (action == "capture") {
+            string extra;
+            tokens >> step.field;
+            if (!matched_packet || step.field.empty() || (tokens >> extra)) {
+                return unexpected("capture requires a preceding await and one field path.");
+            }
+            step.action = ExperimentAction::Capture;
+        } else {
+            string equals;
+            tokens >> equals;
+            if (equals != "=") {
+                return unexpected("Use let <name> = <expression>.");
+            }
+            step.action = ExperimentAction::Let;
+            std::getline(tokens >> std::ws, step.expression);
+        }
+        if (action != "capture") {
+            const auto checked = evaluate_experiment_value(step.expression, variables, true);
+            if (!checked) {
+                return unexpected(checked.error());
+            }
+        }
+        if (action != "set-value") {
+            if (!branches.empty() && !variables.contains(step.name)) {
+                return unexpected("Initialize variables before using them inside conditional blocks.");
+            }
+            if (!variables.contains(step.name) && variables.size() == maximum_variables) {
+                return unexpected("Script exceeds 32 variables.");
+            }
+            variables[step.name] = 0;
+        }
+        return {};
+    }
+
+    expected<void, string> replace_next(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string timeout;
+        string extra;
+        tokens >> step.name >> timeout;
+        if (!templates.contains(step.name) || !parse_milliseconds(timeout, step.wait_ms)
+            || step.wait_ms < 100 || step.wait_ms > 10000 || (tokens >> extra)) {
+            return unexpected("Use replace-next <template> <100..10000 timeout-ms>.");
+        }
+        step.action = ExperimentAction::Replace;
+        if (++script.sends > maximum_sends) {
+            return unexpected("Script exceeds 64 sends/replacements.");
+        }
+        script.duration_ms += step.wait_ms + send_spacing_ms;
+        return {};
+    }
+
+    expected<void, string> await_packet(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string direction;
+        string identifier;
+        string timeout;
+        tokens >> direction >> identifier >> timeout;
+        uint64_t milliseconds = 0;
+        if (!parse_milliseconds(timeout, milliseconds) || !milliseconds || milliseconds > 10000) {
+            return unexpected("await requires a direction, packet ID and 1..10000 millisecond timeout.");
+        }
+        const auto selector = parse_packet_selector(direction, identifier);
+        if (!selector) {
+            return unexpected(selector.error());
+        }
+        std::getline(tokens >> std::ws, step.condition);
+        if (!step.condition.empty() && !field_assignment(step.condition)) {
+            return unexpected("Condition requires path=value.");
+        }
+        step.action = ExperimentAction::Await;
+        step.direction = selector->direction;
+        step.packet.identifier = selector->identifier;
+        step.await_ms = milliseconds;
+        matched_packet = true;
+        script.duration_ms += milliseconds;
+        return {};
+    }
+
+    expected<void, string> wait(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string value;
+        string extra;
+        tokens >> value;
+        if (!parse_milliseconds(value, step.wait_ms) || !step.wait_ms || step.wait_ms > 10000 || (tokens >> extra)) {
+            return unexpected("wait requires 1..10000 milliseconds.");
+        }
+        step.action = ExperimentAction::Wait;
+        script.duration_ms += step.wait_ms;
+        return {};
+    }
+
+    expected<void, string> send_packet(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string name;
+        string extra;
+        tokens >> name;
+        if (!(tokens >> extra)) {
+            const auto found = templates.find(name);
+            if (found == templates.end()) {
+                return unexpected("Unknown template: " + name);
+            }
+            step.name = name;
+            step.direction = found->second.direction;
+            step.packet = found->second.packet;
+        } else {
+            const auto packet = parse_script_packet(argument);
+            if (!packet) {
+                return unexpected(packet.error());
+            }
+            step.direction = packet->direction;
+            step.packet = packet->packet;
+        }
+        if (++script.sends > maximum_sends) {
+            return unexpected("Script exceeds 64 sends.");
+        }
+        script.duration_ms += send_spacing_ms;
+        return {};
+    }
+
+    ExperimentScript script;
+    std::map<string, PacketTemplate> templates;
+    std::set<string> captured_templates;
+    size_t template_bytes = 0;
+    ExperimentVariables variables;
+    bool matched_packet = false;
+    vector<Branch> branches;
+};
+
+}
+
+expected<ExperimentScript, string> parse_experiment_script(string_view text) {
+    if (text.size() > maximum_script_bytes) {
+        return unexpected("Script exceeds 64 KiB.");
+    }
+    const auto expanded = expand_experiment_repeats(text);
+    if (!expanded) {
+        return unexpected(expanded.error());
+    }
+    ScriptParser parser;
+    return parser.parse(*expanded);
 }
 
 expected<ExperimentScript, string> load_experiment_script(const std::filesystem::path& path) {
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) return unexpected("Script must be a readable regular file.");
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return unexpected("Script must be a readable regular file.");
+    }
     std::ifstream input(path, std::ios::binary);
-    if (!input) return unexpected("Cannot open script.");
-    string text(65537, '\0');
+    if (!input) {
+        return unexpected("Cannot open script.");
+    }
+    string text(maximum_script_bytes + 1, '\0');
     input.read(text.data(), static_cast<std::streamsize>(text.size()));
     const auto count = input.gcount();
-    if (input.bad()) return unexpected("Script read failed.");
-    if (count > 65536) return unexpected("Script exceeds 64 KiB.");
-    text.resize(static_cast<std::size_t>(count));
+    if (input.bad()) {
+        return unexpected("Script read failed.");
+    }
+    if (count > static_cast<std::streamsize>(maximum_script_bytes)) {
+        return unexpected("Script exceeds 64 KiB.");
+    }
+    text.resize(static_cast<size_t>(count));
     return parse_experiment_script(text);
 }
 

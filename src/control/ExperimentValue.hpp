@@ -1,9 +1,11 @@
 #pragma once
 
-#include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/MinecraftPacket.hpp"
+#include "protocol/PacketContext.hpp"
 
 #include <expected>
 #include <map>
+#include <string>
 #include <string_view>
 
 namespace m1tmc {

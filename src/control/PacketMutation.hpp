@@ -15,8 +15,18 @@ inline constexpr std::string_view PACKET_MUTATION_GENERATOR = "m19.1-1";
 inline constexpr std::size_t MAXIMUM_MUTATION_CASES = 64;
 inline constexpr std::size_t MAXIMUM_MUTATION_PAYLOAD = 4096;
 
-enum class PacketMutationMode { FieldValues, FieldBoundaries, ByteXor };
-enum class PacketMutationStatus { Validated, Opaque, Rejected, Unchanged };
+enum class PacketMutationMode {
+    FieldValues,
+    FieldBoundaries,
+    ByteXor
+};
+
+enum class PacketMutationStatus {
+    Validated,
+    Opaque,
+    Rejected,
+    Unchanged
+};
 
 struct PacketMutationRecipe {
     PacketMutationMode mode = PacketMutationMode::FieldValues;

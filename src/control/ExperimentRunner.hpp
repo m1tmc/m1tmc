@@ -26,7 +26,6 @@ public:
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
 
 private:
-    std::string start(std::uint64_t session, const ExperimentScript& script);
     struct State;
     std::shared_ptr<State> state;
 };

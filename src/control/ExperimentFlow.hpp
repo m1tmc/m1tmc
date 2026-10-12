@@ -2,6 +2,9 @@
 
 #include "control/ExperimentValue.hpp"
 
+#include <cstddef>
+#include <vector>
+
 namespace m1tmc {
 
 struct ExperimentSourceLine {

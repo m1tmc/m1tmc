@@ -88,31 +88,40 @@ void ProxyApplication::start_events() {
 
 void ProxyApplication::start_ui() {
     proxy->enable_history();
+    ProxyServer* server = proxy.get();
     experiment = make_unique<ExperimentRunner>(context,
-        [this](auto session, const auto& packet, auto direction) { return proxy->script_send(session, packet, direction); },
+        [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) {
+            return server->script_send(session, packet, direction);
+        },
         [this](const string& line) {
-            if (script_trace.size() == 128) script_trace.erase(script_trace.begin());
+            if (script_trace.size() == 128) {
+                script_trace.erase(script_trace.begin());
+            }
             script_trace.push_back(line.substr(0, 1024));
             osyncstream(cout) << line << '\n';
         },
-        [this](auto session, const auto& packet, auto direction, auto timeout, auto completion) {
-            return proxy->script_replace(session, packet, direction, timeout, move(completion));
+        [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
+            return server->script_replace(session, packet, direction, timeout, move(completion));
         },
-        [this](auto session) { proxy->cancel_script_replacement(session); }
+        [server](uint64_t session) {
+            server->cancel_script_replacement(session);
+        }
     );
     proxy->set_packet_observer(experiment->observer());
     ScriptWorkspaceAccess scripts;
     scripts.directory = default_script_directory();
     scripts.check = [](string_view source) {
         const auto parsed = parse_experiment_script(source);
-        if (!parsed) return parsed.error();
+        if (!parsed) {
+            return parsed.error();
+        }
         return string("Syntax valid; runtime values checked during execution. Nothing sent.");
     };
-    scripts.run = [this](auto session, string_view source) { return experiment->run(session, source); };
-    scripts.stop = [this] { return experiment->stop(); };
-    scripts.status = [this] { return experiment->status(); };
+    ExperimentRunner* runner = experiment.get();
+    scripts.run = [runner](uint64_t session, string_view source) { return runner->run(session, source); };
+    scripts.stop = [runner] { return runner->stop(); };
+    scripts.status = [runner] { return runner->status(); };
     scripts.trace = [this] { return script_trace; };
-    ProxyServer* server = proxy.get();
     DraftWorkspaceAccess drafts;
     drafts.snapshot = [server](uint64_t number) {
         return server->draft_snapshot(number);
@@ -142,8 +151,12 @@ void ProxyApplication::start_ui() {
     tui->set_entity_workspace(move(entities));
     tui->set_fingerprint_workspace({[this] { return proxy->fingerprint_snapshot(); }, options.target_host + ':' + to_string(options.target_port)});
     MutationWorkspaceAccess mutations;
-    mutations.generate = [this](auto number, auto draft, const auto& recipe) { return proxy->generate_mutations(number, draft, recipe); };
-    mutations.stage = [this](auto number, string_view batch, auto index) { return proxy->stage_mutation(number, batch, index); };
+    mutations.generate = [server](uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
+        return server->generate_mutations(number, draft, recipe);
+    };
+    mutations.stage = [server](uint64_t number, string_view batch, std::size_t index) {
+        return server->stage_mutation(number, batch, index);
+    };
     tui->set_mutation_workspace(move(mutations), script_directory);
     tui->start();
 }

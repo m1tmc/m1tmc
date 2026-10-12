@@ -3,13 +3,13 @@ let original_slot = 0
 await c2s 0x34 10000
 capture original_slot slotId
 if original_slot < 8
-set-value slot slotId original_slot + 1
+    set-value slot slotId original_slot + 1
 else
-set slot slotId=0
+    set slot slotId=0
 endif
 repeat 2
-send slot
-wait 250
+    send slot
+    wait 250
 endrepeat
 set-value slot slotId original_slot
 send slot

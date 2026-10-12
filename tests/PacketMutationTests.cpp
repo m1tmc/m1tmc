@@ -53,7 +53,9 @@ using std::string_view;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 PacketMutationSource slot() {
@@ -62,7 +64,9 @@ PacketMutationSource slot() {
 
 PacketMutationSource opaque(size_t bytes = 3) {
     PacketMutationSource source{1, 82, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {0x7fffffff, vector<byte>(bytes, byte{0})}};
-    for (size_t index = 0; index < bytes; ++index) source.packet.payload[index] = static_cast<byte>((index % 255) + 1);
+    for (size_t index = 0; index < bytes; ++index) {
+        source.packet.payload[index] = static_cast<byte>((index % 255) + 1);
+    }
     return source;
 }
 
@@ -86,7 +90,11 @@ void test_field_values() {
     require(batch.cases[1].status == PacketMutationStatus::Validated && encode_packet_hex(batch.cases[1].packet->payload) == "0000", "A valid zero slot must be encoded.");
     require(batch.cases[2].status == PacketMutationStatus::Unchanged && batch.cases[3].status == PacketMutationStatus::Validated, "Baseline and edited cases must be distinguished.");
     require(!batch.cases[5].packet && !batch.cases[5].reason.empty(), "Unencodable values must retain their reason without invented bytes.");
-    for (const auto& item : batch.cases) if (item.packet) require(item.packet->identifier == source.packet.identifier && item.packet->payload.size() == 2, "Field cases must preserve the packet envelope.");
+    for (const auto& item : batch.cases) {
+        if (item.packet) {
+            require(item.packet->identifier == source.packet.identifier && item.packet->payload.size() == 2, "Field cases must preserve the packet envelope.");
+        }
+    }
     source.packet.payload[1] = byte{7};
     require(encode_packet_hex(batch.source.packet.payload) == "0002", "Preview must own its source independently.");
     require(m1tmc::describe_packet_mutation_case(batch, 2).find("offset 1: 02 -> 00") != string::npos, "Inspection must associate source and candidate bytes.");
@@ -143,10 +151,14 @@ void test_reproducible_bytes() {
 }
 
 void test_limits_and_parser() {
-    for (const string_view text : {"", "shell echo", "bytes 0 1", "bytes 65 1", "bytes 2 -1", "bytes 2 18446744073709551616", "bytes 2 1 -1", "bytes 2 1 4096", "bytes 2 1 0 extra", "field slotId", "field slotId 0,", "field slotId ,1", "field slotId 1\n2"}) require(!parse_packet_mutation_recipe(text), "Invalid recipes must fail before generation.");
+    for (const string_view text : {"", "shell echo", "bytes 0 1", "bytes 65 1", "bytes 2 -1", "bytes 2 18446744073709551616", "bytes 2 1 -1", "bytes 2 1 4096", "bytes 2 1 0 extra", "field slotId", "field slotId 0,", "field slotId ,1", "field slotId 1\n2"}) {
+        require(!parse_packet_mutation_recipe(text), "Invalid recipes must fail before generation.");
+    }
     require(!parse_packet_mutation_recipe(string(8193, 'a')), "Recipe input must be bounded.");
     string too_many = "field slotId 0";
-    for (size_t index = 0; index < 64; ++index) too_many += ",0";
+    for (size_t index = 0; index < 64; ++index) {
+        too_many += ",0";
+    }
     require(!parse_packet_mutation_recipe(too_many), "Explicit values must share the 64-case limit.");
     require(!generate_packet_mutations(opaque(4097), recipe("bytes 1 0")), "Oversized sources must fail without truncation.");
     auto source = slot();
@@ -198,20 +210,49 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     const auto original = json::parse(*serialized);
     for (int change = 0; change < 9; ++change) {
         auto document = original;
-        if (change == 0) document["cases"][0]["status"] = "validated";
-        if (change == 1) document["cases"][1]["payload_hex"] = "0008";
-        if (change == 2) document["batch_id"] = string(64, '0');
-        if (change == 3) document["recipe"]["values"][0] = "1";
-        if (change == 4) document["recipe"]["count"] = 999999999;
-        if (change == 5) document["source"]["protocol"] = 773;
-        if (change == 6) document["source"]["direction"] = "wrong";
-        if (change == 7) document["generator"] = "future";
-        if (change == 8) document["cases"].erase(0);
+        if (change == 0) {
+            document["cases"][0]["status"] = "validated";
+        }
+        if (change == 1) {
+            document["cases"][1]["payload_hex"] = "0008";
+        }
+        if (change == 2) {
+            document["batch_id"] = string(64, '0');
+        }
+        if (change == 3) {
+            document["recipe"]["values"][0] = "1";
+        }
+        if (change == 4) {
+            document["recipe"]["count"] = 999999999;
+        }
+        if (change == 5) {
+            document["source"]["protocol"] = 773;
+        }
+        if (change == 6) {
+            document["source"]["direction"] = "wrong";
+        }
+        if (change == 7) {
+            document["generator"] = "future";
+        }
+        if (change == 8) {
+            document["cases"].erase(0);
+        }
         require(!parse_packet_mutations(document.dump()), "Changed archive claims must fail regeneration.");
     }
     auto inconsistent = batch;
     inconsistent.cases[0].status = PacketMutationStatus::Validated;
     require(!serialize_packet_mutations(inconsistent) && !packet_mutation_script(inconsistent), "Inconsistent in-memory results must not be exported.");
+    auto changed_identifier = batch;
+    changed_identifier.cases[1].packet->identifier = 0x7fffffff;
+    require(!serialize_packet_mutations(changed_identifier), "Archives must reject candidate IDs that differ from their source.");
+    require(!packet_mutation_script(changed_identifier), "Scripts must not export a candidate under an unvalidated packet ID.");
+    require(!save_packet_mutation_script(directory / "invalid-id.m1t", changed_identifier)
+        && !std::filesystem::exists(directory / "invalid-id.m1t"), "Rejected exports must not create a file.");
+    auto invalid_status = batch;
+    invalid_status.cases[4].status = static_cast<PacketMutationStatus>(100);
+    require(invalid_status.cases[4].packet.has_value(), "The rejected slot fixture must retain inspectable candidate bytes.");
+    require(!m1tmc::packet_mutation_can_stage(invalid_status.cases[4]), "Unknown statuses must never make a rejected case stageable.");
+    require(!serialize_packet_mutations(invalid_status) && !packet_mutation_script(invalid_status), "Exports must verify the actual validation status rather than its display label.");
     require(!parse_packet_mutations(string(1024 * 1024 + 1, ' ')), "Archives must respect the file byte limit.");
     require(!parse_packet_mutations(string(40, '[') + "0" + string(40, ']')), "Deep JSON must stop within its parsing budget.");
     const auto file = directory / "cases.json";
@@ -233,7 +274,9 @@ bool contains(const vector<string>& lines, string_view text) {
 }
 
 void type(TuiMutations& ui, string_view value) {
-    for (unsigned char character : value) ui.key(character);
+    for (unsigned char character : value) {
+        ui.key(character);
+    }
 }
 
 void test_tui(const std::filesystem::path& directory) {
@@ -242,17 +285,22 @@ void test_tui(const std::filesystem::path& directory) {
     const auto id = drafts.create({original.source_sequence, original.context, original.packet, false});
     require(id.has_value(), "TUI source fixture should exist.");
     MutationWorkspace workspace;
-    unsigned generated_count = 0, stage_count = 0;
+    unsigned generated_count = 0;
+    unsigned stage_count = 0;
     bool active = true;
     TuiMutations ui({[&](auto session, auto draft, const auto& specification) -> std::expected<PacketMutationBatch, string> {
         require(session == 1, "Generation must keep the original session.");
         ++generated_count;
-        if (!active) return std::unexpected("Session is no longer active.");
+        if (!active) {
+            return std::unexpected("Session is no longer active.");
+        }
         return workspace.generate(drafts, draft, specification);
     }, [&](auto session, string_view batch, auto index) -> std::expected<std::uint64_t, string> {
         require(session == 1, "Promotion must keep the original session.");
         ++stage_count;
-        if (!active) return std::unexpected("Session is no longer active.");
+        if (!active) {
+            return std::unexpected("Session is no longer active.");
+        }
         return workspace.stage(drafts, batch, index);
     }}, directory / "scripts");
     ui.open(1, *drafts.find(*id));
@@ -284,7 +332,9 @@ void test_tui(const std::filesystem::path& directory) {
     require(load_packet_mutations(directory / "tui.json").has_value(), "TUI JSON exports must be reproducible archives.");
     ui.key('g');
     ui.key(21);
-    for (unsigned char value : string("bytes 1 2\r")) ui.paste(value);
+    for (unsigned char value : string("bytes 1 2\r")) {
+        ui.paste(value);
+    }
     require(generated_count == 1, "Pasted Enter must not execute a recipe.");
     ui.cancel_input();
     active = false;
@@ -293,7 +343,9 @@ void test_tui(const std::filesystem::path& directory) {
     require(contains(ui.render(vector<string>(30), 160), "no longer active") && drafts.snapshot().size() == 2, "Closed sessions must not stage new drafts.");
     screen = ui.render(vector<string>(24), 80);
     require(contains(screen, "Esc packets"), "The exit shortcut must remain visible in a minimum-size terminal.");
-    for (const auto& line : screen) require(line.size() <= 79, "Mutation view must fit a minimum-size terminal.");
+    for (const auto& line : screen) {
+        require(line.size() <= 79, "Mutation view must fit a minimum-size terminal.");
+    }
     ui.key(27);
     require(!ui.visible && !ui.input_active() && drafts.find(*id)->packet.payload == original.packet.payload, "Esc must close the mutation view without altering the source.");
 }
@@ -314,5 +366,8 @@ int main() {
         test_tui(directory);
         std::filesystem::remove_all(directory);
         std::cout << "Packet mutation tests passed.\n";
-    } catch (...) { std::filesystem::remove_all(directory); throw; }
+    } catch (...) {
+        std::filesystem::remove_all(directory);
+        throw;
+    }
 }

@@ -13,30 +13,60 @@
 namespace {
 
 using m1tmc::ExperimentRunner;
+using m1tmc::MinecraftPacket;
+using m1tmc::PacketDirection;
+using m1tmc::ReplacementCompletion;
+using std::expected;
+using std::uint64_t;
 using m1tmc::parse_experiment_script;
 using std::string;
 using std::string_view;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
-struct Fixture {
+struct ScriptFileFixture {
     string source;
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-experiment-" + std::to_string(getpid()) + ".m1t");
-    ~Fixture() { std::error_code error; std::filesystem::remove(path, error); }
-    void write(string_view content) { source = content; std::ofstream output(path); output << content; }
+    ~ScriptFileFixture() {
+        std::error_code error;
+        std::filesystem::remove(path, error);
+    }
+    void write(string_view content) {
+        source = content;
+        std::ofstream output(path);
+        output << content;
+    }
 };
 
 void test_parser() {
     const auto parsed = parse_experiment_script("\n send c2s 0x34 0005\r\nwait 25\nsend s2c 0x0a 0300\n");
     require(parsed && parsed->sends == 2 && parsed->duration_ms == 225 && parsed->steps[0].line == 2, "Scripts must preserve line numbers and account for send spacing.");
-    for (const auto& invalid : {"", "wait 1", "wait 0\nsend c2s 1 -", "wait 10001\nsend c2s 1 -", "send c2s 0x34 0009", "sessions", "send c2s 0x34 0000\nexec echo test", "send 2 c2s 0x34 0000", "send c2s 1 -\nwait 1 extra"}) require(!parse_experiment_script(invalid), "Invalid scripts must fail before execution.");
+    for (const auto& invalid : {
+            "",
+            "wait 1",
+            "wait 0\nsend c2s 1 -",
+            "wait 10001\nsend c2s 1 -",
+            "send c2s 0x34 0009",
+            "sessions",
+            "send c2s 0x34 0000\nexec echo test",
+            "send 2 c2s 0x34 0000",
+            "send c2s 1 -\nwait 1 extra",
+        }) {
+        require(!parse_experiment_script(invalid), "Invalid scripts must fail before execution.");
+    }
     string sends;
-    for (int index = 0; index < 65; ++index) sends += "send c2s 0xc -\n";
+    for (int index = 0; index < 65; ++index) {
+        sends += "send c2s 0xc -\n";
+    }
     require(!parse_experiment_script(sends), "Send count must be bounded.");
     string steps = "send c2s 0xc -\n";
-    for (int index = 0; index < 256; ++index) steps += "wait 1\n";
+    for (int index = 0; index < 256; ++index) {
+        steps += "wait 1\n";
+    }
     require(!parse_experiment_script(steps), "Step count must be bounded.");
     require(!parse_experiment_script("send c2s 0xc -\nwait 10000\nwait 10000\nwait 10000\nwait 10000\nwait 10000\nwait 10000"), "Total scheduled duration must include send spacing.");
     require(!parse_experiment_script(string(65537, ' ')), "Script bytes must be bounded.");
@@ -52,15 +82,34 @@ void test_templates() {
     require(text && text->steps[2].packet.payload[0] == std::byte{13} && text->steps[2].packet.payload.size() == 14, "String expressions must retain spaces and equals signs and rebuild lengths.");
     const auto nbt = parse_experiment_script("packet message s2c 0x1c 08000161\nset message reason.value=\"\\u0000\"\nsend message");
     require(nbt && nbt->steps[2].packet.payload == std::vector<std::byte>{std::byte{8}, std::byte{0}, std::byte{2}, std::byte{0xc0}, std::byte{0x80}}, "Templates must reuse validated NBT field encoders.");
-    for (const auto& invalid : {"send missing", "set missing slotId=5", "packet slot c2s 0x34 0000\npacket slot c2s 0x34 0001\nsend slot", "packet 1bad c2s 0x34 0000\nsend 1bad", "packet c2s c2s 0x34 0000\nsend c2s", "packet slot c2s 0x34 0000\nset slot slotId=9\nsend slot", "packet slot c2s 0x34 0000\nsend slot\nset slot absent=1", "packet opaque c2s 0x7fff 00\nset opaque x=2\nsend opaque", "packet slot c2s 0x34 0000"}) require(!parse_experiment_script(invalid), "Invalid template operations must reject the entire script.");
+    for (const auto& invalid : {
+            "send missing",
+            "set missing slotId=5",
+            "packet slot c2s 0x34 0000\npacket slot c2s 0x34 0001\nsend slot",
+            "packet 1bad c2s 0x34 0000\nsend 1bad",
+            "packet c2s c2s 0x34 0000\nsend c2s",
+            "packet slot c2s 0x34 0000\nset slot slotId=9\nsend slot",
+            "packet slot c2s 0x34 0000\nsend slot\nset slot absent=1",
+            "packet opaque c2s 0x7fff 00\nset opaque x=2\nsend opaque",
+            "packet slot c2s 0x34 0000",
+        }) {
+        require(!parse_experiment_script(invalid), "Invalid template operations must reject the entire script.");
+    }
     require(!parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"" + string(5000, 'x') + "\"\nsend title"), "Edits must preserve the 4 KiB script packet limit.");
     string many;
-    for (int index = 0; index < 33; ++index) many += "packet p" + std::to_string(index) + " c2s 0xc -\n";
+    for (int index = 0; index < 33; ++index) {
+        many += "packet p" + std::to_string(index) + " c2s 0xc -\n";
+    }
     many += "send p0";
     require(!parse_experiment_script(many), "Template count must be bounded.");
-    string large, unicode;
-    for (int index = 0; index < 600; ++index) unicode += "\xf0\x9f\x98\x80";
-    for (int index = 0; index < 19; ++index) large += "packet p" + std::to_string(index) + " s2c 0x1c 080000\nset p" + std::to_string(index) + " reason.value=\"" + unicode + "\"\n";
+    string large;
+    string unicode;
+    for (int index = 0; index < 600; ++index) {
+        unicode += "\xf0\x9f\x98\x80";
+    }
+    for (int index = 0; index < 19; ++index) {
+        large += "packet p" + std::to_string(index) + " s2c 0x1c 080000\nset p" + std::to_string(index) + " reason.value=\"" + unicode + "\"\n";
+    }
     large += "send p0";
     const auto oversized = parse_experiment_script(large);
     require(large.size() < 65536 && !oversized && oversized.error().contains("Template payloads"), "Aggregate template bytes must be bounded even when NBT encoding expands Unicode.");
@@ -70,25 +119,43 @@ void test_await_parser() {
     const auto script = parse_experiment_script("await c2s 0x34 100 slotId=5\nsend c2s 0x34 0000");
     require(script && script->duration_ms == 200 && script->steps[0].await_ms == 100 && script->steps[0].condition == "slotId=5", "Await must preserve filters and budget its maximum timeout.");
     require(parse_experiment_script("await s2c 0x7fff 1\nsend c2s 0xc -").has_value(), "Opaque packet IDs must support unconditional waits.");
-    for (const auto& invalid : {"await c2s 52 0", "await c2s 52 10001", "await c2s 52", "await bad 52 1", "await c2s bad 1", "await c2s 52 1 slotId", "await c2s 52 1 slotId="}) require(!parse_experiment_script(string(invalid) + "\nsend c2s 0xc -"), "Invalid await syntax must fail.");
-    require(!parse_experiment_script("await c2s 52 10000\nawait c2s 52 10000\nawait c2s 52 10000\nawait c2s 52 10000\nwait 10000\nwait 10000\nsend c2s 0xc -"), "Timeouts and waits must share the duration limit.");
+    for (const auto& invalid : {
+            "await c2s 52 0",
+            "await c2s 52 10001",
+            "await c2s 52",
+            "await bad 52 1",
+            "await c2s bad 1",
+            "await c2s 52 1 slotId",
+            "await c2s 52 1 slotId=",
+        }) {
+        require(!parse_experiment_script(string(invalid) + "\nsend c2s 0xc -"), "Invalid await syntax must fail.");
+    }
+    require(!parse_experiment_script("await c2s 52 10000\n"
+        "await c2s 52 10000\n"
+        "await c2s 52 10000\n"
+        "await c2s 52 10000\n"
+        "wait 10000\n"
+        "wait 10000\n"
+        "send c2s 0xc -"), "Timeouts and waits must share the duration limit.");
 }
 
 m1tmc::PlayPacketEvent slot_event() {
     m1tmc::PlayPacketEvent event;
     event.sequence = 123;
-    event.original.context = {772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    event.original.context = {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     event.original.identifier = 52;
     event.original.payload = {std::byte{0}, std::byte{5}};
     return event;
 }
 
 void test_await_matching() {
-    Fixture fixture;
+    ScriptFileFixture fixture;
     fixture.write("await c2s 0x34 1000 slotId=5\nawait c2s 0x34 1000\nsend c2s 0x34 0000");
     boost::asio::io_context context;
     std::size_t sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        return ++sends;
+    }, [](string) {});
     auto observe = runner.observer();
     runner.run(7, fixture.source);
     observe(7, slot_event());
@@ -97,16 +164,36 @@ void test_await_matching() {
     observe(8, slot_event());
     for (int type = 0; type < 10; ++type) {
         auto event = slot_event();
-        if (type == 0) event.injected = true;
-        if (type == 1) event.original.identifier = 1;
-        if (type == 2) event.original.context.protocol_version = 771;
-        if (type == 3) event.original.context.state = m1tmc::ProtocolState::Login;
-        if (type == 4) event.original.context.direction = m1tmc::PacketDirection::ServerToClient;
-        if (type == 5) event.original.payload[1] = std::byte{4};
-        if (type == 6) event.original.payload.clear();
-        if (type == 7) event.delivery = m1tmc::PlayPacketDelivery{123, true, ""};
-        if (type == 8) event.decode_error = m1tmc::PlayPacketDecodeError::InvalidPacketData;
-        if (type == 9) event.interception = m1tmc::PlayPacketInterception{123, "held", 1, 5};
+        if (type == 0) {
+            event.injected = true;
+        }
+        if (type == 1) {
+            event.original.identifier = 1;
+        }
+        if (type == 2) {
+            event.original.context.protocol_version = 771;
+        }
+        if (type == 3) {
+            event.original.context.state = m1tmc::ProtocolState::Login;
+        }
+        if (type == 4) {
+            event.original.context.direction = PacketDirection::ServerToClient;
+        }
+        if (type == 5) {
+            event.original.payload[1] = std::byte{4};
+        }
+        if (type == 6) {
+            event.original.payload.clear();
+        }
+        if (type == 7) {
+            event.delivery = m1tmc::PlayPacketDelivery{123, true, ""};
+        }
+        if (type == 8) {
+            event.decode_error = m1tmc::PlayPacketDecodeError::InvalidPacketData;
+        }
+        if (type == 9) {
+            event.interception = m1tmc::PlayPacketInterception{123, "held", 1, 5};
+        }
         observe(7, event);
     }
     require(runner.status().contains("waiting at line 1"), "Unrelated, injected and malformed events must not match.");
@@ -122,11 +209,13 @@ void test_await_matching() {
 }
 
 void test_await_timeout_and_stop() {
-    Fixture fixture;
+    ScriptFileFixture fixture;
     fixture.write("await c2s 0x34 1 slotId=5\nsend c2s 0x34 0000");
     boost::asio::io_context context;
     std::size_t sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        return ++sends;
+    }, [](string) {});
     runner.run(7, fixture.source);
     context.run();
     runner.observer()(7, slot_event());
@@ -146,7 +235,9 @@ void test_await_timeout_and_stop() {
     context.restart();
     std::function<void(std::uint64_t, const m1tmc::PlayPacketEvent&)> observer;
     {
-        ExperimentRunner temporary(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
+        ExperimentRunner temporary(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        return ++sends;
+    }, [](string) {});
         observer = temporary.observer();
         temporary.run(7, fixture.source);
         context.poll();
@@ -161,10 +252,28 @@ void test_values() {
     const m1tmc::ExperimentVariables variables{{"x", 5}, {"zero", 0}};
     require(evaluate_experiment_value("-(x + 1) * 2 + 10 / 2", variables) == -7, "Expressions must honor precedence and unary signs.");
     require(evaluate_experiment_value("1e-3 + .5", variables) == 0.501, "Decimal and scientific notation must parse.");
-    for (const auto& expression : {"x / zero", "unknown + 1", "1 2", "(1", "1)", "1 / 0", "1e309", "9007199254740991 * 2", "nan", "inf", "1 +", "1;send", "0x20"}) require(!evaluate_experiment_value(expression, variables), "Invalid or unbounded calculations must fail.");
+    for (const auto& expression : {
+            "x / zero",
+            "unknown + 1",
+            "1 2",
+            "(1",
+            "1)",
+            "1 / 0",
+            "1e309",
+            "9007199254740991 * 2",
+            "nan",
+            "inf",
+            "1 +",
+            "1;send",
+            "0x20",
+        }) {
+        require(!evaluate_experiment_value(expression, variables), "Invalid or unbounded calculations must fail.");
+    }
     require(!evaluate_experiment_value(string(20, '(') + "1" + string(20, ')'), variables), "Expression nesting must be bounded.");
     require(!evaluate_experiment_value(string(513, ' '), variables), "Expression length must be bounded.");
-    for (double value : {0.0, -0.0, 5.0, 101.23456789012345, 1e-200, 9007199254740991.0}) require(evaluate_experiment_value(m1tmc::format_experiment_value(value), {}) == value, "Formatting must preserve numeric values.");
+    for (double value : {0.0, -0.0, 5.0, 101.23456789012345, 1e-200, 9007199254740991.0}) {
+        require(evaluate_experiment_value(m1tmc::format_experiment_value(value), {}) == value, "Formatting must preserve numeric values.");
+    }
     auto event = slot_event();
     require(m1tmc::capture_experiment_value({52, event.original.payload}, event.original.context, "slotId") == 5, "Capture must read a decoded numeric field.");
     require(!m1tmc::capture_experiment_value({52, {}}, event.original.context, "slotId"), "Malformed captures must fail.");
@@ -172,21 +281,42 @@ void test_values() {
     require(!m1tmc::capture_experiment_value({0x1b, std::vector<std::byte>(8, std::byte{0x7f})}, event.original.context, "keepAliveId"), "Large integers must not silently lose precision.");
     std::vector<std::byte> bytes;
     const auto bits = std::bit_cast<std::uint64_t>(101.23456789012345);
-    for (int shift = 56; shift >= 0; shift -= 8) bytes.push_back(static_cast<std::byte>((bits >> shift) & 255));
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        bytes.push_back(static_cast<std::byte>((bits >> shift) & 255));
+    }
     bytes.resize(25);
     require(m1tmc::capture_experiment_value({0x1d, bytes}, event.original.context, "x") == 101.23456789012345, "Coordinate capture must preserve full floating-point precision.");
 }
 
 void test_variable_scripts() {
-    for (const auto& invalid : {"capture n slotId\nsend c2s 0xc -", "let n = missing + 1\nsend c2s 0xc -", "let 1bad = 2\nsend c2s 0xc -", "let n = (1\nsend c2s 0xc -", "set-value missing slotId 1\nsend c2s 0xc -"}) require(!parse_experiment_script(invalid), "Invalid variable scripts must fail before execution.");
+    for (const auto& invalid : {
+            "capture n slotId\nsend c2s 0xc -",
+            "let n = missing + 1\nsend c2s 0xc -",
+            "let 1bad = 2\nsend c2s 0xc -",
+            "let n = (1\nsend c2s 0xc -",
+            "set-value missing slotId 1\nsend c2s 0xc -",
+        }) {
+        require(!parse_experiment_script(invalid), "Invalid variable scripts must fail before execution.");
+    }
     string many;
-    for (int index = 0; index < 33; ++index) many += "let v" + std::to_string(index) + " = 1\n";
+    for (int index = 0; index < 33; ++index) {
+        many += "let v" + std::to_string(index) + " = 1\n";
+    }
     require(!parse_experiment_script(many + "send c2s 0xc -"), "Variable count must be bounded.");
-    Fixture fixture;
-    fixture.write("packet slot c2s 0x34 0000\nawait c2s 0x34 1000 slotId=5\ncapture original slotId\nlet next = original + 1\nset-value slot slotId next\nsend slot\nset slot slotId=2\nsend slot\nset-value slot slotId original\nsend slot");
+    ScriptFileFixture fixture;
+    fixture.write("packet slot c2s 0x34 0000\n"
+        "await c2s 0x34 1000 slotId=5\n"
+        "capture original slotId\n"
+        "let next = original + 1\n"
+        "set-value slot slotId next\n"
+        "send slot\n"
+        "set slot slotId=2\n"
+        "send slot\n"
+        "set-value slot slotId original\n"
+        "send slot");
     boost::asio::io_context context;
     std::vector<unsigned> sent;
-    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto) -> std::expected<std::uint64_t, string> {
+    ExperimentRunner runner(context, [&](uint64_t session, const MinecraftPacket& packet, PacketDirection) -> expected<uint64_t, string> {
         require(session == 7, "Runtime scripts must retain the selected session.");
         sent.push_back(std::to_integer<unsigned>(packet.payload[1]));
         return sent.size();
@@ -215,18 +345,45 @@ void test_variable_scripts() {
 void test_conditions_and_repeat_parser() {
     using m1tmc::evaluate_experiment_condition;
     const m1tmc::ExperimentVariables values{{"x", 5}};
-    for (const auto& expression : {"x == 5", "x != 4", "x > 4", "x >= 5", "x < 6", "x <= 5", "(x + 1) * 2 == 12"}) require(evaluate_experiment_condition(expression, values) == true, "Comparisons must evaluate arithmetic operands.");
-    for (const auto& expression : {"x == 4", "x != 5", "x < 5", "x > 5", "x <= 4", "x >= 6"}) require(evaluate_experiment_condition(expression, values) == false, "False comparisons must remain false.");
-    for (const auto& expression : {"x", "x = 5", "x ! 5", "x == 5 == 5", "x && 5", "x < missing", "1/0 == 0"}) require(!evaluate_experiment_condition(expression, values), "Invalid comparisons must fail.");
-    for (const auto& text : {"else", "endif", "endrepeat", "if 1 == 1", "repeat 2", "repeat 0\nendrepeat", "repeat 17\nendrepeat", "repeat x\nendrepeat", "repeat 2 extra\nendrepeat", "if 1 == 1\nelse\nelse\nendif", "if 1 == 1\nrepeat 2\nendif\nendrepeat", "if 1 == 1\nlet n = 1\nendif", "repeat 1\npacket slot c2s 0x34 0000\nendrepeat", "if 1 == 1\nendif extra"}) require(!parse_experiment_script(string(text) + "\nsend c2s 0xc -"), "Invalid blocks and conditional declarations must fail.");
+    for (const auto& expression : {"x == 5", "x != 4", "x > 4", "x >= 5", "x < 6", "x <= 5", "(x + 1) * 2 == 12"}) {
+        require(evaluate_experiment_condition(expression, values) == true, "Comparisons must evaluate arithmetic operands.");
+    }
+    for (const auto& expression : {"x == 4", "x != 5", "x < 5", "x > 5", "x <= 4", "x >= 6"}) {
+        require(evaluate_experiment_condition(expression, values) == false, "False comparisons must remain false.");
+    }
+    for (const auto& expression : {"x", "x = 5", "x ! 5", "x == 5 == 5", "x && 5", "x < missing", "1/0 == 0"}) {
+        require(!evaluate_experiment_condition(expression, values), "Invalid comparisons must fail.");
+    }
+    for (const auto& text : {
+            "else",
+            "endif",
+            "endrepeat",
+            "if 1 == 1",
+            "repeat 2",
+            "repeat 0\nendrepeat",
+            "repeat 17\nendrepeat",
+            "repeat x\nendrepeat",
+            "repeat 2 extra\nendrepeat",
+            "if 1 == 1\nelse\nelse\nendif",
+            "if 1 == 1\nrepeat 2\nendif\nendrepeat",
+            "if 1 == 1\nlet n = 1\nendif",
+            "repeat 1\npacket slot c2s 0x34 0000\nendrepeat",
+            "if 1 == 1\nendif extra",
+        }) {
+        require(!parse_experiment_script(string(text) + "\nsend c2s 0xc -"), "Invalid blocks and conditional declarations must fail.");
+    }
     require(!parse_experiment_script("repeat 16\nrepeat 16\nsend c2s 0xc -\nendrepeat\nendrepeat"), "Expanded statements must be bounded.");
     require(!parse_experiment_script("repeat 16\nrepeat 5\nsend c2s 0xc -\nendrepeat\nendrepeat"), "Expanded sends must be bounded.");
     require(!parse_experiment_script("repeat 6\nwait 10000\nendrepeat\nsend c2s 0xc -"), "Expanded delays must be bounded.");
     const auto expanded = parse_experiment_script("repeat 2\nsend c2s 0xc -\nendrepeat");
     require(expanded && expanded->sends == 2 && expanded->steps[0].line == 2 && expanded->steps[1].line == 2, "Repeated statements must preserve source line numbers.");
     string nested;
-    for (int index = 0; index < 8; ++index) nested += "repeat 16\n";
-    for (int index = 0; index < 8; ++index) nested += "endrepeat\n";
+    for (int index = 0; index < 8; ++index) {
+        nested += "repeat 16\n";
+    }
+    for (int index = 0; index < 8; ++index) {
+        nested += "endrepeat\n";
+    }
     require(parse_experiment_script(nested + "send c2s 0xc -").has_value(), "Empty nested repeat blocks must expand without exponential work.");
     require(!parse_experiment_script("repeat 1\n" + nested + "endrepeat\nsend c2s 0xc -"), "Combined block nesting must be bounded.");
     require(!parse_experiment_script("if 1 == 1\nawait c2s 52 1\nendif\ncapture n slotId\nsend c2s 0xc -"), "Capture after a conditional wait must be available on every path.");
@@ -234,11 +391,32 @@ void test_conditions_and_repeat_parser() {
 }
 
 void test_branch_execution() {
-    Fixture fixture;
-    fixture.write("packet slot c2s 0x34 0000\nlet n = 0\nrepeat 3\nlet n = n + 1\nif n == 2\nset-value slot slotId n\nelse\nif n < 2\nset slot slotId=5\nelse\nset slot slotId=7\nendif\nendif\nsend slot\nendrepeat\nif n == 0\nlet n = 1 / 0\nsend slot\nendif");
+    ScriptFileFixture fixture;
+    fixture.write("packet slot c2s 0x34 0000\n"
+        "let n = 0\n"
+        "repeat 3\n"
+        "let n = n + 1\n"
+        "if n == 2\n"
+        "set-value slot slotId n\n"
+        "else\n"
+        "if n < 2\n"
+        "set slot slotId=5\n"
+        "else\n"
+        "set slot slotId=7\n"
+        "endif\n"
+        "endif\n"
+        "send slot\n"
+        "endrepeat\n"
+        "if n == 0\n"
+        "let n = 1 / 0\n"
+        "send slot\n"
+        "endif");
     boost::asio::io_context context;
     std::vector<unsigned> sent;
-    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> std::expected<std::uint64_t, string> { sent.push_back(std::to_integer<unsigned>(packet.payload[1])); return sent.size(); }, [](string) {});
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket& packet, PacketDirection) -> expected<uint64_t, string> {
+        sent.push_back(std::to_integer<unsigned>(packet.payload[1]));
+        return sent.size();
+    }, [](string) {});
     const auto start = runner.run(7, fixture.source);
     require(start.contains("started"), "Control-flow script must validate.");
     context.run();
@@ -259,11 +437,22 @@ void test_branch_execution() {
 }
 
 void test_branch_await() {
-    Fixture fixture;
-    fixture.write("let n = 0\nif 1 == 0\nawait c2s 0x34 1\nelse\nawait c2s 0x34 1000\ncapture n slotId\nendif\nif n == 5\nsend c2s 0x34 0000\nendif");
+    ScriptFileFixture fixture;
+    fixture.write("let n = 0\n"
+        "if 1 == 0\n"
+        "await c2s 0x34 1\n"
+        "else\n"
+        "await c2s 0x34 1000\n"
+        "capture n slotId\n"
+        "endif\n"
+        "if n == 5\n"
+        "send c2s 0x34 0000\n"
+        "endif");
     boost::asio::io_context context;
     unsigned sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {});
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        return ++sends;
+    }, [](string) {});
     runner.run(7, fixture.source);
     context.poll();
     require(runner.status().contains("waiting at line 5"), "Only the selected branch may arm an await.");
@@ -275,7 +464,7 @@ void test_branch_await() {
 void test_packet_replacement() {
     using m1tmc::PacketReplacement;
     const auto now = PacketReplacement::Clock::now();
-    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
     const m1tmc::MinecraftPacket replacement{52, {std::byte{0}, std::byte{0}}};
     const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
@@ -283,7 +472,7 @@ void test_packet_replacement() {
     require(rule.arm(replacement, context, 100, now).has_value(), "Valid replacement must arm.");
     require(!rule.arm(replacement, context, 100, now), "An active replacement must not be overwritten.");
     auto other = context;
-    other.direction = m1tmc::PacketDirection::ServerToClient;
+    other.direction = PacketDirection::ServerToClient;
     auto passed = rule.offer(original, other, 1, frame, {}, now);
     require(passed.frame == frame && !passed.completion && rule.active(), "Wrong direction must preserve the original frame.");
     passed = rule.offer({53, {}}, context, 2, frame, {}, now);
@@ -309,17 +498,25 @@ void test_packet_replacement() {
 }
 
 void test_replacement_runner() {
-    Fixture fixture;
+    ScriptFileFixture fixture;
     fixture.write("packet slot c2s 0x34 0000\nreplace-next slot 100\nsend slot");
     boost::asio::io_context context;
-    unsigned sends = 0, cancellations = 0, arms = 0;
-    m1tmc::ReplacementCompletion completion;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](string) {}, [&](auto session, const auto& packet, auto direction, auto timeout, auto done) -> std::expected<void, string> {
-        require(session == 7 && packet.identifier == 52 && direction == m1tmc::PacketDirection::ClientToServer && timeout == 100, "Replacement must bind the exact session, template and deadline.");
+    unsigned sends = 0;
+    unsigned cancellations = 0;
+    unsigned arms = 0;
+    ReplacementCompletion completion;
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        return ++sends;
+    }, [](string) {}, [&](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done) -> std::expected<void, string> {
+        require(session == 7 && packet.identifier == 52 && direction == PacketDirection::ClientToServer && timeout == 100, "Replacement must bind the exact session, template and deadline.");
         ++arms;
         completion = std::move(done);
         return {};
-    }, [&](auto session) { require(session == 7, "Cancellation must target the bound session."); ++cancellations; completion = {}; });
+    }, [&](uint64_t session) {
+        require(session == 7, "Cancellation must target the bound session.");
+        ++cancellations;
+        completion = {};
+    });
     runner.run(7, fixture.source);
     context.poll();
     require(arms == 1 && sends == 0 && completion, "Replacement must wait before later sends.");
@@ -354,15 +551,85 @@ void test_replacement_runner() {
     require(runner.status().contains("waiting for replacement"), "Old generations must not complete new replacements.");
     runner.stop();
     context.run();
-    for (const auto& invalid : {"replace-next missing 100", "packet slot c2s 0x34 0000\nreplace-next slot 0", "packet slot c2s 0x34 0000\nreplace-next slot 10001", "packet slot c2s 0x34 0000\nreplace-next slot 100 extra"}) require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
+    for (const auto& invalid : {
+            "replace-next missing 100",
+            "packet slot c2s 0x34 0000\nreplace-next slot 0",
+            "packet slot c2s 0x34 0000\nreplace-next slot 10001",
+            "packet slot c2s 0x34 0000\nreplace-next slot 100 extra",
+        }) {
+        require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
+    }
+}
+
+void test_inline_replacement_completion() {
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    unsigned replacements = 0;
+    unsigned cancellations = 0;
+    ExperimentRunner runner(context,
+        [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+            return ++sends;
+        },
+        [](string) {},
+        [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done) -> expected<void, string> {
+            ++replacements;
+            done(42);
+            done(43);
+            require(sends == 0, "Inline replacement completion must still defer the next step.");
+            return {};
+        },
+        [&](uint64_t) { ++cancellations; });
+    require(runner.run(7, "packet slot c2s 52 0000\nreplace-next slot 100\nsend slot").contains("started"), "Inline replacement fixture must start.");
+    context.run();
+    require(sends == 1 && replacements == 1 && cancellations == 0, "Inline completion must not leave a replacement timeout armed.");
+    require(runner.status().contains("completed") && runner.status().contains("replaced=1"), "Duplicate inline completions must count once.");
+}
+
+void test_completion_from_previous_step() {
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    std::vector<ReplacementCompletion> completions;
+    ExperimentRunner runner(context,
+        [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+            return ++sends;
+        },
+        [](string) {},
+        [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done) -> expected<void, string> {
+            completions.push_back(std::move(done));
+            return {};
+        },
+        [](uint64_t) {});
+    require(runner.run(7, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"), "Consecutive replacements must start.");
+    context.poll();
+    require(completions.size() == 1, "Only the first replacement may arm initially.");
+    completions[0](41);
+    context.run_one();
+    context.run_one();
+    require(completions.size() == 2 && runner.status().contains("waiting for replacement at line 3"), "The second replacement must arm after the first finishes.");
+    completions[0](42);
+    require(sends == 0 && runner.status().contains("replaced=1"), "An earlier step's completion must not finish the current replacement.");
+    completions[1](43);
+    context.run();
+    require(sends == 1 && runner.status().contains("replaced=2"), "Each replacement must resume its own step exactly once.");
 }
 
 void test_packet_capture_parser() {
-    for (const auto& source : {"capture-packet p\nsend p", "await c2s 52 100\ncapture-packet\nsend c2s 12 -", "await c2s 52 100\ncapture-packet c2s\nsend c2s 12 -", "await c2s 52 100\ncapture-packet p extra\nsend p", "await c2s 52 100\nif 1 == 1\ncapture-packet p\nendif\nsend p", "if 1 == 1\nawait c2s 52 100\nendif\ncapture-packet p\nsend p"}) require(!parse_experiment_script(source), "Capture requires a definite match and an unconditionally declared template.");
+    for (const auto& source : {
+            "capture-packet p\nsend p",
+            "await c2s 52 100\ncapture-packet\nsend c2s 12 -",
+            "await c2s 52 100\ncapture-packet c2s\nsend c2s 12 -",
+            "await c2s 52 100\ncapture-packet p extra\nsend p",
+            "await c2s 52 100\nif 1 == 1\ncapture-packet p\nendif\nsend p",
+            "if 1 == 1\nawait c2s 52 100\nendif\ncapture-packet p\nsend p",
+        }) {
+        require(!parse_experiment_script(source), "Capture requires a definite match and an unconditionally declared template.");
+    }
     require(parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p slotId=0\nsend p").has_value(), "Captured layouts must be validated at runtime.");
     require(!parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p broken\nsend p"), "Dynamic edits must still validate their syntax.");
     string source = "await c2s 52 100\n";
-    for (int i = 0; i < 33; ++i) source += "capture-packet p" + std::to_string(i) + "\n";
+    for (int i = 0; i < 33; ++i) {
+        source += "capture-packet p" + std::to_string(i) + "\n";
+    }
     require(!parse_experiment_script(source + "send p0"), "Captured templates must share the template count limit.");
 }
 
@@ -374,8 +641,8 @@ void test_packet_capture_snapshot() {
     event.original.identifier = 17;
     event.original.payload = {std::byte{1}, std::byte{1}, std::byte{0}, std::byte{16}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0}, std::byte{16}, std::byte{0}, std::byte{1}, std::byte{0x90}, std::byte{7}, std::byte{2}, std::byte{0}, std::byte{0}};
     const auto payload = event.original.payload;
-    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
-        require(session == 7 && packet.identifier == 17 && packet.payload == payload && direction == m1tmc::PacketDirection::ClientToServer, "Fresh capture must preserve the entire original packet and session.");
+    ExperimentRunner runner(context, [&](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
+        require(session == 7 && packet.identifier == 17 && packet.payload == payload && direction == PacketDirection::ClientToServer, "Fresh capture must preserve the entire original packet and session.");
         return ++sends;
     }, [&](string line) { trace += line + "\n"; });
     require(runner.run(7, "await c2s 0x11 1000\ncapture-packet click\nsend click").contains("started"), "Fresh click capture must start.");
@@ -390,19 +657,28 @@ void test_packet_capture_snapshot() {
 void test_packet_capture_multiple_matches() {
     boost::asio::io_context context;
     unsigned sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
-        if (sends == 0) require(packet.identifier == 52 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}} && direction == m1tmc::PacketDirection::ClientToServer, "A later await must not overwrite an earlier template.");
-        else require(packet.identifier == 32767 && packet.payload.empty() && direction == m1tmc::PacketDirection::ServerToClient, "A second capture must use its own match context.");
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
+        if (sends == 0) {
+            require(packet.identifier == 52 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}} && direction == PacketDirection::ClientToServer, "A later await must not overwrite an earlier template.");
+        }
+        else {
+            require(packet.identifier == 32767 && packet.payload.empty() && direction == PacketDirection::ServerToClient, "A second capture must use its own match context.");
+        }
         return ++sends;
     }, [](string) {});
-    require(runner.run(7, "await c2s 52 1000\ncapture-packet first\nawait s2c 32767 1000\ncapture-packet second\nsend first\nsend second").contains("started"), "Multiple captures must start.");
+    require(runner.run(7, "await c2s 52 1000\n"
+        "capture-packet first\n"
+        "await s2c 32767 1000\n"
+        "capture-packet second\n"
+        "send first\n"
+        "send second").contains("started"), "Multiple captures must start.");
     context.poll();
     runner.observer()(7, slot_event());
     context.poll();
     require(runner.status().contains("waiting at line 3"), "First capture must not send before the second match.");
     auto event = slot_event();
     event.original.identifier = 32767;
-    event.original.context.direction = m1tmc::PacketDirection::ServerToClient;
+    event.original.context.direction = PacketDirection::ServerToClient;
     event.original.payload.clear();
     runner.observer()(7, event);
     context.run();
@@ -417,12 +693,14 @@ void test_packet_capture_edit_and_limits() {
         if (size != 2) {
             event.original.identifier = 32767;
             event.original.payload.assign(size, std::byte{0x42});
-            event.original.context.direction = m1tmc::PacketDirection::ServerToClient;
+            event.original.context.direction = PacketDirection::ServerToClient;
         }
-        ExperimentRunner runner(context, [&](auto, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
+        ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
             require(packet.identifier == event.original.identifier && direction == event.original.context.direction, "Capture must replace template ID and direction.");
             auto expected = event.original.payload;
-            if (edited) expected[1] = std::byte{0};
+            if (edited) {
+                expected[1] = std::byte{0};
+            }
             require(packet.payload == expected, "Edits must affect only the captured template.");
             return ++sends;
         }, [](string) {});
@@ -431,14 +709,18 @@ void test_packet_capture_edit_and_limits() {
         runner.observer()(7, event);
         context.run();
         require((sends == 1) == success && runner.status().contains(success ? "completed" : failure), "Capture must enforce runtime limits before sending.");
-        if (edited) require(event.original.payload[1] == std::byte{5}, "Template edits must preserve the source event.");
+        if (edited) {
+            require(event.original.payload[1] == std::byte{5}, "Template edits must preserve the source event.");
+        }
     };
     run("await c2s 52 1000\ncapture-packet p\nset p slotId=0\nsend p", 2, true, "", true);
     run("await c2s 52 1000\ncapture-packet p\nset p slotId=9\nsend p", 2, false, "failed at line 3", false);
     run("packet p c2s 52 0000\nawait s2c 32767 1000\ncapture-packet p\nsend p", 0, true, "", false);
     run("await s2c 32767 1000\ncapture-packet p\nsend p", 4097, false, "4 KiB", false);
     string source = "await s2c 32767 1000\n";
-    for (int i = 0; i < 16; ++i) source += "capture-packet p" + std::to_string(i) + "\n";
+    for (int i = 0; i < 16; ++i) {
+        source += "capture-packet p" + std::to_string(i) + "\n";
+    }
     run(source + "capture-packet p0\nsend p0", 4096, true, "", false);
     run(source + "capture-packet overflow\nsend p0", 4096, false, "budget", false);
 }
@@ -446,7 +728,7 @@ void test_packet_capture_edit_and_limits() {
 void test_buffer_run() {
     boost::asio::io_context context;
     unsigned sends = 0;
-    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto) -> std::expected<std::uint64_t, string> {
+    ExperimentRunner runner(context, [&](uint64_t session, const MinecraftPacket& packet, PacketDirection) -> expected<uint64_t, string> {
         require(session == 7 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}}, "Buffer execution must preserve the submitted packet and target session.");
         return ++sends;
     }, [](string) {});
@@ -461,13 +743,13 @@ void test_buffer_run() {
 }
 
 void test_runner() {
-    Fixture fixture;
+    ScriptFileFixture fixture;
     fixture.write("send c2s 0x34 0005\nwait 1\nsend c2s 0x34 0000\n");
     boost::asio::io_context context;
     std::size_t sends = 0;
     std::vector<string> output;
-    ExperimentRunner runner(context, [&](auto session, const auto& packet, auto direction) -> std::expected<std::uint64_t, string> {
-        require(session == 7 && direction == m1tmc::PacketDirection::ClientToServer && packet.identifier == 52, "Every step must target the explicitly bound session and direction.");
+    ExperimentRunner runner(context, [&](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
+        require(session == 7 && direction == PacketDirection::ClientToServer && packet.identifier == 52, "Every step must target the explicitly bound session and direction.");
         ++sends;
         return 100 + sends;
     }, [&](string line) { output.push_back(std::move(line)); });
@@ -483,33 +765,43 @@ void test_runner() {
 }
 
 void test_stop_restart_and_rejection() {
-    Fixture fixture;
+    ScriptFileFixture fixture;
     fixture.write("send c2s 0x34 0005\nwait 500\nsend c2s 0x34 0000");
     boost::asio::io_context context;
     std::size_t sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { ++sends; return sends; }, [](string) {});
+    ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        return ++sends;
+    }, [](string) {});
     runner.run(2, fixture.source);
     context.run_for(std::chrono::milliseconds(5));
     require(sends == 1, "First send must execute before the delayed steps.");
     require(runner.stop().contains("not undone"), "Stop must explain queued sends remain queued.");
-    context.restart(); context.run();
+    context.restart();
+    context.run();
     require(sends == 1, "Cancellation must suppress pending callbacks.");
     runner.run(2, fixture.source);
     runner.stop();
     fixture.write("send c2s 0x34 0000");
     runner.run(2, fixture.source);
-    context.restart(); context.run();
+    context.restart();
+    context.run();
     require(sends == 2, "A cancelled generation must not execute after restart.");
     fixture.write("send c2s 0x34 0005\nsend c2s 0x34 0000");
     context.restart();
     std::size_t attempts = 0;
-    ExperimentRunner failing(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { ++attempts; return std::unexpected("Session closed"); }, [](string) {});
+    ExperimentRunner failing(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        ++attempts;
+        return std::unexpected("Session closed");
+    }, [](string) {});
     failing.run(2, fixture.source);
     context.run();
     require(attempts == 1 && failing.status().contains("failed at line 1"), "Rejected sends must stop all later steps.");
     context.restart();
     {
-        ExperimentRunner destroyed(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { ++attempts; return 1; }, [](string) {});
+        ExperimentRunner destroyed(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+            ++attempts;
+            return 1;
+        }, [](string) {});
         destroyed.run(2, fixture.source);
     }
     context.run();
@@ -527,6 +819,8 @@ int main() {
     test_parser();
     test_packet_replacement();
     test_replacement_runner();
+    test_inline_replacement_completion();
+    test_completion_from_previous_step();
     test_conditions_and_repeat_parser();
     test_branch_execution();
     test_branch_await();
