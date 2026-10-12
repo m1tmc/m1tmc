@@ -27,11 +27,19 @@ namespace {
 expected<FingerprintArchive, string> select_session(const FingerprintArchive& archive, uint64_t session, string_view side) {
     if (!session) {
         const auto sessions = fingerprint_sessions(archive.snapshot);
-        if (sessions.size() > 1) return unexpected(string(side) + " contains multiple sessions; select one explicitly. Session numbers are local to each recording.");
-        session = archive.session ? archive.session : sessions.empty() ? 0 : sessions.front();
+        if (sessions.size() > 1) {
+            return unexpected(string(side) + " contains multiple sessions; select one explicitly. Session numbers are local to each recording.");
+        }
+        if (archive.session != 0) {
+            session = archive.session;
+        } else if (!sessions.empty()) {
+            session = sessions.front();
+        }
     }
     auto result = make_fingerprint_archive(archive.snapshot, session, archive.target);
-    if (!result) return unexpected(string(side) + ": " + result.error());
+    if (!result) {
+        return unexpected(string(side) + ": " + result.error());
+    }
     result->saved_at_unix_us = archive.saved_at_unix_us;
     return result;
 }
@@ -40,25 +48,48 @@ vector<string> semantic_values(const vector<FingerprintFinding>& findings) {
     vector<string> values;
     for (const auto& finding : findings) {
         json matches = json::array();
-        for (const auto& match : finding.signature_matches) matches.push_back({{"signature", match.signature}, {"signal", match.signal}, {"value", match.value}, {"source", match.source}});
-        values.push_back(json{{"value", finding.value}, {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)}, {"reason", finding.reason}, {"signature_matches", move(matches)}}.dump());
+        for (const auto& match : finding.signature_matches) {
+            matches.push_back({
+                {"signature", match.signature},
+                {"signal", match.signal},
+                {"value", match.value},
+                {"source", match.source}
+            });
+        }
+        json value{
+            {"value", finding.value},
+            {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)},
+            {"reason", finding.reason},
+            {"signature_matches", move(matches)}
+        };
+        values.push_back(value.dump());
     }
     std::ranges::sort(values);
     return values;
 }
 
-string escaped_value(string_view value) { return json(value).dump(-1, ' ', true, json::error_handler_t::replace); }
+string escaped_value(string_view value) {
+    return json(value).dump(-1, ' ', true, json::error_handler_t::replace);
+}
 
 void describe_side(ostringstream& output, string_view name, const FingerprintArchive& archive, const vector<FingerprintFinding>& findings) {
     output << name << ": session=" << archive.session << " target=" << escaped_value(archive.target) << '\n';
-    if (findings.empty()) output << "  No matching retained finding.\n";
+    if (findings.empty()) {
+        output << "  No matching retained finding.\n";
+    }
     for (const auto& finding : findings) {
         output << "  " << escaped_value(finding.value);
-        if (finding.confidence) output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
+        if (finding.confidence) {
+            output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
+        }
         output << " evidence=";
-        for (size_t index = 0; index < finding.evidence_ids.size(); ++index) output << (index ? "," : "") << finding.evidence_ids[index];
+        for (size_t index = 0; index < finding.evidence_ids.size(); ++index) {
+            output << (index ? "," : "") << finding.evidence_ids[index];
+        }
         output << '\n' << "  " << finding.reason << '\n';
-        for (const auto& match : finding.signature_matches) output << "  Signature " << match.signature << ": " << match.signal << '=' << escaped_value(match.value) << '\n' << "  Reference: " << match.source << '\n';
+        for (const auto& match : finding.signature_matches) {
+            output << "  Signature " << match.signature << ": " << match.signal << '=' << escaped_value(match.value) << '\n' << "  Reference: " << match.source << '\n';
+        }
     }
 }
 
@@ -77,7 +108,12 @@ string_view fingerprint_change_name(FingerprintChangeKind change) {
 expected<FingerprintComparison, string> compare_fingerprint_archives(const FingerprintArchive& before, const FingerprintArchive& after, uint64_t before_session, uint64_t after_session) {
     auto left = select_session(before, before_session, "Before snapshot");
     auto right = select_session(after, after_session, "After snapshot");
-    if (!left || !right) return unexpected(!left ? left.error() : right.error());
+    if (!left) {
+        return unexpected(left.error());
+    }
+    if (!right) {
+        return unexpected(right.error());
+    }
     FingerprintComparison comparison{move(*left), move(*right), {}};
     map<pair<FingerprintFindingKind, string>, FingerprintChange> groups;
     for (const auto& finding : analyze_fingerprint(comparison.before.snapshot).findings) {
@@ -96,7 +132,15 @@ expected<FingerprintComparison, string> compare_fingerprint_archives(const Finge
         static_cast<void>(key);
         std::ranges::sort(group.before, {}, &FingerprintFinding::value);
         std::ranges::sort(group.after, {}, &FingerprintFinding::value);
-        group.change = group.before.empty() ? FingerprintChangeKind::Added : group.after.empty() ? FingerprintChangeKind::NotObserved : semantic_values(group.before) == semantic_values(group.after) ? FingerprintChangeKind::Unchanged : FingerprintChangeKind::Changed;
+        if (group.before.empty()) {
+            group.change = FingerprintChangeKind::Added;
+        } else if (group.after.empty()) {
+            group.change = FingerprintChangeKind::NotObserved;
+        } else if (semantic_values(group.before) == semantic_values(group.after)) {
+            group.change = FingerprintChangeKind::Unchanged;
+        } else {
+            group.change = FingerprintChangeKind::Changed;
+        }
         comparison.changes.push_back(move(group));
     }
     return comparison;
@@ -116,21 +160,35 @@ string describe_fingerprint_comparison(const FingerprintComparison& comparison) 
     output << "FINGERPRINT COMPARISON | retained evidence, before -> after\n";
     output << "Before: session=" << comparison.before.session << " target=" << escaped_value(comparison.before.target) << " saved_at_unix_us=" << comparison.before.saved_at_unix_us << '\n';
     output << "After: session=" << comparison.after.session << " target=" << escaped_value(comparison.after.target) << " saved_at_unix_us=" << comparison.after.saved_at_unix_us << '\n';
-    if (comparison.before.target != comparison.after.target) output << "Targets differ; this comparison does not establish a change to the same server.\n";
-    size_t added = 0, absent = 0, changed = 0, unchanged = 0;
+    if (comparison.before.target != comparison.after.target) {
+        output << "Targets differ; this comparison does not establish a change to the same server.\n";
+    }
+    size_t added = 0;
+    size_t absent = 0;
+    size_t changed = 0;
+    size_t unchanged = 0;
     for (const auto& change : comparison.changes) {
-        if (change.change == FingerprintChangeKind::Added) ++added;
-        else if (change.change == FingerprintChangeKind::NotObserved) ++absent;
-        else if (change.change == FingerprintChangeKind::Changed) ++changed;
-        else ++unchanged;
+        if (change.change == FingerprintChangeKind::Added) {
+            ++added;
+        } else if (change.change == FingerprintChangeKind::NotObserved) {
+            ++absent;
+        } else if (change.change == FingerprintChangeKind::Changed) {
+            ++changed;
+        } else {
+            ++unchanged;
+        }
     }
     output << "Finding groups: " << added << " added, " << absent << " not observed, " << changed << " changed, " << unchanged << " unchanged.\n";
     output << "Not observed means missing from this retained sample, not uninstalled. Session numbers do not identify servers.\n";
     for (const auto& archive : {&comparison.before, &comparison.after}) {
         const auto& stats = archive->snapshot.stats;
-        if (stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals) output << (archive == &comparison.before ? "Before" : "After") << " has partial coverage; collector totals: evicted=" << stats.evicted_evidence << " skipped=" << stats.skipped_packets << " malformed=" << stats.malformed_packets << " rejected=" << stats.rejected_signals << ".\n";
+        if (stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals) {
+            output << (archive == &comparison.before ? "Before" : "After") << " has partial coverage; collector totals: evicted=" << stats.evicted_evidence << " skipped=" << stats.skipped_packets << " malformed=" << stats.malformed_packets << " rejected=" << stats.rejected_signals << ".\n";
+        }
     }
-    for (const auto& change : comparison.changes) output << '\n' << describe_fingerprint_change(comparison, change);
+    for (const auto& change : comparison.changes) {
+        output << '\n' << describe_fingerprint_change(comparison, change);
+    }
     return output.str();
 }
 

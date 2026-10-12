@@ -39,18 +39,22 @@ using std::uint64_t;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw runtime_error(string(message));
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
 }
 
-vector<byte> bytes(string_view value) {
+vector<byte> make_bytes(string_view value) {
     vector<byte> result;
-    for (const unsigned char character : value) result.push_back(static_cast<byte>(character));
+    for (const unsigned char character : value) {
+        result.push_back(static_cast<byte>(character));
+    }
     return result;
 }
 
-vector<byte> text(string_view value) {
+vector<byte> encode_string(string_view value) {
     auto result = encode_varint(static_cast<int32_t>(value.size()));
-    const auto data = bytes(value);
+    const auto data = make_bytes(value);
     result.insert(result.end(), data.begin(), data.end());
     return result;
 }
@@ -59,11 +63,11 @@ void status(FingerprintCollector& collector, uint64_t session, const json& value
     FingerprintSource source;
     source.session = session;
     source.context = {772, ProtocolState::Status, PacketDirection::ServerToClient};
-    collector.record(text(value.dump()), source);
+    collector.record(encode_string(value.dump()), source);
 }
 
 void custom(FingerprintCollector& collector, uint64_t session, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Configuration) {
-    auto payload = text(channel);
+    auto payload = encode_string(channel);
     payload.insert(payload.end(), data.begin(), data.end());
     FingerprintSource source;
     source.session = session;
@@ -92,9 +96,9 @@ void test_advertised_and_observed() {
     require(finding(report, 1, FingerprintFindingKind::Inferred, "software.family", "Paper").confidence == FingerprintConfidence::Low, "A customizable Status name must be a low-confidence hint.");
     const auto version = finding(report, 1, FingerprintFindingKind::Inferred, "minecraft.compatibility", "1.21.7 to 1.21.8");
     require(version.evidence_ids == vector<uint64_t>{2} && version.confidence == FingerprintConfidence::Low, "Shared protocol IDs must produce a compatibility range, not an exact backend release.");
-    custom(collector, 2, "minecraft:brand", text("Paper"));
+    custom(collector, 2, "minecraft:brand", encode_string("Paper"));
     custom(collector, 2, "example:unknown");
-    custom(collector, 2, "minecraft:register", bytes("someplugin:channel"));
+    custom(collector, 2, "minecraft:register", make_bytes("someplugin:channel"));
     report = analyze_fingerprint(collector.snapshot(2));
     require(finding(report, 2, FingerprintFindingKind::Inferred, "software.family", "Paper").confidence == FingerprintConfidence::Medium, "An explicit brand token must produce a medium-confidence family hint.");
     require(!finding(report, 2, FingerprintFindingKind::Observed, "custom_payload.channel", "example:unknown").confidence, "Received channels are observations, not software estimates.");
@@ -105,24 +109,26 @@ void test_advertised_and_observed() {
 void test_repetition_and_session_isolation() {
     FingerprintCollector collector;
     status(collector, 1, {{"version", {{"name", "Paper 1.21.8"}, {"protocol", 772}}}});
-    custom(collector, 2, "minecraft:brand", text("Fabric"));
+    custom(collector, 2, "minecraft:brand", encode_string("Fabric"));
     auto report = analyze_fingerprint(collector.snapshot());
     require(count(report, FingerprintFindingKind::Conflict) == 0, "Different sessions must not be merged into a conflicting server identity.");
     require(finding(report, 1, FingerprintFindingKind::Inferred, "software.family", "Paper").confidence == FingerprintConfidence::Low, "Unrelated session evidence must not strengthen Status inference.");
-    for (size_t index = 0; index < 50; ++index) custom(collector, 2, "minecraft:brand", text("Fabric"));
-    custom(collector, 2, "minecraft:brand", text("Fabric"), ProtocolState::Play);
+    for (size_t index = 0; index < 50; ++index) {
+        custom(collector, 2, "minecraft:brand", encode_string("Fabric"));
+    }
+    custom(collector, 2, "minecraft:brand", encode_string("Fabric"), ProtocolState::Play);
     report = analyze_fingerprint(collector.snapshot());
     const auto family = finding(report, 2, FingerprintFindingKind::Inferred, "software.family", "Fabric");
     require(family.confidence == FingerprintConfidence::Medium && family.evidence_ids.size() == 2, "Repetition and Configuration/Play repeats must preserve evidence without inflating confidence.");
-    custom(collector, 3, "minecraft:brand", text("Paper"));
+    custom(collector, 3, "minecraft:brand", encode_string("Paper"));
     report = analyze_fingerprint(collector.snapshot());
     require(finding(report, 1, FingerprintFindingKind::Inferred, "software.family", "Paper").confidence == FingerprintConfidence::Low, "A matching brand from another session cannot corroborate an earlier Status session.");
 }
 
 void test_conflicts_and_provenance() {
     FingerprintCollector collector;
-    custom(collector, 2, "minecraft:brand", text("Paper"));
-    custom(collector, 2, "minecraft:brand", text("Fabric"), ProtocolState::Play);
+    custom(collector, 2, "minecraft:brand", encode_string("Paper"));
+    custom(collector, 2, "minecraft:brand", encode_string("Fabric"), ProtocolState::Play);
     const auto snapshot = collector.snapshot();
     const auto report = analyze_fingerprint(snapshot);
     const auto conflict = finding(report, 2, FingerprintFindingKind::Conflict, "minecraft:brand", "multiple advertised values");
@@ -143,8 +149,8 @@ void test_changed_claims() {
     const auto report = analyze_fingerprint(collector.snapshot());
     require(count(report, FingerprintFindingKind::Conflict) == 3, "Changed version names, protocol IDs and policy claims must remain visible.");
     require(finding(report, 1, FingerprintFindingKind::Inferred, "software.family", "Paper").confidence == FingerprintConfidence::Low, "Different version suffixes must not become incompatible family candidates.");
-    custom(collector, 2, "minecraft:brand", text("Paper configuration"));
-    custom(collector, 2, "minecraft:brand", text("Paper play"), ProtocolState::Play);
+    custom(collector, 2, "minecraft:brand", encode_string("Paper configuration"));
+    custom(collector, 2, "minecraft:brand", encode_string("Paper play"), ProtocolState::Play);
     const auto brands = analyze_fingerprint(collector.snapshot(2));
     require(count(brands, FingerprintFindingKind::Conflict) == 1 && count(brands, FingerprintFindingKind::Inferred) == 1, "Brand spelling changes must be reported without inventing a family conflict.");
 }
@@ -152,17 +158,17 @@ void test_changed_claims() {
 void test_token_boundaries_and_unknowns() {
     for (const string_view value : {"Paperwork", "not Paper", "paper.example", "example:paper", "paper-work", "Forgecraft", "my Fabric", "", "\033[31mPaper"}) {
         FingerprintCollector collector;
-        custom(collector, 1, "minecraft:brand", text(value));
+        custom(collector, 1, "minecraft:brand", encode_string(value));
         require(count(analyze_fingerprint(collector.snapshot()), FingerprintFindingKind::Inferred) == 0, "Substrings and unknown brands must not become software-family findings.");
     }
     for (const string_view value : {"Paper", "PAPER", " Paper ", "Paper 1.21.8", "Paper/1.21.8", "Paper-1.21.8", "Paper(compatible)"}) {
         FingerprintCollector collector;
-        custom(collector, 1, "minecraft:brand", text(value));
+        custom(collector, 1, "minecraft:brand", encode_string(value));
         finding(analyze_fingerprint(collector.snapshot()), 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
     }
     for (const auto& [brand, family] : vector<pair<string_view, string_view>>{{"Purpur", "Purpur"}, {"Spigot", "Spigot"}, {"CraftBukkit", "CraftBukkit"}, {"Bukkit", "Bukkit"}, {"fabric-loader", "Fabric"}, {"Forge", "Forge"}, {"NeoForge", "NeoForge"}, {"quilt-loader", "Quilt"}, {"vanilla", "Vanilla-compatible"}}) {
         FingerprintCollector collector;
-        custom(collector, 1, "minecraft:brand", text(brand));
+        custom(collector, 1, "minecraft:brand", encode_string(brand));
         finding(analyze_fingerprint(collector.snapshot()), 1, FingerprintFindingKind::Inferred, "software.family", family);
     }
     FingerprintCollector collector;
@@ -175,8 +181,8 @@ void test_partial_coverage_and_bounds() {
     FingerprintLimits limits;
     limits.evidence = 2;
     FingerprintCollector collector(limits);
-    custom(collector, 1, "minecraft:brand", text("Paper"));
-    custom(collector, 1, "minecraft:brand", text("Fabric"), ProtocolState::Play);
+    custom(collector, 1, "minecraft:brand", encode_string("Paper"));
+    custom(collector, 1, "minecraft:brand", encode_string("Fabric"), ProtocolState::Play);
     const auto snapshot = collector.snapshot();
     require(describe_fingerprint_report(analyze_fingerprint(snapshot)).find("coverage is partial") != string::npos, "Evicted claims must prevent an apparently complete fingerprint.");
     auto report = analyze_fingerprint(snapshot, {1, 512});
@@ -194,7 +200,7 @@ void test_partial_coverage_and_bounds() {
 
 void test_display() {
     FingerprintCollector collector;
-    custom(collector, 1, "minecraft:brand", text("Paper\n\033[31m"));
+    custom(collector, 1, "minecraft:brand", encode_string("Paper\n\033[31m"));
     const auto output = describe_fingerprint_report(analyze_fingerprint(collector.snapshot()));
     require(output.find("Paper\\n\\u001b[31m") != string::npos && output.find('\033') == string::npos, "Advertised values must not inject terminal control sequences.");
     require(output.find("inferred software.family=\"Paper\" confidence=medium evidence=2") != string::npos, "Findings must display confidence and the original supporting evidence ID.");

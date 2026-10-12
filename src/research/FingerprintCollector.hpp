@@ -14,7 +14,18 @@
 
 namespace m1tmc {
 
-enum class FingerprintSignal { StatusVersion, StatusProtocol, SecureChat, PayloadChannel, ServerBrand, RegisteredChannel, CommandTree, CommandSuggestion, SystemMessage, MenuTitle };
+enum class FingerprintSignal {
+    StatusVersion,
+    StatusProtocol,
+    SecureChat,
+    PayloadChannel,
+    ServerBrand,
+    RegisteredChannel,
+    CommandTree,
+    CommandSuggestion,
+    SystemMessage,
+    MenuTitle
+};
 
 struct CommandEvidence;
 
@@ -88,10 +99,20 @@ private:
     void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree = {}, std::optional<FingerprintRequest> request = {});
     void record_status(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_custom_payload(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_registered_channels(std::span<const std::byte> data, std::span<const std::byte> payload, const FingerprintSource& source);
     void record_commands(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_request(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_gameplay(std::span<const std::byte> payload, const FingerprintSource& source);
-    struct PendingRequest { FingerprintRequest request; std::int32_t transaction; bool ambiguous = false; };
+    bool make_room(std::size_t bytes, bool gameplay);
+    void expire_requests(std::int64_t timestamp_unix_us);
+    std::optional<FingerprintRequest> take_request(const CommandEvidence& commands, const FingerprintSource& source);
+
+    struct PendingRequest {
+        FingerprintRequest request;
+        std::int32_t transaction;
+        bool ambiguous = false;
+    };
+
     FingerprintLimits limits;
     FingerprintStats counters;
     std::deque<FingerprintEvidence> evidence;

@@ -157,11 +157,20 @@ void ProxyApplication::start_ui() {
         move(drafts), [this] { return status_lines(); }, move(interception), move(scripts)
     );
     EntityWorkspaceAccess entities;
-    entities.snapshot = [this](auto number, string_view filter, bool include_removed) { return proxy->entity_snapshot(number, filter, include_removed); };
-    entities.history = [this](auto number, auto id, auto generation) { return proxy->entity_history_snapshot(number, id, generation); };
-    entities.packet = [this](auto number, auto sequence) { return proxy->packet_snapshot(number, sequence); };
+    entities.snapshot = [server](uint64_t number, string_view filter, bool include_removed) {
+        return server->entity_snapshot(number, filter, include_removed);
+    };
+    entities.history = [server](uint64_t number, std::int32_t id, uint64_t generation) {
+        return server->entity_history_snapshot(number, id, generation);
+    };
+    entities.packet = [server](uint64_t number, uint64_t sequence) {
+        return server->packet_snapshot(number, sequence);
+    };
     tui->set_entity_workspace(move(entities));
-    tui->set_fingerprint_workspace({[this] { return proxy->fingerprint_snapshot(); }, options.target_host + ':' + to_string(options.target_port)});
+    FingerprintWorkspaceAccess fingerprints;
+    fingerprints.snapshot = [server] { return server->fingerprint_snapshot(); };
+    fingerprints.target = options.target_host + ':' + to_string(options.target_port);
+    tui->set_fingerprint_workspace(move(fingerprints));
     MutationWorkspaceAccess mutations;
     mutations.generate = [server](uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
         return server->generate_mutations(number, draft, recipe);

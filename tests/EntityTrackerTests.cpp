@@ -1,5 +1,4 @@
 #include "research/EntityTracker.hpp"
-#include "research/EntityTracker.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <algorithm>
@@ -26,7 +25,9 @@ using std::uint64_t;
 using std::vector;
 
 void require(bool condition, const string& message) {
-    if (!condition) throw std::runtime_error(message);
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
 }
 
 void varint(vector<byte>& output, int32_t value) {
@@ -39,12 +40,16 @@ void varint(vector<byte>& output, int32_t value) {
 }
 
 void fixed(vector<byte>& output, uint64_t value, std::size_t count) {
-    for (std::size_t index = count; index > 0; --index) output.push_back(static_cast<byte>((value >> ((index - 1) * 8)) & 0xff));
+    for (std::size_t index = count; index > 0; --index) {
+        output.push_back(static_cast<byte>((value >> ((index - 1) * 8)) & 0xff));
+    }
 }
 
 void text(vector<byte>& output, string_view value) {
     varint(output, static_cast<int32_t>(value.size()));
-    for (const unsigned char character : value) output.push_back(static_cast<byte>(character));
+    for (const unsigned char character : value) {
+        output.push_back(static_cast<byte>(character));
+    }
 }
 
 array<byte, 16> uuid(unsigned int value) {
@@ -74,7 +79,9 @@ PlayPacketEvent spawn(uint64_t sequence, int32_t id, unsigned int value, int32_t
     const auto identifier = uuid(value);
     payload.insert(payload.end(), identifier.begin(), identifier.end());
     varint(payload, type);
-    for (const double coordinate : {12.5, 64.0, -10.25}) fixed(payload, std::bit_cast<uint64_t>(coordinate), 8);
+    for (const double coordinate : {12.5, 64.0, -10.25}) {
+        fixed(payload, std::bit_cast<uint64_t>(coordinate), 8);
+    }
     payload.insert(payload.end(), 3, byte{0});
     varint(payload, 0);
     payload.insert(payload.end(), 6, byte{0});
@@ -100,7 +107,7 @@ PlayPacketEvent remove(uint64_t sequence, int32_t id) {
     return packet(sequence, "entity_destroy", std::move(payload));
 }
 
-PlayPacketEvent move(uint64_t sequence, int32_t id) {
+PlayPacketEvent movement(uint64_t sequence, int32_t id) {
     vector<byte> payload;
     varint(payload, id);
     fixed(payload, 4096, 2);
@@ -132,13 +139,13 @@ void test_identity_and_reuse() {
     const auto alice = current(tracker, 42);
     require(alice.name == "Alice" && alice.uuid == "00000000-0000-0000-0000-000000000001" && alice.type_id == 3, "Spawn UUID must resolve a preceding player profile without inferring entity types.");
     require(alice.name_source == "player_info" && alice.name_sequence == 1, "Names must retain their packet evidence.");
-    tracker.record(move(3, 42));
+    tracker.record(movement(3, 42));
     require(current(tracker, 42).last_sequence == 3, "Movement must update the same lifetime.");
     auto history = tracker.history(42);
     require(history.entries.front().detail.find("dX=4096") != string::npos && history.entries.back().detail.find("x=12.5") != string::npos, "History must expose decoded movement values without inventing accumulated coordinates.");
     tracker.record(remove(4, 42));
     require(tracker.snapshot().matches == 0 && tracker.history(42).lifetimes.front().state == EntityState::Removed, "Despawn must close the lifetime while retaining history.");
-    tracker.record(move(5, 42));
+    tracker.record(movement(5, 42));
     const auto reference = current(tracker, 42);
     require(reference.generation != alice.generation && reference.state == EntityState::ReferenceOnly && !reference.name && !reference.uuid, "A reference after despawn must not inherit the removed entity's identity.");
     tracker.record(spawn(6, 42, 2));
@@ -206,7 +213,9 @@ void test_profiles_and_references() {
     text(full, string(100, 'A'));
     full.push_back(byte{0});
     full.push_back(byte{0});
-    for (const int value : {0, 1, 25}) varint(full, value);
+    for (const int value : {0, 1, 25}) {
+        varint(full, value);
+    }
     full.push_back(byte{0});
     varint(full, 0);
     full.push_back(byte{1});
@@ -229,7 +238,9 @@ void test_world_and_local_identity() {
     login.push_back(byte{0});
     varint(login, 1);
     text(login, "minecraft:overworld");
-    for (const int value : {20, 10, 10}) varint(login, value);
+    for (const int value : {20, 10, 10}) {
+        varint(login, value);
+    }
     login.insert(login.end(), {byte{0}, byte{1}, byte{0}});
     world_state(login);
     login.push_back(byte{1});
@@ -248,7 +259,7 @@ void test_world_and_local_identity() {
     const auto previous_remote = tracker.history(42).lifetimes.front().generation;
     tracker.record(remove(5, 42));
     require(tracker.history(42, previous_remote).lifetimes.front().state == EntityState::WorldReset, "A destroy in the next world must not rewrite a lifetime from the prior world.");
-    tracker.record(move(6, 42));
+    tracker.record(movement(6, 42));
     require(!current(tracker, 42).uuid && current(tracker, 42).state == EntityState::ReferenceOnly, "References after a world boundary must not inherit old identities.");
     EntityTracker other_session;
     other_session.record(spawn(1, 17, 5));
@@ -289,6 +300,44 @@ void test_source_policy_and_validation() {
     require(tracker.history(5).entries.front().packet_name == "entity_metadata" && tracker.history(5).entries.front().action == "partial_reference", "Metadata with an undecoded body must be labeled as a partial reference.");
 }
 
+void test_relationships_and_snapshot_limits() {
+    EntityTracker tracker;
+    vector<byte> passengers;
+    varint(passengers, 42);
+    varint(passengers, 3);
+    for (const int32_t id : {42, 7, 7}) {
+        varint(passengers, id);
+    }
+    tracker.record(packet(1, "set_passengers", passengers));
+    require(tracker.snapshot().matches == 2, "Repeated relationship IDs must refer to two distinct entities.");
+    require(tracker.history(42).matching_events == 1 && tracker.history(7).matching_events == 1, "One packet must contribute only one event per referenced entity.");
+
+    EntityTracker without_history(EntityTrackerLimits{4, 0, 0, 1024});
+    without_history.record(spawn(1, 42, 1));
+    without_history.record(profiles(2, {{1, "Alice"}}));
+    without_history.record(movement(3, 42));
+    const auto alice = current(without_history, 42);
+    require(alice.name == "Alice" && alice.last_sequence == 3, "Live identity and sequence updates must work when profile caching and history are disabled.");
+    require(without_history.history(42).entries.empty(), "A disabled timeline must retain no events.");
+
+    EntityTracker many;
+    for (int32_t id = 0; id < 60; ++id) {
+        many.record(spawn(1, id, static_cast<unsigned int>(id)));
+    }
+    const auto snapshot = many.snapshot();
+    require(snapshot.matches == 60 && snapshot.entries.size() == 50, "A snapshot must disclose all matches while limiting its displayed entries.");
+    require(snapshot.entries.front().id == 59 && snapshot.entries.back().id == 10, "Equal packet sequences must sort newer lifetimes first.");
+    require(many.snapshot("id:invalid").entries.empty(), "An invalid explicit entity ID must produce no matches.");
+    require(many.snapshot("name:").matches == 0, "An empty name query must select only named entities.");
+
+    for (uint64_t sequence = 2; sequence <= 62; ++sequence) {
+        many.record(spawn(sequence, 42, 1));
+    }
+    const auto history = many.history(42);
+    require(history.matching_lifetimes == 62 && history.lifetimes.size() == 20, "History must report all retained lifetimes while limiting its lifetime snapshot.");
+    require(history.matching_events > 40 && history.entries.size() == 40, "History must disclose the full event count and return the newest forty events.");
+}
+
 void test_bounds() {
     EntityTracker tracker(EntityTrackerLimits{2, 2, 3, 1024});
     tracker.record(profiles(1, {{1, "Alice"}, {2, "Bob"}, {3, "Charlie"}}));
@@ -296,7 +345,7 @@ void test_bounds() {
     require(!current(tracker, 1).name, "An evicted profile must not be inferred from entity IDs.");
     tracker.record(spawn(3, 2, 2));
     tracker.record(spawn(4, 3, 3));
-    tracker.record(move(5, 3));
+    tracker.record(movement(5, 3));
     const auto snapshot = tracker.snapshot();
     require(snapshot.stats.entities == 2 && snapshot.stats.profiles == 2 && snapshot.stats.history == 3 && snapshot.stats.evicted_entities == 1 && snapshot.stats.evicted_profiles == 1 && snapshot.stats.evicted_history == 1, "Identity, profile and history budgets must all remain bounded and report eviction.");
     require(tracker.snapshot("bOb").entries.front().name == "Bob", "Name filtering must ignore ASCII case.");
@@ -319,6 +368,7 @@ int main() {
         test_world_and_local_identity();
         test_source_policy_and_validation();
         test_bounds();
+        test_relationships_and_snapshot_limits();
         std::cout << "Entity tracker tests passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -14,7 +14,15 @@
 
 namespace m1tmc {
 
-enum class EntityState { ReferenceOnly, Spawned, Removed, Superseded, WorldReset };
+struct StructuredPacket;
+
+enum class EntityState {
+    ReferenceOnly,
+    Spawned,
+    Removed,
+    Superseded,
+    WorldReset
+};
 
 struct EntityRecord {
     std::int32_t id = 0;
@@ -103,6 +111,12 @@ private:
     void apply_profile(EntityRecord& entity);
     void remember_profile(const std::string& uuid, const std::string& name, const PlayPacketEvent& event);
     void reset_world(const PlayPacketEvent& event, std::string_view packet_name);
+    void record_partial_reference(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void record_spawn(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     EntityTrackerStats stats() const;
 
     EntityTrackerLimits limits;

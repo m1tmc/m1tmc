@@ -25,58 +25,189 @@ using std::vector;
 
 namespace {
 
-bool open(EntityState state) {
+enum class EntitySearch {
+    Any,
+    Id,
+    Name,
+    Uuid
+};
+
+bool is_open(EntityState state) {
     return state == EntityState::Spawned || state == EntityState::ReferenceOnly;
 }
 
-const PacketField* field(const vector<PacketField>& fields, string_view name) {
-    const auto found = std::ranges::find_if(fields, [&](const auto& item) { return item.name == name; });
-    return found == fields.end() ? nullptr : &*found;
+const PacketField* find_field(const vector<PacketField>& fields, string_view name) {
+    for (const PacketField& field : fields) {
+        if (field.name == name) {
+            return &field;
+        }
+    }
+    return nullptr;
 }
 
-optional<int32_t> identifier(const PacketField* item) {
-    if (!item || !item->integer || *item->integer < 0 || *item->integer > std::numeric_limits<int32_t>::max()) return {};
-    return static_cast<int32_t>(*item->integer);
+optional<int32_t> entity_identifier(const PacketField* field) {
+    if (!field || !field->integer) {
+        return {};
+    }
+    const auto value = *field->integer;
+    if (value < 0 || value > std::numeric_limits<int32_t>::max()) {
+        return {};
+    }
+    return static_cast<int32_t>(value);
 }
 
-optional<string> profile_name(const PacketField* item, const vector<byte>& payload) {
-    if (!item || !item->encoding || item->encoding->kind != "string" || item->offset > payload.size() || item->length > payload.size() - item->offset) return {};
+optional<string> read_profile_name(const PacketField* field, const vector<byte>& payload) {
+    if (!field || !field->encoding || field->encoding->kind != "string") {
+        return {};
+    }
+    if (field->offset > payload.size() || field->length > payload.size() - field->offset) {
+        return {};
+    }
     size_t length = 0;
-    for (size_t prefix = 0; prefix < std::min(item->length, size_t{5}); ++prefix) {
-        const auto part = to_integer<unsigned int>(payload[item->offset + prefix]);
+    for (size_t prefix = 0; prefix < std::min(field->length, size_t{5}); ++prefix) {
+        const auto part = to_integer<unsigned int>(payload[field->offset + prefix]);
         length |= static_cast<size_t>(part & 0x7f) << (prefix * 7);
-        if (part & 0x80) continue;
-        if (length == 0 || length > 64 || length != item->length - prefix - 1) return {};
+        if (part & 0x80) {
+            continue;
+        }
+        if (length == 0 || length > 64 || length != field->length - prefix - 1) {
+            return {};
+        }
         string result;
-        for (size_t index = 0; index < length; ++index) result += static_cast<char>(payload[item->offset + prefix + 1 + index]);
+        for (size_t index = 0; index < length; ++index) {
+            result += static_cast<char>(payload[field->offset + prefix + 1 + index]);
+        }
         return result;
     }
     return {};
 }
 
-string summary(const StructuredPacket& packet) {
+string summarize_packet(const StructuredPacket& packet) {
     string result;
-    for (const auto& item : packet.fields) {
-        if (!item.children.empty() || item.value == "no bytes") continue;
-        if (!result.empty()) result += ", ";
-        result += item.name + "=" + item.value;
-        if (result.size() > 384) { result.resize(384); result += "..."; break; }
+    for (const PacketField& field : packet.fields) {
+        if (!field.children.empty() || field.value == "no bytes") {
+            continue;
+        }
+        if (!result.empty()) {
+            result += ", ";
+        }
+        result += field.name + "=" + field.value;
+        if (result.size() > 384) {
+            result.resize(384);
+            result += "...";
+            break;
+        }
     }
     return result;
 }
 
-string folded(string_view value) {
+string ascii_lowercase(string_view value) {
     string result(value);
-    for (auto& character : result) if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
+    for (char& character : result) {
+        if (character >= 'A' && character <= 'Z') {
+            character = static_cast<char>(character + ('a' - 'A'));
+        }
+    }
     return result;
 }
 
-bool relevant(string_view name, PacketDirection direction) {
+bool is_relevant_packet(string_view name, PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
         return name == "use_entity" || name == "entity_action" || name == "query_entity_nbt" || name == "pick_item_from_entity";
     }
-    static constexpr string_view names[]{"spawn_entity", "player_info", "player_remove", "entity_destroy", "login", "respawn", "entity_status", "sync_entity_position", "rel_entity_move", "entity_move_look", "entity_look", "remove_entity_effect", "entity_head_rotation", "camera", "entity_metadata", "attach_entity", "entity_velocity", "entity_equipment", "set_passengers", "entity_sound_effect", "collect", "entity_teleport", "entity_update_attributes", "entity_effect", "damage_event", "hurt_animation"};
+    static constexpr string_view names[]{
+        "spawn_entity",
+        "player_info",
+        "player_remove",
+        "entity_destroy",
+        "login",
+        "respawn",
+        "entity_status",
+        "sync_entity_position",
+        "rel_entity_move",
+        "entity_move_look",
+        "entity_look",
+        "remove_entity_effect",
+        "entity_head_rotation",
+        "camera",
+        "entity_metadata",
+        "attach_entity",
+        "entity_velocity",
+        "entity_equipment",
+        "set_passengers",
+        "entity_sound_effect",
+        "collect",
+        "entity_teleport",
+        "entity_update_attributes",
+        "entity_effect",
+        "damage_event",
+        "hurt_animation"
+    };
     return std::ranges::find(names, name) != std::end(names);
+}
+
+bool is_lifecycle_packet(string_view name) {
+    return name == "spawn_entity" || name == "player_info" || name == "player_remove" ||
+        name == "entity_destroy" || name == "login" || name == "respawn";
+}
+
+void add_target(vector<int32_t>& targets, const PacketField* field) {
+    const auto id = entity_identifier(field);
+    if (id && std::ranges::find(targets, *id) == targets.end()) {
+        targets.push_back(*id);
+    }
+}
+
+void add_array_targets(vector<int32_t>& targets, const PacketField* field) {
+    if (!field) {
+        return;
+    }
+    for (const PacketField& item : field->children) {
+        if (item.name.starts_with('[')) {
+            add_target(targets, &item);
+        }
+    }
+}
+
+vector<int32_t> entity_targets(string_view name, const StructuredPacket& packet) {
+    vector<int32_t> targets;
+    if (name == "entity_destroy") {
+        add_array_targets(targets, find_field(packet.fields, "entityIds"));
+        return targets;
+    }
+    if (name == "collect") {
+        add_target(targets, find_field(packet.fields, "collectedEntityId"));
+        add_target(targets, find_field(packet.fields, "collectorEntityId"));
+        return targets;
+    }
+    string_view primary_field = "entityId";
+    if (name == "use_entity") {
+        primary_field = "target";
+    } else if (name == "camera") {
+        primary_field = "cameraId";
+    }
+    add_target(targets, find_field(packet.fields, primary_field));
+    if (name == "attach_entity") {
+        add_target(targets, find_field(packet.fields, "vehicleId"));
+    } else if (name == "set_passengers") {
+        add_array_targets(targets, find_field(packet.fields, "passengers"));
+    }
+    return targets;
+}
+
+bool matches_entity(const EntityRecord& entity, EntitySearch search, string_view query, int32_t requested_id) {
+    switch (search) {
+        case EntitySearch::Id:
+            return entity.id == requested_id;
+        case EntitySearch::Name:
+            return entity.name && ascii_lowercase(*entity.name).find(query) != string::npos;
+        case EntitySearch::Uuid:
+            return entity.uuid && entity.uuid->find(query) != string::npos;
+        case EntitySearch::Any:
+            return query.empty() || ascii_lowercase(entity.name.value_or("")).find(query) != string::npos ||
+                entity.uuid.value_or("").find(query) != string::npos;
+    }
+    return false;
 }
 
 }
@@ -95,10 +226,14 @@ string_view entity_state_name(EntityState state) {
 EntityTracker::EntityTracker(EntityTrackerLimits limits) : limits(limits) {}
 
 void EntityTracker::set_local_profile(string name, const std::array<byte, 16>& uuid) {
-    if (name.empty() || name.size() > 64) return;
+    if (name.empty() || name.size() > 64) {
+        return;
+    }
     ostringstream output;
     for (size_t index = 0; index < uuid.size(); ++index) {
-        if (index == 4 || index == 6 || index == 8 || index == 10) output << '-';
+        if (index == 4 || index == 6 || index == 8 || index == 10) {
+            output << '-';
+        }
         output << std::hex << std::setfill('0') << std::setw(2) << to_integer<unsigned int>(uuid[index]);
     }
     local_uuid = output.str();
@@ -107,42 +242,77 @@ void EntityTracker::set_local_profile(string name, const std::array<byte, 16>& u
 
 EntityRecord* EntityTracker::find_current(int32_t id) {
     const auto found = current.find(id);
-    return found == current.end() ? nullptr : &entities.at(found->second);
+    if (found == current.end()) {
+        return nullptr;
+    }
+    return &entities.at(found->second);
 }
 
 EntityRecord* EntityTracker::create(int32_t id, const PlayPacketEvent& event) {
-    if (!limits.entities) return nullptr;
+    if (limits.entities == 0) {
+        return nullptr;
+    }
     while (entities.size() >= limits.entities) {
         const auto oldest = entities.begin();
         const auto selected = current.find(oldest->second.id);
-        if (selected != current.end() && selected->second == oldest->first) current.erase(selected);
+        if (selected != current.end() && selected->second == oldest->first) {
+            current.erase(selected);
+        }
         entities.erase(oldest);
         ++counters.evicted_entities;
+    }
+    if (world == 0) {
+        world = 1;
     }
     EntityRecord record;
     record.id = id;
     record.generation = next_generation++;
-    record.world = world ? world : (world = 1);
-    record.first_sequence = record.last_sequence = event.sequence;
+    record.world = world;
+    record.first_sequence = event.sequence;
+    record.last_sequence = event.sequence;
     current[id] = record.generation;
     return &entities.emplace(record.generation, move(record)).first->second;
 }
 
 EntityRecord* EntityTracker::reference(int32_t id, const PlayPacketEvent& event) {
-    auto* existing = find_current(id);
-    return existing && open(existing->state) ? existing : create(id, event);
+    EntityRecord* existing = find_current(id);
+    if (existing && is_open(existing->state)) {
+        return existing;
+    }
+    return create(id, event);
 }
 
 void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, string action, string detail) {
     entity.last_sequence = event.sequence;
-    if (!limits.history) return;
-    if (timeline.size() == limits.history) { timeline.pop_front(); ++counters.evicted_history; }
-    timeline.push_back({entity.id, entity.generation, entity.world, event.sequence, event.elapsed_us, event.original.context.direction, event.original.identifier, string(packet_name), move(action), move(detail), entity.uuid, entity.name});
+    if (limits.history == 0) {
+        return;
+    }
+    if (timeline.size() == limits.history) {
+        timeline.pop_front();
+        ++counters.evicted_history;
+    }
+    EntityHistoryEntry entry;
+    entry.id = entity.id;
+    entry.generation = entity.generation;
+    entry.world = entity.world;
+    entry.sequence = event.sequence;
+    entry.elapsed_us = event.elapsed_us;
+    entry.direction = event.original.context.direction;
+    entry.packet_id = event.original.identifier;
+    entry.packet_name = packet_name;
+    entry.action = move(action);
+    entry.detail = move(detail);
+    entry.uuid = entity.uuid;
+    entry.name = entity.name;
+    timeline.push_back(move(entry));
 }
 
 void EntityTracker::apply_profile(EntityRecord& entity) {
-    if (!entity.uuid) return;
-    if (const auto found = profiles.find(*entity.uuid); found != profiles.end()) {
+    if (!entity.uuid) {
+        return;
+    }
+    const auto found = profiles.find(*entity.uuid);
+    if (found != profiles.end()) {
         entity.name = found->second.name;
         entity.name_source = "player_info";
         entity.name_sequence = found->second.sequence;
@@ -154,7 +324,7 @@ void EntityTracker::apply_profile(EntityRecord& entity) {
 }
 
 void EntityTracker::remember_profile(const string& uuid, const string& name, const PlayPacketEvent& event) {
-    if (limits.profiles) {
+    if (limits.profiles > 0) {
         if (!profiles.contains(uuid)) {
             while (profiles.size() >= limits.profiles) {
                 profiles.erase(profile_order.front());
@@ -166,7 +336,9 @@ void EntityTracker::remember_profile(const string& uuid, const string& name, con
         profiles[uuid] = {name, event.sequence};
     }
     for (auto& [generation, entity] : entities) {
-        if (!open(entity.state) || entity.uuid != uuid) continue;
+        if (!is_open(entity.state) || entity.uuid != uuid) {
+            continue;
+        }
         entity.name = name;
         entity.name_source = "player_info";
         entity.name_sequence = event.sequence;
@@ -176,7 +348,9 @@ void EntityTracker::remember_profile(const string& uuid, const string& name, con
 
 void EntityTracker::reset_world(const PlayPacketEvent& event, string_view packet_name) {
     for (auto& [generation, entity] : entities) {
-        if (!open(entity.state)) continue;
+        if (!is_open(entity.state)) {
+            continue;
+        }
         entity.state = EntityState::WorldReset;
         append(entity, event, packet_name, "world_reset", "World lifecycle boundary; previous entity mapping closed");
     }
@@ -184,113 +358,178 @@ void EntityTracker::reset_world(const PlayPacketEvent& event, string_view packet
     ++world;
 }
 
+void EntityTracker::record_partial_reference(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    if (is_lifecycle_packet(packet_name) || packet.status != StructuredDecodeStatus::Partial) {
+        return;
+    }
+    const PacketField* prefix = find_field(packet.fields, "entityId");
+    const auto id = entity_identifier(prefix);
+    if (!id || !prefix->encoding || prefix->length == 0) {
+        return;
+    }
+    if (prefix->offset > packet.consumed || prefix->length > packet.consumed - prefix->offset) {
+        return;
+    }
+    EntityRecord* entity = reference(*id, event);
+    if (entity) {
+        ++counters.partial_references;
+        append(*entity, event, packet_name, "partial_reference", "Validated entity-ID prefix; body undecoded: " + packet.message);
+    }
+}
+
+void EntityTracker::record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet) {
+    const PacketField* action = find_field(packet.fields, "action");
+    if (!action) {
+        return;
+    }
+    const PacketField* add_player = find_field(action->children, "add_player");
+    if (!add_player || !add_player->integer || *add_player->integer == 0) {
+        return;
+    }
+    const PacketField* data = find_field(packet.fields, "data");
+    if (!data) {
+        ++counters.skipped_packets;
+        return;
+    }
+    vector<std::pair<string, string>> updates;
+    for (const PacketField& item : data->children) {
+        if (!item.name.starts_with('[')) {
+            continue;
+        }
+        const PacketField* uuid = find_field(item.children, "uuid");
+        const PacketField* profile = find_field(item.children, "player");
+        optional<string> name;
+        if (profile) {
+            name = read_profile_name(find_field(profile->children, "name"), event.original.payload);
+        }
+        if (!uuid || uuid->length != 16 || !name) {
+            ++counters.skipped_packets;
+            return;
+        }
+        updates.emplace_back(uuid->value, *name);
+    }
+    for (const auto& [uuid, name] : updates) {
+        remember_profile(uuid, name, event);
+    }
+}
+
+void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet) {
+    const PacketField* players = find_field(packet.fields, "players");
+    if (!players) {
+        ++counters.skipped_packets;
+        return;
+    }
+    for (const PacketField& player : players->children) {
+        if (!player.name.starts_with('[')) {
+            continue;
+        }
+        for (auto& [generation, entity] : entities) {
+            if (is_open(entity.state) && entity.uuid == player.value) {
+                append(entity, event, "player_remove", "profile_removed", "Profile removed; no entity despawn observed");
+            }
+        }
+    }
+}
+
+void EntityTracker::record_world_change(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    auto id = local_id;
+    if (packet_name == "login") {
+        id = entity_identifier(find_field(packet.fields, "entityId"));
+        if (!id) {
+            ++counters.skipped_packets;
+            return;
+        }
+    }
+    reset_world(event, packet_name);
+    if (!id) {
+        return;
+    }
+    local_id = id;
+    EntityRecord* entity = create(*id, event);
+    if (!entity) {
+        return;
+    }
+    entity->state = EntityState::Spawned;
+    entity->local_player = true;
+    entity->uuid = local_uuid;
+    apply_profile(*entity);
+    append(*entity, event, packet_name, "local_player", summarize_packet(packet));
+}
+
+void EntityTracker::record_spawn(const PlayPacketEvent& event, const StructuredPacket& packet) {
+    const auto id = entity_identifier(find_field(packet.fields, "entityId"));
+    const auto type = entity_identifier(find_field(packet.fields, "type"));
+    const PacketField* uuid = find_field(packet.fields, "objectUUID");
+    if (!id || !type || !uuid || uuid->length != 16) {
+        ++counters.skipped_packets;
+        return;
+    }
+    EntityRecord* entity = find_current(*id);
+    if (entity && is_open(entity->state)) {
+        entity->state = EntityState::Superseded;
+        append(*entity, event, "spawn_entity", "superseded", "Spawn establishes a new lifetime for this entity ID");
+    }
+    entity = create(*id, event);
+    if (!entity) {
+        return;
+    }
+    entity->state = EntityState::Spawned;
+    entity->uuid = uuid->value;
+    entity->type_id = type;
+    apply_profile(*entity);
+    append(*entity, event, "spawn_entity", "spawn", summarize_packet(packet));
+}
+
+void EntityTracker::record_references(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    const bool removed = packet_name == "entity_destroy";
+    const auto targets = entity_targets(packet_name, packet);
+    const auto detail = summarize_packet(packet);
+    for (const int32_t id : targets) {
+        EntityRecord* entity = removed ? find_current(id) : reference(id, event);
+        if (!entity) {
+            entity = create(id, event);
+        }
+        if (!entity) {
+            continue;
+        }
+        string_view action = "reference";
+        if (removed) {
+            entity->state = EntityState::Removed;
+            action = "remove";
+        }
+        append(*entity, event, packet_name, string(action), detail);
+    }
+}
+
 void EntityTracker::record(const PlayPacketEvent& event) {
-    if (event.injected || event.delivery || event.interception || event.original.context.state != ProtocolState::Play) return;
+    if (event.injected || event.delivery || event.interception || event.original.context.state != ProtocolState::Play) {
+        return;
+    }
     const auto name = get_play_packet_name(event.original.identifier, event.original.context);
-    if (!name || !relevant(*name, event.original.context.direction)) return;
-    if (!limits.entities || event.original.payload.size() > limits.packet_bytes) { ++counters.skipped_packets; return; }
+    if (!name || !is_relevant_packet(*name, event.original.context.direction)) {
+        return;
+    }
+    if (limits.entities == 0 || event.original.payload.size() > limits.packet_bytes) {
+        ++counters.skipped_packets;
+        return;
+    }
     const MinecraftPacket packet{event.original.identifier, event.original.payload};
     const auto decoded = decode_packet_structure(packet, event.original.context, {8192, 32, 1024});
     if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != packet.payload.size()) {
         ++counters.skipped_packets;
-        const bool lifecycle = *name == "spawn_entity" || *name == "player_info" || *name == "player_remove" || *name == "entity_destroy" || *name == "login" || *name == "respawn";
-        const auto* prefix = field(decoded.fields, "entityId");
-        const auto id = identifier(prefix);
-        if (!lifecycle && decoded.status == StructuredDecodeStatus::Partial && id && prefix->encoding && prefix->length && prefix->offset <= decoded.consumed && prefix->length <= decoded.consumed - prefix->offset) {
-            if (auto* entity = reference(*id, event)) {
-                ++counters.partial_references;
-                append(*entity, event, *name, "partial_reference", "Validated entity-ID prefix; body undecoded: " + decoded.message);
-            }
-        }
+        record_partial_reference(event, *name, decoded);
         return;
     }
     if (*name == "player_info") {
-        const auto* action = field(decoded.fields, "action");
-        const auto* add = action ? field(action->children, "add_player") : nullptr;
-        if (!add || !add->integer || !*add->integer) return;
-        const auto* data = field(decoded.fields, "data");
-        if (!data) { ++counters.skipped_packets; return; }
-        vector<std::pair<string, string>> updates;
-        for (const auto& item : data->children) {
-            if (!item.name.starts_with('[')) continue;
-            const auto* uuid = field(item.children, "uuid");
-            const auto* profile = field(item.children, "player");
-            const auto profile_value = profile ? profile_name(field(profile->children, "name"), packet.payload) : optional<string>{};
-            if (!uuid || uuid->length != 16 || !profile_value) { ++counters.skipped_packets; return; }
-            updates.emplace_back(uuid->value, *profile_value);
-        }
-        for (const auto& [uuid, value] : updates) remember_profile(uuid, value, event);
-        return;
-    }
-    if (*name == "player_remove") {
-        const auto* players = field(decoded.fields, "players");
-        if (!players) { ++counters.skipped_packets; return; }
-        for (const auto& player : players->children) {
-            if (!player.name.starts_with('[')) continue;
-            for (auto& [generation, entity] : entities) {
-                if (open(entity.state) && entity.uuid == player.value) append(entity, event, *name, "profile_removed", "Profile removed; no entity despawn observed");
-            }
-        }
-        return;
-    }
-    if (*name == "login" || *name == "respawn") {
-        const auto id = *name == "login" ? identifier(field(decoded.fields, "entityId")) : local_id;
-        if (*name == "login" && !id) { ++counters.skipped_packets; return; }
-        reset_world(event, *name);
-        if (!id) return;
-        local_id = id;
-        if (auto* entity = create(*id, event)) {
-            entity->state = EntityState::Spawned;
-            entity->local_player = true;
-            entity->uuid = local_uuid;
-            apply_profile(*entity);
-            append(*entity, event, *name, "local_player", summary(decoded));
-        }
-        return;
-    }
-    if (*name == "spawn_entity") {
-        const auto id = identifier(field(decoded.fields, "entityId"));
-        const auto type = identifier(field(decoded.fields, "type"));
-        const auto* uuid = field(decoded.fields, "objectUUID");
-        if (!id || !type || !uuid || uuid->length != 16) { ++counters.skipped_packets; return; }
-        auto* entity = find_current(*id);
-        if (entity && open(entity->state)) {
-            entity->state = EntityState::Superseded;
-            append(*entity, event, *name, "superseded", "Spawn establishes a new lifetime for this entity ID");
-        }
-        entity = create(*id, event);
-        if (!entity) return;
-        entity->state = EntityState::Spawned;
-        entity->uuid = uuid->value;
-        entity->type_id = type;
-        apply_profile(*entity);
-        append(*entity, event, *name, "spawn", summary(decoded));
-        return;
-    }
-    vector<int32_t> targets;
-    const auto add = [&](const PacketField* item) {
-        if (const auto id = identifier(item); id && std::ranges::find(targets, *id) == targets.end()) targets.push_back(*id);
-    };
-    if (*name == "entity_destroy") {
-        const auto* ids = field(decoded.fields, "entityIds");
-        if (ids) for (const auto& item : ids->children) if (item.name.starts_with('[')) add(&item);
-    } else if (*name == "collect") {
-        add(field(decoded.fields, "collectedEntityId"));
-        add(field(decoded.fields, "collectorEntityId"));
+        record_profiles(event, decoded);
+    } else if (*name == "player_remove") {
+        record_profile_removals(event, decoded);
+    } else if (*name == "login" || *name == "respawn") {
+        record_world_change(event, *name, decoded);
+    } else if (*name == "spawn_entity") {
+        record_spawn(event, decoded);
     } else {
-        add(field(decoded.fields, *name == "use_entity" ? "target" : *name == "camera" ? "cameraId" : "entityId"));
-        if (*name == "attach_entity") add(field(decoded.fields, "vehicleId"));
-        if (*name == "set_passengers") {
-            if (const auto* passengers = field(decoded.fields, "passengers")) for (const auto& item : passengers->children) if (item.name.starts_with('[')) add(&item);
-        }
-    }
-    const auto detail = summary(decoded);
-    for (const auto id : targets) {
-        auto* entity = *name == "entity_destroy" ? find_current(id) : reference(id, event);
-        if (!entity) entity = create(id, event);
-        if (!entity) continue;
-        if (*name == "entity_destroy") entity->state = EntityState::Removed;
-        append(*entity, event, *name, *name == "entity_destroy" ? "remove" : "reference", detail);
+        record_references(event, *name, decoded);
     }
 }
 
@@ -306,36 +545,57 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed)
     EntitySnapshot result;
     result.enabled = true;
     result.stats = stats();
-    const auto match = folded(filter);
-    string_view query = match;
-    enum class Search { Any, Id, Name, Uuid };
-    Search search = Search::Any;
-    if (query.starts_with("id:")) { search = Search::Id; query.remove_prefix(3); }
-    else if (query.starts_with("name:")) { search = Search::Name; query.remove_prefix(5); }
-    else if (query.starts_with("uuid:")) { search = Search::Uuid; query.remove_prefix(5); }
-    else if (!query.empty()) {
+    const string folded_filter = ascii_lowercase(filter);
+    string_view query = folded_filter;
+    EntitySearch search = EntitySearch::Any;
+    if (query.starts_with("id:")) {
+        search = EntitySearch::Id;
+        query.remove_prefix(3);
+    } else if (query.starts_with("name:")) {
+        search = EntitySearch::Name;
+        query.remove_prefix(5);
+    } else if (query.starts_with("uuid:")) {
+        search = EntitySearch::Uuid;
+        query.remove_prefix(5);
+    } else if (!query.empty()) {
         auto digits = query;
-        if (digits.starts_with('-')) digits.remove_prefix(1);
-        if (!digits.empty() && std::ranges::all_of(digits, [](unsigned char value) { return value >= '0' && value <= '9'; })) search = Search::Id;
+        if (digits.starts_with('-')) {
+            digits.remove_prefix(1);
+        }
+        const bool numeric = !digits.empty() && std::ranges::all_of(digits, [](unsigned char value) {
+            return value >= '0' && value <= '9';
+        });
+        if (numeric) {
+            search = EntitySearch::Id;
+        }
     }
     int32_t requested_id = 0;
-    if (search == Search::Id) {
+    if (search == EntitySearch::Id) {
         const auto parsed = std::from_chars(query.data(), query.data() + query.size(), requested_id);
-        if (parsed.ec != std::errc{} || parsed.ptr != query.data() + query.size()) return result;
+        if (parsed.ec != std::errc{} || parsed.ptr != query.data() + query.size()) {
+            return result;
+        }
     }
     vector<const EntityRecord*> selected;
     for (const auto& [generation, entity] : entities) {
-        if (!include_removed && !open(entity.state)) continue;
-        if (search == Search::Id && entity.id != requested_id) continue;
-        if (search == Search::Name && (!entity.name || folded(*entity.name).find(query) == string::npos)) continue;
-        if (search == Search::Uuid && (!entity.uuid || entity.uuid->find(query) == string::npos)) continue;
-        if (search == Search::Any && !query.empty() && folded(entity.name.value_or("")).find(query) == string::npos && entity.uuid.value_or("").find(query) == string::npos) continue;
-        selected.push_back(&entity);
+        if (!include_removed && !is_open(entity.state)) {
+            continue;
+        }
+        if (matches_entity(entity, search, query, requested_id)) {
+            selected.push_back(&entity);
+        }
     }
     result.matches = selected.size();
-    std::ranges::sort(selected, [](const auto* left, const auto* right) { return left->last_sequence == right->last_sequence ? left->generation > right->generation : left->last_sequence > right->last_sequence; });
-    for (const auto* entity : selected) {
-        if (result.entries.size() == 50) break;
+    std::ranges::sort(selected, [](const EntityRecord* left, const EntityRecord* right) {
+        if (left->last_sequence == right->last_sequence) {
+            return left->generation > right->generation;
+        }
+        return left->last_sequence > right->last_sequence;
+    });
+    for (const EntityRecord* entity : selected) {
+        if (result.entries.size() == 50) {
+            break;
+        }
         result.entries.push_back(*entity);
     }
     return result;
@@ -346,14 +606,23 @@ EntityHistorySnapshot EntityTracker::history(int32_t id, uint64_t generation) co
     result.enabled = true;
     result.stats = stats();
     for (auto entry = entities.rbegin(); entry != entities.rend(); ++entry) {
-        if (entry->second.id != id || (generation && entry->first != generation)) continue;
+        const EntityRecord& entity = entry->second;
+        if (entity.id != id || (generation != 0 && entity.generation != generation)) {
+            continue;
+        }
         ++result.matching_lifetimes;
-        if (result.lifetimes.size() < 20) result.lifetimes.push_back(entry->second);
+        if (result.lifetimes.size() < 20) {
+            result.lifetimes.push_back(entity);
+        }
     }
     for (auto entry = timeline.rbegin(); entry != timeline.rend(); ++entry) {
-        if (entry->id != id || (generation && entry->generation != generation)) continue;
+        if (entry->id != id || (generation != 0 && entry->generation != generation)) {
+            continue;
+        }
         ++result.matching_events;
-        if (result.entries.size() < 40) result.entries.push_back(*entry);
+        if (result.entries.size() < 40) {
+            result.entries.push_back(*entry);
+        }
     }
     return result;
 }

@@ -49,36 +49,42 @@ using std::uint64_t;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw runtime_error(string(message));
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
 }
 
-vector<byte> bytes(string_view value) {
+vector<byte> make_bytes(string_view value) {
     vector<byte> result;
-    for (const unsigned char character : value) result.push_back(static_cast<byte>(character));
+    for (const unsigned char character : value) {
+        result.push_back(static_cast<byte>(character));
+    }
     return result;
 }
 
-void number(vector<byte>& result, int32_t value) {
+void append_varint(vector<byte>& result, int32_t value) {
     const auto data = encode_varint(value);
     result.insert(result.end(), data.begin(), data.end());
 }
 
-vector<byte> text(string_view value) {
+vector<byte> encode_string(string_view value) {
     auto result = encode_varint(static_cast<int32_t>(value.size()));
-    const auto data = bytes(value);
+    const auto data = make_bytes(value);
     result.insert(result.end(), data.begin(), data.end());
     return result;
 }
 
 MinecraftPacket tree(const vector<string>& roots) {
     vector<byte> payload;
-    number(payload, static_cast<int32_t>(roots.size() + 1));
+    append_varint(payload, static_cast<int32_t>(roots.size() + 1));
     payload.push_back(byte{0});
-    number(payload, static_cast<int32_t>(roots.size()));
-    for (size_t index = 0; index < roots.size(); ++index) number(payload, static_cast<int32_t>(index + 1));
+    append_varint(payload, static_cast<int32_t>(roots.size()));
+    for (size_t index = 0; index < roots.size(); ++index) {
+        append_varint(payload, static_cast<int32_t>(index + 1));
+    }
     for (const auto& root : roots) {
         payload.insert(payload.end(), {byte{1}, byte{0}});
-        const auto data = text(root);
+        const auto data = encode_string(root);
         payload.insert(payload.end(), data.begin(), data.end());
     }
     payload.push_back(byte{0});
@@ -95,7 +101,7 @@ void roots(FingerprintCollector& collector, const vector<string>& names, uint64_
 }
 
 void custom(FingerprintCollector& collector, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Play, uint64_t sequence = 20) {
-    auto payload = text(channel);
+    auto payload = encode_string(channel);
     payload.insert(payload.end(), data.begin(), data.end());
     collector.record(payload, source(7, state == ProtocolState::Play ? m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER, state, sequence));
 }
@@ -134,10 +140,14 @@ void test_names_and_suggestions() {
     roots(collector, {"vulcan", "grim", "luckperms", "home", "help", "fly", "alerts", "lp", "we", "rg", "plugins", "claims", "grimace", "supervulcan", "unknown:vulcan", "essentialsxtra:home", "VULCAN", "vulcanx:help"});
     const auto report = analyze_fingerprint(collector.snapshot());
     require(std::ranges::count_if(report.findings, [](const auto& row) { return !row.signature_matches.empty(); }) == 3, "Substrings, short aliases, generic commands, unknown namespaces and different literal casing must not create signatures.");
-    for (const auto& row : report.findings) if (!row.signature_matches.empty()) require(row.confidence == FingerprintConfidence::Low && row.reason.contains("root-command"), "Name-only hints must remain low confidence.");
+    for (const auto& row : report.findings) {
+        if (!row.signature_matches.empty()) {
+            require(row.confidence == FingerprintConfidence::Low && row.reason.contains("root-command"), "Name-only hints must remain low confidence.");
+        }
+    }
     vector<byte> response{byte{1}, byte{0}, byte{0}, byte{3}};
     for (const string_view value : {"vulcan", "luckperms", "essentials:home"}) {
-        const auto data = text(value);
+        const auto data = encode_string(value);
         response.insert(response.end(), data.begin(), data.end());
         response.push_back(byte{0});
     }
@@ -149,7 +159,9 @@ void test_names_and_suggestions() {
 
 void test_repetition_and_sessions() {
     FingerprintCollector collector;
-    for (uint64_t index = 0; index < 50; ++index) roots(collector, {"vulcan", "grim"}, 7, 10 + index);
+    for (uint64_t index = 0; index < 50; ++index) {
+        roots(collector, {"vulcan", "grim"}, 7, 10 + index);
+    }
     auto report = analyze_fingerprint(collector.snapshot());
     require(finding(report, "anticheat.candidate", "Vulcan").confidence == FingerprintConfidence::Low, "Repeated name hints must not accumulate confidence.");
     roots(collector, {"vulcan", "vulcan:vulcan", "grimac:grim"}, 7, 100);
@@ -167,7 +179,7 @@ void test_repetition_and_sessions() {
 
 void test_channels_and_original_validation() {
     FingerprintCollector collector;
-    custom(collector, "minecraft:register", bytes("bungeecord:main"), ProtocolState::Configuration);
+    custom(collector, "minecraft:register", make_bytes("bungeecord:main"), ProtocolState::Configuration);
     auto report = analyze_fingerprint(collector.snapshot());
     require(finding(report, "integration.candidate", "BungeeCord-compatible messaging").confidence == FingerprintConfidence::Low, "Registration without observed use must remain a low-confidence integration hint.");
     custom(collector, "bungeecord:main", {byte{255}, byte{0}});
@@ -180,11 +192,11 @@ void test_channels_and_original_validation() {
     altered.entries[0].value = "bungeecord:main";
     require(!find(analyze_fingerprint(altered), "integration.candidate", "BungeeCord-compatible messaging"), "A metadata value unsupported by its original channel bytes cannot create a signature.");
     altered.entries = {collector.snapshot().entries[1]};
-    altered.entries[0].sample.payload = text("minecraft:register");
+    altered.entries[0].sample.payload = encode_string("minecraft:register");
     string registration = "wrong::channel";
     registration.push_back('\0');
     registration += "bungeecord:main";
-    const auto invalid = bytes(registration);
+    const auto invalid = make_bytes(registration);
     altered.entries[0].sample.payload.insert(altered.entries[0].sample.payload.end(), invalid.begin(), invalid.end());
     require(!find(analyze_fingerprint(altered), "integration.candidate", "BungeeCord-compatible messaging"), "Malformed registration lists must not support integration inference.");
 }
@@ -195,16 +207,21 @@ void test_excluded_traffic_and_bounds() {
     auto provenance = source(7, packet.identifier);
     provenance.context.direction = PacketDirection::ClientToServer;
     ignored.record(packet.payload, provenance);
-    provenance = source(7, packet.identifier); provenance.context.protocol_version = 773;
+    provenance = source(7, packet.identifier);
+    provenance.context.protocol_version = 773;
     ignored.record(packet.payload, provenance);
     PlayPacketEvent event;
     event.original.context = {772, ProtocolState::Play, PacketDirection::ServerToClient};
-    event.original.identifier = packet.identifier; event.original.payload = packet.payload; event.injected = true;
+    event.original.identifier = packet.identifier;
+    event.original.payload = packet.payload;
+    event.injected = true;
     ignored.record_play(event, 7);
     require(analyze_fingerprint(ignored.snapshot()).findings.empty(), "Client, injected and unsupported-version packets must not become server candidates.");
     FingerprintCollector collector;
     vector<string> names{"vulcan:vulcan"};
-    for (size_t index = 0; index < 1050; ++index) names.push_back("example" + to_string(index));
+    for (size_t index = 0; index < 1050; ++index) {
+        names.push_back("example" + to_string(index));
+    }
     roots(collector, names);
     const auto bounded = analyze_fingerprint(collector.snapshot(), {128, 512, 2});
     require(bounded.findings.size() == 2 && bounded.omitted_findings && find(bounded, "anticheat.candidate", "Vulcan"), "Catalog candidates must be budgeted before large raw command listings, with omitted findings disclosed.");
@@ -223,7 +240,9 @@ json historical_report(const m1tmc::FingerprintSnapshot& snapshot) {
     limits.signatures = false;
     const auto report = analyze_fingerprint(snapshot, limits);
     json findings = json::array();
-    for (const auto& row : report.findings) findings.push_back({{"session", row.session}, {"kind", m1tmc::fingerprint_finding_kind_name(row.kind)}, {"key", row.key}, {"value", row.value}, {"reason", row.reason}, {"confidence", row.confidence ? json(m1tmc::fingerprint_confidence_name(*row.confidence)) : json(nullptr)}, {"evidence_ids", row.evidence_ids}});
+    for (const auto& row : report.findings) {
+        findings.push_back({{"session", row.session}, {"kind", m1tmc::fingerprint_finding_kind_name(row.kind)}, {"key", row.key}, {"value", row.value}, {"reason", row.reason}, {"confidence", row.confidence ? json(m1tmc::fingerprint_confidence_name(*row.confidence)) : json(nullptr)}, {"evidence_ids", row.evidence_ids}});
+    }
     return {{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"omitted_findings", report.omitted_findings}, {"findings", findings}};
 }
 
@@ -237,12 +256,17 @@ void test_archives_and_comparison() {
     const auto saved = json::parse(*encoded);
     require(saved["analysis_version"] == 4 && saved["report"]["signature_catalog"] == "m18.7-1", "Signature findings need an explicit analysis and catalog version.");
     size_t index = 0;
-    while (!saved["report"]["findings"][index].contains("signature_matches")) ++index;
+    while (!saved["report"]["findings"][index].contains("signature_matches")) {
+        ++index;
+    }
     for (const string_view field : {"signature", "signal", "value", "source", "evidence_ids"}) {
         auto tampered = saved;
         auto& match = tampered["report"]["findings"][index]["signature_matches"][0];
-        if (field == "evidence_ids") match[string(field)] = json::array({999});
-        else match[string(field)] = "forged";
+        if (field == "evidence_ids") {
+            match[string(field)] = json::array({999});
+        } else {
+            match[string(field)] = "forged";
+        }
         require(!decode_fingerprint_archive(tampered.dump()), "Saved match metadata must be rederived from validated originals and the catalog, not trusted.");
     }
     auto old = saved;

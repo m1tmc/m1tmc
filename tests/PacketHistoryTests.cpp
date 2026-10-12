@@ -14,7 +14,9 @@ using std::string;
 using std::uint64_t;
 
 void require(bool condition, const string& message) {
-    if (!condition) throw std::runtime_error(message);
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
 }
 
 PlayPacketEvent event(uint64_t sequence, std::size_t size) {
@@ -68,7 +70,9 @@ int main() {
     filter.direction = PacketDirection::ServerToClient;
     require(large.snapshot(filter).entries.empty(), "Direction filters must distinguish matching IDs.");
     PacketHistory rolling(100, 1000);
-    for (uint64_t sequence = 1; sequence <= 250; ++sequence) rolling.record(event(sequence, 2));
+    for (uint64_t sequence = 1; sequence <= 250; ++sequence) {
+        rolling.record(event(sequence, 2));
+    }
     const auto snapshot = rolling.snapshot({});
     require(snapshot.entries.size() == 100 && snapshot.entries.front().sequence == 250 && snapshot.entries.back().sequence == 151, "Snapshots must list retained packets newest first within the entry budget.");
     require(!rolling.find(150) && rolling.find(151), "Lookup must agree with actual live retention.");

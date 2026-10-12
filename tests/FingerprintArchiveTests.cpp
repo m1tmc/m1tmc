@@ -44,29 +44,37 @@ using std::string_view;
 using std::uint64_t;
 using std::vector;
 
-void require(bool condition, string_view message) { if (!condition) throw runtime_error(string(message)); }
+void require(bool condition, string_view message) {
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
+}
 
-vector<byte> text(string_view value) {
+vector<byte> encode_string(string_view value) {
     auto bytes = encode_varint(static_cast<int32_t>(value.size()));
-    for (const unsigned char character : value) bytes.push_back(static_cast<byte>(character));
+    for (const unsigned char character : value) {
+        bytes.push_back(static_cast<byte>(character));
+    }
     return bytes;
 }
 
 FingerprintSource source(uint64_t session, ProtocolState state, uint64_t sequence = 0) {
     FingerprintSource result{session, {772, state, PacketDirection::ServerToClient}, state == ProtocolState::Status ? 0 : state == ProtocolState::Configuration ? 1 : 24, {}, 100};
-    if (state == ProtocolState::Play) result.play_sequence = sequence;
+    if (state == ProtocolState::Play) {
+        result.play_sequence = sequence;
+    }
     return result;
 }
 
 void brand(FingerprintCollector& collector, uint64_t session, string_view name, ProtocolState state = ProtocolState::Configuration, uint64_t sequence = 0) {
-    auto payload = text("minecraft:brand");
-    const auto data = text(name);
+    auto payload = encode_string("minecraft:brand");
+    const auto data = encode_string(name);
     payload.insert(payload.end(), data.begin(), data.end());
     collector.record(payload, source(session, state, sequence));
 }
 
 void channel(FingerprintCollector& collector, uint64_t session, string_view name) {
-    auto payload = text(name);
+    auto payload = encode_string(name);
     payload.insert(payload.end(), {byte{255}, byte{0}, byte{128}});
     collector.record(payload, source(session, ProtocolState::Play, 19));
 }
@@ -74,7 +82,7 @@ void channel(FingerprintCollector& collector, uint64_t session, string_view name
 FingerprintArchive archive(string_view name = "Paper", uint64_t session = 1) {
     FingerprintCollector collector;
     const json status{{"version", {{"name", string(name) + " 1.21.8"}, {"protocol", 772}}}, {"enforcesSecureChat", true}, {"description", "original status"}};
-    collector.record(text(status.dump()), source(session, ProtocolState::Status));
+    collector.record(encode_string(status.dump()), source(session, ProtocolState::Status));
     brand(collector, session, name);
     brand(collector, session, name, ProtocolState::Play, 17);
     channel(collector, session, "example:opaque");
@@ -88,10 +96,10 @@ const m1tmc::FingerprintChange* find_change(const FingerprintComparison& compari
 
 void test_round_trip_and_originals() {
     FingerprintCollector collector;
-    collector.record(text(json{{"version", {{"name", "Paper"}, {"protocol", 772}}}, {"description", "first description"}}.dump()), source(1, ProtocolState::Status));
+    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", 772}}}, {"description", "first description"}}.dump()), source(1, ProtocolState::Status));
     auto later = source(1, ProtocolState::Status);
     later.timestamp_unix_us = 50;
-    collector.record(text(json{{"version", {{"name", "Paper"}, {"protocol", 772}}}, {"description", "later description"}}.dump()), later);
+    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", 772}}}, {"description", "later description"}}.dump()), later);
     brand(collector, 2, "Paper");
     brand(collector, 2, "Paper", ProtocolState::Play, 10);
     channel(collector, 2, "example:opaque");
@@ -111,7 +119,11 @@ void test_round_trip_and_originals() {
 
 void test_rejected_files() {
     const auto original = json::parse(*encode_fingerprint_archive(archive()));
-    auto rejected = [&](auto mutation) { auto changed = original; mutation(changed); require(!decode_fingerprint_archive(changed.dump()), "Malformed or unsupported archives must be rejected."); };
+    const auto rejected = [&original](auto mutate) {
+        auto changed = original;
+        mutate(changed);
+        require(!decode_fingerprint_archive(changed.dump()), "Malformed or unsupported archives must be rejected.");
+    };
     rejected([](json& document) { document["schema_version"] = 2; });
     rejected([](json& document) { document["analysis_version"] = 5; });
     rejected([](json& document) { document["schema_version"] = 1.0; });
@@ -147,7 +159,12 @@ void test_rejected_files() {
 void test_comparison_semantics() {
     auto before = archive("Paper", 1);
     auto after = archive("Paper", 900);
-    for (auto& entry : after.snapshot.entries) { entry.id += 1000; entry.observations = 5; entry.first.timestamp_unix_us += 10; entry.last.timestamp_unix_us += 20; }
+    for (auto& entry : after.snapshot.entries) {
+        entry.id += 1000;
+        entry.observations = 5;
+        entry.first.timestamp_unix_us += 10;
+        entry.last.timestamp_unix_us += 20;
+    }
     const auto same = compare_fingerprint_archives(before, after);
     require(same && std::ranges::all_of(same->changes, [](const auto& row) { return row.change == FingerprintChangeKind::Unchanged; }), "Different local session IDs, evidence IDs, times and counts must not manufacture semantic differences.");
     const auto changed = compare_fingerprint_archives(before, archive("Purpur", 2));
@@ -167,7 +184,10 @@ void test_comparison_semantics() {
     auto multiple = before;
     multiple.session = 0;
     const auto more = archive("Fabric", 7);
-    for (auto entry : more.snapshot.entries) { entry.id += 100; multiple.snapshot.entries.push_back(entry); }
+    for (auto entry : more.snapshot.entries) {
+        entry.id += 100;
+        multiple.snapshot.entries.push_back(entry);
+    }
     multiple.snapshot.stats.evidence += more.snapshot.stats.evidence;
     multiple.snapshot.stats.payload_bytes += more.snapshot.stats.payload_bytes;
     require(!compare_fingerprint_archives(multiple, before), "Several sessions must not be silently pooled into a synthetic fingerprint.");
@@ -194,7 +214,9 @@ void test_files_and_offline_commands() {
     ostringstream output, errors;
     vector<string> storage{file.string(), "--evidence", "1"};
     vector<string_view> arguments;
-    for (const auto& value : storage) arguments.push_back(value);
+    for (const auto& value : storage) {
+        arguments.push_back(value);
+    }
     require(m1tmc::run_fingerprint_inspection(arguments, output, errors) == 0 && output.str().contains("original status") && errors.str().empty(), "Offline inspection must retrieve original samples without connecting to a server.");
     output.str("");
     storage = {file.string(), after.string()};
@@ -224,5 +246,8 @@ int main() {
         test_files_and_offline_commands();
         std::cout << "Fingerprint archive tests passed.\n";
         return 0;
-    } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

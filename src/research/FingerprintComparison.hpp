@@ -4,7 +4,12 @@
 
 namespace m1tmc {
 
-enum class FingerprintChangeKind { Added, NotObserved, Changed, Unchanged };
+enum class FingerprintChangeKind {
+    Added,
+    NotObserved,
+    Changed,
+    Unchanged
+};
 
 struct FingerprintChange {
     FingerprintFindingKind kind = FingerprintFindingKind::Observed;

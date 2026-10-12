@@ -11,8 +11,16 @@
 
 namespace m1tmc {
 
-enum class FingerprintFindingKind { Advertised, Observed, Inferred, Conflict };
-enum class FingerprintConfidence { Low, Medium };
+enum class FingerprintFindingKind {
+    Advertised,
+    Observed,
+    Inferred,
+    Conflict
+};
+enum class FingerprintConfidence {
+    Low,
+    Medium
+};
 
 struct FingerprintSignatureMatch {
     std::string signature;
