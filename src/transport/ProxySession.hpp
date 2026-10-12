@@ -43,16 +43,8 @@ namespace m1tmc {
 
 class ProxySession : public std::enable_shared_from_this<ProxySession> {
 public:
-    ProxySession(
-        boost::asio::ip::tcp::socket client_socket,
-        boost::asio::io_context& input_output_context,
-        UpstreamTarget upstream_target,
-        ProxyMode proxy_mode,
-        PlayPacketTransformConfig play_packet_transform_config,
-        std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
-        std::shared_ptr<AgentKeyStore> agent_key_store
-    );
-    InterceptionSnapshot interception_snapshot();
+    ProxySession(boost::asio::ip::tcp::socket client, boost::asio::io_context& context, UpstreamTarget target, ProxyMode mode,
+        PlayPacketTransformConfig transforms, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
     void connect_to_server();
     void stop();
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t sequence) const;
@@ -73,49 +65,56 @@ public:
     std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t draft, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage_mutation(std::string_view batch_id, std::size_t index);
 
+    InterceptionSnapshot interception_snapshot();
     std::string interception_command(const InterceptionCommand& command);
     void set_closed_callback(std::function<void()> callback);
     void set_packet_observer(std::function<void(const PlayPacketEvent&)> observer);
     void set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, std::uint64_t session);
 
 private:
-    void observe_fingerprint(const MinecraftFrame& frame);
-    void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
-    void schedule_interception_timeout();
-    void cancel_interception_timeout();
-    std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
+    void handle_server_connect(const boost::system::error_code& error);
     void start_relay();
-    void publish_event(PlayPacketEvent event);
-    void queue_write(PacketDirection direction, std::vector<std::byte> data, std::function<void(const boost::system::error_code&, std::size_t)> completion);
-    void start_write(PacketDirection direction);
+    void close_connection();
+
     void read_from_client();
     void read_from_server();
     void handle_client_read(const boost::system::error_code& error, std::size_t received_byte_count);
     void handle_server_read(const boost::system::error_code& error, std::size_t received_byte_count);
+    std::optional<std::vector<std::byte>> process_client_encryption_boundary(std::span<const std::byte> received_data);
+    void forward_to_client(std::vector<std::byte> data);
+    void forward_to_server(std::vector<std::byte> data);
+    void queue_write(PacketDirection direction, std::vector<std::byte> data, PacketWriteCompletion completion);
+    void start_write(PacketDirection direction);
+    void handle_write_completion(PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write,
+        const boost::system::error_code& error, std::size_t count);
     void handle_server_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
     void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
+
+    void process_initial_client_handshake_data(std::span<const std::byte> received_data);
     void inspect_received_data(std::span<const std::byte> received_data, PacketDirection direction);
-    void inspect_client_status_frame(const MinecraftFrame& frame);
-    void close_connection();
     void disable_frame_inspection();
     void handle_inspection_failure();
     void inspect_client_frame(const MinecraftFrame& frame);
     void inspect_handshake_frame(const MinecraftFrame& frame);
-    void process_server_status_data(std::span<const std::byte> received_data);
-    void forward_server_receive_buffer_to_client(std::size_t received_byte_count);
-    void forward_transformed_server_data_to_client(std::vector<std::byte> transformed_data);
+    void inspect_client_status_frame(const MinecraftFrame& frame);
     void inspect_client_login_frame(const MinecraftFrame& frame);
     void inspect_client_configuration_frame(const MinecraftFrame& frame);
-    void process_initial_client_handshake_data(std::span<const std::byte> received_data);
-    void forward_transformed_client_data_to_server(std::vector<std::byte> transformed_data);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_server_status_frame(const MinecraftFrame& frame);
     void inspect_server_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
     void inspect_server_configuration_frame(const MinecraftFrame& frame);
+    void process_server_status_data(std::span<const std::byte> received_data);
+    std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
     std::optional<std::vector<std::byte>> process_intercepted_data(std::span<const std::byte> plaintext_data, PacketDirection direction);
     std::optional<std::vector<std::byte>> process_agent_encrypted_data(std::span<const std::byte> encrypted_data, PacketDirection direction);
-    std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
+
+    void observe_fingerprint(const MinecraftFrame& frame);
+    void publish_event(PlayPacketEvent event);
+    void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
+    void schedule_interception_timeout();
+    void cancel_interception_timeout();
+    std::string release_interception(std::uint64_t sequence, bool drop, std::string action);
 
     std::function<void()> closed_callback;
     PacketReplacement script_replacement;

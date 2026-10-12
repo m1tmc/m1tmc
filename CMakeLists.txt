@@ -131,6 +131,8 @@ target_link_libraries(m1tmc_core
 add_library(m1tmc_transport STATIC
     src/transport/ProxyServer.cpp
     src/transport/ProxySession.cpp
+    src/transport/ProxySessionRelay.cpp
+    src/transport/ProxySessionProtocol.cpp
     src/transport/ProxySessionInterception.cpp
     src/transport/ProxySessionDrafts.cpp
 )

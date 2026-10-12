@@ -96,19 +96,19 @@ void test_queue_lifecycle() {
     auto first = make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{1}}, {}});
     auto second = make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{2}}, {}});
     require(queue.push(first) && queue.push(second), "Writes should enqueue.");
-    require(queue.begin() == first && !queue.begin(), "Only one write may be active.");
-    queue.complete();
-    require(queue.begin() == second, "Writes must retain FIFO order.");
+    require(queue.begin_write() == first && !queue.begin_write(), "Only one write may be active.");
+    queue.complete_write();
+    require(queue.begin_write() == second, "Writes must retain FIFO order.");
     queue.clear();
     require(second->data == vector<byte>{byte{2}}, "Cancellation must not invalidate an in-flight write buffer.");
-    require(!queue.begin() && queue.can_push(64 * 1024 * 1024), "Clearing must reset queue accounting.");
+    require(!queue.begin_write() && queue.can_push(64 * 1024 * 1024), "Clearing must reset queue accounting.");
     require(!queue.can_push(64 * 1024 * 1024 + 1), "Oversized writes must be rejected.");
     for (int index = 0; index < 128; ++index) {
         require(queue.push(make_shared<PendingPacketWrite>()), "Queue should accept its bounded capacity.");
     }
     require(!queue.can_push(0) && !queue.push(make_shared<PendingPacketWrite>()), "Full queue must reject before encryption.");
-    require(queue.begin() != nullptr && !queue.can_push(0), "Active writes must still count towards capacity.");
-    queue.complete();
+    require(queue.begin_write() != nullptr && !queue.can_push(0), "Active writes must still count towards capacity.");
+    queue.complete_write();
     require(queue.can_push(0), "Completion should release capacity.");
 }
 
@@ -127,13 +127,13 @@ void test_continuous_cipher_order() {
         expected.insert(expected.end(), frame->begin(), frame->end());
     }
     vector<byte> actual;
-    while (const auto write = queue.begin()) {
+    while (const auto write = queue.begin_write()) {
         for (const byte value : write->data) {
             const auto plaintext = decryptor->process(array<byte, 1>{value});
             require(plaintext.has_value(), "Continuous ciphertext should decrypt across fragmented writes.");
             actual.insert(actual.end(), plaintext->begin(), plaintext->end());
         }
-        queue.complete();
+        queue.complete_write();
     }
     require(actual == expected, "Insertion between two packets must preserve cipher state and stream ordering.");
 }
@@ -147,10 +147,10 @@ void test_cancelled_writes() {
     };
     queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{1}}, callback}));
     queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{2}}, callback}));
-    const auto active = queue.begin();
+    const auto active = queue.begin_write();
     queue.cancel(boost::asio::error::operation_aborted);
     queue.cancel(boost::asio::error::operation_aborted);
-    require(failures == 2 && !queue.begin(), "Closing a queue must fail both active and pending writes exactly once.");
+    require(failures == 2 && !queue.begin_write(), "Closing a queue must fail both active and pending writes exactly once.");
     require(active->data == vector<byte>{byte{1}}, "Cancellation must retain the active async-write buffer until its handler releases it.");
     require(queue.can_push(64 * 1024 * 1024), "Cancellation must release queue capacity.");
 }

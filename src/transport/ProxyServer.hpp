@@ -15,10 +15,17 @@
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/system/error_code.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <functional>
 #include <map>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace m1tmc {
 
@@ -61,6 +68,7 @@ private:
     using SessionMap = std::map<std::uint64_t, std::shared_ptr<ProxySession>>;
     std::shared_ptr<ProxySession> active_session(std::uint64_t number) const;
     void accept_client();
+    void handle_client_accept(boost::asio::ip::tcp::socket client, const boost::system::error_code& error);
 
     boost::asio::io_context& context;
     boost::asio::ip::tcp::acceptor acceptor;

@@ -1,420 +1,65 @@
 #include "transport/ProxySession.hpp"
 #include "control/PacketInjection.hpp"
-#include "protocol/HandshakePacketDecoder.hpp"
-#include "protocol/status/StatusPacketDecoder.hpp"
-#include "protocol/login/LoginPacketDecoder.hpp"
-#include "codec/MinecraftFrameEncoder.hpp"
-#include "codec/MinecraftCompression.hpp"
-#include "interception/StatusPacketInterceptor.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "transport/ProxyPolicy.hpp"
-#include "codec/VarInt.hpp"
-#include "protocol/HandshakePacketEncoder.hpp"
-#include "protocol/configuration/ConfigurationPacketDecoder.hpp"
-#include "protocol/MinecraftPacketDecoder.hpp"
-#include "protocol/play/PlayPacketTransformApplier.hpp"
 
-#include <boost/asio/buffer.hpp>
-#include <boost/asio/write.hpp>
+#include <boost/asio/error.hpp>
 
 #include <iostream>
-#include <span>
 #include <syncstream>
 #include <utility>
-#include <string_view>
-#include <memory>
-#include <optional>
-#include <vector>
 
 namespace m1tmc {
 
-using boost::asio::async_write;
-using boost::asio::buffer;
+using boost::asio::error::operation_aborted;
 using boost::asio::io_context;
 using boost::asio::ip::tcp;
 using boost::system::error_code;
-using std::byte;
 using std::cout;
 using std::expected;
+using std::function;
+using std::int32_t;
+using std::move;
+using std::optional;
+using std::osyncstream;
+using std::shared_ptr;
+using std::size_t;
 using std::string;
+using std::string_view;
 using std::uint64_t;
 using std::unexpected;
-using std::move;
-using std::osyncstream;
-using std::size_t;
-using std::shared_ptr;
-using std::span;
-using std::string_view;
-using std::to_string;
-using std::make_shared;
-using std::nullopt;
-using std::optional;
-using std::vector;
-using std::int32_t;
 
-namespace {
-
-constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
-constexpr int32_t LOGIN_ENCRYPTION_PACKET_IDENTIFIER = 0x01;
-constexpr int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
-constexpr int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
-constexpr int32_t SET_COMPRESSION_PACKET_IDENTIFIER = 0x03;
-constexpr int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
-
-string_view get_handshake_intent_name(HandshakeIntent intent) {
-    if (intent == HandshakeIntent::Status) {
-        return "Status";
-    }
-
-    if (intent == HandshakeIntent::Login) {
-        return "Login";
-    }
-
-    return "Transfer";
-}
-
-string_view get_packet_direction_name(PacketDirection direction) {
-    if (direction == PacketDirection::ClientToServer) {
-        return "Client -> server";
-    }
-
-    return "Server -> client";
-}
-
-}
-
-ProxySession::ProxySession(
-    tcp::socket client_socket,
-    io_context& input_output_context,
-    UpstreamTarget upstream_target,
-    ProxyMode proxy_mode,
-    PlayPacketTransformConfig play_packet_transform_config,
-    shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher,
-    shared_ptr<AgentKeyStore> agent_key_store
-) : client_socket(move(client_socket)),
-      server_socket(input_output_context),
-      interception_timer(input_output_context),
-      upstream_target(move(upstream_target)),
-      proxy_mode(proxy_mode),
-      play_packet_transform_config(move(play_packet_transform_config)),
-      play_event_dispatcher(move(play_event_dispatcher)),
-      agent_key_store(move(agent_key_store)) {}
+ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode,
+    PlayPacketTransformConfig transforms, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
+    : client_socket(move(client)), server_socket(context), interception_timer(context), upstream_target(move(target)),
+      proxy_mode(mode), play_packet_transform_config(move(transforms)), play_event_dispatcher(move(events)), agent_key_store(move(keys)) {}
 
 void ProxySession::connect_to_server() {
-    auto current_session = shared_from_this();
-
-    server_socket.async_connect(upstream_target.endpoint, [current_session](const error_code& error) {
-        if (error) {
-            osyncstream(cout) << "Server connection failed: " << error.message() << '\n';
-            current_session->close_connection();
-            return;
-        }
-
-        osyncstream(cout) << "Server connection established.\n";
-        current_session->start_relay();
+    if (connection_closed) {
+        return;
+    }
+    const shared_ptr<ProxySession> session = shared_from_this();
+    server_socket.async_connect(upstream_target.endpoint, [session](const error_code& error) {
+        session->handle_server_connect(error);
     });
+}
+
+void ProxySession::handle_server_connect(const error_code& error) {
+    if (connection_closed) {
+        return;
+    }
+    if (error) {
+        osyncstream(cout) << "Server connection failed: " << error.message() << '\n';
+        close_connection();
+        return;
+    }
+
+    osyncstream(cout) << "Server connection established.\n";
+    start_relay();
 }
 
 void ProxySession::start_relay() {
     read_from_client();
     read_from_server();
-}
-
-void ProxySession::read_from_client() {
-    if (connection_closed) {
-        return;
-    }
-    auto current_session = shared_from_this();
-
-    client_socket.async_read_some(buffer(client_receive_buffer), [current_session](const error_code& error, size_t received_byte_count) {
-        current_session->handle_client_read(error, received_byte_count);
-    });
-}
-
-void ProxySession::read_from_server() {
-    if (connection_closed) {
-        return;
-    }
-    auto current_session = shared_from_this();
-
-    server_socket.async_read_some(buffer(server_receive_buffer), [current_session](const error_code& error, size_t received_byte_count) {
-        current_session->handle_server_read(error, received_byte_count);
-    });
-}
-
-void ProxySession::handle_client_read(const error_code& error, size_t received_byte_count) {
-    if (error) {
-        close_connection();
-        return;
-    }
-
-    const span<const byte> received_data(client_receive_buffer.data(), received_byte_count);
-    if (protocol_state == ProtocolState::Handshake) {
-        process_initial_client_handshake_data(received_data);
-        return;
-    }
-
-    if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
-        auto transformed_data = process_agent_encrypted_data(received_data, PacketDirection::ClientToServer);
-
-        if (!transformed_data) {
-            return;
-        }
-
-        if (transformed_data->empty()) {
-            read_from_client();
-            return;
-        }
-
-        forward_transformed_client_data_to_server(move(*transformed_data));
-        return;
-    }
-
-    const bool agent_encryption_was_enabled = agent_encryption_enabled;
-    inspect_received_data(received_data, PacketDirection::ClientToServer);
-
-    if (connection_closed) {
-        return;
-    }
-
-    if (proxy_mode == ProxyMode::AgentIntercept && !agent_encryption_was_enabled && agent_encryption_enabled) {
-        auto encrypted_trailing_data = client_frame_decoder.take_buffered_data();
-
-        if (!encrypted_trailing_data.empty()) {
-            if (encrypted_trailing_data.size() > received_data.size()) {
-                osyncstream(cout) << "Agent encryption boundary is inconsistent.\n";
-                close_connection();
-                return;
-            }
-
-            osyncstream(cout) << "Agent encryption boundary contained " << encrypted_trailing_data.size() << " trailing encrypted bytes.\n";
-
-            auto reencrypted_trailing_data = process_agent_encrypted_data(encrypted_trailing_data, PacketDirection::ClientToServer);
-
-            if (!reencrypted_trailing_data) {
-                return;
-            }
-
-            const auto plaintext_prefix = received_data.first(received_data.size() - encrypted_trailing_data.size());
-
-            vector<byte> transformed_data;
-            transformed_data.reserve(plaintext_prefix.size() + reencrypted_trailing_data->size());
-            transformed_data.insert(transformed_data.end(), plaintext_prefix.begin(), plaintext_prefix.end());
-            transformed_data.insert(transformed_data.end(), reencrypted_trailing_data->begin(), reencrypted_trailing_data->end());
-            forward_transformed_client_data_to_server(move(transformed_data));
-
-            return;
-        }
-    }
-
-    forward_transformed_client_data_to_server(vector<byte>(client_receive_buffer.begin(), client_receive_buffer.begin() + received_byte_count));
-}
-
-void ProxySession::process_initial_client_handshake_data(span<const byte> received_data) {
-    initial_client_data_buffer.insert(initial_client_data_buffer.end(), received_data.begin(), received_data.end());
-
-    const auto packet_length_result = decode_varint(initial_client_data_buffer);
-
-    if (!packet_length_result) {
-        osyncstream(cout) << "Initial Minecraft Handshake has a malformed packet length.\n";
-        close_connection();
-        return;
-    }
-
-    if (!packet_length_result->has_value()) {
-        read_from_client();
-        return;
-    }
-
-    const auto packet_length = **packet_length_result;
-    if (packet_length.value <= 0 || static_cast<size_t>(packet_length.value) > MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE) {
-        osyncstream(cout) << "Initial Minecraft Handshake packet length is invalid.\n";
-        close_connection();
-        return;
-    }
-
-    const size_t packet_data_size = static_cast<size_t>(packet_length.value);
-    const size_t complete_frame_size = packet_length.encoded_byte_count + packet_data_size;
-    if (initial_client_data_buffer.size() < complete_frame_size) {
-        read_from_client();
-        return;
-    }
-
-    const span<const byte> packet_data(initial_client_data_buffer.data() + packet_length.encoded_byte_count, packet_data_size);
-    const auto handshake_result = decode_handshake_packet(packet_data);
-    if (!handshake_result) {
-        osyncstream(cout) << "Initial Minecraft Handshake could not be decoded.\n";
-        close_connection();
-        return;
-    }
-
-    MinecraftFrame handshake_frame{vector<byte>(packet_data.begin(), packet_data.end())};
-
-    osyncstream(cout) << "Client -> server Minecraft frame: length=" << handshake_frame.packet_data.size() << " bytes.\n";
-    inspect_handshake_frame(handshake_frame);
-    if (connection_closed) {
-        return;
-    }
-
-    HandshakePacket rewritten_handshake = *handshake_result;
-    rewritten_handshake.server_address = upstream_target.host;
-    rewritten_handshake.server_port = upstream_target.port;
-
-    const auto rewritten_packet = encode_handshake_packet(rewritten_handshake);
-    if (!rewritten_packet) {
-        osyncstream(cout) << "Rewritten Minecraft Handshake could not be encoded.\n";
-        close_connection();
-        return;
-    }
-
-    const auto rewritten_frame = encode_minecraft_frame(*rewritten_packet);
-    if (!rewritten_frame) {
-        osyncstream(cout) << "Rewritten Minecraft Handshake frame could not be encoded.\n";
-        close_connection();
-        return;
-    }
-
-    vector<byte> transformed_data = *rewritten_frame;
-
-    const size_t trailing_byte_count = initial_client_data_buffer.size() - complete_frame_size;
-
-    if (trailing_byte_count != 0) {
-        const span<const byte> trailing_data(initial_client_data_buffer.data() + complete_frame_size, trailing_byte_count);
-
-        inspect_received_data(trailing_data, PacketDirection::ClientToServer);
-        if (connection_closed) {
-            return;
-        }
-
-        transformed_data.insert(transformed_data.end(), trailing_data.begin(), trailing_data.end());
-    }
-
-    osyncstream(cout)
-        << "Rewritten upstream Handshake:\n"
-        << "  Server address: " << rewritten_handshake.server_address << '\n'
-        << "  Server port:    " << rewritten_handshake.server_port << '\n';
-
-    initial_client_data_buffer.clear();
-    forward_transformed_client_data_to_server(move(transformed_data));
-}
-
-void ProxySession::handle_server_read(const error_code& error, size_t received_byte_count) {
-    if (error) {
-        close_connection();
-        return;
-    }
-
-    const span<const byte> received_data(server_receive_buffer.data(), received_byte_count);
-
-    if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
-        auto transformed_data = process_agent_encrypted_data(received_data, PacketDirection::ServerToClient);
-
-        if (!transformed_data) {
-            return;
-        }
-
-        if (transformed_data->empty()) {
-            read_from_server();
-            return;
-        }
-
-        forward_transformed_server_data_to_client(move(*transformed_data));
-
-        return;
-    }
-
-    if (proxy_mode == ProxyMode::Relay || proxy_mode == ProxyMode::AgentIntercept) {
-        inspect_received_data(received_data, PacketDirection::ServerToClient);
-        forward_server_receive_buffer_to_client(received_byte_count);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Status) {
-        process_server_status_data(received_data);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Login || protocol_state == ProtocolState::Configuration) {
-        auto forwarded_data = process_intercepted_data(received_data, PacketDirection::ServerToClient);
-        if (!forwarded_data) return;
-        if (forwarded_data->empty()) read_from_server();
-        else forward_transformed_server_data_to_client(move(*forwarded_data));
-        return;
-    }
-
-    inspect_received_data(received_data, PacketDirection::ServerToClient);
-    forward_server_receive_buffer_to_client(received_byte_count);
-}
-
-void ProxySession::handle_server_write(const error_code& error, size_t transferred_byte_count) {
-    if (error) {
-        close_connection();
-        return;
-    }
-
-    client_to_server_byte_count += transferred_byte_count;
-    read_from_client();
-}
-
-void ProxySession::handle_client_write(const error_code& error, size_t transferred_byte_count) {
-    if (error) {
-        close_connection();
-        return;
-    }
-
-    server_to_client_byte_count += transferred_byte_count;
-    read_from_server();
-}
-
-void ProxySession::disable_frame_inspection() {
-    client_frame_inspection_enabled = false;
-    server_frame_inspection_enabled = false;
-    osyncstream(cout) << "Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
-}
-
-void ProxySession::inspect_received_data(span<const byte> received_data, PacketDirection direction) {
-    const bool from_client = direction == PacketDirection::ClientToServer;
-    auto& decoder = from_client ? client_frame_decoder : server_frame_decoder;
-    const auto& inspection_enabled = from_client ? client_frame_inspection_enabled : server_frame_inspection_enabled;
-    if (!inspection_enabled) return;
-
-    const bool encryption_was_enabled = agent_encryption_enabled;
-    const auto direction_name = get_packet_direction_name(direction);
-    decoder.append(received_data);
-
-    while (inspection_enabled) {
-        const auto decoded_frame = decoder.next_frame();
-        if (!decoded_frame) {
-            osyncstream(cout) << direction_name << " Minecraft frame stream could not be decoded.\n";
-            handle_inspection_failure();
-            return;
-        }
-        if (!decoded_frame->has_value()) return;
-
-        const auto& wire_frame = **decoded_frame;
-        if (protocol_state != ProtocolState::Play) {
-            osyncstream(cout) << direction_name << " Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
-        }
-
-        MinecraftFrame decompressed_frame;
-        if (compression_threshold) {
-            auto packet_data = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
-            if (!packet_data) {
-                osyncstream(cout) << direction_name << " compressed Minecraft packet could not be decoded.\n";
-                handle_inspection_failure();
-                return;
-            }
-            decompressed_frame.packet_data = move(*packet_data);
-        }
-
-        const auto& packet_frame = compression_threshold ? decompressed_frame : wire_frame;
-        if (from_client) inspect_client_frame(packet_frame);
-        else inspect_server_frame(packet_frame);
-
-        if (connection_closed || !inspection_enabled) return;
-        if (from_client && !encryption_was_enabled && agent_encryption_enabled) return;
-    }
 }
 
 void ProxySession::stop() {
@@ -428,7 +73,9 @@ void ProxySession::close_connection() {
 
     connection_closed = true;
     mutation_workspace.clear();
-    if (fingerprint_collector) fingerprint_collector->close_session(fingerprint_session);
+    if (fingerprint_collector) {
+        fingerprint_collector->close_session(fingerprint_session);
+    }
     script_replacement.cancel();
     if (replacement_completion) {
         auto completion = move(replacement_completion);
@@ -440,8 +87,8 @@ void ProxySession::close_connection() {
         publish_event(play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes()));
     }
     interception.clear();
-    client_writes.cancel(boost::asio::error::operation_aborted);
-    server_writes.cancel(boost::asio::error::operation_aborted);
+    client_writes.cancel(operation_aborted);
+    server_writes.cancel(operation_aborted);
 
     error_code ignored_error;
     client_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
@@ -449,200 +96,81 @@ void ProxySession::close_connection() {
     server_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
     server_socket.close(ignored_error);
 
-    osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
-    if (closed_callback) closed_callback();
-}
-
-void ProxySession::inspect_client_frame(const MinecraftFrame& frame) {
-    if (protocol_state == ProtocolState::Handshake) {
-        inspect_handshake_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Status) {
-        inspect_client_status_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Login) {
-        inspect_client_login_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Configuration) {
-        inspect_client_configuration_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Play) {
-        inspect_play_frame(frame, PacketDirection::ClientToServer);
+    osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count
+                     << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
+    const function<void()> callback = move(closed_callback);
+    if (callback) {
+        callback();
     }
 }
 
-void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
-    const auto handshake_result = decode_handshake_packet(frame.packet_data);
-
-    if (!handshake_result) {
-        osyncstream(cout) << "Handshake inspection failed because the packet was malformed or unsupported.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    const HandshakePacket& handshake_packet = *handshake_result;
-
-    client_protocol_version = handshake_packet.protocol_version;
-
-    if (!supports_protocol_for_mode(proxy_mode, handshake_packet.protocol_version)) {
-        osyncstream(cout)
-            << "Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
-            << "  Supported protocol: " << MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 << '\n';
-
-        close_connection();
-        return;
-    }
-
-    if (handshake_packet.intent == HandshakeIntent::Status) {
-        protocol_state = ProtocolState::Status;
-    } else {
-        protocol_state = ProtocolState::Login;
-    }
-
-    osyncstream(cout)
-        << "Handshake:\n"
-        << "  Protocol version: " << handshake_packet.protocol_version << '\n'
-        << "  Server address:    " << handshake_packet.server_address << '\n'
-        << "  Server port:       " << handshake_packet.server_port << '\n'
-        << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
-
-    if (proxy_mode == ProxyMode::Relay && !is_supported_interception_protocol(handshake_packet.protocol_version)) {
-        client_frame_inspection_enabled = false;
-        server_frame_inspection_enabled = false;
-
-        osyncstream(cout)
-            << "Relay mode: protocol " << handshake_packet.protocol_version
-            << " is not supported for packet inspection; continuing as raw relay.\n";
-    }
-}
-
-void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
-    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
-
-    if (!packet_type_result) {
-        osyncstream(cout) << "Client -> server Status packet could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_type_result == StatusPacketType::StatusInformation) {
-        const auto status_request_result = decode_status_request_packet(frame.packet_data);
-
-        if (!status_request_result) {
-            osyncstream(cout) << "Client -> server Status Request was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        osyncstream(cout) << "Client -> server STATUS REQUEST\n";
-        return;
-    }
-
-    const auto ping_result = decode_status_ping_packet(frame.packet_data);
-
-    if (!ping_result) {
-        osyncstream(cout) << "Client -> server Status Ping was malformed.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    osyncstream(cout)
-        << "Client -> server STATUS PING\n"
-        << "  Payload: " << ping_result->payload << '\n';
-}
-
-void ProxySession::forward_server_receive_buffer_to_client(size_t received_byte_count) {
-    forward_transformed_server_data_to_client(vector<byte>(server_receive_buffer.begin(), server_receive_buffer.begin() + received_byte_count));
-}
-
-void ProxySession::forward_transformed_server_data_to_client(vector<byte> transformed_data) {
-    queue_write(PacketDirection::ServerToClient, move(transformed_data), [this](const error_code& error, size_t count) { handle_client_write(error, count); });
-}
-
-void ProxySession::forward_transformed_client_data_to_server(vector<byte> transformed_data) {
-    queue_write(PacketDirection::ClientToServer, move(transformed_data), [this](const error_code& error, size_t count) { handle_server_write(error, count); });
-}
-
-void ProxySession::queue_write(PacketDirection direction, vector<byte> data, std::function<void(const error_code&, size_t)> completion) {
-    if (connection_closed) {
-        return;
-    }
-    auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
-    if (!queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{move(data), move(completion)}))) {
-        osyncstream(cout) << "Output queue is full; closing session.\n";
-        close_connection();
-        return;
-    }
-    start_write(direction);
-}
-
-void ProxySession::start_write(PacketDirection direction) {
-    if (connection_closed) {
-        return;
-    }
-    auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
-    auto write = queue.begin();
-    if (!write) {
-        return;
-    }
-    auto current_session = shared_from_this();
-    auto& socket = direction == PacketDirection::ClientToServer ? server_socket : client_socket;
-    async_write(socket, buffer(write->data), [current_session, direction, write](const error_code& error, size_t count) {
-        if (current_session->connection_closed) {
-            return;
-        }
-        auto& completed_queue = direction == PacketDirection::ClientToServer ? current_session->server_writes : current_session->client_writes;
-        completed_queue.complete();
-        write->completion(error, count);
-        if (error) {
-            current_session->close_connection();
-            return;
-        }
-        current_session->start_write(direction);
-    });
+bool ProxySession::is_closed() const {
+    return connection_closed;
 }
 
 SessionSnapshot ProxySession::snapshot(uint64_t number) const {
-    return {number, protocol_state, client_protocol_version, agent_encryption_enabled, can_inject(), compression_threshold, client_to_server_byte_count, server_to_client_byte_count, client_frame_inspection_enabled && server_frame_inspection_enabled};
+    SessionSnapshot result;
+    result.number = number;
+    result.state = protocol_state;
+    result.protocol = client_protocol_version;
+    result.encrypted = agent_encryption_enabled;
+    result.ready = can_inject();
+    result.compression_threshold = compression_threshold;
+    result.client_bytes = client_to_server_byte_count;
+    result.server_bytes = server_to_client_byte_count;
+    result.inspecting = client_frame_inspection_enabled && server_frame_inspection_enabled;
+    return result;
 }
 
 PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& filter) const {
-    return packet_history ? packet_history->snapshot(filter) : PacketHistorySnapshot{};
+    if (!packet_history) {
+        return {};
+    }
+    return packet_history->snapshot(filter);
 }
 
 EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed) const {
-    return entity_tracker ? entity_tracker->snapshot(filter, include_removed) : EntitySnapshot{};
+    if (!entity_tracker) {
+        return {};
+    }
+    return entity_tracker->snapshot(filter, include_removed);
 }
 
 EntityHistorySnapshot ProxySession::entity_history_snapshot(int32_t id, uint64_t generation) const {
-    return entity_tracker ? entity_tracker->history(id, generation) : EntityHistorySnapshot{};
+    if (!entity_tracker) {
+        return {};
+    }
+    return entity_tracker->history(id, generation);
 }
 
 expected<PacketHistoryEntry, string> ProxySession::packet_snapshot(uint64_t sequence) const {
-    if (connection_closed) return unexpected("Session is no longer active.");
-    const auto packet = packet_history ? packet_history->find(sequence) : nullopt;
-    if (!packet) return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+    if (connection_closed) {
+        return unexpected("Session is no longer active.");
+    }
+    optional<PacketHistoryEntry> packet;
+    if (packet_history) {
+        packet = packet_history->find(sequence);
+    }
+    if (!packet) {
+        return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+    }
     return *packet;
 }
 
 void ProxySession::enable_history() {
-    if (!packet_history) packet_history.emplace();
-    if (!entity_tracker) entity_tracker.emplace();
+    if (!packet_history) {
+        packet_history.emplace();
+    }
+    if (!entity_tracker) {
+        entity_tracker.emplace();
+    }
 }
 
-void ProxySession::set_closed_callback(std::function<void()> callback) {
+void ProxySession::set_closed_callback(function<void()> callback) {
     closed_callback = move(callback);
 }
 
-void ProxySession::set_packet_observer(std::function<void(const PlayPacketEvent&)> observer) {
+void ProxySession::set_packet_observer(function<void(const PlayPacketEvent&)> observer) {
     packet_observer = move(observer);
 }
 
@@ -652,7 +180,9 @@ void ProxySession::set_fingerprint_collector(shared_ptr<FingerprintCollector> co
 }
 
 void ProxySession::observe_fingerprint(const MinecraftFrame& frame) {
-    if (!fingerprint_collector) return;
+    if (!fingerprint_collector) {
+        return;
+    }
     FingerprintSource source;
     source.session = fingerprint_session;
     source.context = {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient};
@@ -660,10 +190,18 @@ void ProxySession::observe_fingerprint(const MinecraftFrame& frame) {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
-    if (fingerprint_collector) fingerprint_collector->record_play(event, fingerprint_session);
-    if (entity_tracker) entity_tracker->record(event);
-    if (packet_observer) packet_observer(event);
-    if (event.delivery && event.delivery->held_sequence) last_interception_write = event.delivery;
+    if (fingerprint_collector) {
+        fingerprint_collector->record_play(event, fingerprint_session);
+    }
+    if (entity_tracker) {
+        entity_tracker->record(event);
+    }
+    if (packet_observer) {
+        packet_observer(event);
+    }
+    if (event.delivery && event.delivery->held_sequence) {
+        last_interception_write = event.delivery;
+    }
     if (event.interception) {
         last_interception_decision = event.interception;
         last_interception_decision->replacement.reset();
@@ -677,25 +215,26 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     }
 }
 
-bool ProxySession::is_closed() const {
-    return connection_closed;
-}
-
 bool ProxySession::can_inject() const {
-    return !connection_closed && proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled && protocol_state == ProtocolState::Play && client_protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    if (connection_closed || proxy_mode != ProxyMode::AgentIntercept || !agent_encryption_enabled) {
+        return false;
+    }
+    return protocol_state == ProtocolState::Play && client_protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 }
 
 expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
     if (!can_inject()) {
         return unexpected("Injection requires an active encrypted protocol-772 Play session.");
     }
-    if (interception.blocks(direction)) return unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
+    if (interception.blocks(direction)) {
+        return unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
+    }
     const PacketContext context{*client_protocol_version, protocol_state, direction};
     auto frame = encode_injected_packet(packet, context, compression_threshold);
     if (!frame) {
         return unexpected(frame.error());
     }
-    auto& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
     if (!queue.can_push(frame->size())) {
         return unexpected("Injection rejected: output queue is full.");
     }
@@ -717,583 +256,6 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
         publish_event(play_event_source.make_delivery_event(send_sequence, context, identifier, !error, error ? error.message() : ""));
     });
     return send_sequence;
-}
-
-void ProxySession::process_server_status_data(span<const byte> received_data) {
-    server_frame_decoder.append(received_data);
-
-    vector<byte> transformed_data;
-
-    while (true) {
-        const auto decoded_frame = server_frame_decoder.next_frame();
-
-        if (!decoded_frame) {
-            osyncstream(cout) << "Server -> client Status frame stream could not be decoded.\n";
-            close_connection();
-            return;
-        }
-
-        if (!decoded_frame->has_value()) {
-            break;
-        }
-
-        const MinecraftFrame& frame = **decoded_frame;
-
-        osyncstream(cout) << "Server -> client Minecraft frame: length=" << frame.packet_data.size() << " bytes.\n";
-
-        auto transformed_packet_data = process_server_status_frame(frame);
-
-        if (!transformed_packet_data) {
-            close_connection();
-            return;
-        }
-
-        const auto encoded_frame = encode_minecraft_frame(*transformed_packet_data);
-
-        if (!encoded_frame) {
-            osyncstream(cout) << "Server -> client Status frame could not be encoded.\n";
-            close_connection();
-            return;
-        }
-
-        transformed_data.insert(transformed_data.end(), encoded_frame->begin(), encoded_frame->end());
-    }
-
-    if (transformed_data.empty()) {
-        read_from_server();
-        return;
-    }
-
-    forward_transformed_server_data_to_client(move(transformed_data));
-}
-
-optional<vector<byte>> ProxySession::process_server_status_frame(const MinecraftFrame& frame) {
-    observe_fingerprint(frame);
-    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
-
-    if (!packet_type_result) {
-        osyncstream(cout) << "Server -> client Status packet could not be decoded.\n";
-        return nullopt;
-    }
-
-    if (*packet_type_result == StatusPacketType::Ping) {
-        const auto pong_result = decode_status_ping_packet(frame.packet_data);
-
-        if (!pong_result) {
-            osyncstream(cout) << "Server -> client Status Pong was malformed.\n";
-            return nullopt;
-        }
-
-        osyncstream(cout)
-            << "Server -> client STATUS PONG\n"
-            << "  Payload: " << pong_result->payload << '\n';
-
-        return frame.packet_data;
-    }
-
-    const auto status_response_result = decode_status_response_packet(frame.packet_data);
-
-    if (!status_response_result) {
-        osyncstream(cout) << "Server -> client Status Response was malformed.\n";
-        return nullopt;
-    }
-
-    osyncstream(cout)
-        << "Server -> client STATUS RESPONSE\n"
-        << "  Original JSON: " << status_response_result->response_json << '\n';
-
-    const auto interception_result = intercept_server_status_packet(frame.packet_data, STATUS_DESCRIPTION_OVERRIDE);
-
-    if (!interception_result) {
-        osyncstream(cout) << "Server -> client Status Response interception failed.\n";
-        return nullopt;
-    }
-
-    if (!interception_result->has_value()) {
-        return frame.packet_data;
-    }
-
-    const auto modified_status_response = decode_status_response_packet(**interception_result);
-
-    if (modified_status_response) {
-        osyncstream(cout) << "  Modified JSON: " << modified_status_response->response_json << '\n';
-    }
-
-    return **interception_result;
-}
-
-void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
-    const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
-
-    if (!packet_identifier) {
-        osyncstream(cout) << "Client -> server Login packet identifier could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_identifier == 0x00) {
-        const auto login_start = decode_login_start_packet(frame.packet_data);
-
-        if (!login_start) {
-            osyncstream(cout) << "Client -> server Login Start was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        if (entity_tracker) entity_tracker->set_local_profile(login_start->username, login_start->player_uuid);
-
-        osyncstream(cout)
-            << "Client -> server LOGIN START\n"
-            << "  Username: " << login_start->username << '\n'
-            << "  UUID:     16 bytes\n";
-
-        return;
-    }
-
-    if (*packet_identifier == LOGIN_ENCRYPTION_PACKET_IDENTIFIER) {
-        if (proxy_mode == ProxyMode::OfflineIntercept) {
-            osyncstream(cout) << "Unexpected Encryption Response from local client while interception is enabled.\n";
-            close_connection();
-            return;
-        }
-
-        const auto encryption_response = decode_encryption_response_packet(frame.packet_data);
-
-        if (!encryption_response) {
-            osyncstream(cout) << "Client -> server Encryption Response was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        if (!relay_encryption_request_received) {
-            osyncstream(cout) << "Client sent Encryption Response before the server requested encryption.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        osyncstream(cout)
-            << "Client -> server ENCRYPTION RESPONSE\n"
-            << "  Encrypted shared secret: "
-            << encryption_response->encrypted_shared_secret.size()
-            << " bytes\n"
-            << "  Encrypted verify token:  "
-            << encryption_response->encrypted_verify_token.size()
-            << " bytes\n";
-
-        if (proxy_mode == ProxyMode::Relay) {
-            client_frame_inspection_enabled = false;
-            server_frame_inspection_enabled = false;
-
-            osyncstream(cout)
-                << "Relay mode: encryption begins after this packet; "
-                << "subsequent traffic will be relayed without packet inspection.\n";
-
-            return;
-        }
-
-        if (!agent_key_store) {
-            osyncstream(cout) << "Agent interception has no AES key store.\n";
-            close_connection();
-            return;
-        }
-
-        const auto fingerprint = fingerprint_agent_secret(encryption_response->encrypted_shared_secret);
-        if (!fingerprint) {
-            osyncstream(cout) << "Could not fingerprint the login's encrypted secret.\n";
-            close_connection();
-            return;
-        }
-        auto agent_key = agent_key_store->take(*fingerprint);
-
-        if (!agent_key) {
-            osyncstream(cout) << "No matching agent secret for this login. Check that the M1K2 Java agent is loaded and connected to this proxy.\n";
-            close_connection();
-            return;
-        }
-
-        auto client_decryptor = AesCfb8Cipher::create_decryptor(agent_key->shared_secret);
-        auto server_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
-        auto server_decryptor = AesCfb8Cipher::create_decryptor(agent_key->shared_secret);
-        auto client_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
-
-        if (!client_decryptor || !server_encryptor || !server_decryptor || !client_encryptor) {
-            osyncstream(cout) << "Agent AES-128-CFB8 cipher initialization failed.\n";
-            close_connection();
-            return;
-        }
-
-        agent_client_decryptor.emplace(move(*client_decryptor));
-        agent_server_encryptor.emplace(move(*server_encryptor));
-        agent_server_decryptor.emplace(move(*server_decryptor));
-        agent_client_encryptor.emplace(move(*client_encryptor));
-
-        agent_encryption_enabled = true;
-        osyncstream(cout) << "Agent AES-128-CFB8 transparent re-encryption enabled for JVM PID " << agent_key->process_identifier << ".\n";
-        return;
-    }
-
-    if (*packet_identifier == LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER) {
-        if (!login_success_received) {
-            osyncstream(cout) << "Client sent Login Acknowledged before Login Success.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        if (frame.packet_data.size() != 1) {
-            osyncstream(cout) << "Client -> server Login Acknowledged was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-        protocol_state = ProtocolState::Configuration;
-        osyncstream(cout) << "Client -> server LOGIN ACKNOWLEDGED\n" << "Protocol state: Login -> Configuration\n";
-        return;
-    }
-
-    osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
-}
-
-void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& frame) {
-    const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
-
-    if (!packet_identifier) {
-        osyncstream(cout) << "Client -> server Configuration packet identifier could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
-        return;
-    }
-
-    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data);
-
-    if (!finish_configuration) {
-        osyncstream(cout) << "Client -> server Finish Configuration was malformed.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (!finish_configuration_received) {
-        osyncstream(cout) << "Client sent Finish Configuration before the server requested it.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    protocol_state = ProtocolState::Play;
-
-    osyncstream(cout) << "Client -> server FINISH CONFIGURATION\n" << "Protocol state: Configuration -> Play\n";
-}
-
-void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction) {
-    auto packet = decode_minecraft_packet(frame.packet_data);
-    if (!packet) {
-        osyncstream(cout) << get_packet_direction_name(direction) << " Play packet could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    auto event = play_event_source.make_event(move(*packet), PacketContext{client_protocol_version.value_or(-1), protocol_state, direction}, play_packet_transform_config, false);
-    const bool failed = event.decode_error.has_value();
-    publish_event(move(event));
-    if (failed) {
-        handle_inspection_failure();
-    }
-}
-
-void ProxySession::handle_inspection_failure() {
-    if (is_inspection_failure_fatal(proxy_mode)) {
-        close_connection();
-        return;
-    }
-
-    disable_frame_inspection();
-}
-
-void ProxySession::inspect_server_frame(const MinecraftFrame& frame) {
-    if (protocol_state == ProtocolState::Status) {
-        inspect_server_status_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Login) {
-        inspect_server_login_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Configuration) {
-        inspect_server_configuration_frame(frame);
-        return;
-    }
-
-    if (protocol_state == ProtocolState::Play) {
-        inspect_play_frame(frame, PacketDirection::ServerToClient);
-    }
-}
-
-void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
-    const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
-
-    if (!packet_identifier) {
-        osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_identifier == LOGIN_ENCRYPTION_PACKET_IDENTIFIER) {
-        if (proxy_mode == ProxyMode::OfflineIntercept) {
-            osyncstream(cout) << "Offline interception cannot continue because the server requested online-mode encryption.\n";
-            close_connection();
-            return;
-        }
-
-        const auto encryption_request = decode_encryption_request_packet(frame.packet_data);
-
-        if (!encryption_request) {
-            osyncstream(cout) << "Server -> client Encryption Request was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        if (relay_encryption_request_received) {
-            osyncstream(cout) << "Server sent Encryption Request more than once.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        relay_encryption_request_received = true;
-
-        osyncstream(cout)
-            << "Server -> client ENCRYPTION REQUEST\n"
-            << "  Server ID:           \"" << encryption_request->server_identifier << "\"\n"
-            << "  Public key:          " << encryption_request->public_key.size() << " bytes\n"
-            << "  Verify token:        " << encryption_request->verify_token.size() << " bytes\n"
-            << "  Should authenticate: " << (encryption_request->should_authenticate ? "yes" : "no") << '\n';
-
-        return;
-    }
-
-    if (*packet_identifier == SET_COMPRESSION_PACKET_IDENTIFIER) {
-        if (set_compression_received) {
-            osyncstream(cout) << "Server sent Set Compression more than once.\n";
-            handle_inspection_failure();
-            return;
-        }
-        const auto set_compression = decode_set_compression_packet(frame.packet_data);
-
-        if (!set_compression) {
-            osyncstream(cout) << "Server -> client Set Compression was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-        set_compression_received = true;
-
-        if (set_compression->threshold < 0) {
-            compression_threshold.reset();
-            osyncstream(cout) << "Server -> client SET COMPRESSION: disabled\n";
-        } else {
-            compression_threshold = set_compression->threshold;
-            osyncstream(cout) << "Server -> client SET COMPRESSION\n  Threshold: " << *compression_threshold << " bytes\n";
-        }
-
-        return;
-    }
-
-    if (*packet_identifier == LOGIN_SUCCESS_PACKET_IDENTIFIER) {
-        login_success_received = true;
-        osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
-    }
-}
-
-void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& frame) {
-    observe_fingerprint(frame);
-    const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
-
-    if (!packet_identifier) {
-        osyncstream(cout) << "Server -> client Configuration packet identifier could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
-        return;
-    }
-
-    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data);
-
-    if (!finish_configuration) {
-        osyncstream(cout) << "Server -> client Finish Configuration was malformed.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (finish_configuration_received) {
-        osyncstream(cout) << "Server sent Finish Configuration more than once.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    finish_configuration_received = true;
-    osyncstream(cout) << "Server -> client FINISH CONFIGURATION\n";
-}
-
-void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
-    observe_fingerprint(frame);
-    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
-
-    if (!packet_type_result) {
-        osyncstream(cout) << "Server -> client Status packet could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_type_result == StatusPacketType::Ping) {
-        const auto pong_result = decode_status_ping_packet(frame.packet_data);
-
-        if (!pong_result) {
-            osyncstream(cout) << "Server -> client Status Pong was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        osyncstream(cout)
-            << "Server -> client STATUS PONG\n"
-            << "  Payload: " << pong_result->payload << '\n';
-
-        return;
-    }
-
-    const auto status_response_result = decode_status_response_packet(frame.packet_data);
-
-    if (!status_response_result) {
-        osyncstream(cout) << "Server -> client Status Response was malformed.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    osyncstream(cout)
-        << "Server -> client STATUS RESPONSE\n"
-        << "  JSON: " << status_response_result->response_json << '\n';
-}
-
-optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> plaintext_data, PacketDirection direction) {
-    const bool from_client = direction == PacketDirection::ClientToServer;
-    auto& decoder = from_client ? client_frame_decoder : server_frame_decoder;
-    const auto& inspection_enabled = from_client ? client_frame_inspection_enabled : server_frame_inspection_enabled;
-    const auto direction_name = get_packet_direction_name(direction);
-    decoder.append(plaintext_data);
-    vector<byte> output;
-
-    while (true) {
-        const auto decoded_frame = decoder.next_frame();
-        if (!decoded_frame) {
-            osyncstream(cout) << direction_name << " Minecraft frame stream could not be decoded.\n";
-            handle_inspection_failure();
-            return nullopt;
-        }
-        if (!decoded_frame->has_value()) return output;
-
-        const auto& wire_frame = **decoded_frame;
-        const auto frame_state = protocol_state;
-        const auto frame_compression = compression_threshold;
-        if (frame_state != ProtocolState::Play && interception.blocks(direction)) {
-            close_connection();
-            return nullopt;
-        }
-
-        MinecraftFrame decompressed_frame;
-        if (frame_compression) {
-            auto packet_data = decode_compressed_packet(wire_frame.packet_data, *frame_compression);
-            if (!packet_data) {
-                osyncstream(cout) << direction_name << " compressed Minecraft packet could not be decoded.\n";
-                handle_inspection_failure();
-                return nullopt;
-            }
-            decompressed_frame.packet_data = move(*packet_data);
-        }
-        const auto& packet_frame = frame_compression ? decompressed_frame : wire_frame;
-        if (connection_closed || !inspection_enabled) return nullopt;
-
-        if (frame_state != ProtocolState::Play) {
-            osyncstream(cout) << direction_name << " Minecraft frame: length=" << wire_frame.packet_data.size() << " bytes.\n";
-            if (from_client) inspect_client_frame(packet_frame);
-            else inspect_server_frame(packet_frame);
-            if (connection_closed || !inspection_enabled) return nullopt;
-
-            const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
-            if (!encoded_frame) {
-                osyncstream(cout) << direction_name << " Minecraft frame could not be encoded.\n";
-                close_connection();
-                return nullopt;
-            }
-            output.insert(output.end(), encoded_frame->begin(), encoded_frame->end());
-            continue;
-        }
-
-        auto packet = decode_minecraft_packet(packet_frame.packet_data);
-        if (!packet) {
-            osyncstream(cout) << direction_name << " Play packet could not be decoded for transformation.\n";
-            handle_inspection_failure();
-            return nullopt;
-        }
-
-        const PacketContext context{client_protocol_version.value_or(-1), frame_state, direction};
-        auto event = play_event_source.make_event(move(*packet), context, play_packet_transform_config, true);
-        if (event.decode_error || event.transform_error) {
-            publish_event(move(event));
-            handle_inspection_failure();
-            return nullopt;
-        }
-
-        auto transformed_packet = apply_play_packet_transform(wire_frame.packet_data, *event.transform, frame_compression);
-        if (!transformed_packet) {
-            event.apply_error = transformed_packet.error();
-            publish_event(move(event));
-            close_connection();
-            return nullopt;
-        }
-        if (!transformed_packet->has_value()) {
-            publish_event(move(event));
-            continue;
-        }
-
-        auto encoded_frame = encode_minecraft_frame(**transformed_packet);
-        if (!encoded_frame) {
-            osyncstream(cout) << direction_name << " transformed Minecraft frame could not be encoded.\n";
-            close_connection();
-            return nullopt;
-        }
-        stage_interception(move(event), move(*encoded_frame), output);
-    }
-}
-
-optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byte> encrypted_data, PacketDirection direction) {
-    const bool from_client = direction == PacketDirection::ClientToServer;
-    auto& decryptor = from_client ? agent_client_decryptor : agent_server_decryptor;
-    auto& encryptor = from_client ? agent_server_encryptor : agent_client_encryptor;
-    const auto direction_name = get_packet_direction_name(direction);
-    if (!decryptor || !encryptor) {
-        osyncstream(cout) << direction_name << " agent encryption path is missing a cipher.\n";
-        close_connection();
-        return nullopt;
-    }
-
-    auto plaintext = decryptor->process(encrypted_data);
-    if (!plaintext) {
-        osyncstream(cout) << direction_name << " agent decryption failed.\n";
-        close_connection();
-        return nullopt;
-    }
-
-    auto forwarded_data = process_intercepted_data(*plaintext, direction);
-    if (!forwarded_data) return nullopt;
-
-    auto encrypted_output = encryptor->process(*forwarded_data);
-    if (!encrypted_output) {
-        osyncstream(cout) << direction_name << " agent re-encryption failed.\n";
-        close_connection();
-        return nullopt;
-    }
-    return move(*encrypted_output);
 }
 
 }

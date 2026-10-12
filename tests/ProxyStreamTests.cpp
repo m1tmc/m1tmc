@@ -38,6 +38,7 @@ using m1tmc::InterceptionAction;
 using m1tmc::MinecraftPacket;
 using m1tmc::MinecraftSharedSecret;
 using m1tmc::PacketDirection;
+using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
@@ -60,6 +61,7 @@ using std::size_t;
 using std::span;
 using std::string;
 using std::string_view;
+using std::uint64_t;
 using std::vector;
 
 constexpr MinecraftSharedSecret SECRET{byte{1}, byte{2}, byte{3}, byte{4}};
@@ -100,14 +102,15 @@ struct Fixture {
     io_context context;
     tcp::acceptor upstream{context, {address_v4::loopback(), 0}};
     shared_ptr<AgentKeyStore> keys = make_shared<AgentKeyStore>();
-    ProxyServer server{context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::AgentIntercept, {Difficulty::Hard, 2}, {}, keys};
+    ProxyServer server;
     tcp::socket client{context}, peer{context};
     AesCfb8Cipher client_encryptor = AesCfb8Cipher::create_encryptor(SECRET).value();
     AesCfb8Cipher peer_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
     AesCfb8Cipher peer_encryptor = AesCfb8Cipher::create_encryptor(SECRET).value();
     AesCfb8Cipher client_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
 
-    Fixture() {
+    Fixture(ProxyMode mode = ProxyMode::AgentIntercept)
+        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, {Difficulty::Hard, 2}, {}, keys) {
         server.enable_history();
         server.start();
         bool connected = false;
@@ -210,6 +213,33 @@ struct Fixture {
     }
 };
 
+void test_raw_relay_bidirectional() {
+    Fixture fixture(ProxyMode::Relay);
+    const auto handshake = encode_handshake_packet({999, "local.invalid", 25565, HandshakeIntent::Login}).value();
+    const auto frame = encode_minecraft_frame(handshake).value();
+    const auto rewritten = encode_handshake_packet({999, "127.0.0.1", fixture.upstream.local_endpoint().port(), HandshakeIntent::Login}).value();
+    const auto expected_handshake = encode_minecraft_frame(rewritten).value();
+    const vector<byte> client_data(200000, byte{0xff});
+    const vector<byte> server_data(200000, byte{0xfe});
+
+    write(fixture.client, buffer(frame.data(), 1));
+    fixture.context.restart();
+    fixture.context.run_for(milliseconds(5));
+    require(fixture.peer.available() == 0, "A fragmented handshake must remain buffered until it is complete.");
+    write(fixture.client, buffer(joined(span<const byte>(frame).subspan(1), client_data)));
+    const vector<byte> expected_client_data = joined(expected_handshake, client_data);
+    require(fixture.receive(fixture.peer, expected_client_data.size()) == expected_client_data, "Raw relay must rewrite only the handshake and preserve a client stream larger than the receive buffer.");
+
+    write(fixture.peer, buffer(server_data));
+    require(fixture.receive(fixture.client, server_data.size()) == server_data, "Raw relay must preserve a server stream larger than the receive buffer.");
+    fixture.until([&] {
+        const auto snapshot = fixture.server.session_snapshots().front();
+        return snapshot.client_bytes == expected_client_data.size() && snapshot.server_bytes == server_data.size();
+    });
+    const auto snapshot = fixture.server.session_snapshots().front();
+    require(snapshot.protocol == 999 && !snapshot.inspecting && !snapshot.ready, "An unsupported relay protocol must remain connected without inspection or injection.");
+}
+
 void test_encrypted_stream_and_interception() {
     Fixture fixture;
     fixture.enter_play();
@@ -280,9 +310,43 @@ void test_duplicate_compression_closes_session() {
     fixture.until([&] { return fixture.server.session_snapshots().empty(); });
 }
 
+void test_shutdown_with_pending_writes() {
+    vector<PlayPacketEvent> receipts;
+    Fixture fixture;
+    fixture.enter_play();
+    fixture.server.set_packet_observer([&receipts](uint64_t number, const PlayPacketEvent& event) {
+        require(number == 1, "Write receipts must retain their session number during shutdown.");
+        if (event.delivery) {
+            receipts.push_back(event);
+        }
+    });
+
+    vector<uint64_t> sequences;
+    for (int slot = 0; slot < 3; ++slot) {
+        const auto queued = fixture.server.script_send(1, {0x34, {byte{0}, static_cast<byte>(slot)}}, C2S);
+        require(queued.has_value(), "The fixture must queue each injection before shutdown.");
+        sequences.push_back(*queued);
+    }
+    require(receipts.empty(), "Queueing writes must not report completed socket writes.");
+
+    fixture.server.stop();
+    require(fixture.server.session_snapshots().empty(), "Shutdown must remove the session before late I/O callbacks run.");
+    require(receipts.size() == sequences.size(), "Shutdown must issue one cancellation receipt for each active or pending write.");
+    for (size_t index = 0; index < receipts.size(); ++index) {
+        const auto& delivery = *receipts[index].delivery;
+        require(delivery.send_sequence == sequences[index] && !delivery.written && !delivery.error.empty(), "Cancelled writes must retain their sequence and must not claim a confirmed socket write.");
+    }
+
+    fixture.context.restart();
+    fixture.context.run();
+    require(receipts.size() == sequences.size() && fixture.server.session_snapshots().empty(), "Late write completions must not duplicate receipts or restore a closed session.");
+}
+
 }
 
 int main() {
+    test_raw_relay_bidirectional();
     test_encrypted_stream_and_interception();
     test_duplicate_compression_closes_session();
+    test_shutdown_with_pending_writes();
 }

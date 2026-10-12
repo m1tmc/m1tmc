@@ -56,20 +56,20 @@ void test_interception_write_receipts() {
     };
     const auto first = enqueue(42);
     require(receipts.empty(), "Queueing a release must not claim that it was written.");
-    const auto active = queue.begin();
-    queue.complete();
+    const auto active = queue.begin_write();
+    queue.complete_write();
     active->completion({}, active->data.size());
     require(receipts.size() == 1 && receipts[0].delivery->written && receipts[0].delivery->held_sequence == 42, "Successful completion must identify the held packet.");
     require(receipts[0].delivery->send_sequence == first.sequence && receipts[0].sequence > first.sequence && receipts[0].session_id == first.session_id, "Receipt must correlate with its release event using a distinct event sequence.");
     const auto second = enqueue(100);
     const auto third = enqueue(200);
-    const auto cancelled_active = queue.begin();
+    const auto cancelled_active = queue.begin_write();
     queue.cancel(boost::asio::error::operation_aborted);
     queue.cancel(boost::asio::error::operation_aborted);
     require(receipts.size() == 3, "Disconnect must fail active and pending releases once each.");
     require(!receipts[1].delivery->written && !receipts[2].delivery->written && !receipts[1].delivery->error.empty(), "Cancelled releases must report failure rather than delivery.");
     require(receipts[1].delivery->send_sequence == second.sequence && receipts[2].delivery->send_sequence == third.sequence, "Cancellation receipts must retain their own release identities.");
-    require(cancelled_active->data.size() == 2 && !queue.begin(), "Cancellation must preserve the active buffer lifetime and empty the queue.");
+    require(cancelled_active->data.size() == 2 && !queue.begin_write(), "Cancellation must preserve the active buffer lifetime and empty the queue.");
 }
 
 void test_source_identity_order_and_outcomes() {

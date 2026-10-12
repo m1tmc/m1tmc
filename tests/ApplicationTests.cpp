@@ -1,27 +1,44 @@
 #include "app/ProxyOptions.hpp"
 #include "transport/ProxyServer.hpp"
+#include "transport/ProxySession.hpp"
 
+#include <boost/asio/buffer.hpp>
+
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 
 namespace {
 
 using boost::asio::io_context;
+using boost::asio::buffer;
 using boost::asio::ip::address_v4;
 using boost::asio::ip::tcp;
+using boost::system::error_code;
 using m1tmc::DraftAction;
 using m1tmc::InterceptionAction;
 using m1tmc::InterceptionCommand;
 using m1tmc::PacketDirection;
 using m1tmc::PlayLogMode;
+using m1tmc::PlayPacketTransformConfig;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
+using m1tmc::ProxySession;
+using m1tmc::UpstreamTarget;
 using m1tmc::parse_proxy_options;
 using std::string;
 using std::string_view;
+using std::array;
+using std::byte;
+using std::make_shared;
+using std::move;
+using std::size_t;
+using std::weak_ptr;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
@@ -117,10 +134,85 @@ void test_destroy_pending_accept() {
     context.run();
 }
 
+void test_stopped_session_connect() {
+    io_context context;
+    tcp::acceptor listener(context, {address_v4::loopback(), 0});
+    tcp::socket client(context), accepted(context);
+    client.connect(listener.local_endpoint());
+    listener.accept(accepted);
+
+    auto session = make_shared<ProxySession>(move(accepted), context,
+        UpstreamTarget{"127.0.0.1", listener.local_endpoint().port(), listener.local_endpoint()}, ProxyMode::Relay,
+        PlayPacketTransformConfig{}, nullptr, nullptr);
+    const weak_ptr<ProxySession> lifetime = session;
+    int closures = 0;
+    session->set_closed_callback([&closures] { ++closures; });
+    session->stop();
+    session->stop();
+    session->connect_to_server();
+    session.reset();
+
+    require(lifetime.expired() && closures == 1, "Connecting a stopped session must not schedule I/O or retain the session.");
+    context.run();
+    require(closures == 1, "Shutdown must notify the owner only once.");
+}
+
+void test_failed_upstream_connection() {
+    io_context context;
+    tcp::acceptor refused(context, {address_v4::loopback(), 0});
+    const auto target = refused.local_endpoint();
+    refused.close();
+    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", target.port(), target}, ProxyMode::Relay, {}, {}, {});
+    server.start();
+
+    tcp::socket client(context);
+    client.connect(server.listen_endpoint());
+    array<byte, 1> data{};
+    bool disconnected = false;
+    client.async_read_some(buffer(data), [&disconnected](const error_code& error, size_t) {
+        require(static_cast<bool>(error), "An unavailable upstream must close the accepted client connection.");
+        disconnected = true;
+    });
+    wait_until(context, [&disconnected] { return disconnected; });
+    require(server.session_snapshots().empty(), "A failed upstream connection must leave no active session.");
+    server.stop();
+    server.start();
+    context.restart();
+    context.run();
+    require(server.session_snapshots().empty(), "Starting a stopped server must not schedule new accepts.");
+}
+
+void test_destroy_connected_server() {
+    io_context context;
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    tcp::socket client(context), peer(context);
+    {
+        ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
+        server.start();
+        bool connected = false;
+        upstream.async_accept(peer, [&connected](const error_code& error) {
+            require(!error, "The fixture upstream must accept before server destruction.");
+            connected = true;
+        });
+        client.connect(server.listen_endpoint());
+        wait_until(context, [&] { return connected && server.session_snapshots().size() == 1; });
+    }
+
+    context.restart();
+    context.run();
+    array<byte, 1> data{};
+    error_code error;
+    client.read_some(buffer(data), error);
+    require(static_cast<bool>(error), "Destroying a connected server must close the client after pending callbacks are drained.");
+}
+
 }
 
 int main() {
     test_options();
     test_session_ownership();
     test_destroy_pending_accept();
+    test_stopped_session_connect();
+    test_failed_upstream_connection();
+    test_destroy_connected_server();
 }

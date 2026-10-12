@@ -11,15 +11,17 @@
 
 namespace m1tmc {
 
+using PacketWriteCompletion = std::function<void(const boost::system::error_code&, std::size_t)>;
+
 struct PendingPacketWrite {
     std::vector<std::byte> data;
-    std::function<void(const boost::system::error_code&, std::size_t)> completion;
+    PacketWriteCompletion completion;
 };
 
 class PacketWriteQueue {
 public:
     bool can_push(std::size_t size) const {
-        return entries.size() < 128 && size <= 64 * 1024 * 1024 - queued_bytes;
+        return entries.size() < MAXIMUM_QUEUED_WRITES && size <= MAXIMUM_QUEUED_BYTES - queued_bytes;
     }
 
     bool push(std::shared_ptr<PendingPacketWrite> write) {
@@ -31,43 +33,47 @@ public:
         return true;
     }
 
-    std::shared_ptr<PendingPacketWrite> begin() {
-        if (active || entries.empty()) {
+    std::shared_ptr<PendingPacketWrite> begin_write() {
+        if (write_in_progress || entries.empty()) {
             return {};
         }
-        active = true;
+        write_in_progress = true;
         return entries.front();
     }
 
-    void complete() {
-        if (!active || entries.empty()) {
+    void complete_write() {
+        if (!write_in_progress || entries.empty()) {
             return;
         }
         queued_bytes -= entries.front()->data.size();
         entries.pop_front();
-        active = false;
+        write_in_progress = false;
     }
 
     void cancel(const boost::system::error_code& error) {
         std::deque<std::shared_ptr<PendingPacketWrite>> cancelled;
         cancelled.swap(entries);
         queued_bytes = 0;
-        active = false;
+        write_in_progress = false;
         for (const auto& write : cancelled) {
-            if (write->completion) write->completion(error, 0);
+            if (write->completion) {
+                write->completion(error, 0);
+            }
         }
     }
 
     void clear() {
         entries.clear();
         queued_bytes = 0;
-        active = false;
+        write_in_progress = false;
     }
 
 private:
+    static constexpr std::size_t MAXIMUM_QUEUED_WRITES = 128;
+    static constexpr std::size_t MAXIMUM_QUEUED_BYTES = 64 * 1024 * 1024;
     std::deque<std::shared_ptr<PendingPacketWrite>> entries;
     std::size_t queued_bytes = 0;
-    bool active = false;
+    bool write_in_progress = false;
 };
 
 }
