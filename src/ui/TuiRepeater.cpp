@@ -29,11 +29,19 @@ using std::uint64_t;
 using std::unexpected;
 using std::vector;
 
+namespace {
+
+constexpr size_t MAXIMUM_HEX_INPUT_CHARACTERS = 128 * 1024;
+constexpr size_t MAXIMUM_FIELD_EDIT_CHARACTERS = 8192;
+constexpr long long MAXIMUM_REPEATER_DETAIL_LINES = 4096;
+
+}
+
 expected<vector<byte>, string> parse_draft_hex(string_view text) {
     if (text == "-") {
         return vector<byte>{};
     }
-    if (text.empty() || text.size() % 2 != 0 || text.size() > 131072) {
+    if (text.empty() || text.size() % 2 != 0 || text.size() > MAXIMUM_HEX_INPUT_CHARACTERS) {
         return unexpected("Use complete hex byte pairs (max 64 KiB), or - for an empty payload.");
     }
 
@@ -165,7 +173,7 @@ void TuiRepeater::move_selection(int offset) {
 }
 
 void TuiRepeater::scroll(int offset) {
-    detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + offset, 0LL, 4096LL));
+    detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + offset, 0LL, MAXIMUM_REPEATER_DETAIL_LINES));
 }
 
 bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, string expression) {
@@ -243,7 +251,7 @@ void TuiRepeater::paste_character(unsigned char value) {
         return;
     }
     const bool editing = input_mode == InputMode::HexEdit || input_mode == InputMode::FieldEdit;
-    if (editing && value >= 32 && value <= 126) {
+    if (editing && value >= ' ' && value <= '~') {
         key(value);
     }
 }
@@ -263,22 +271,22 @@ void TuiRepeater::edit_key(unsigned char value) {
         cancel_input();
         return;
     }
-    if (value == 21) {
+    if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         return;
     }
-    if (value == 127 || value == 8) {
+    if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (!input.empty()) {
             input.pop_back();
         }
         return;
     }
-    if (value < 32 || value > 126) {
+    if (value < ' ' || value > '~') {
         return;
     }
 
     const bool field_edit = input_mode == InputMode::FieldEdit;
-    const size_t limit = field_edit ? 8192 : 131072;
+    const size_t limit = field_edit ? MAXIMUM_FIELD_EDIT_CHARACTERS : MAXIMUM_HEX_INPUT_CHARACTERS;
     if (input.size() >= limit) {
         message = field_edit ? "Field edit limit reached (8192 characters)." : "Hex editor limit reached (64 KiB).";
         return;
@@ -288,14 +296,14 @@ void TuiRepeater::edit_key(unsigned char value) {
 
 void TuiRepeater::key(unsigned char value) {
     if (document.active) {
-        if (value == 19 && document.editing) {
+        if (value == TERMINAL_KEY_SAVE && document.editing) {
             apply_document();
         } else {
             document.key(value);
         }
         return;
     }
-    if (value == 27) {
+    if (value == TERMINAL_KEY_ESCAPE) {
         cancel_input();
         return;
     }
@@ -390,11 +398,11 @@ vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const 
     if (document.active) {
         return document.render(move(screen), columns);
     }
-    if (columns < 80 || screen.size() < 20) {
+    if (columns < MINIMUM_TERMINAL_COLUMNS || screen.size() < MINIMUM_TERMINAL_ROWS) {
         return screen;
     }
 
-    const size_t width = min(columns - 1, size_t{199});
+    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     const size_t left_width = width / 2;
     const size_t right_width = width - left_width - 3;
     const size_t body_rows = screen.size() - 8;

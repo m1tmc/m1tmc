@@ -33,6 +33,8 @@ namespace {
 
 constexpr size_t MAXIMUM_PAYLOAD_BYTES = 65536;
 constexpr size_t MAXIMUM_EDIT_CHARACTERS = 8192;
+constexpr size_t MAXIMUM_NBT_STRING_BYTES = 65535;
+constexpr size_t UUID_TEXT_CHARACTERS = 36;
 
 string_view trim(string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
@@ -179,7 +181,7 @@ expected<vector<byte>, string> encode_string_value(string_view kind, string_view
     }
 
     const size_t length = bytes.size() - 2;
-    if (length > 65535) {
+    if (length > MAXIMUM_NBT_STRING_BYTES) {
         return unexpected("NBT string exceeds the unsigned-short byte length.");
     }
     bytes[0] = static_cast<byte>(length >> 8);
@@ -188,7 +190,7 @@ expected<vector<byte>, string> encode_string_value(string_view kind, string_view
 }
 
 expected<vector<byte>, string> encode_uuid_value(string_view value) {
-    if (value.size() != 36) {
+    if (value.size() != UUID_TEXT_CHARACTERS) {
         return unexpected("Use a UUID in 8-4-4-4-12 hexadecimal format.");
     }
     vector<byte> bytes;

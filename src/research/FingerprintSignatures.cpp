@@ -24,6 +24,10 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_CHANNEL_BYTES = 512;
+constexpr size_t MAXIMUM_REGISTERED_CHANNELS = 128;
+constexpr size_t MAXIMUM_SIGNATURE_PAYLOAD_BYTES = 128 * 1024;
+
 struct Signature {
     string_view id;
     string_view candidate;
@@ -80,7 +84,7 @@ void add_match(vector<FingerprintFinding>& findings, const FingerprintEvidence& 
 }
 
 bool valid_registered_channel(string_view name) {
-    if (name.empty() || name.size() > 512) {
+    if (name.empty() || name.size() > MAXIMUM_CHANNEL_BYTES) {
         return false;
     }
     const auto colon = name.find(':');
@@ -114,7 +118,7 @@ bool registration_contains(span<const byte> data, string_view channel) {
         const auto end = names.find('\0', start);
         const auto length = end == string_view::npos ? names.size() - start : end - start;
         const auto name = names.substr(start, length);
-        if (!valid_registered_channel(name) || ++count > 128) {
+        if (!valid_registered_channel(name) || ++count > MAXIMUM_REGISTERED_CHANNELS) {
             return false;
         }
         if (name == channel) {
@@ -130,7 +134,7 @@ bool registration_contains(span<const byte> data, string_view channel) {
 
 bool supported_channel(const FingerprintEvidence& evidence) {
     const auto& source = evidence.first;
-    if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || evidence.sample.payload.size() > 128 * 1024) {
+    if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || evidence.sample.payload.size() > MAXIMUM_SIGNATURE_PAYLOAD_BYTES) {
         return false;
     }
     const bool configuration = source.context.state == ProtocolState::Configuration &&
@@ -140,7 +144,7 @@ bool supported_channel(const FingerprintEvidence& evidence) {
         return false;
     }
     PacketReader reader(evidence.sample.payload);
-    const auto channel = reader.read_string(512);
+    const auto channel = reader.read_string(MAXIMUM_CHANNEL_BYTES);
     if (!channel) {
         return false;
     }

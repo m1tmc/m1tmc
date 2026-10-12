@@ -8,6 +8,9 @@
 
 namespace m1tmc {
 
+inline constexpr std::uint64_t MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS = 100;
+inline constexpr std::uint64_t MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS = 10000;
+
 using ReplacementCompletion = std::function<void(std::expected<std::uint64_t, std::string>)>;
 
 struct PacketReplacementResult {

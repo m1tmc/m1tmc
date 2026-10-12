@@ -1,4 +1,5 @@
 #include "control/ExperimentFlow.hpp"
+#include "control/ExperimentScript.hpp"
 
 #include <charconv>
 #include <map>
@@ -14,6 +15,11 @@ using std::unexpected;
 using std::vector;
 
 namespace {
+
+constexpr size_t MAXIMUM_SOURCE_LINE_BYTES = 8192;
+constexpr size_t MAXIMUM_CONTROL_DEPTH = 8;
+constexpr unsigned int MAXIMUM_REPEAT_COUNT = 16;
+constexpr size_t MAXIMUM_CONDITION_CHARACTERS = 512;
 
 struct SourceBlock {
     size_t start;
@@ -39,7 +45,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         const auto error = [number](const string& reason) {
             return unexpected("Line " + std::to_string(number) + ": " + reason);
         };
-        if (line.size() > 8192) {
+        if (line.size() > MAXIMUM_SOURCE_LINE_BYTES) {
             return error("Line exceeds 8192 bytes.");
         }
         if (!line.empty() && line.back() == '\r') {
@@ -50,7 +56,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             continue;
         }
         line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
-        if (lines.size() == 256) {
+        if (lines.size() == MAXIMUM_SCRIPT_STATEMENTS) {
             return error("Script exceeds 256 source statements.");
         }
 
@@ -62,7 +68,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         const size_t index = lines.size();
         lines.push_back({number, line});
         if (action == "if" || action == "repeat") {
-            if (blocks.size() == 8) {
+            if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
                 return error("Control blocks exceed 8 levels.");
             }
             SourceBlock block{index, action == "repeat"};
@@ -70,7 +76,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
                 tokens >> argument;
                 const auto parsed = std::from_chars(argument.data(), argument.data() + argument.size(), block.count);
                 if (parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size()
-                    || block.count < 1 || block.count > 16 || (tokens >> extra)) {
+                    || block.count < 1 || block.count > MAXIMUM_REPEAT_COUNT || (tokens >> extra)) {
                     return error("repeat requires a literal count from 1 to 16.");
                 }
             }
@@ -106,7 +112,7 @@ bool append_expanded_lines(const vector<ExperimentSourceLine>& lines, const Repe
     for (size_t index = begin; index < end; ++index) {
         const auto found = repeats.find(index);
         if (found == repeats.end()) {
-            if (expanded.size() == 256) {
+            if (expanded.size() == MAXIMUM_SCRIPT_STATEMENTS) {
                 return false;
             }
             expanded.push_back(lines[index]);
@@ -120,7 +126,7 @@ bool append_expanded_lines(const vector<ExperimentSourceLine>& lines, const Repe
         }
         const vector<ExperimentSourceLine> body(expanded.begin() + body_start, expanded.end());
         const size_t extra_statements = body.size() * (repeat.count - 1);
-        if (extra_statements > 256 - expanded.size()) {
+        if (extra_statements > MAXIMUM_SCRIPT_STATEMENTS - expanded.size()) {
             return false;
         }
         for (unsigned iteration = 1; iteration < repeat.count; ++iteration) {
@@ -134,7 +140,7 @@ bool append_expanded_lines(const vector<ExperimentSourceLine>& lines, const Repe
 }
 
 expected<bool, string> evaluate_experiment_condition(string_view expression, const ExperimentVariables& variables, bool validate_only) {
-    if (expression.size() > 512) {
+    if (expression.size() > MAXIMUM_CONDITION_CHARACTERS) {
         return unexpected("Condition exceeds 512 characters.");
     }
     const auto start = expression.find_first_of("<>=!");

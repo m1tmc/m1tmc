@@ -1,4 +1,5 @@
 #include "control/PacketMutation.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/PacketHex.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
@@ -30,6 +31,11 @@ using std::unexpected;
 using std::vector;
 
 namespace {
+
+constexpr size_t MUTATION_ATTEMPTS_PER_CASE = 64;
+constexpr uint64_t SPLITMIX64_STATE_INCREMENT = 0x9e3779b97f4a7c15ULL;
+constexpr uint64_t SPLITMIX64_FIRST_MULTIPLIER = 0xbf58476d1ce4e5b9ULL;
+constexpr uint64_t SPLITMIX64_SECOND_MULTIPLIER = 0x94d049bb133111ebULL;
 
 string_view trim(string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
@@ -180,10 +186,10 @@ expected<vector<string>, string> boundary_values(const PacketField& field) {
 }
 
 uint64_t next_random(uint64_t& state) {
-    state += 0x9e3779b97f4a7c15ULL;
+    state += SPLITMIX64_STATE_INCREMENT;
     uint64_t value = state;
-    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+    value = (value ^ (value >> 30)) * SPLITMIX64_FIRST_MULTIPLIER;
+    value = (value ^ (value >> 27)) * SPLITMIX64_SECOND_MULTIPLIER;
     return value ^ (value >> 31);
 }
 
@@ -255,7 +261,7 @@ expected<PacketMutationRecipe, string> parse_field_recipe(istringstream& input) 
     input >> recipe.field;
     string values;
     std::getline(input >> std::ws, values);
-    if (!printable(recipe.field, 256) || recipe.field.find('=') != string::npos || values.empty()) {
+    if (!printable(recipe.field, MAXIMUM_MUTATION_FIELD_CHARACTERS) || recipe.field.find('=') != string::npos || values.empty()) {
         return unexpected("Use field <path> boundaries or field <path> <comma-separated values>.");
     }
     if (trim(values) == "boundaries") {
@@ -267,7 +273,7 @@ expected<PacketMutationRecipe, string> parse_field_recipe(istringstream& input) 
     for (;;) {
         const auto separator = remaining.find(',');
         const auto value = trim(remaining.substr(0, separator));
-        if (!printable(value, 128) || recipe.values.size() == MAXIMUM_MUTATION_CASES) {
+        if (!printable(value, MAXIMUM_MUTATION_VALUE_CHARACTERS) || recipe.values.size() == MAXIMUM_MUTATION_CASES) {
             return unexpected("Use 1..64 nonempty field values, each at most 128 printable characters. Commas separate values.");
         }
         recipe.values.emplace_back(value);
@@ -309,7 +315,7 @@ expected<PacketMutationRecipe, string> parse_byte_recipe(istringstream& input) {
 expected<void, string> generate_field_cases(PacketMutationBatch& batch, const StructuredPacket& layout) {
     const auto& source = batch.source;
     const auto& recipe = batch.recipe;
-    if (!printable(recipe.field, 256) || recipe.field.find('=') != string::npos || recipe.count || recipe.seed || recipe.offset) {
+    if (!printable(recipe.field, MAXIMUM_MUTATION_FIELD_CHARACTERS) || recipe.field.find('=') != string::npos || recipe.count || recipe.seed || recipe.offset) {
         return unexpected("Invalid field mutation recipe.");
     }
     if (layout.status != StructuredDecodeStatus::Complete) {
@@ -339,7 +345,7 @@ expected<void, string> generate_field_cases(PacketMutationBatch& batch, const St
     }
 
     for (const auto& value : values) {
-        if (!printable(value, 128)) {
+        if (!printable(value, MAXIMUM_MUTATION_VALUE_CHARACTERS)) {
             return unexpected("Field value exceeds its printable 128-character limit.");
         }
         PacketMutationCase item{};
@@ -366,7 +372,7 @@ expected<void, string> generate_byte_cases(PacketMutationBatch& batch) {
     }
     uint64_t random_state = recipe.seed;
     std::set<std::pair<size_t, unsigned int>> seen;
-    const size_t maximum_attempts = recipe.count * 64;
+    const size_t maximum_attempts = recipe.count * MUTATION_ATTEMPTS_PER_CASE;
     for (size_t attempt = 0; batch.cases.size() < recipe.count && attempt < maximum_attempts; ++attempt) {
         size_t offset = 0;
         if (recipe.offset) {
@@ -397,7 +403,7 @@ expected<void, string> generate_byte_cases(PacketMutationBatch& batch) {
 }
 
 expected<PacketMutationRecipe, string> parse_packet_mutation_recipe(string_view text) {
-    if (text.size() > 8192) {
+    if (text.size() > MAXIMUM_MUTATION_RECIPE_CHARACTERS) {
         return unexpected("Mutation recipe exceeds 8192 characters.");
     }
     const bool invalid_character = std::any_of(text.begin(), text.end(), [](unsigned char value) {
@@ -419,7 +425,7 @@ expected<PacketMutationRecipe, string> parse_packet_mutation_recipe(string_view 
 }
 
 expected<PacketMutationBatch, string> generate_packet_mutations(const PacketMutationSource& source, const PacketMutationRecipe& recipe) {
-    if (source.context.protocol_version != 772 || source.context.state != ProtocolState::Play
+    if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || source.context.state != ProtocolState::Play
         || (source.context.direction != PacketDirection::ClientToServer && source.context.direction != PacketDirection::ServerToClient)
         || source.packet.identifier < 0) {
         return unexpected("Mutation previews require a protocol-772 Play packet with a valid direction and ID.");

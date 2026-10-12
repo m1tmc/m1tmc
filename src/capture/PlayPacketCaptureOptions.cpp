@@ -18,8 +18,10 @@ using std::unexpected;
 
 namespace {
 
+constexpr std::size_t MAXIMUM_PACKET_FILTER_CHARACTERS = 4096;
+
 expected<set<int32_t>, string> parse_packet_ids(string_view text) {
-    if (text.empty() || text.size() > 4096) {
+    if (text.empty() || text.size() > MAXIMUM_PACKET_FILTER_CHARACTERS) {
         return unexpected("Capture packet list must contain comma-separated IDs or all.");
     }
     set<int32_t> identifiers;

@@ -15,7 +15,7 @@ using std::string_view;
 using std::unexpected;
 
 expected<InterceptionCommand, string> parse_interception_rule(string_view text) {
-    if (text.size() > 96) {
+    if (text.size() > MAXIMUM_INTERCEPTION_RULE_CHARACTERS) {
         return unexpected("Interception rule exceeds 96 characters.");
     }
     istringstream input{string(text)};
@@ -34,7 +34,7 @@ expected<InterceptionCommand, string> parse_interception_rule(string_view text) 
     if (input >> timeout) {
         const auto parsed = from_chars(timeout.data(), timeout.data() + timeout.size(), command.timeout_ms);
         const bool complete_number = parsed.ec == errc{} && parsed.ptr == timeout.data() + timeout.size();
-        if (!complete_number || command.timeout_ms < 100 || command.timeout_ms > 30000) {
+        if (!complete_number || command.timeout_ms < MINIMUM_INTERCEPTION_TIMEOUT_MS || command.timeout_ms > MAXIMUM_INTERCEPTION_TIMEOUT_MS) {
             return unexpected("Interception timeout must be between 100 and 30000 milliseconds.");
         }
     }

@@ -33,6 +33,15 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_ARCHIVE_EVIDENCE = 128;
+constexpr size_t MAXIMUM_ARCHIVE_PAYLOAD_BYTES = 1024 * 1024;
+constexpr size_t MAXIMUM_EVIDENCE_VALUE_BYTES = 512;
+constexpr size_t MAXIMUM_EVIDENCE_PACKET_BYTES = 128 * 1024;
+constexpr int MAXIMUM_ARCHIVE_JSON_DEPTH = 16;
+constexpr size_t MAXIMUM_ARCHIVE_STATE_CHARACTERS = 32;
+constexpr size_t MAXIMUM_ARCHIVE_SIGNAL_CHARACTERS = 64;
+constexpr size_t MAXIMUM_TARGET_CHARACTERS = 512;
+
 constexpr size_t MAXIMUM_FILE_BYTES = 4 * 1024 * 1024;
 
 void check(bool condition, string_view message) {
@@ -93,7 +102,7 @@ FingerprintSource read_source(const json& value, bool request = false) {
     FingerprintSource source;
     source.session = unsigned_number(value.at("session"));
     source.context.protocol_version = protocol_number(value.at("protocol"));
-    const auto state = text_value(value.at("state"), 32);
+    const auto state = text_value(value.at("state"), MAXIMUM_ARCHIVE_STATE_CHARACTERS);
     check(state == "status" || state == "configuration" || state == "play", "Unknown fingerprint protocol state.");
     if (state == "status") {
         source.context.state = ProtocolState::Status;
@@ -139,7 +148,7 @@ int hex_digit(char character) {
 }
 
 vector<byte> read_payload(const json& value) {
-    const auto text = text_value(value, 256 * 1024);
+    const auto text = text_value(value, MAXIMUM_EVIDENCE_PACKET_BYTES * 2);
     check(text.size() % 2 == 0, "Original payload must contain complete hexadecimal byte pairs.");
     vector<byte> result;
     result.reserve(text.size() / 2);
@@ -180,8 +189,8 @@ json stats_json(const FingerprintStats& stats) {
 
 FingerprintStats read_stats(const json& value) {
     FingerprintStats stats;
-    stats.evidence = static_cast<size_t>(unsigned_number(value.at("evidence"), 128));
-    stats.payload_bytes = static_cast<size_t>(unsigned_number(value.at("payload_bytes"), 1024 * 1024));
+    stats.evidence = static_cast<size_t>(unsigned_number(value.at("evidence"), MAXIMUM_ARCHIVE_EVIDENCE));
+    stats.payload_bytes = static_cast<size_t>(unsigned_number(value.at("payload_bytes"), MAXIMUM_ARCHIVE_PAYLOAD_BYTES));
     stats.relevant_packets = unsigned_number(value.at("relevant_packets"));
     stats.malformed_packets = unsigned_number(value.at("malformed_packets"));
     stats.skipped_packets = unsigned_number(value.at("skipped_packets"));
@@ -282,15 +291,15 @@ void validate_sample(const FingerprintEvidence& entry) {
 void validate_archive(const FingerprintArchive& archive) {
     const auto& snapshot = archive.snapshot;
     check(snapshot.enabled, "Fingerprint collection is disabled.");
-    check(archive.target.size() <= 512 && archive.saved_at_unix_us >= 0, "Invalid fingerprint archive metadata.");
-    check(snapshot.entries.size() <= 128 && snapshot.stats.evidence <= 128 && snapshot.stats.evidence >= snapshot.entries.size(), "Invalid fingerprint evidence count.");
-    check(snapshot.stats.payload_bytes <= 1024 * 1024, "Fingerprint sample budget exceeds 1 MiB.");
+    check(archive.target.size() <= MAXIMUM_TARGET_CHARACTERS && archive.saved_at_unix_us >= 0, "Invalid fingerprint archive metadata.");
+    check(snapshot.entries.size() <= MAXIMUM_ARCHIVE_EVIDENCE && snapshot.stats.evidence <= MAXIMUM_ARCHIVE_EVIDENCE && snapshot.stats.evidence >= snapshot.entries.size(), "Invalid fingerprint evidence count.");
+    check(snapshot.stats.payload_bytes <= MAXIMUM_ARCHIVE_PAYLOAD_BYTES, "Fingerprint sample budget exceeds 1 MiB.");
     check(!archive.session || !snapshot.entries.empty(), "No retained evidence matches the selected session.");
     std::set<uint64_t> ids;
     size_t bytes = 0;
     for (const auto& entry : snapshot.entries) {
         check(entry.id && entry.observations && ids.insert(entry.id).second, "Fingerprint evidence IDs must be positive and unique.");
-        check(!entry.value.empty() && entry.value.size() <= 512 && entry.sample.payload.size() <= 128 * 1024, "Evidence exceeds its value or packet limit.");
+        check(!entry.value.empty() && entry.value.size() <= MAXIMUM_EVIDENCE_VALUE_BYTES && entry.sample.payload.size() <= MAXIMUM_EVIDENCE_PACKET_BYTES, "Evidence exceeds its value or packet limit.");
         validate_provenance(entry, archive.session);
         bytes += entry.sample.payload.size();
         if (entry.request) {
@@ -320,7 +329,7 @@ bool bounded_json(string_view text) {
             quoted = true;
         } else if (value == '{' || value == '[') {
             ++depth;
-            if (depth > 16) {
+            if (depth > MAXIMUM_ARCHIVE_JSON_DEPTH) {
                 return false;
             }
         } else if ((value == '}' || value == ']') && depth > 0) {
@@ -346,7 +355,7 @@ json evidence_json(const FingerprintEvidence& entry) {
 }
 
 FingerprintSignal read_signal(const json& value) {
-    const auto name = text_value(value, 64);
+    const auto name = text_value(value, MAXIMUM_ARCHIVE_SIGNAL_CHARACTERS);
     constexpr FingerprintSignal signals[]{
         FingerprintSignal::StatusVersion,
         FingerprintSignal::StatusProtocol,
@@ -370,7 +379,7 @@ FingerprintSignal read_signal(const json& value) {
 FingerprintEvidence read_evidence(const json& row, uint64_t analysis_version) {
     FingerprintEvidence entry;
     entry.id = unsigned_number(row.at("id"));
-    entry.value = text_value(row.at("value"), 512);
+    entry.value = text_value(row.at("value"), MAXIMUM_EVIDENCE_VALUE_BYTES);
     entry.observations = unsigned_number(row.at("observations"));
     entry.signal = read_signal(row.at("signal"));
     check(analysis_version >= 2 || (entry.signal != FingerprintSignal::CommandTree && entry.signal != FingerprintSignal::CommandSuggestion), "Command evidence requires analysis version 2.");
@@ -474,12 +483,12 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
             analysis_version >= 1 && analysis_version <= 4, "Unsupported fingerprint schema or analysis version.");
         FingerprintArchive archive;
         archive.snapshot.enabled = true;
-        archive.target = text_value(document.at("target"), 512);
+        archive.target = text_value(document.at("target"), MAXIMUM_TARGET_CHARACTERS);
         archive.session = unsigned_number(document.at("session_scope"));
         archive.saved_at_unix_us = static_cast<int64_t>(unsigned_number(document.at("saved_at_unix_us"), std::numeric_limits<int64_t>::max()));
         archive.snapshot.stats = read_stats(document.at("collector_totals"));
         const auto& evidence = document.at("evidence");
-        check(evidence.is_array() && evidence.size() <= 128, "Fingerprint file contains too many evidence rows.");
+        check(evidence.is_array() && evidence.size() <= MAXIMUM_ARCHIVE_EVIDENCE, "Fingerprint file contains too many evidence rows.");
         for (const auto& row : evidence) {
             archive.snapshot.entries.push_back(read_evidence(row, analysis_version));
         }

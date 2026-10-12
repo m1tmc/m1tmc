@@ -1,4 +1,5 @@
 #include "events/PlayPacketEventDispatcher.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include <boost/asio/error.hpp>
@@ -10,6 +11,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -31,8 +34,8 @@ using std::runtime_error;
 using std::string;
 using std::vector;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, const string& message) {
     if (!condition) {

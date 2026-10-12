@@ -1,4 +1,5 @@
 #include "ui/TuiScripts.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 #include <filesystem>
 #include <fstream>
@@ -17,6 +18,8 @@
 #include <stdexcept>
 #include <string_view>
 #include <unistd.h>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -51,7 +54,7 @@ void require(bool condition, string_view message) {
 PlayPacketEvent packet(std::uint64_t sequence, PacketDirection direction, std::int32_t identifier, std::size_t bytes = 2) {
     PlayPacketEvent event;
     event.sequence = sequence;
-    event.original.context = {772, ProtocolState::Play, direction};
+    event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction};
     event.original.identifier = identifier;
     event.original.payload.assign(bytes, byte{0});
     return event;
@@ -91,7 +94,7 @@ void test_model() {
     history.record(packet(1, PacketDirection::ClientToServer, 0x34));
     history.record(packet(2, PacketDirection::ClientToServer, 0x34));
     auto read = [&history](auto, const auto& filter) { return history.snapshot(filter); };
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}, {2, ProtocolState::Login, 772, false, false}};
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Login, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, false, false}};
     TuiModel model;
     model.refresh(sessions, read);
     require(model.session == 2 && model.history.entries.front().sequence == 2, "Initial selection should follow the newest active session.");
@@ -157,7 +160,7 @@ void test_analysis_filters_and_bookmarks() {
     filter.direction = PacketDirection::ServerToClient;
     require(history.snapshot(filter).entries.empty(), "Direction must combine with name and origin filters.");
     TuiModel model;
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}};
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     PacketHistory evicting(1, 65536);
     auto read = [&evicting](auto, const auto& current) { return evicting.snapshot(current); };
     evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -181,7 +184,7 @@ void test_analysis_filters_and_bookmarks() {
     require(!model.set_name_filter(string(65, 'x')) && !model.set_name_filter("bad\x1b"), "Search must reject oversized or control-bearing input.");
     model.clear_filters();
     model.toggle_bookmarks();
-    sessions.push_back({2, ProtocolState::Play, 772, true, true});
+    sessions.push_back({2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true});
     model.refresh(sessions, read);
     model.next_session();
     evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -237,7 +240,7 @@ void test_exclusions() {
     require(filtered.entries.size() == 1 && filtered.entries.front().sequence == 1, "Qualified IDs must affect only their direction; bare IDs affect both.");
     require(history.snapshot({}).entries.size() == 4, "Exclusions must not remove packets from retained history.");
     model.clear_filters();
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}};
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     auto read = [&history](auto, const auto& filter) { return history.snapshot(filter); };
     model.refresh(sessions, read);
     model.toggle_bookmark();
@@ -329,7 +332,7 @@ void test_repeater() {
     DraftFixture fixture;
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
-    m1tmc::PacketHistoryEntry entry{7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    m1tmc::PacketHistoryEntry entry{7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
     repeater.create(entry);
     require(repeater.visible && fixture.store.find(1).has_value(), "A pinned packet must create a draft without consulting live history.");
     repeater.key('e');
@@ -416,7 +419,7 @@ void test_rejected_unchanged_edits() {
 
     m1tmc::TuiRepeater repeater(access);
     repeater.refresh(1);
-    const PacketHistoryEntry original{7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    const PacketHistoryEntry original{7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
     repeater.create(original);
     repeater.key('J');
     repeater.key(19);
@@ -444,7 +447,7 @@ void test_document_repeater() {
     for (const auto c : string("TAIL")) {
         bytes.push_back(static_cast<byte>(c));
     }
-    repeater.create({7, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {0x1c, bytes}, false});
+    repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {0x1c, bytes}, false});
     const auto open = [&] { repeater.key('J'); };
     const auto replace = [&](string_view value) {
         repeater.key(21);
@@ -500,7 +503,7 @@ void test_document_unicode_display() {
         bytes.push_back(static_cast<byte>(character));
     }
     m1tmc::TuiDocumentEditor editor;
-    editor.open({1, 7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, bytes}, bytes});
+    editor.open({1, 7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, bytes}, bytes});
     require(editor.editing, "A single document must open directly without a path prompt.");
     string screen;
     for (const auto& line : editor.render(vector<string>(24), 120)) {
@@ -514,7 +517,7 @@ void test_document_selection() {
     constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "playerlist_header");
     const vector<byte> bytes{byte{8}, byte{0}, byte{1}, byte{'h'}, byte{8}, byte{0}, byte{1}, byte{'f'}};
     m1tmc::TuiDocumentEditor editor;
-    editor.open({1, 7, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, bytes});
+    editor.open({1, 7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, bytes});
     require(editor.active && !editor.editing, "Multiple whole documents must show a selection list.");
     string screen;
     for (const auto& line : editor.render(vector<string>(24), 120)) {
@@ -530,9 +533,9 @@ void test_document_selection() {
     }
     const auto result = editor.apply();
     require(result && std::equal(bytes.begin(), bytes.begin() + 4, result->begin()), "Editing one selected document must preserve the other document.");
-    const auto footer = m1tmc::read_packet_document({id, *result}, {772, ProtocolState::Play, PacketDirection::ServerToClient}, "footer");
+    const auto footer = m1tmc::read_packet_document({id, *result}, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, "footer");
     require(footer && footer->text.contains("new footer"), "The selected footer must be the value that changes.");
-    editor.open({2, 8, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, {byte{0}, byte{5}}});
+    editor.open({2, 8, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, {byte{0}, byte{5}}});
     require(editor.editing && editor.apply() == vector<byte>{byte{0}, byte{5}}, "Packets without NBT or text values must open their decoded fields as editable packet JSON.");
     screen.clear();
     for (const auto& line : editor.render(vector<string>(24), 120)) {
@@ -549,7 +552,7 @@ void test_packet_json_repeater() {
     repeater.refresh(1);
     const vector<byte> bytes{byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
     constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
-    repeater.create({7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false});
+    repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false});
     repeater.key('J');
     string screen;
     for (const auto& line : repeater.render(vector<string>(30), 120)) {
@@ -587,7 +590,7 @@ void test_packet_json_repeater() {
     repeater.key(19);
     require(repeater.input_active() && fixture.store.find(1)->packet.payload != saved->packet.payload && fixture.sent == 0, "A stale packet JSON editor must not overwrite an external draft update.");
     repeater.key(27);
-    repeater.create({8, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, false});
+    repeater.create({8, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, false});
     repeater.key('J');
     replace(R"({"slotId":9})");
     repeater.key(19);
@@ -602,7 +605,7 @@ void test_nested_document_repeater() {
     repeater.refresh(1);
     constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
     const vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{2}, byte{0}};
-    repeater.create({7, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, false});
+    repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, false});
     repeater.key('J');
     string screen;
     for (const auto& line : repeater.render(vector<string>(24), 120)) {
@@ -624,7 +627,7 @@ void test_typed_repeater_edit() {
     DraftFixture fixture;
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
-    repeater.create({7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
+    repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
     auto type = [&](string_view expression) {
         repeater.key('E');
         for (const unsigned char character : expression) {
@@ -663,7 +666,7 @@ void test_structured_inspection_view() {
     movement.original.payload[24] = byte{3};
     history.record(movement);
     TuiModel model;
-    model.refresh({{1, ProtocolState::Play, 772, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
+    model.refresh({{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
     string visible;
     for (int page = 0; page < 12; ++page) {
         for (const auto& line : model.render(120, 30)) {
@@ -706,7 +709,7 @@ void test_byte_inspector() {
     require(contains_line(interpret_packet_bytes({}), "No bytes selected"), "Empty payloads must work.");
     bytes = {byte{0x1b}, byte{0x0a}, byte{0x41}, byte{0xff}};
     require(contains_line(interpret_packet_bytes(bytes), "ASCII (. = non-printable): ..A."), "ASCII previews must not emit control characters.");
-    m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {99, vector<byte>(65536, byte{0})}, false};
+    m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {99, vector<byte>(65536, byte{0})}, false};
     entry.packet.payload.back() = byte{0x41};
     m1tmc::TuiByteInspector inspector;
     require(inspector.open(1, entry, "sequence 9"), "Maximum retained payload must open.");
@@ -754,7 +757,7 @@ void test_byte_inspector() {
 void test_semantic_byte_inspector() {
     const vector<byte> bytes{byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
     constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
-    const m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false};
+    const m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false};
     m1tmc::TuiByteInspector inspector;
     require(inspector.open(1, entry, "edited draft snapshot"), "A decoded draft snapshot must open in the semantic byte inspector.");
     require(contains_line(inspector.render(vector<string>(24), 80), "Fields overlapping selection:"), "Byte selection must list actual decoded fields, separate from numeric guesses.");
@@ -815,7 +818,7 @@ void test_semantic_byte_inspector() {
 
 void test_draft_byte_inspector() {
     DraftFixture fixture;
-    const m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    const m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
     const auto id = fixture.store.create(entry);
     require(id.has_value(), "A held-slot draft must be available for byte editing.");
     m1tmc::TuiByteInspector inspector;
@@ -885,7 +888,7 @@ void test_draft_byte_inspector() {
 void test_packed_byte_edits() {
     DraftFixture fixture;
     const vector<byte> bytes{byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
-    const m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {40, bytes}, false};
+    const m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {40, bytes}, false};
     const auto id = fixture.store.create(entry);
     require(id.has_value(), "Packed-coordinate draft must be created.");
     m1tmc::TuiByteInspector inspector;
@@ -943,7 +946,7 @@ void test_packed_byte_edits() {
 
 void test_raw_byte_edits() {
     DraftFixture fixture;
-    const m1tmc::PacketHistoryEntry entry{9, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {32767, {byte{1}, byte{2}, byte{3}}}, false};
+    const m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {32767, {byte{1}, byte{2}, byte{3}}}, false};
     const auto id = fixture.store.create(entry);
     require(id.has_value(), "Opaque packets must support raw drafts.");
     m1tmc::TuiByteInspector inspector;
@@ -1008,7 +1011,7 @@ struct InterceptFixture {
         }, [this](auto number, const m1tmc::InterceptionCommand& command) {
             if (command.action == m1tmc::InterceptionAction::Arm) {
                 require(queue.arm(command.direction, command.identifier, std::chrono::milliseconds(command.timeout_ms)).has_value(), "Terminal fixture must arm.");
-                queue.offer({command.identifier, {byte{0}, byte{7}}}, {772, ProtocolState::Play, command.direction}, 77, {byte{1}}, m1tmc::PacketInterception::Clock::now());
+                queue.offer({command.identifier, {byte{0}, byte{7}}}, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, command.direction}, 77, {byte{1}}, m1tmc::PacketInterception::Clock::now());
                 return string("Fixture held sequence 77.");
             }
             require(command.sequence == 77, "Terminal action must use the fixture held sequence.");
@@ -1037,7 +1040,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
         digging.original.payload = {byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
         history.record(digging);
     }
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}, {2, ProtocolState::Play, 772, true, true}};
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     unsigned int total_sends = 0;
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);

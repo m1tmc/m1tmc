@@ -1,4 +1,5 @@
 #include "capture/PlayPacketCaptureSerializer.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
 #include <nlohmann/json.hpp>
@@ -8,6 +9,8 @@
 #include <string>
 #include <vector>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -30,8 +33,8 @@ using std::move;
 using std::vector;
 using std::string;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, const string& message) {
     if (!condition) {
@@ -48,7 +51,7 @@ void test_pass_capture_and_context() {
     require(record["session_id"] == event.session_id && record["sequence"] == 1, "Capture must identify session and packet order.");
     require(record["timestamp_unix_us"] == event.timestamp_unix_us && record["elapsed_us"] == event.elapsed_us, "Capture must retain both clock values.");
     require(record["dropped_events_before"] == 2, "Capture must expose queue losses.");
-    require(record["protocol"] == 772 && record["state"] == "play" && record["direction"] == "client_to_server", "Capture must preserve interpretation context.");
+    require(record["protocol"] == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && record["state"] == "play" && record["direction"] == "client_to_server", "Capture must preserve interpretation context.");
     require(record["original"]["id"] == 0x7FFF && record["original"]["name"].is_null(), "Unknown packet must retain its ID without a fabricated name.");
     require(record["original"]["payload_hex"] == "007f80ff" && record["original"]["payload_size"] == 4, "All binary bytes must be preserved in hexadecimal.");
     require(record["original"]["decoded"].is_null() && record["result"] == json{{"ref", "original"}}, "Opaque Pass must reference the original representation.");

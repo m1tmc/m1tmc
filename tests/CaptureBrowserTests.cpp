@@ -1,4 +1,5 @@
 #include "ui/CaptureBrowser.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
@@ -6,6 +7,8 @@
 #include <fstream>
 #include <stdexcept>
 #include <unistd.h>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -49,7 +52,7 @@ json packet(string session, int sequence, bool full = true) {
         {"timestamp_unix_us", 100},
         {"elapsed_us", 10},
         {"dropped_events_before", 0},
-        {"protocol", 772},
+        {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8},
         {"state", "play"},
         {"direction", "client_to_server"},
         {"processing_status", "ok"},
@@ -93,7 +96,7 @@ void test_index_locations() {
 
 void test_lifecycle_index_entries() {
     Fixture file;
-    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
     m1tmc::PlayPacketEventSource source;
     auto injected = source.make_event({52, {std::byte{0}, std::byte{5}}}, context, {}, false);
     injected.injected = true;

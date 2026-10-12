@@ -9,6 +9,20 @@
 
 namespace m1tmc {
 
+inline constexpr unsigned char TERMINAL_KEY_ESCAPE = 27;
+inline constexpr unsigned char TERMINAL_KEY_BACKSPACE = 8;
+inline constexpr unsigned char TERMINAL_KEY_DELETE = 127;
+inline constexpr unsigned char TERMINAL_KEY_SAVE = 19;
+inline constexpr unsigned char TERMINAL_KEY_CLEAR = 21;
+inline constexpr unsigned char TERMINAL_KEY_RELOAD = 18;
+inline constexpr std::size_t MINIMUM_TERMINAL_COLUMNS = 80;
+inline constexpr std::size_t MINIMUM_TERMINAL_ROWS = 20;
+inline constexpr std::size_t MINIMUM_WORKSPACE_ROWS = 24;
+inline constexpr std::size_t MAXIMUM_TERMINAL_COLUMNS = 200;
+inline constexpr std::size_t MAXIMUM_TERMINAL_ROWS = 70;
+inline constexpr int TERMINAL_PAGE_STEP = 10;
+inline constexpr int TERMINAL_LIST_BOUNDARY_STEP = 10000;
+
 using HistorySnapshotReader = std::function<PacketHistorySnapshot(std::uint64_t, const PacketHistoryFilter&)>;
 
 class TuiModel {

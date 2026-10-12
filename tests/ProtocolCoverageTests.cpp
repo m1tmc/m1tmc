@@ -1,4 +1,5 @@
 #include "protocol/ProtocolCoverage.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
@@ -8,6 +9,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -53,7 +56,7 @@ void test_registry_coverage() {
         if (row.direction == PacketDirection::ClientToServer && row.name == "held_item_slot") {
             saw_held_item_slot = true;
             require(row.status == SchemaCoverage::Supported && row.reasons.empty(), "Simple slot fields must have no schema blockers.");
-            const PacketContext context{772, ProtocolState::Play, row.direction};
+            const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, row.direction};
             const auto decoded = decode_packet_structure({row.identifier, {byte{0}, byte{5}}}, context);
             require(decoded.status == StructuredDecodeStatus::Complete, "Representative supported fixture must decode completely.");
         }

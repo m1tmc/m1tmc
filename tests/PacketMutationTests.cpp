@@ -1,4 +1,5 @@
 #include "control/PacketMutation.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
 #include "control/MutationWorkspace.hpp"
@@ -17,6 +18,8 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -59,11 +62,11 @@ void require(bool condition, string_view message) {
 }
 
 PacketMutationSource slot() {
-    return {1, 81, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
+    return {1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
 }
 
 PacketMutationSource opaque(size_t bytes = 3) {
-    PacketMutationSource source{1, 82, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {0x7fffffff, vector<byte>(bytes, byte{0})}};
+    PacketMutationSource source{1, 82, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {0x7fffffff, vector<byte>(bytes, byte{0})}};
     for (size_t index = 0; index < bytes; ++index) {
         source.packet.payload[index] = static_cast<byte>((index % 255) + 1);
     }
@@ -106,7 +109,7 @@ void test_field_values() {
 }
 
 void test_float_and_packed_fields() {
-    PacketMutationSource position{1, 83, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "position"), vector<byte>(25, byte{0})}};
+    PacketMutationSource position{1, 83, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "position"), vector<byte>(25, byte{0})}};
     const auto floating = generated(position, "field x -1,0,100.5");
     require(floating.cases[0].status == PacketMutationStatus::Validated && floating.cases[1].status == PacketMutationStatus::Unchanged && floating.cases[2].status == PacketMutationStatus::Validated, "Finite coordinate values must support field previews.");
     const auto x = capture_experiment_value(*floating.cases[2].packet, position.context, "x");

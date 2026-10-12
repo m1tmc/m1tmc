@@ -19,6 +19,9 @@ using std::unexpected;
 
 namespace {
 
+constexpr int MAXIMUM_CAPTURE_JSON_DEPTH = 64;
+constexpr size_t MAXIMUM_CAPTURE_JSON_TOKENS = 100000;
+
 constexpr uint64_t fingerprint_start = 14695981039346656037ULL;
 constexpr uint64_t fingerprint_multiplier = 1099511628211ULL;
 
@@ -221,10 +224,10 @@ expected<CaptureRecord, string> parse_capture_record(string_view line) {
         CaptureRecord record;
         size_t tokens = 0;
         record.fields = json::parse(line, [&tokens](int depth, json::parse_event_t, json&) {
-            if (++tokens > 100000) {
+            if (++tokens > MAXIMUM_CAPTURE_JSON_TOKENS) {
                 throw runtime_error("JSON record exceeds its structural limit");
             }
-            if (depth > 64) {
+            if (depth > MAXIMUM_CAPTURE_JSON_DEPTH) {
                 throw runtime_error("JSON nesting exceeds 64 levels");
             }
             return true;

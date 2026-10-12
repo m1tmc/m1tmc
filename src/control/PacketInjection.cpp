@@ -22,6 +22,12 @@ using std::string_view;
 using std::unexpected;
 using std::vector;
 
+namespace {
+
+constexpr std::size_t MAXIMUM_INJECTED_PAYLOAD_BYTES = 1024 * 1024;
+
+}
+
 expected<PacketSelector, string> parse_packet_selector(string_view direction, string_view identifier) {
     if (direction != "c2s" && direction != "s2c") {
         return unexpected("Direction must be c2s or s2c.");
@@ -48,7 +54,7 @@ expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& pac
     if (context.state != ProtocolState::Play || !supported_protocol || !valid_direction) {
         return unexpected("Injection requires a supported protocol-772 Play context.");
     }
-    if (packet.identifier < 0 || packet.payload.size() > 1024 * 1024) {
+    if (packet.identifier < 0 || packet.payload.size() > MAXIMUM_INJECTED_PAYLOAD_BYTES) {
         return unexpected("Invalid packet ID or payload larger than 1 MiB.");
     }
     if (!decode_typed_play_packet(packet, context)) {

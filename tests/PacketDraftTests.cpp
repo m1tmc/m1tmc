@@ -119,7 +119,7 @@ void test_limits_and_validation() {
 
 void test_typed_edit_storage() {
     PacketDraftStore drafts(2, 6);
-    PacketHistoryEntry entry{1, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, {byte{1}, byte{'a'}}}, false};
+    PacketHistoryEntry entry{1, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, {byte{1}, byte{'a'}}}, false};
     const auto created = drafts.create(entry);
     require(created.has_value(), "String packet must create a bounded draft.");
     require(!drafts.edit_field(*created, "name=\"hello\""), "Typed edits must respect the draft storage budget.");

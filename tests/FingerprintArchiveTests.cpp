@@ -1,4 +1,5 @@
 #include "research/FingerprintComparison.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/FingerprintFiles.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
@@ -11,6 +12,8 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -59,7 +62,7 @@ vector<byte> encode_string(string_view value) {
 }
 
 FingerprintSource source(uint64_t session, ProtocolState state, uint64_t sequence = 0) {
-    FingerprintSource result{session, {772, state, PacketDirection::ServerToClient}, state == ProtocolState::Status ? 0 : state == ProtocolState::Configuration ? 1 : 24, {}, 100};
+    FingerprintSource result{session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient}, state == ProtocolState::Status ? 0 : state == ProtocolState::Configuration ? 1 : 24, {}, 100};
     if (state == ProtocolState::Play) {
         result.play_sequence = sequence;
     }
@@ -81,7 +84,7 @@ void channel(FingerprintCollector& collector, uint64_t session, string_view name
 
 FingerprintArchive archive(string_view name = "Paper", uint64_t session = 1) {
     FingerprintCollector collector;
-    const json status{{"version", {{"name", string(name) + " 1.21.8"}, {"protocol", 772}}}, {"enforcesSecureChat", true}, {"description", "original status"}};
+    const json status{{"version", {{"name", string(name) + " 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"enforcesSecureChat", true}, {"description", "original status"}};
     collector.record(encode_string(status.dump()), source(session, ProtocolState::Status));
     brand(collector, session, name);
     brand(collector, session, name, ProtocolState::Play, 17);
@@ -96,10 +99,10 @@ const m1tmc::FingerprintChange* find_change(const FingerprintComparison& compari
 
 void test_round_trip_and_originals() {
     FingerprintCollector collector;
-    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", 772}}}, {"description", "first description"}}.dump()), source(1, ProtocolState::Status));
+    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "first description"}}.dump()), source(1, ProtocolState::Status));
     auto later = source(1, ProtocolState::Status);
     later.timestamp_unix_us = 50;
-    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", 772}}}, {"description", "later description"}}.dump()), later);
+    collector.record(encode_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "later description"}}.dump()), later);
     brand(collector, 2, "Paper");
     brand(collector, 2, "Paper", ProtocolState::Play, 10);
     channel(collector, 2, "example:opaque");

@@ -658,10 +658,10 @@ private:
         auto tag = read_nbt_scalar("u8", "tag", depth + 1);
         const int64_t kind = tag.integer.value_or(0);
         field.children.push_back(move(tag));
-        if (!stopped && kind > 12) {
+        if (!stopped && kind > NBT_TAG_LONG_ARRAY) {
             fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
         }
-        if (!stopped && named && kind != 0) {
+        if (!stopped && named && kind != NBT_TAG_END) {
             field.children.push_back(read_nbt_string("name", depth + 1));
         }
         if (!stopped) {
@@ -679,25 +679,25 @@ private:
         PacketField field;
         field.name = move(name);
         field.offset = position;
-        field.type = "NBT " + string(tag <= 12 ? labels[tag] : "invalid");
+        field.type = "NBT " + string(tag <= NBT_TAG_LONG_ARRAY ? labels[tag] : "invalid");
         if (!nbt_budget(depth)) {
             return field;
         }
 
-        if (tag == 0) {
+        if (tag == NBT_TAG_END) {
             field.value = "end";
-        } else if (tag <= 6) {
+        } else if (tag <= NBT_TAG_DOUBLE) {
             auto scalar = read_nbt_scalar(scalar_kinds[tag], field.name, depth + 1);
             scalar.type = field.type;
             if (!stopped) {
                 scalar.encoding = PacketFieldEncoding{string(scalar_kinds[tag]), scalar.offset, scalar.length, 0, 0, {}};
             }
             return scalar;
-        } else if (tag == 8) {
+        } else if (tag == NBT_TAG_STRING) {
             return read_nbt_string(field.name, depth + 1, true);
-        } else if (tag == 10) {
+        } else if (tag == NBT_TAG_COMPOUND) {
             read_nbt_compound(field, depth);
-        } else if (tag == 7 || tag == 9 || tag == 11 || tag == 12) {
+        } else if (tag == NBT_TAG_BYTE_ARRAY || tag == NBT_TAG_LIST || tag == NBT_TAG_INT_ARRAY || tag == NBT_TAG_LONG_ARRAY) {
             read_nbt_collection(field, tag, depth);
         } else {
             fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
@@ -712,11 +712,11 @@ private:
             if (!available(1)) {
                 break;
             }
-            if (entries >= limits.entries && bytes[position] != byte{0}) {
+            if (entries >= limits.entries && bytes[position] != static_cast<byte>(NBT_TAG_END)) {
                 fail(StructuredDecodeStatus::Partial, "NBT compound inspection limit (" + to_string(limits.entries) + " entries)");
                 break;
             }
-            const bool end_tag = bytes[position] == byte{0};
+            const bool end_tag = bytes[position] == static_cast<byte>(NBT_TAG_END);
             const string name = end_tag ? "end" : "[" + to_string(entries) + "]";
             field.children.push_back(read_nbt_tag(name, true, depth + 1));
             if (end_tag) {
@@ -728,13 +728,13 @@ private:
     }
 
     void read_nbt_collection(PacketField& field, unsigned int tag, size_t depth) {
-        unsigned int element = 4;
-        if (tag == 7) {
-            element = 1;
-        } else if (tag == 11) {
-            element = 3;
+        unsigned int element = NBT_TAG_LONG;
+        if (tag == NBT_TAG_BYTE_ARRAY) {
+            element = NBT_TAG_BYTE;
+        } else if (tag == NBT_TAG_INT_ARRAY) {
+            element = NBT_TAG_INT;
         }
-        if (tag == 9) {
+        if (tag == NBT_TAG_LIST) {
             auto element_type = read_nbt_scalar("u8", "element_type", depth + 1);
             element = static_cast<unsigned int>(element_type.integer.value_or(0));
             field.children.push_back(move(element_type));
@@ -742,7 +742,7 @@ private:
         auto count = read_nbt_scalar("i32", "length", depth + 1);
         const int64_t length = count.integer.value_or(0);
         field.children.push_back(move(count));
-        if (!stopped && (length < 0 || element > 12 || (element == 0 && length != 0))) {
+        if (!stopped && (length < 0 || element > NBT_TAG_LONG_ARRAY || (element == NBT_TAG_END && length != 0))) {
             fail(StructuredDecodeStatus::Malformed, "Invalid NBT array/list length or element tag");
         }
         if (!stopped && static_cast<uint64_t>(length) > limits.entries) {

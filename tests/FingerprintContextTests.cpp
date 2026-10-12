@@ -1,4 +1,5 @@
 #include "research/FingerprintContext.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "research/FingerprintComparison.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
@@ -10,6 +11,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -101,7 +104,7 @@ MinecraftPacket response(string_view value, int32_t transaction = 7, int32_t sta
 
 FingerprintSource source(const MinecraftPacket& packet, uint64_t sequence, uint64_t session = 1, int64_t timestamp = 0) {
     const auto direction = packet.identifier == SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
-    return {session, {772, ProtocolState::Play, direction}, packet.identifier, sequence, timestamp ? timestamp : static_cast<int64_t>(sequence * 1000)};
+    return {session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction}, packet.identifier, sequence, timestamp ? timestamp : static_cast<int64_t>(sequence * 1000)};
 }
 
 void record(FingerprintCollector& collector, const MinecraftPacket& packet, uint64_t sequence, uint64_t session = 1, int64_t timestamp = 0) {

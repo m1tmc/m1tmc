@@ -27,6 +27,12 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_ENTITY_INSPECTION_BYTES = 64 * 1024;
+constexpr size_t MAXIMUM_ENTITY_DETAIL_LINES = 8192;
+constexpr size_t MAXIMUM_ENTITY_DETAIL_LINE_CHARACTERS = 8192;
+constexpr size_t MAXIMUM_ENTITY_FILTER_CHARACTERS = 128;
+constexpr size_t MAXIMUM_DISPLAYED_LIFETIMES = 20;
+
 string packet_id(int32_t identifier) {
     ostringstream output;
     output << "0x" << std::hex << identifier;
@@ -94,7 +100,7 @@ bool TuiEntities::retain_packet() {
         message = "Retained packet does not match this entity event. Nothing opened or sent.";
         return false;
     }
-    if (retained->packet.payload.size() > 65536) {
+    if (retained->packet.payload.size() > MAXIMUM_ENTITY_INSPECTION_BYTES) {
         message = "Packet exceeds the 64 KiB inspection limit. Timeline metadata remains available.";
         return false;
     }
@@ -268,7 +274,7 @@ void TuiEntities::navigate(int offset) {
         return;
     }
     if (packet_view) {
-        detail_offset = shifted(detail_offset, offset, 8192);
+        detail_offset = shifted(detail_offset, offset, MAXIMUM_ENTITY_DETAIL_LINES);
         return;
     }
     clear_packet();
@@ -292,10 +298,10 @@ void TuiEntities::cancel_input() {
 }
 
 void TuiEntities::paste_character(unsigned char value) {
-    if (!editing_filter || value < 32 || value > 126) {
+    if (!editing_filter || value < ' ' || value > '~') {
         return;
     }
-    if (input.size() == 128 || input_overflow) {
+    if (input.size() == MAXIMUM_ENTITY_FILTER_CHARACTERS || input_overflow) {
         input_overflow = true;
         message = "Filter exceeds 128 characters; Ctrl+U clears or Esc cancels.";
         return;
@@ -335,17 +341,17 @@ void TuiEntities::escape(string_view sequence) {
     } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
         navigate(1);
     } else if (sequence == "\x1b[5~") {
-        navigate(-10);
+        navigate(-TERMINAL_PAGE_STEP);
     } else if (sequence == "\x1b[6~") {
-        navigate(10);
+        navigate(TERMINAL_PAGE_STEP);
     } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
         change_lifetime(-1);
     } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
         change_lifetime(1);
     } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
-        navigate(-10000);
+        navigate(-TERMINAL_LIST_BOUNDARY_STEP);
     } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
-        navigate(10000);
+        navigate(TERMINAL_LIST_BOUNDARY_STEP);
     }
 }
 
@@ -360,11 +366,11 @@ void TuiEntities::filter_key(unsigned char value) {
         reload();
         paused = true;
         message.clear();
-    } else if (value == 21) {
+    } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         input_overflow = false;
         message.clear();
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (!input.empty()) {
             input.pop_back();
         }
@@ -383,7 +389,7 @@ void TuiEntities::packet_key(unsigned char value) {
     } else if (value == 'j' || value == 'k') {
         navigate(value == 'j' ? 1 : -1);
     } else if (value == '{' || value == '}') {
-        detail_offset = shifted(detail_offset, value == '{' ? -5 : 5, 8192);
+        detail_offset = shifted(detail_offset, value == '{' ? -5 : 5, MAXIMUM_ENTITY_DETAIL_LINES);
     }
 }
 
@@ -413,7 +419,7 @@ void TuiEntities::key(unsigned char value) {
     } else if (value == ']') {
         change_lifetime(1);
     } else if (value == '{' || value == '}') {
-        detail_offset = shifted(detail_offset, value == '{' ? -5 : 5, 8192);
+        detail_offset = shifted(detail_offset, value == '{' ? -5 : 5, MAXIMUM_ENTITY_DETAIL_LINES);
         paused = true;
     } else if (value == '\r' || value == '\n') {
         if (!history_id) {
@@ -513,7 +519,7 @@ vector<string> TuiEntities::details() const {
 }
 
 vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
-    if (screen.size() < 20 || columns < 80) {
+    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
         return {"Entity browser requires at least 80 columns and 24 rows."};
     }
     if (inspector.visible) {
@@ -543,7 +549,7 @@ vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
         screen[2] += " | filter: " + (filter.empty() ? "any" : filter);
     }
     screen[3] = history_id ? "Newest first; up to 20 lifetimes and 40 events per lifetime." : "Newest 50 shown; decimal = exact ID; name: and uuid: select explicit searches.";
-    if (lifetimes.size() > 20) {
+    if (lifetimes.size() > MAXIMUM_DISPLAYED_LIFETIMES) {
         screen[3] = "20 newest lifetimes plus the selected older lifetime; 40 newest events each.";
     }
     const size_t left_width = min(columns / 3, size_t{60});
@@ -558,7 +564,7 @@ vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
         content.emplace_back("No active session. Entity snapshots were cleared.");
     }
     for (const auto& line : content) {
-        const auto safe = terminal_text(line, 8192);
+        const auto safe = terminal_text(line, MAXIMUM_ENTITY_DETAIL_LINE_CHARACTERS);
         if (safe.empty()) {
             wrapped.emplace_back("");
         }

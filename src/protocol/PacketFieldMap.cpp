@@ -36,6 +36,8 @@ uint8_t packet_field_byte_mask(const PacketFieldRange& field, size_t offset) {
 
 namespace {
 
+constexpr StructuredDecodeLimits FIELD_MAP_LIMITS{.nodes = 8192, .depth = 64, .entries = 4096};
+
 void add_field_range(const PacketField& field, const string& path, size_t payload_size, vector<PacketFieldRange>& ranges) {
     const bool string_field = field.encoding && (field.encoding->kind == "string" || field.encoding->kind == "nbt_string");
     if (!field.children.empty() && !string_field) {
@@ -82,7 +84,7 @@ void flatten_field(const PacketField& field, const string& prefix, size_t payloa
 }
 
 PacketFieldMap make_packet_field_map(const MinecraftPacket& packet, const PacketContext& context) {
-    const auto decoded = decode_packet_structure(packet, context, {8192, 64, 4096});
+    const auto decoded = decode_packet_structure(packet, context, FIELD_MAP_LIMITS);
     PacketFieldMap map{decoded.status, decoded.consumed, decoded.message, {}};
     for (const auto& field : decoded.fields) {
         flatten_field(field, {}, packet.payload.size(), map.fields);

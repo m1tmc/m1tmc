@@ -41,7 +41,12 @@ using std::vector;
 
 namespace {
 
-constexpr StructuredDecodeLimits DOCUMENT_LIMITS{262144, 64, 65536};
+constexpr size_t MAXIMUM_FIELD_PATH_CHARACTERS = 1024;
+constexpr size_t MAXIMUM_NBT_COLLECTION_ENTRIES = 65536;
+constexpr size_t MAXIMUM_NBT_STRING_BYTES = 65535;
+constexpr size_t MAXIMUM_NBT_STRING_UNITS = 65535;
+
+constexpr StructuredDecodeLimits DOCUMENT_LIMITS{.nodes = 262144, .depth = 64, .entries = 65536};
 constexpr size_t MAXIMUM_PAYLOAD_BYTES = 65536;
 constexpr size_t MAXIMUM_DOCUMENT_BYTES = 4194304;
 constexpr int MAXIMUM_JSON_DEPTH = 256;
@@ -90,7 +95,7 @@ void collect_document_paths(const vector<PacketField>& fields, const string& pre
 
 const PacketField& select_field(const StructuredPacket& decoded, string_view path) {
     check(decoded.status == StructuredDecodeStatus::Complete, "Document editing requires a fully decoded packet layout.");
-    check(!path.empty() && path.size() <= 1024, "Use the exact field path shown in inspection.");
+    check(!path.empty() && path.size() <= MAXIMUM_FIELD_PATH_CHARACTERS, "Use the exact field path shown in inspection.");
     const PacketField* field = nullptr;
     locate_field(decoded.fields, path, {}, field);
     check(field, "Field path does not exist.");
@@ -151,12 +156,12 @@ json read_nbt_value(const PacketField& field, unsigned int type, const vector<by
 
 json read_nbt_tag(const PacketField& field, const vector<byte>& bytes) {
     const unsigned int type = static_cast<unsigned int>(field.integer.value_or(-1));
-    check(type <= 12 && !field.children.empty(), "Invalid NBT tag.");
+    check(type <= NBT_TAG_LONG_ARRAY && !field.children.empty(), "Invalid NBT tag.");
     json value{{"type", NBT_TYPES[type]}, {"value", read_nbt_value(field.children.back(), type, bytes)}};
     if (field.children.size() == 3) {
         value["name"] = read_nbt_text(bytes, field.children[1].offset);
     }
-    if (type == 9) {
+    if (type == NBT_TAG_LIST) {
         const unsigned int element = static_cast<unsigned int>(field.children.back().children.front().integer.value_or(0));
         value["element"] = NBT_TYPES[element];
     }
@@ -164,10 +169,10 @@ json read_nbt_tag(const PacketField& field, const vector<byte>& bytes) {
 }
 
 json read_nbt_float(const PacketField& field, unsigned int type, const vector<byte>& bytes) {
-    const size_t width = type == 5 ? 4 : 8;
+    const size_t width = type == NBT_TAG_FLOAT ? 4 : 8;
     const uint64_t raw = read_fixed_bytes(bytes, field.offset, width);
     double value;
-    if (type == 5) {
+    if (type == NBT_TAG_FLOAT) {
         value = static_cast<double>(bit_cast<float>(static_cast<uint32_t>(raw)));
     } else {
         value = bit_cast<double>(raw);
@@ -176,32 +181,32 @@ json read_nbt_float(const PacketField& field, unsigned int type, const vector<by
         return value;
     }
     ostringstream bits;
-    bits << "bits:0x" << hex << setfill('0') << setw(type == 5 ? 8 : 16) << raw;
+    bits << "bits:0x" << hex << setfill('0') << setw(type == NBT_TAG_FLOAT ? 8 : 16) << raw;
     return bits.str();
 }
 
 json read_nbt_value(const PacketField& field, unsigned int type, const vector<byte>& bytes) {
-    if (type == 0) {
+    if (type == NBT_TAG_END) {
         return nullptr;
     }
-    if (type <= 4) {
+    if (type <= NBT_TAG_LONG) {
         uint64_t value = read_fixed_bytes(bytes, field.offset, field.length);
         if (field.length < 8 && (value & (uint64_t{1} << (field.length * 8 - 1)))) {
             value |= ~uint64_t{0} << (field.length * 8);
         }
         return bit_cast<int64_t>(value);
     }
-    if (type == 5 || type == 6) {
+    if (type == NBT_TAG_FLOAT || type == NBT_TAG_DOUBLE) {
         return read_nbt_float(field, type, bytes);
     }
-    if (type == 8) {
+    if (type == NBT_TAG_STRING) {
         return read_nbt_text(bytes, field.offset);
     }
 
     auto values = json::array();
-    if (type == 10) {
+    if (type == NBT_TAG_COMPOUND) {
         for (const auto& child : field.children) {
-            if (child.integer != 0) {
+            if (child.integer != NBT_TAG_END) {
                 values.push_back(read_nbt_tag(child, bytes));
             }
         }
@@ -209,20 +214,20 @@ json read_nbt_value(const PacketField& field, unsigned int type, const vector<by
     }
 
     size_t start = 1;
-    unsigned int element = 4;
-    if (type == 7) {
-        element = 1;
-    } else if (type == 11) {
-        element = 3;
-    } else if (type == 9) {
+    unsigned int element = NBT_TAG_LONG;
+    if (type == NBT_TAG_BYTE_ARRAY) {
+        element = NBT_TAG_BYTE;
+    } else if (type == NBT_TAG_INT_ARRAY) {
+        element = NBT_TAG_INT;
+    } else if (type == NBT_TAG_LIST) {
         start = 2;
         element = static_cast<unsigned int>(field.children.front().integer.value_or(0));
     }
     for (size_t index = start; index < field.children.size(); ++index) {
         const auto& child = field.children[index];
-        if (type == 9) {
+        if (type == NBT_TAG_LIST) {
             json item{{"type", NBT_TYPES[element]}, {"value", read_nbt_value(child, element, bytes)}};
-            if (element == 9) {
+            if (element == NBT_TAG_LIST) {
                 const unsigned int nested_element = static_cast<unsigned int>(child.children.front().integer.value_or(0));
                 item["element"] = NBT_TYPES[nested_element];
             }
@@ -238,7 +243,7 @@ class NbtWriter {
 public:
     void write_tag(const json& node, bool named = false, size_t depth = 0) {
         const unsigned int type = node_type(node);
-        check(!named || type != 0, "Compound entries cannot be End tags.");
+        check(!named || type != NBT_TAG_END, "Compound entries cannot be End tags.");
         put(type, 1);
         if (named) {
             check(node.contains("name"), "Compound entries require a name.");
@@ -261,7 +266,7 @@ public:
                 length += 3;
             }
         }
-        check(length <= 65535, "NBT string exceeds its unsigned-short byte length.");
+        check(length <= MAXIMUM_NBT_STRING_BYTES, "NBT string exceeds its unsigned-short byte length.");
         put(length, 2);
         for (uint32_t unit : units) {
             write_text_unit(unit);
@@ -278,7 +283,7 @@ private:
             check(key == "type" || key == "value" || key == "name" || key == "element", "Unknown NBT tag property.");
         }
         const string name = node.at("type").get<string>();
-        for (unsigned int type = 0; type <= 12; ++type) {
+        for (unsigned int type = NBT_TAG_END; type <= NBT_TAG_LONG_ARRAY; ++type) {
             if (NBT_TYPES[type] == name) {
                 return type;
             }
@@ -299,7 +304,7 @@ private:
         if (value.is_object()) {
             check(value.size() == 1 && value.contains("utf16") && value.at("utf16").is_array(),
                 "NBT strings require a JSON string or a utf16 unit array.");
-            check(value.at("utf16").size() <= 65535, "NBT string is too long.");
+            check(value.at("utf16").size() <= MAXIMUM_NBT_STRING_UNITS, "NBT string is too long.");
             for (const auto& unit : value.at("utf16")) {
                 units.push_back(static_cast<uint32_t>(integer_value(unit, 0, 65535)));
             }
@@ -360,10 +365,10 @@ private:
     }
 
     void write_float(const json& value, unsigned int type) {
-        const size_t width = type == 5 ? 4 : 8;
+        const size_t width = type == NBT_TAG_FLOAT ? 4 : 8;
         if (value.is_string()) {
             const string bits = value.get<string>();
-            const size_t digits = type == 5 ? 8 : 16;
+            const size_t digits = type == NBT_TAG_FLOAT ? 8 : 16;
             check(bits.starts_with("bits:0x") && bits.size() == digits + 7,
                 "Use a numeric float or bits:0x followed by its exact hexadecimal width.");
             uint64_t raw = 0;
@@ -385,8 +390,8 @@ private:
 
         check(value.is_number(), "NBT floats require a numeric value.");
         const double number = value.get<double>();
-        check(isfinite(number) && (type == 6 || isfinite(static_cast<float>(number))), "NBT float is outside its type range.");
-        if (type == 5) {
+        check(isfinite(number) && (type == NBT_TAG_DOUBLE || isfinite(static_cast<float>(number))), "NBT float is outside its type range.");
+        if (type == NBT_TAG_FLOAT) {
             put(bit_cast<uint32_t>(static_cast<float>(number)), width);
         } else {
             put(bit_cast<uint64_t>(number), width);
@@ -395,31 +400,31 @@ private:
 
     void write_collection(const json& node, unsigned int type, size_t depth) {
         const auto& data = node.at("value");
-        check(data.is_array() && data.size() <= 65536, "NBT compounds, lists and arrays require an array of entries.");
-        if (type == 10) {
+        check(data.is_array() && data.size() <= MAXIMUM_NBT_COLLECTION_ENTRIES, "NBT compounds, lists and arrays require an array of entries.");
+        if (type == NBT_TAG_COMPOUND) {
             for (const auto& child : data) {
                 write_tag(child, true, depth + 1);
             }
-            put(0, 1);
+            put(NBT_TAG_END, 1);
             return;
         }
 
-        unsigned int element = 4;
-        if (type == 7) {
-            element = 1;
-        } else if (type == 11) {
-            element = 3;
-        } else if (type == 9) {
+        unsigned int element = NBT_TAG_LONG;
+        if (type == NBT_TAG_BYTE_ARRAY) {
+            element = NBT_TAG_BYTE;
+        } else if (type == NBT_TAG_INT_ARRAY) {
+            element = NBT_TAG_INT;
+        } else if (type == NBT_TAG_LIST) {
             const json element_node{{"type", node.value("element", string{})}, {"value", nullptr}};
             element = node_type(element_node);
         }
-        check(element != 0 || data.empty(), "End lists must be empty.");
-        if (type == 9) {
+        check(element != NBT_TAG_END || data.empty(), "End lists must be empty.");
+        if (type == NBT_TAG_LIST) {
             put(element, 1);
         }
         put(data.size(), 4);
         for (const auto& child : data) {
-            if (type == 9) {
+            if (type == NBT_TAG_LIST) {
                 check(node_type(child) == element && !child.contains("name"), "List entries must match their element type and have no name.");
                 write_value(child, element, depth + 1);
             } else {
@@ -433,21 +438,21 @@ private:
         check(depth <= MAXIMUM_NBT_DEPTH, "NBT nesting or node limit reached.");
         ++nodes;
         check(nodes <= MAXIMUM_NBT_NODES, "NBT nesting or node limit reached.");
-        check(type == 9 || !node.contains("element"), "Only lists have an element type.");
+        check(type == NBT_TAG_LIST || !node.contains("element"), "Only lists have an element type.");
         const auto& data = node.at("value");
-        if (type == 0) {
+        if (type == NBT_TAG_END) {
             check(data.is_null(), "End tags require a null value.");
             return;
         }
-        if (type <= 4) {
+        if (type <= NBT_TAG_LONG) {
             constexpr size_t widths[]{0, 1, 2, 4, 8};
             const size_t bits = widths[type] * 8;
             const int64_t maximum = bits == 64 ? numeric_limits<int64_t>::max() : (int64_t{1} << (bits - 1)) - 1;
             const int64_t number = integer_value(data, -maximum - 1, maximum);
             put(static_cast<uint64_t>(number), widths[type]);
-        } else if (type == 5 || type == 6) {
+        } else if (type == NBT_TAG_FLOAT || type == NBT_TAG_DOUBLE) {
             write_float(data, type);
-        } else if (type == 8) {
+        } else if (type == NBT_TAG_STRING) {
             write_text(data);
         } else {
             write_collection(node, type, depth);

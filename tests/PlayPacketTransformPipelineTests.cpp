@@ -1,4 +1,5 @@
 #include "codec/MinecraftCompression.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/play/PlayPacketTransformer.hpp"
 #include "protocol/play/PlayPacketTransformPipeline.hpp"
@@ -12,6 +13,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -43,8 +46,8 @@ using std::vector;
 
 using RuleResult = expected<PlayPacketTransformResult, PlayPacketTransformError>;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 const MinecraftPacket ORIGINAL{0x7FFF, {byte{1}}};
 int calls = 0;
 
@@ -62,7 +65,7 @@ RuleResult pass_rule(const MinecraftPacket&, const PacketContext&, const PlayPac
 RuleResult replace_rule(const MinecraftPacket& packet, const PacketContext& context, const PlayPacketTransformConfig& config) {
     ++calls;
     require(packet.identifier == ORIGINAL.identifier && packet.payload == ORIGINAL.payload, "First rule should receive the original packet.");
-    require(context.protocol_version == 772 && context.state == ProtocolState::Play && context.direction == PacketDirection::ServerToClient, "Rules must receive the packet context.");
+    require(context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && context.state == ProtocolState::Play && context.direction == PacketDirection::ServerToClient, "Rules must receive the packet context.");
     require(config.forced_difficulty == Difficulty::Hard && config.forced_held_item_slot == 0, "Rules must receive the configuration.");
     return PlayPacketTransformResult::modify(MinecraftPacket{0x7FFE, {byte{2}}});
 }

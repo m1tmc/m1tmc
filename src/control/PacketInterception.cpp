@@ -31,7 +31,7 @@ expected<void, string> PacketInterception::arm(PacketDirection direction, int32_
     if (identifier < 0 || !valid_direction) {
         return unexpected("Invalid interception direction or packet ID.");
     }
-    if (selected_timeout.count() < 100 || selected_timeout.count() > 30000) {
+    if (selected_timeout < std::chrono::milliseconds(MINIMUM_INTERCEPTION_TIMEOUT_MS) || selected_timeout > std::chrono::milliseconds(MAXIMUM_INTERCEPTION_TIMEOUT_MS)) {
         return unexpected("Interception timeout must be 100..30000 milliseconds.");
     }
 

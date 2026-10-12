@@ -1,4 +1,5 @@
 #include "research/FingerprintAnalysis.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
@@ -9,6 +10,8 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -62,7 +65,7 @@ vector<byte> encode_string(string_view value) {
 void status(FingerprintCollector& collector, uint64_t session, const json& value) {
     FingerprintSource source;
     source.session = session;
-    source.context = {772, ProtocolState::Status, PacketDirection::ServerToClient};
+    source.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Status, PacketDirection::ServerToClient};
     collector.record(encode_string(value.dump()), source);
 }
 
@@ -71,7 +74,7 @@ void custom(FingerprintCollector& collector, uint64_t session, string_view chann
     payload.insert(payload.end(), data.begin(), data.end());
     FingerprintSource source;
     source.session = session;
-    source.context = {772, state, PacketDirection::ServerToClient};
+    source.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient};
     source.packet_id = state == ProtocolState::Configuration ? m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     collector.record(payload, source);
 }
@@ -88,7 +91,7 @@ size_t count(const FingerprintReport& report, FingerprintFindingKind kind) {
 
 void test_advertised_and_observed() {
     FingerprintCollector collector;
-    status(collector, 1, {{"version", {{"name", "Paper 1.21.8"}, {"protocol", 772}}}, {"enforcesSecureChat", true}});
+    status(collector, 1, {{"version", {{"name", "Paper 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"enforcesSecureChat", true}});
     auto report = analyze_fingerprint(collector.snapshot());
     require(report.enabled && report.analyzed_evidence == 3 && report.omitted_evidence == 0, "All supported Status evidence must enter the report.");
     const auto claim = finding(report, 1, FingerprintFindingKind::Advertised, "status.version.name", "Paper 1.21.8");
@@ -108,7 +111,7 @@ void test_advertised_and_observed() {
 
 void test_repetition_and_session_isolation() {
     FingerprintCollector collector;
-    status(collector, 1, {{"version", {{"name", "Paper 1.21.8"}, {"protocol", 772}}}});
+    status(collector, 1, {{"version", {{"name", "Paper 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}});
     custom(collector, 2, "minecraft:brand", encode_string("Fabric"));
     auto report = analyze_fingerprint(collector.snapshot());
     require(count(report, FingerprintFindingKind::Conflict) == 0, "Different sessions must not be merged into a conflicting server identity.");
@@ -144,7 +147,7 @@ void test_conflicts_and_provenance() {
 
 void test_changed_claims() {
     FingerprintCollector collector;
-    status(collector, 1, {{"version", {{"name", "Paper 1.21.7"}, {"protocol", 772}}}, {"enforcesSecureChat", true}});
+    status(collector, 1, {{"version", {{"name", "Paper 1.21.7"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"enforcesSecureChat", true}});
     status(collector, 1, {{"version", {{"name", "Paper 1.21.8"}, {"protocol", 773}}}, {"enforcesSecureChat", false}});
     const auto report = analyze_fingerprint(collector.snapshot());
     require(count(report, FingerprintFindingKind::Conflict) == 3, "Changed version names, protocol IDs and policy claims must remain visible.");

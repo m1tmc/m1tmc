@@ -1,4 +1,5 @@
 #include "research/CommandEvidence.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "research/FingerprintComparison.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
@@ -13,6 +14,8 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -53,7 +56,7 @@ using std::string_view;
 using std::uint64_t;
 using std::vector;
 
-const PacketContext CONTEXT{772, ProtocolState::Play, PacketDirection::ServerToClient};
+const PacketContext CONTEXT{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 
 void require(bool condition, string_view message) {
     if (!condition) {
@@ -342,7 +345,7 @@ void test_archives_and_comparison() {
     FingerprintCollector legacy;
     vector<byte> status;
     encode_string(status, R"({"version":{"name":"Paper","protocol":772}})");
-    legacy.record(status, {2, {772, ProtocolState::Status, PacketDirection::ServerToClient}, 0, {}, 100});
+    legacy.record(status, {2, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Status, PacketDirection::ServerToClient}, 0, {}, 100});
     auto old = json::parse(*encode_fingerprint_archive(*make_fingerprint_archive(legacy.snapshot(), 2)));
     old["analysis_version"] = 1;
     old["report"].erase("omitted_findings");

@@ -1,4 +1,5 @@
 #include "control/ExperimentRunner.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
 #include <bit>
@@ -9,6 +10,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <unistd.h>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -142,7 +145,7 @@ void test_await_parser() {
 m1tmc::PlayPacketEvent slot_event() {
     m1tmc::PlayPacketEvent event;
     event.sequence = 123;
-    event.original.context = {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     event.original.identifier = 52;
     event.original.payload = {std::byte{0}, std::byte{5}};
     return event;
@@ -464,7 +467,7 @@ void test_branch_await() {
 void test_packet_replacement() {
     using m1tmc::PacketReplacement;
     const auto now = PacketReplacement::Clock::now();
-    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
     const m1tmc::MinecraftPacket replacement{52, {std::byte{0}, std::byte{0}}};
     const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};

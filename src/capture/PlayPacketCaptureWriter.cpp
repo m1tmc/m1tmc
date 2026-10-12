@@ -17,6 +17,13 @@ using std::shared_ptr;
 using std::uint64_t;
 using std::unexpected;
 
+namespace {
+
+constexpr uint64_t CAPTURE_FLUSH_BYTE_THRESHOLD = 256 * 1024;
+constexpr auto CAPTURE_FLUSH_INTERVAL = milliseconds(250);
+
+}
+
 PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream, PlayPacketCaptureOptions options)
     : options(move(options)), output_stream(move(output_stream)) {}
 
@@ -62,7 +69,7 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const Play
     bytes_written += record_bytes;
     pending_dropped_events = 0;
     const auto now = steady_clock::now();
-    if (bytes_since_flush >= 256 * 1024 || now - last_flush >= milliseconds(250)) {
+    if (bytes_since_flush >= CAPTURE_FLUSH_BYTE_THRESHOLD || now - last_flush >= CAPTURE_FLUSH_INTERVAL) {
         const auto flushed = flush_locked();
         if (!flushed) {
             return flushed;

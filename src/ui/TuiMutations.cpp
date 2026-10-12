@@ -18,6 +18,14 @@ using std::to_string;
 using std::uint64_t;
 using std::vector;
 
+namespace {
+
+constexpr size_t MAXIMUM_MUTATION_PATH_CHARACTERS = 4096;
+constexpr size_t MAXIMUM_MUTATION_DETAIL_LINES = 16384;
+constexpr size_t MUTATION_DISPLAY_ID_CHARACTERS = 12;
+
+}
+
 TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(move(access)), script_directory(move(script_directory)) {}
 
 void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
@@ -136,7 +144,7 @@ void TuiMutations::save_batch() {
 }
 
 void TuiMutations::paste(unsigned char value) {
-    if (editing != Input::None && value >= 32 && value < 127 && input.size() < (editing == Input::Recipe ? size_t{8192} : size_t{4096})) {
+    if (editing != Input::None && value >= ' ' && value < 127 && input.size() < (editing == Input::Recipe ? MAXIMUM_MUTATION_RECIPE_CHARACTERS : MAXIMUM_MUTATION_PATH_CHARACTERS)) {
         input.push_back(static_cast<char>(value));
     }
 }
@@ -168,15 +176,15 @@ void TuiMutations::escape(string_view sequence) {
         navigate(1);
     }
     if (sequence == "\x1b[5~") {
-        navigate(-10);
+        navigate(-TERMINAL_PAGE_STEP);
     }
     if (sequence == "\x1b[6~") {
-        navigate(10);
+        navigate(TERMINAL_PAGE_STEP);
     }
 }
 
 void TuiMutations::key(unsigned char value) {
-    if (value == 27) {
+    if (value == TERMINAL_KEY_ESCAPE) {
         if (input_active()) {
             cancel_input();
         } else {
@@ -195,9 +203,9 @@ void TuiMutations::key(unsigned char value) {
     if (editing != Input::None) {
         if (value == '\r' || value == '\n') {
             apply_input();
-        } else if (value == 21) {
+        } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
-        } else if (value == 127 || value == 8) {
+        } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
             if (!input.empty()) {
                 input.pop_back();
             }
@@ -224,7 +232,7 @@ void TuiMutations::key(unsigned char value) {
         return;
     }
     if (value == ']') {
-        detail_offset = min(detail_offset + 5, size_t{16384});
+        detail_offset = min(detail_offset + 5, MAXIMUM_MUTATION_DETAIL_LINES);
         return;
     }
     if (!batch || selected >= batch->cases.size()) {
@@ -244,12 +252,12 @@ void TuiMutations::key(unsigned char value) {
             message = "This rejected value has no encoded candidate payload.";
         } else {
             const PacketHistoryEntry candidate{batch->source.source_sequence, batch->source.context, *item.packet, false};
-            const auto title = "mutation " + batch->id.substr(0, 12) + ":" + to_string(item.index) + " read-only candidate";
+            const auto title = "mutation " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + ":" + to_string(item.index) + " read-only candidate";
             inspector.open(session.value_or(0), candidate, title);
         }
     } else if (value == 'w' || value == 'S') {
         editing = value == 'S' ? Input::ScriptPath : Input::JsonPath;
-        const auto name = "mutations-" + batch->id.substr(0, 12);
+        const auto name = "mutations-" + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS);
         input = value == 'S' ? (script_directory / (name + ".m1t")).string() : name + ".json";
     }
 }
@@ -258,10 +266,10 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
     if (inspector.visible) {
         return inspector.render(move(screen), columns);
     }
-    if (columns < 80 || screen.size() < 20) {
+    if (columns < MINIMUM_TERMINAL_COLUMNS || screen.size() < MINIMUM_TERMINAL_ROWS) {
         return screen;
     }
-    const size_t width = min(columns - 1, size_t{199});
+    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     const size_t left_width = width / 3;
     const size_t right_width = width - left_width - 3;
     const size_t rows = screen.size() - 9;
@@ -273,7 +281,7 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
         screen[2] = "Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch";
     }
     screen[3] = "Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text);
-    screen[4] = batch ? "Batch " + batch->id.substr(0, 12) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified" : "CASES | generate to preview field values or one-byte xor variations";
+    screen[4] = batch ? "Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified" : "CASES | generate to preview field values or one-byte xor variations";
     const auto details = wrap_terminal_lines(detail, right_width);
     const size_t start = details.size() > rows ? min(detail_offset, details.size() - rows) : 0;
     const size_t first = selected >= rows ? selected - rows + 1 : 0;

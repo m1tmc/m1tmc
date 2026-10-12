@@ -18,6 +18,13 @@ import java.security.PublicKey;
 import java.util.concurrent.TimeUnit;
 
 public final class SecretKeyAdvice {
+    private static final int SHARED_SECRET_BYTES = 16;
+    private static final int REGISTRATION_HEADER_BYTES = 4;
+    private static final int CIPHERTEXT_FINGERPRINT_BYTES = 32;
+    private static final int REGISTRATION_BYTES = REGISTRATION_HEADER_BYTES + Long.BYTES + CIPHERTEXT_FINGERPRINT_BYTES + SHARED_SECRET_BYTES;
+    private static final int REGISTRATION_TIMEOUT_SECONDS = 2;
+    private static final byte REGISTRATION_ACCEPTED = 1;
+
     private SecretKeyAdvice() {}
 
     @Advice.OnMethodExit(suppress = Throwable.class)
@@ -25,7 +32,7 @@ public final class SecretKeyAdvice {
         if (!(key instanceof PublicKey) || !"RSA".equalsIgnoreCase(key.getAlgorithm())) {
             return;
         }
-        if (plaintext == null || plaintext.length != 16 || ciphertext == null || ciphertext.length == 0) {
+        if (plaintext == null || plaintext.length != SHARED_SECRET_BYTES || ciphertext == null || ciphertext.length == 0) {
             return;
         }
         try {
@@ -42,7 +49,7 @@ public final class SecretKeyAdvice {
             }
             long processIdentifier = ProcessHandle.current().pid();
             byte[] ciphertextFingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertext);
-            ByteBuffer registration = ByteBuffer.allocate(60);
+            ByteBuffer registration = ByteBuffer.allocate(REGISTRATION_BYTES);
             registration.put(new byte[]{'M', '1', 'K', '2'});
             registration.putLong(processIdentifier);
             registration.put(ciphertextFingerprint);
@@ -50,7 +57,7 @@ public final class SecretKeyAdvice {
             registration.flip();
 
             ByteBuffer acknowledgement = ByteBuffer.allocate(1);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REGISTRATION_TIMEOUT_SECONDS);
             try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX); Selector selector = Selector.open()) {
                 channel.configureBlocking(false);
                 boolean connected = channel.connect(UnixDomainSocketAddress.of(socketPath));
@@ -89,7 +96,7 @@ public final class SecretKeyAdvice {
                     selector.selectedKeys().clear();
                 }
             }
-            if (acknowledgement.get(0) != 1) {
+            if (acknowledgement.get(0) != REGISTRATION_ACCEPTED) {
                 throw new IOException("Proxy rejected the login secret");
             }
             System.err.println("[m1tmc-agent] Login secret registered with m1tmc.");

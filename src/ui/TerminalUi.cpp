@@ -1,4 +1,5 @@
 #include "ui/TerminalUi.hpp"
+#include "ui/TuiModel.hpp"
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiWorkspace.hpp"
 
@@ -46,6 +47,10 @@ using std::unique_ptr;
 using std::vector;
 
 namespace {
+
+constexpr auto ESCAPE_SEQUENCE_TIMEOUT = milliseconds(150);
+constexpr auto TERMINAL_REFRESH_INTERVAL = milliseconds(250);
+constexpr size_t MAXIMUM_ESCAPE_SEQUENCE_BYTES = 16;
 
 void assign_duplicate(stream_descriptor& stream, int source) {
     const int descriptor = dup(source);
@@ -185,9 +190,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             } else if (escape_sequence == "\x1b[B" || escape_sequence == "\x1bOB") {
                 navigate(1);
             } else if (escape_sequence == "\x1b[5~") {
-                navigate(-10);
+                navigate(-TERMINAL_PAGE_STEP);
             } else if (escape_sequence == "\x1b[6~") {
-                navigate(10);
+                navigate(TERMINAL_PAGE_STEP);
             }
         } else if (!pasting && workspace) {
             workspace->escape(escape_sequence);
@@ -195,11 +200,11 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void read_escape_byte(unsigned char value) {
-        if (escape_sequence.size() == 1 && value == 27) {
+        if (escape_sequence.size() == 1 && value == TERMINAL_KEY_ESCAPE) {
             if (!pasting) {
                 back();
             }
-            escape_deadline = steady_clock::now() + milliseconds(150);
+            escape_deadline = steady_clock::now() + ESCAPE_SEQUENCE_TIMEOUT;
             return;
         }
         escape_sequence.push_back(static_cast<char>(value));
@@ -210,7 +215,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (complete) {
             dispatch_escape();
             escape_sequence.clear();
-        } else if (escape_sequence.size() == 2 || escape_sequence.size() > 16) {
+        } else if (escape_sequence.size() == 2 || escape_sequence.size() > MAXIMUM_ESCAPE_SEQUENCE_BYTES) {
             if (!pasting) {
                 back();
             }
@@ -223,9 +228,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             read_escape_byte(value);
             return;
         }
-        if (value == 27) {
+        if (value == TERMINAL_KEY_ESCAPE) {
             escape_sequence = "\x1b";
-            escape_deadline = steady_clock::now() + milliseconds(150);
+            escape_deadline = steady_clock::now() + ESCAPE_SEQUENCE_TIMEOUT;
             return;
         }
         if (pasting) {
@@ -293,7 +298,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void schedule_tick() {
-        timer.expires_after(milliseconds(250));
+        timer.expires_after(TERMINAL_REFRESH_INTERVAL);
         timer.async_wait([self = shared_from_this()](const error_code& error) {
             if (!error && !self->stopped) {
                 self->tick();

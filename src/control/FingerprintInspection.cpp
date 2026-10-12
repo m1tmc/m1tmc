@@ -29,6 +29,14 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_JSON_DISPLAY_DEPTH = 32;
+constexpr size_t MAXIMUM_JSON_DISPLAY_CHARACTERS = 32 * 1024;
+constexpr size_t MAXIMUM_INSPECTED_EVIDENCE_BYTES = 128 * 1024;
+constexpr size_t MAXIMUM_DISPLAYED_COMMAND_ENTRIES = 64;
+constexpr size_t MAXIMUM_CHANNEL_CHARACTERS = 512;
+constexpr size_t MAXIMUM_CHANNEL_DISPLAY_CHARACTERS = 4096;
+constexpr size_t MAXIMUM_DISPLAYED_PAYLOAD_BYTES = 256;
+
 string_view state_name(ProtocolState state) {
     if (state == ProtocolState::Status) {
         return "status";
@@ -64,7 +72,7 @@ bool bounded_document(string_view text) {
         } else if (value == '"') {
             quoted = true;
         } else if (value == '{' || value == '[') {
-            if (++depth > 32) {
+            if (++depth > MAXIMUM_JSON_DISPLAY_DEPTH) {
                 return false;
             }
         } else if ((value == '}' || value == ']') && depth) {
@@ -88,21 +96,21 @@ bool valid_text(string_view text) {
 }
 
 void describe_document(ostringstream& output, string_view text) {
-    if (text.size() > 32768) {
+    if (text.size() > MAXIMUM_JSON_DISPLAY_CHARACTERS) {
         output << "JSON display exceeds 32 KiB; the original payload remains retained.\n";
         return;
     }
     const auto document = bounded_document(text) ? json::parse(text, nullptr, false) : json(json::value_t::discarded);
     const auto formatted = document.is_discarded() ? escaped_value(text) : document.dump(2, ' ', true, json::error_handler_t::replace);
-    output << formatted.substr(0, 32768) << '\n';
-    if (formatted.size() > 32768) {
+    output << formatted.substr(0, MAXIMUM_JSON_DISPLAY_CHARACTERS) << '\n';
+    if (formatted.size() > MAXIMUM_JSON_DISPLAY_CHARACTERS) {
         output << "Formatted JSON display limited to 32 KiB; the original payload remains retained.\n";
     }
 }
 
 void describe_status_packet(ostringstream& output, const FingerprintEvidence& evidence) {
     PacketReader reader(evidence.sample.payload);
-    const auto document = reader.read_string(128 * 1024);
+    const auto document = reader.read_string(MAXIMUM_INSPECTED_EVIDENCE_BYTES);
     output << "Name: status_response\n";
     if (document && !reader.has_remaining_data()) {
         output << "Original Status JSON:\n";
@@ -123,10 +131,10 @@ void describe_command_packet(ostringstream& output, const FingerprintEvidence& e
     if (tree) {
         output << "Nodes: " << decoded.nodes << " | root index: " << decoded.root_index << " | root commands: " << decoded.roots.size() << '\n';
         output << "Advertised root literals; execution and plugin ownership are unverified.\n";
-        for (size_t index = 0; index < min(decoded.roots.size(), size_t{64}); ++index) {
+        for (size_t index = 0; index < min(decoded.roots.size(), MAXIMUM_DISPLAYED_COMMAND_ENTRIES); ++index) {
             output << "  /" << escaped_value(decoded.roots[index]) << '\n';
         }
-        if (decoded.roots.size() > 64) {
+        if (decoded.roots.size() > MAXIMUM_DISPLAYED_COMMAND_ENTRIES) {
             output << "First 64 roots displayed; use command.root findings or the retained original packet.\n";
         }
         return;
@@ -137,10 +145,10 @@ void describe_command_packet(ostringstream& output, const FingerprintEvidence& e
     } else {
         output << "Input context is undetermined; suggestions may be commands, arguments or player names. Tooltips remain in the original payload.\n";
     }
-    for (size_t index = 0; index < min(decoded.suggestions.size(), size_t{64}); ++index) {
+    for (size_t index = 0; index < min(decoded.suggestions.size(), MAXIMUM_DISPLAYED_COMMAND_ENTRIES); ++index) {
         output << "  " << escaped_value(decoded.suggestions[index]) << '\n';
     }
-    if (decoded.suggestions.size() > 64) {
+    if (decoded.suggestions.size() > MAXIMUM_DISPLAYED_COMMAND_ENTRIES) {
         output << "First 64 suggestions displayed; the complete original packet remains retained.\n";
     }
 }
@@ -158,7 +166,7 @@ void describe_gameplay_packet(ostringstream& output, const FingerprintEvidence& 
 void describe_custom_payload(ostringstream& output, const FingerprintEvidence& evidence) {
     const auto& payload = evidence.sample.payload;
     PacketReader reader(payload);
-    const auto channel = reader.read_string(512);
+    const auto channel = reader.read_string(MAXIMUM_CHANNEL_CHARACTERS);
     output << "Name: custom_payload\n";
     if (!channel) {
         output << "Malformed channel envelope; inspect the original bytes.\n";
@@ -168,7 +176,7 @@ void describe_custom_payload(ostringstream& output, const FingerprintEvidence& e
     const size_t offset = (**length).encoded_byte_count + channel->size();
     output << "Channel: " << escaped_value(*channel) << " | data: " << payload.size() - offset << " bytes\n";
     if (*channel == "minecraft:brand") {
-        const auto brand = reader.read_string(512);
+        const auto brand = reader.read_string(MAXIMUM_CHANNEL_CHARACTERS);
         if (brand && !reader.has_remaining_data() && valid_text(*brand)) {
             output << "Brand: " << escaped_value(*brand) << '\n';
         } else {
@@ -176,8 +184,8 @@ void describe_custom_payload(ostringstream& output, const FingerprintEvidence& e
         }
     } else if (*channel == "minecraft:register") {
         const string registered(reinterpret_cast<const char*>(payload.data() + offset), payload.size() - offset);
-        output << "NUL-separated channel data: " << escaped_value(registered).substr(0, 4096) << '\n';
-        if (registered.size() > 512) {
+        output << "NUL-separated channel data: " << escaped_value(registered).substr(0, MAXIMUM_CHANNEL_DISPLAY_CHARACTERS) << '\n';
+        if (registered.size() > MAXIMUM_CHANNEL_CHARACTERS) {
             output << "Use the collected channel evidence for validated registrations.\n";
         }
     } else {
@@ -201,13 +209,13 @@ void describe_request(ostringstream& output, const FingerprintEvidence& evidence
 
 void describe_payload_hex(ostringstream& output, const vector<std::byte>& payload) {
     output << "Hex: ";
-    for (size_t index = 0; index < min(payload.size(), size_t{256}); ++index) {
+    for (size_t index = 0; index < min(payload.size(), MAXIMUM_DISPLAYED_PAYLOAD_BYTES); ++index) {
         output << hex << setfill('0') << setw(2) << to_integer<unsigned int>(payload[index]);
     }
     if (payload.empty()) {
         output << '-';
     }
-    if (payload.size() > 256) {
+    if (payload.size() > MAXIMUM_DISPLAYED_PAYLOAD_BYTES) {
         output << " ... (first 256 bytes; full original payload retained)";
     }
     output << '\n';
@@ -292,7 +300,7 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
     output << "Sample belongs to the first observation; later observations may have different payloads.\n";
     const auto& payload = evidence.sample.payload;
     output << "Payload: " << payload.size() << " bytes | packet ID 0x" << hex << evidence.sample.identifier << dec << '\n';
-    if (payload.size() > 128 * 1024) {
+    if (payload.size() > MAXIMUM_INSPECTED_EVIDENCE_BYTES) {
         return output.str() + "Packet exceeds the 128 KiB evidence inspection limit.\n";
     }
     const auto state = evidence.first.context.state;

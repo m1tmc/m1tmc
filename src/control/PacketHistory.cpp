@@ -11,6 +11,14 @@ using std::size_t;
 using std::string;
 using std::uint64_t;
 
+namespace {
+
+constexpr size_t MAXIMUM_HISTORY_PACKET_BYTES = 64 * 1024;
+constexpr size_t MAXIMUM_SNAPSHOT_ENTRIES = 100;
+constexpr size_t MAXIMUM_SNAPSHOT_PAYLOAD_BYTES = 1024 * 1024;
+
+}
+
 PacketHistory::PacketHistory(size_t maximum_entries, size_t maximum_bytes) : maximum_entries(maximum_entries), maximum_bytes(maximum_bytes) {}
 
 void PacketHistory::record(const PlayPacketEvent& event) {
@@ -18,7 +26,7 @@ void PacketHistory::record(const PlayPacketEvent& event) {
         return;
     }
     const auto payload_bytes = event.original.payload.size();
-    if (maximum_entries == 0 || payload_bytes > maximum_bytes || payload_bytes > 65536) {
+    if (maximum_entries == 0 || payload_bytes > maximum_bytes || payload_bytes > MAXIMUM_HISTORY_PACKET_BYTES) {
         ++skipped;
         return;
     }
@@ -85,7 +93,7 @@ PacketHistorySnapshot PacketHistory::snapshot(const PacketHistoryFilter& filter)
         if (!matches_history_filter(*entry, filter)) {
             continue;
         }
-        if (result.entries.size() == 100 || entry->packet.payload.size() > 1024 * 1024 - bytes) {
+        if (result.entries.size() == MAXIMUM_SNAPSHOT_ENTRIES || entry->packet.payload.size() > MAXIMUM_SNAPSHOT_PAYLOAD_BYTES - bytes) {
             break;
         }
         bytes += entry->packet.payload.size();

@@ -21,6 +21,10 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_HEX_SEARCH_CHARACTERS = 1024;
+constexpr size_t MAXIMUM_HEX_SEARCH_BYTES = 256;
+constexpr size_t MAXIMUM_ANALYSIS_GROUPS = 4096;
+
 constexpr unsigned int processed_event = 0;
 constexpr unsigned int injected_event = 1;
 constexpr unsigned int interception_event = 2;
@@ -87,7 +91,7 @@ std::optional<size_t> find_pattern(std::span<const byte> payload, const CaptureB
 }
 
 expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text) {
-    if (text.size() > 1024) {
+    if (text.size() > MAXIMUM_HEX_SEARCH_CHARACTERS) {
         return unexpected("Hex search input exceeds 1024 characters");
     }
     CaptureBytePattern pattern;
@@ -107,7 +111,7 @@ expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text
             high_nibble = -1;
         }
     }
-    if (high_nibble >= 0 || pattern.bytes.empty() || pattern.bytes.size() > 256) {
+    if (high_nibble >= 0 || pattern.bytes.empty() || pattern.bytes.size() > MAXIMUM_HEX_SEARCH_BYTES) {
         return unexpected("Hex search requires 1..256 complete bytes");
     }
 
@@ -255,7 +259,7 @@ void CaptureAnalysis::add(const CaptureObservation& record) {
     }
     accumulate(total, record);
     const Key key{record.context.protocol_version, record.context.direction, record.identifier};
-    if (!groups.contains(key) && groups.size() >= 4096) {
+    if (!groups.contains(key) && groups.size() >= MAXIMUM_ANALYSIS_GROUPS) {
         group_limit = true;
         return;
     }

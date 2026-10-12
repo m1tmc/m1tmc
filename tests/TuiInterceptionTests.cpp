@@ -1,10 +1,13 @@
 #include "ui/TuiInterception.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/PacketInterception.hpp"
 #include "control/PacketHex.hpp"
 
 #include <map>
 #include <stdexcept>
 #include <string_view>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -27,7 +30,7 @@ using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
 
-constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 const PacketHistoryEntry SELECTED{20, C2S, {0x34, {byte{0}, byte{7}}}, false};
 
 void require(bool condition, string_view message) {

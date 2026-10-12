@@ -1,9 +1,12 @@
 #include "protocol/CustomPayloadSchemas.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -54,7 +57,7 @@ MinecraftPacket packet(PacketDirection direction, string_view channel, string_vi
 
 void test_known_channels() {
     for (auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
-        const PacketContext context{772, ProtocolState::Play, direction};
+        const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction};
         const auto original = packet(direction, "minecraft:brand", "vanilla");
         const auto saved = original.payload;
         const auto decoded = decode_packet_structure(original, context);
@@ -83,7 +86,7 @@ void test_known_channels() {
 }
 
 void test_opaque_and_contexts() {
-    const PacketContext context{772, ProtocolState::Play, PacketDirection::ClientToServer};
+    const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
     for (const auto& channel : vector<string>{"lab:test", "minecraft:brand_extra", "Minecraft:brand", string(130, 'x')}) {
         const auto value = packet(context.direction, channel, "opaque");
         const auto decoded = decode_packet_structure(value, context);
@@ -96,7 +99,7 @@ void test_opaque_and_contexts() {
     require(decode_packet_structure(empty, context).status == StructuredDecodeStatus::Partial, "Unknown empty channel data is still opaque.");
     const auto brand = packet(context.direction, "minecraft:brand", "");
     require(decode_packet_structure(brand, context).status == StructuredDecodeStatus::Complete, "Empty brand strings must remain distinct from missing data.");
-    for (auto other : {PacketContext{773, ProtocolState::Play, context.direction}, PacketContext{772, ProtocolState::Configuration, context.direction}, PacketContext{772, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
+    for (auto other : {PacketContext{773, ProtocolState::Play, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
         require(!find_custom_payload_schema(other, "minecraft:brand"), "Channel schemas must not leak to unsupported contexts.");
         require(decode_packet_structure(brand, other).status == StructuredDecodeStatus::Unknown, "Unsupported contexts must remain opaque.");
     }

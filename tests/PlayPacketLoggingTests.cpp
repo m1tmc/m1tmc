@@ -1,7 +1,10 @@
 #include "protocol/play/PlayPacketLogging.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <stdexcept>
 #include <string>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -9,8 +12,8 @@ using m1tmc::PacketDirection;
 using m1tmc::PacketContext;
 using m1tmc::ProtocolState;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 using m1tmc::PlayLogMode;
 using m1tmc::should_log_play_packet;
 using std::runtime_error;

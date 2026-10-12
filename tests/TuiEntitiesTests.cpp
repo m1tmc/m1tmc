@@ -1,4 +1,5 @@
 #include "ui/TuiEntities.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
@@ -12,6 +13,8 @@
 #include <stdexcept>
 #include <termios.h>
 #include <unistd.h>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -57,7 +60,7 @@ PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload
     PlayPacketEvent event;
     event.sequence = sequence;
     event.elapsed_us = static_cast<std::int64_t>(sequence) * 1000000;
-    event.original.context = {772, ProtocolState::Play, PacketDirection::ServerToClient};
+    event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
     event.original.identifier = static_cast<int32_t>(found - names.begin());
     event.original.payload = std::move(payload);
     return event;
@@ -292,7 +295,7 @@ void test_bounds_and_terminal_text() {
 void run_terminal_fixture(bool disconnect) {
     Fixture fixture;
     boost::asio::io_context context;
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}, {2, ProtocolState::Play, 772, true, true}};
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
     termios original{};

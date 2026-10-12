@@ -1,4 +1,5 @@
 #include "ui/TuiWorkspace.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,6 +7,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -59,14 +62,14 @@ void type(TuiWorkspace& ui, string_view text) {
 PlayPacketEvent packet(uint64_t sequence, unsigned char slot) {
     PlayPacketEvent event;
     event.sequence = sequence;
-    event.original.context = {772, ProtocolState::Play, PacketDirection::ClientToServer};
+    event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
     event.original.identifier = 0x34;
     event.original.payload = {byte{0}, static_cast<byte>(slot)};
     return event;
 }
 
 struct Fixture {
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, 772, true, true}, {2, ProtocolState::Play, 772, true, true}};
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     PacketHistory history;
     PacketDraftStore drafts;
     TerminalLog log;
@@ -274,7 +277,7 @@ void test_interception_cancellation() {
     ui.key('a');
     ui.key('\r');
     require(fixture.interception_commands == 1 && fixture.intercept.armed, "An explicit rule confirmation must still arm.");
-    fixture.intercept.held = m1tmc::PacketHistoryEntry{77, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+    fixture.intercept.held = m1tmc::PacketHistoryEntry{77, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
     ui.refresh();
     ui.key('f');
     ui.escape(keys[7]);

@@ -32,7 +32,7 @@ using std::vector;
 
 namespace {
 
-constexpr StructuredDecodeLimits JSON_LIMITS{262144, 64, 65536};
+constexpr StructuredDecodeLimits JSON_LIMITS{.nodes = 262144, .depth = 64, .entries = 65536};
 constexpr size_t MAXIMUM_PAYLOAD_BYTES = 65536;
 constexpr size_t MAXIMUM_JSON_BYTES = 4194304;
 constexpr int MAXIMUM_JSON_DEPTH = 256;

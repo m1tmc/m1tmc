@@ -28,6 +28,10 @@ using std::unexpected;
 
 namespace {
 
+constexpr size_t MAXIMUM_SESSION_FILTER_CHARACTERS = 1024;
+constexpr uint64_t MAXIMUM_INSPECTION_PAGE_RECORDS = 1000;
+constexpr size_t CAPTURE_EVENT_PREFIX_CHARACTERS = 12;
+
 constexpr string_view HELP =
     "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] "
     "[--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--stats] [--hex <byte pairs>] "
@@ -92,7 +96,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
             return unexpected("Payload scope must be any, original, result or replacement");
         }
     } else if (option == "--session") {
-        if (value.empty() || value.size() > 1024) {
+        if (value.empty() || value.size() > MAXIMUM_SESSION_FILTER_CHARACTERS) {
             return unexpected("Invalid session ID");
         }
         options.session = value;
@@ -117,7 +121,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
         if (option == "--packet") {
             maximum = numeric_limits<int32_t>::max();
         } else if (option == "--limit") {
-            maximum = 1000;
+            maximum = MAXIMUM_INSPECTION_PAGE_RECORDS;
         }
         const auto parsed = parse_number(value, maximum, option == "--packet");
         if (!parsed || ((option == "--sequence" || option == "--limit") && *parsed == 0)) {
@@ -145,7 +149,7 @@ expected<void, string> validate_options(const CaptureInspectionOptions& options)
     if (options.sessions && (options.details || options.sequence)) {
         return unexpected("--sessions cannot be combined with --details or --sequence");
     }
-    if (options.tui && (options.sessions || options.details || options.offset != 0 || options.limit != 20)) {
+    if (options.tui && (options.sessions || options.details || options.offset != 0 || options.limit != DEFAULT_CAPTURE_INSPECTION_LIMIT)) {
         return unexpected("--tui cannot use listing/detail pagination options");
     }
     if (options.statistics && (options.sessions || options.details)) {
@@ -221,7 +225,7 @@ void print_record_summary(ostream& output, const CaptureRecord& record, uint64_t
     }
     output << "line=" << line << " session=" << safe_text(record.session) << " sequence=" << record.sequence;
     output << (record.context.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ")
-        << record.event.substr(12) << " id=" << id_text(identifier);
+        << record.event.substr(CAPTURE_EVENT_PREFIX_CHARACTERS) << " id=" << id_text(identifier);
     output << " name=" << safe_text(packet_name({identifier, {}}, record.context)) << " protocol=" << record.context.protocol_version;
     if (record.original) {
         output << " bytes=" << record.original->payload_size << (record.original->payload ? " full" : " metadata");
@@ -333,7 +337,7 @@ private:
             return;
         }
         if (options.sessions) {
-            if (!sessions.contains(record.session) && sessions.size() == 1024) {
+            if (!sessions.contains(record.session) && sessions.size() == MAXIMUM_CAPTURE_SESSIONS) {
                 session_overflow = true;
                 return;
             }
@@ -349,7 +353,7 @@ private:
     }
 
     void report_problem(uint64_t line, string_view problem) {
-        if (diagnostics < 10) {
+        if (diagnostics < MAXIMUM_CAPTURE_DIAGNOSTICS) {
             errors << "Line " << line << ": " << safe_text(problem) << '\n';
         }
         ++diagnostics;
@@ -387,7 +391,7 @@ private:
         }
         output << ". Reported event loss: " << (loss_overflow ? "counter overflow" : to_string(reported_losses)) << ".\n";
         output << "Capture filters, size limits and unrecorded events may leave gaps; zero reported loss does not prove completeness.\n";
-        if (diagnostics > 10) {
+        if (diagnostics > MAXIMUM_CAPTURE_DIAGNOSTICS) {
             errors << "Further diagnostics suppressed; " << diagnostics << " invalid records in total.\n";
         }
         if (session_overflow) {

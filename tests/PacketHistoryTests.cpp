@@ -1,6 +1,9 @@
 #include "control/PacketHistory.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -22,7 +25,7 @@ void require(bool condition, const string& message) {
 PlayPacketEvent event(uint64_t sequence, std::size_t size) {
     PlayPacketEvent result;
     result.sequence = sequence;
-    result.original.context = {772, ProtocolState::Play, PacketDirection::ClientToServer};
+    result.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
     result.original.identifier = 0x34;
     result.original.payload.assign(size, byte{0});
     return result;

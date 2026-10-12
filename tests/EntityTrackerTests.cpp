@@ -1,10 +1,13 @@
 #include "research/EntityTracker.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <iostream>
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -62,7 +65,7 @@ PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload
     PlayPacketEvent result;
     result.sequence = sequence;
     result.elapsed_us = static_cast<std::int64_t>(sequence * 100);
-    result.original.context = {772, ProtocolState::Play, direction};
+    result.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction};
     const auto& client = m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
     const auto& server = m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
     const auto names = direction == PacketDirection::ServerToClient ? std::span<const string_view>{client} : std::span<const string_view>{server};
@@ -280,7 +283,7 @@ void test_source_policy_and_validation() {
     auto version = spawn(4, 4, 4);
     version.original.context.protocol_version = 773;
     tracker.record(version);
-    version.original.context.protocol_version = 772;
+    version.original.context.protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     version.original.context.state = ProtocolState::Configuration;
     tracker.record(version);
     require(tracker.snapshot().matches == 0, "Injection, delivery, interception and unsupported contexts must not produce entity observations.");

@@ -1,4 +1,6 @@
 #include "control/ExperimentScript.hpp"
+#include "control/PacketReplacement.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/ExperimentFlow.hpp"
 #include "control/ExperimentValue.hpp"
 #include "control/PacketHex.hpp"
@@ -28,14 +30,10 @@ using std::vector;
 
 namespace {
 
-constexpr size_t maximum_script_bytes = 65536;
-constexpr size_t maximum_packet_bytes = 4096;
 constexpr size_t maximum_templates = 32;
 constexpr size_t maximum_variables = 32;
-constexpr size_t maximum_statements = 256;
 constexpr size_t maximum_sends = 64;
 constexpr uint64_t maximum_duration_ms = 60000;
-constexpr uint64_t send_spacing_ms = 100;
 
 struct PacketTemplate {
     PacketDirection direction = PacketDirection::ClientToServer;
@@ -76,11 +74,11 @@ expected<PacketTemplate, string> parse_script_packet(string_view text) {
     if (!payload) {
         return unexpected(payload.error());
     }
-    if (payload->size() > maximum_packet_bytes) {
+    if (payload->size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
         return unexpected("Packet payload exceeds 4 KiB.");
     }
     PacketTemplate result{selector->direction, {selector->identifier, *payload}};
-    const PacketContext context{772, ProtocolState::Play, result.direction};
+    const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, result.direction};
     if (!decode_typed_play_packet(result.packet, context)) {
         return unexpected("Known packet payload failed validation.");
     }
@@ -99,7 +97,7 @@ public:
             if (split != string::npos) {
                 argument = line.substr(split + 1);
             }
-            if (++statements > maximum_statements) {
+            if (++statements > MAXIMUM_SCRIPT_STATEMENTS) {
                 return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 statements.");
             }
 
@@ -115,7 +113,7 @@ public:
             if (script.duration_ms > maximum_duration_ms) {
                 return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
             }
-            if (script.steps.size() == maximum_statements) {
+            if (script.steps.size() == MAXIMUM_SCRIPT_STATEMENTS) {
                 return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 steps.");
             }
             script.steps.push_back(move(step));
@@ -223,7 +221,7 @@ private:
         if (!packet) {
             return unexpected(packet.error());
         }
-        if (template_bytes + packet->packet.payload.size() > maximum_script_bytes) {
+        if (template_bytes + packet->packet.payload.size() > MAXIMUM_SCRIPT_BYTES) {
             return unexpected("Template payloads exceed 64 KiB.");
         }
         template_bytes += packet->packet.payload.size();
@@ -254,19 +252,19 @@ private:
         }
 
         auto& target = found->second;
-        const PacketContext context{772, ProtocolState::Play, target.direction};
+        const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, target.direction};
         const auto edited = edit_packet_field(target.packet, context, step.expression);
         if (!edited) {
             return unexpected(edited.error());
         }
-        if (edited->size() > maximum_packet_bytes) {
+        if (edited->size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
             return unexpected("Edited template payload exceeds 4 KiB.");
         }
         if (!decode_typed_play_packet({target.packet.identifier, *edited}, context)) {
             return unexpected("Edited known packet payload failed validation.");
         }
         const size_t size = template_bytes - target.packet.payload.size() + edited->size();
-        if (size > maximum_script_bytes) {
+        if (size > MAXIMUM_SCRIPT_BYTES) {
             return unexpected("Template payloads exceed 64 KiB.");
         }
         template_bytes = size;
@@ -352,14 +350,14 @@ private:
         string extra;
         tokens >> step.name >> timeout;
         if (!templates.contains(step.name) || !parse_milliseconds(timeout, step.wait_ms)
-            || step.wait_ms < 100 || step.wait_ms > 10000 || (tokens >> extra)) {
+            || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || (tokens >> extra)) {
             return unexpected("Use replace-next <template> <100..10000 timeout-ms>.");
         }
         step.action = ExperimentAction::Replace;
         if (++script.sends > maximum_sends) {
             return unexpected("Script exceeds 64 sends/replacements.");
         }
-        script.duration_ms += step.wait_ms + send_spacing_ms;
+        script.duration_ms += step.wait_ms + SCRIPT_SEND_SPACING_MS;
         return {};
     }
 
@@ -370,7 +368,7 @@ private:
         string timeout;
         tokens >> direction >> identifier >> timeout;
         uint64_t milliseconds = 0;
-        if (!parse_milliseconds(timeout, milliseconds) || !milliseconds || milliseconds > 10000) {
+        if (!parse_milliseconds(timeout, milliseconds) || !milliseconds || milliseconds > MAXIMUM_SCRIPT_WAIT_MS) {
             return unexpected("await requires a direction, packet ID and 1..10000 millisecond timeout.");
         }
         const auto selector = parse_packet_selector(direction, identifier);
@@ -395,7 +393,7 @@ private:
         string value;
         string extra;
         tokens >> value;
-        if (!parse_milliseconds(value, step.wait_ms) || !step.wait_ms || step.wait_ms > 10000 || (tokens >> extra)) {
+        if (!parse_milliseconds(value, step.wait_ms) || !step.wait_ms || step.wait_ms > MAXIMUM_SCRIPT_WAIT_MS || (tokens >> extra)) {
             return unexpected("wait requires 1..10000 milliseconds.");
         }
         step.action = ExperimentAction::Wait;
@@ -427,7 +425,7 @@ private:
         if (++script.sends > maximum_sends) {
             return unexpected("Script exceeds 64 sends.");
         }
-        script.duration_ms += send_spacing_ms;
+        script.duration_ms += SCRIPT_SEND_SPACING_MS;
         return {};
     }
 
@@ -443,7 +441,7 @@ private:
 }
 
 expected<ExperimentScript, string> parse_experiment_script(string_view text) {
-    if (text.size() > maximum_script_bytes) {
+    if (text.size() > MAXIMUM_SCRIPT_BYTES) {
         return unexpected("Script exceeds 64 KiB.");
     }
     const auto expanded = expand_experiment_repeats(text);
@@ -463,13 +461,13 @@ expected<ExperimentScript, string> load_experiment_script(const std::filesystem:
     if (!input) {
         return unexpected("Cannot open script.");
     }
-    string text(maximum_script_bytes + 1, '\0');
+    string text(MAXIMUM_SCRIPT_BYTES + 1, '\0');
     input.read(text.data(), static_cast<std::streamsize>(text.size()));
     const auto count = input.gcount();
     if (input.bad()) {
         return unexpected("Script read failed.");
     }
-    if (count > static_cast<std::streamsize>(maximum_script_bytes)) {
+    if (count > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
         return unexpected("Script exceeds 64 KiB.");
     }
     text.resize(static_cast<size_t>(count));

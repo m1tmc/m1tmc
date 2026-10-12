@@ -1,9 +1,12 @@
 #include "capture/CaptureComparison.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <unistd.h>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -34,7 +37,7 @@ json packet(string hex = "0005") {
         {"timestamp_unix_us", 100},
         {"elapsed_us", 10},
         {"dropped_events_before", 0},
-        {"protocol", 772},
+        {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8},
         {"state", "play"},
         {"direction", "client_to_server"},
         {"processing_status", "ok"},

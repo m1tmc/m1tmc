@@ -18,10 +18,12 @@ using std::filesystem::path;
 
 namespace {
 
+constexpr unsigned int MAXIMUM_TCP_PORT = 65535;
+
 optional<uint16_t> parse_port(string_view text) {
     unsigned value = 0;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value == 0 || value > 65535) {
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value == 0 || value > MAXIMUM_TCP_PORT) {
         return nullopt;
     }
     return static_cast<uint16_t>(value);

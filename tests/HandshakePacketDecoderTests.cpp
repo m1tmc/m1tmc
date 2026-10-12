@@ -1,10 +1,13 @@
 #include "protocol/HandshakePacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 
 #include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -36,7 +39,7 @@ void test_status_handshake() {
     const auto result = decode_handshake_packet(packet_data);
 
     require(result.has_value(), "Valid handshake should decode.");
-    require(result->protocol_version == 772, "Protocol version should decode correctly.");
+    require(result->protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "Protocol version should decode correctly.");
     require(result->server_address == "localhost", "Server address should decode correctly.");
     require(result->server_port == 25565, "Server port should decode correctly.");
     require(result->intent == HandshakeIntent::Status, "Handshake intent should be Status.");
@@ -58,7 +61,7 @@ void test_invalid_handshake_intent() {
 }
 
 void test_handshake_round_trip() {
-    const HandshakePacket original_packet{772, "server", 25565, HandshakeIntent::Login};
+    const HandshakePacket original_packet{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "server", 25565, HandshakeIntent::Login};
     
     const auto encoded_packet = encode_handshake_packet(original_packet);
     require(encoded_packet.has_value(), "Valid handshake should encode.");

@@ -14,6 +14,10 @@
 
 namespace m1tmc {
 
+inline constexpr std::uint64_t MINIMUM_INTERCEPTION_TIMEOUT_MS = 100;
+inline constexpr std::uint64_t MAXIMUM_INTERCEPTION_TIMEOUT_MS = 30000;
+inline constexpr std::uint64_t DEFAULT_INTERCEPTION_TIMEOUT_MS = 5000;
+
 enum class InterceptionStep {
     Pass,
     Held,
@@ -61,7 +65,7 @@ private:
     bool rule_armed = false;
     PacketDirection selected_direction = PacketDirection::ClientToServer;
     std::int32_t selected_identifier = 0;
-    std::chrono::milliseconds timeout{5000};
+    std::chrono::milliseconds timeout{DEFAULT_INTERCEPTION_TIMEOUT_MS};
     std::optional<PacketHistoryEntry> held_packet;
     std::optional<MinecraftPacket> edited_packet;
     std::uint64_t edit_revision = 0;

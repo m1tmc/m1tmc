@@ -38,6 +38,10 @@ using std::to_integer;
 
 namespace {
 
+constexpr size_t MAXIMUM_ASCII_PREVIEW_BYTES = 64;
+constexpr size_t MAXIMUM_HEX_PREVIEW_BYTES = 256;
+constexpr size_t MAXIMUM_DISPLAYED_BYTE_CHANGES = 32;
+
 uint64_t read_integer_prefix(span<const byte> bytes, bool little_endian) {
     uint64_t value = 0;
     for (size_t index = 0; index < bytes.size(); ++index) {
@@ -115,7 +119,7 @@ vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian
     lines.push_back("First byte bits: " + bits + " (bit 7 -> bit 0)");
 
     string ascii;
-    for (byte item : bytes.first(min(bytes.size(), size_t{64}))) {
+    for (byte item : bytes.first(min(bytes.size(), MAXIMUM_ASCII_PREVIEW_BYTES))) {
         const unsigned int character = to_integer<unsigned int>(item);
         ascii += character >= 32 && character <= 126 ? static_cast<char>(character) : '.';
     }
@@ -144,13 +148,13 @@ string describe_packet(const MinecraftPacket& packet, const PacketContext& conte
     }
     output << describe_packet_structure(decode_packet_structure(packet, context), packet.payload.size());
     output << "Hex: ";
-    for (size_t index = 0; index < min(packet.payload.size(), size_t{256}); ++index) {
+    for (size_t index = 0; index < min(packet.payload.size(), MAXIMUM_HEX_PREVIEW_BYTES); ++index) {
         output << hex << setfill('0') << setw(2) << to_integer<unsigned int>(packet.payload[index]);
     }
     if (packet.payload.empty()) {
         output << '-';
     }
-    if (packet.payload.size() > 256) {
+    if (packet.payload.size() > MAXIMUM_HEX_PREVIEW_BYTES) {
         output << " ... (display limited to 256 bytes; full payload retained)";
     }
     return output.str();
@@ -163,7 +167,7 @@ string compare_packet_payloads(span<const byte> original, span<const byte> edite
         if (offset < original.size() && offset < edited.size() && original[offset] == edited[offset]) {
             continue;
         }
-        if (changed < 32) {
+        if (changed < MAXIMUM_DISPLAYED_BYTE_CHANGES) {
             output << "offset " << dec << offset << ": ";
             if (offset < original.size()) {
                 output << hex << setfill('0') << setw(2) << to_integer<unsigned int>(original[offset]);
@@ -181,7 +185,7 @@ string compare_packet_payloads(span<const byte> original, span<const byte> edite
         ++changed;
     }
     output << dec << changed << " differing byte positions; " << left_label << "=" << original.size() << " bytes, " << right_label << "=" << edited.size() << " bytes.";
-    if (changed > 32) {
+    if (changed > MAXIMUM_DISPLAYED_BYTE_CHANGES) {
         output << " First 32 positions shown.";
     }
     return output.str();

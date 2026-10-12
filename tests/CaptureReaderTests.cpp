@@ -1,10 +1,13 @@
 #include "capture/CaptureInspection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
 #include <sstream>
 #include <stdexcept>
 #include <limits>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -32,7 +35,7 @@ using std::string_view;
 using std::uint64_t;
 using std::vector;
 
-constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, const string& message) {
     if (!condition) {

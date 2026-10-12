@@ -20,6 +20,8 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_EDITOR_DOCUMENT_BYTES = 4 * 1024 * 1024;
+
 size_t line_start(string_view text, size_t cursor) {
     if (cursor == 0) {
         return 0;
@@ -148,10 +150,10 @@ void TuiDocumentEditor::insert(unsigned char value) {
     if (value == '\r') {
         value = '\n';
     }
-    if (value != '\n' && value != '\t' && value < 32) {
+    if (value != '\n' && value != '\t' && value < ' ') {
         return;
     }
-    if (text.size() == 4194304) {
+    if (text.size() == MAXIMUM_EDITOR_DOCUMENT_BYTES) {
         message = "Document editor limit reached (4 MiB).";
         return;
     }
@@ -172,7 +174,7 @@ void TuiDocumentEditor::key(unsigned char value) {
     if (!active) {
         return;
     }
-    if (value == 27) {
+    if (value == TERMINAL_KEY_ESCAPE) {
         cancel();
         return;
     }
@@ -186,18 +188,18 @@ void TuiDocumentEditor::key(unsigned char value) {
         }
         return;
     }
-    if (value == 19) {
+    if (value == TERMINAL_KEY_SAVE) {
         return;
     }
-    if (value == 21) {
+    if (value == TERMINAL_KEY_CLEAR) {
         text.clear();
         cursor = 0;
         message = "Buffer cleared. Draft unchanged.";
-    } else if (value == 18) {
+    } else if (value == TERMINAL_KEY_RELOAD) {
         text = original;
         cursor = 0;
         message = "Original document restored in the editor. Draft unchanged.";
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (cursor) {
             --cursor;
             text.erase(cursor, 1);

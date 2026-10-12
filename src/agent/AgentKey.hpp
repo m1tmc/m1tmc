@@ -10,7 +10,9 @@
 
 namespace m1tmc {
 
-using AgentKeyFingerprint = std::array<std::byte, 32>;
+inline constexpr std::size_t AGENT_KEY_FINGERPRINT_BYTE_COUNT = 32;
+
+using AgentKeyFingerprint = std::array<std::byte, AGENT_KEY_FINGERPRINT_BYTE_COUNT>;
 
 struct AgentKey {
     std::uint64_t process_identifier;

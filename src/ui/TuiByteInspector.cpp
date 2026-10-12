@@ -27,6 +27,14 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_INSPECTOR_PAYLOAD_BYTES = 64 * 1024;
+constexpr size_t MAXIMUM_INSPECTOR_INPUT_CHARACTERS = 256 * 1024;
+constexpr size_t MAXIMUM_SELECTED_BYTES = 64;
+constexpr int INSPECTOR_PAGE_BYTES = 256;
+constexpr size_t WIDE_DRAFT_COLUMNS = 120;
+constexpr size_t WIDE_PACKET_COLUMNS = 100;
+constexpr size_t WIDE_FIELD_COLUMNS = 160;
+
 string hex_byte(unsigned int value) {
     constexpr char digits[] = "0123456789abcdef";
     return string{digits[(value >> 4) & 15], digits[value & 15]};
@@ -76,7 +84,7 @@ bool same_fields(const PacketFieldMap& before, const PacketFieldMap& after) {
 }
 
 bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& packet, string title) {
-    if (packet.packet.payload.size() > 65536) {
+    if (packet.packet.payload.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES) {
         return false;
     }
     close();
@@ -96,7 +104,7 @@ bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& pack
 }
 
 bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& source, DraftWorkspaceAccess workspace) {
-    if (source.original_payload.size() > 65536 || !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) {
+    if (source.original_payload.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES || !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) {
         return false;
     }
     draft = source;
@@ -175,7 +183,7 @@ void TuiByteInspector::begin_edit() {
 
 expected<vector<byte>, string> TuiByteInspector::edited_payload(vector<byte> replacement) const {
     const size_t removed = selection_size();
-    if (entry.packet.payload.size() - removed + replacement.size() > 65536) {
+    if (entry.packet.payload.size() - removed + replacement.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES) {
         return unexpected("Edited draft exceeds 64 KiB. Nothing saved.");
     }
     vector<byte> payload = entry.packet.payload;
@@ -266,7 +274,7 @@ void TuiByteInspector::paste_character(unsigned char value) {
     if (value == '\r' || value == '\n' || value == '\t') {
         value = ' ';
     }
-    if (value >= 32 && value <= 126) {
+    if (value >= ' ' && value <= '~') {
         key(value);
     }
 }
@@ -306,24 +314,24 @@ void TuiByteInspector::move_field(int amount) {
 }
 
 void TuiByteInspector::edit_key(unsigned char value) {
-    if (value == 27) {
+    if (value == TERMINAL_KEY_ESCAPE) {
         cancel_input();
         message = "Edit cancelled. Draft unchanged.";
-    } else if (value == '\r' || value == '\n' || value == 19) {
+    } else if (value == '\r' || value == '\n' || value == TERMINAL_KEY_SAVE) {
         apply_edit();
-    } else if (value == 21) {
+    } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         cursor = 0;
-    } else if (value == 18) {
+    } else if (value == TERMINAL_KEY_RELOAD) {
         input = initial_input;
         cursor = input.size();
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (cursor) {
             --cursor;
             input.erase(cursor, 1);
         }
-    } else if (value >= 32 && value <= 126) {
-        if (input.size() < 262144) {
+    } else if (value >= ' ' && value <= '~') {
+        if (input.size() < MAXIMUM_INSPECTOR_INPUT_CHARACTERS) {
             input.insert(cursor, 1, static_cast<char>(value));
             ++cursor;
         } else {
@@ -376,15 +384,15 @@ void TuiByteInspector::key(unsigned char value) {
         }
     } else if (value == '[') {
         if (field_mode) {
-            move_field(-10);
+            move_field(-TERMINAL_PAGE_STEP);
         } else {
-            navigate(-256);
+            navigate(-INSPECTOR_PAGE_BYTES);
         }
     } else if (value == ']') {
         if (field_mode) {
-            move_field(10);
+            move_field(TERMINAL_PAGE_STEP);
         } else {
-            navigate(256);
+            navigate(INSPECTOR_PAGE_BYTES);
         }
     } else if (value == '0') {
         if (field_mode) {
@@ -402,13 +410,13 @@ void TuiByteInspector::key(unsigned char value) {
         }
     } else if (value == '+' || value == '=' || value == '-') {
         field_mode = false;
-        length = min(length, size_t{64});
+        length = min(length, MAXIMUM_SELECTED_BYTES);
         if (value == '-') {
             if (length > 1) {
                 --length;
             }
         } else {
-            length = min(length + 1, size_t{64});
+            length = min(length + 1, MAXIMUM_SELECTED_BYTES);
         }
         follow_bytes();
     } else if (value == 'n' || value == 'p') {
@@ -617,7 +625,7 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes) const {
             closing = '}';
         }
         line << opening << std::setw(2) << value << closing;
-        ascii += value >= 32 && value <= 126 ? static_cast<char>(value) : '.';
+        ascii += value >= ' ' && value <= '~' ? static_cast<char>(value) : '.';
     }
     if (!comparing) {
         line << " |" << ascii << '|';
@@ -648,7 +656,7 @@ void TuiByteInspector::render_footer(vector<string>& screen, size_t width, size_
 }
 
 vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
-    if (screen.size() < 20 || columns < 80) {
+    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
         return screen;
     }
     for (auto& line : screen) {
@@ -658,11 +666,11 @@ vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
     offset = extent > 0 ? min(offset, extent - 1) : 0;
     const size_t selected_bytes = selection_size();
     const auto overlaps = packet_fields_overlapping(fields, offset, selected_bytes);
-    const size_t width = min(columns - 1, size_t{199});
+    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     render_header(screen);
-    size_t wide_threshold = draft ? 120 : 100;
+    size_t wide_threshold = draft ? WIDE_DRAFT_COLUMNS : WIDE_PACKET_COLUMNS;
     if (comparing) {
-        wide_threshold = 160;
+        wide_threshold = WIDE_FIELD_COLUMNS;
     }
     row_bytes = columns >= wide_threshold ? 16 : 8;
     auto panel = detail_panel(overlaps, selected_bytes, width, screen.size());

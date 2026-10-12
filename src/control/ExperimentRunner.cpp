@@ -1,4 +1,5 @@
 #include "control/ExperimentRunner.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/ExperimentFlow.hpp"
 #include "control/ExperimentValue.hpp"
 #include "protocol/PacketFieldEditor.hpp"
@@ -87,7 +88,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         const auto& step = script.steps[next_step - 1];
         const auto& original = event.original;
-        if (original.context.protocol_version != 772 || original.context.state != ProtocolState::Play
+        if (original.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || original.context.state != ProtocolState::Play
             || original.context.direction != step.direction || original.identifier != step.packet.identifier) {
             return;
         }
@@ -99,7 +100,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 
         matched_packet.reset();
-        if (original.payload.size() <= 65536) {
+        if (original.payload.size() <= MAXIMUM_SCRIPT_BYTES) {
             matched_packet = MinecraftPacket{original.identifier, original.payload};
         }
         matched_context = original.context;
@@ -140,7 +141,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         ++replaced;
         status = "running";
         output("Script line " + to_string(step.line) + ": replacement staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.");
-        schedule(100);
+        schedule(SCRIPT_SEND_SPACING_MS);
     }
 
     void replacement_timeout(uint64_t armed_generation, size_t armed_step) {
@@ -199,7 +200,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void declare_packet(const ExperimentStep& step) {
-        if (template_bytes() + step.packet.payload.size() > 65536) {
+        if (template_bytes() + step.packet.payload.size() > MAXIMUM_SCRIPT_BYTES) {
             fail(step, "Template payload budget exceeded.");
             return;
         }
@@ -212,7 +213,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, "No matched packet within the capture limit.");
             return;
         }
-        if (matched_packet->payload.size() > 4096) {
+        if (matched_packet->payload.size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
             fail(step, "Captured template exceeds 4 KiB.");
             return;
         }
@@ -222,7 +223,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 total += target.packet.payload.size();
             }
         }
-        if (total > 65536) {
+        if (total > MAXIMUM_SCRIPT_BYTES) {
             fail(step, "Template payload budget exceeded.");
             return;
         }
@@ -263,14 +264,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
             expression = step.field + "=" + format_experiment_value(*value);
         }
-        const PacketContext context{772, ProtocolState::Play, target.direction};
+        const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, target.direction};
         const auto edited = edit_packet_field(target.packet, context, expression);
         if (!edited) {
             fail(step, edited.error());
             return;
         }
         const size_t total = template_bytes() - target.packet.payload.size() + edited->size();
-        if (edited->size() > 4096 || total > 65536) {
+        if (edited->size() > MAXIMUM_SCRIPT_PACKET_BYTES || total > MAXIMUM_SCRIPT_BYTES) {
             fail(step, "Template payload budget exceeded.");
             return;
         }
@@ -297,7 +298,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         ++queued;
         output("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.");
-        schedule(100);
+        schedule(SCRIPT_SEND_SPACING_MS);
     }
 
     void advance() {

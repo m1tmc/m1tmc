@@ -11,6 +11,10 @@
 
 namespace m1tmc {
 
+inline constexpr std::size_t MAXIMUM_MUTATION_FIELD_CHARACTERS = 256;
+inline constexpr std::size_t MAXIMUM_MUTATION_VALUE_CHARACTERS = 128;
+inline constexpr std::size_t MAXIMUM_MUTATION_RECIPE_CHARACTERS = 8192;
+
 inline constexpr std::string_view PACKET_MUTATION_GENERATOR = "m19.1-1";
 inline constexpr std::size_t MAXIMUM_MUTATION_CASES = 64;
 inline constexpr std::size_t MAXIMUM_MUTATION_PAYLOAD = 4096;

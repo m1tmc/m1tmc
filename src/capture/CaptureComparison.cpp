@@ -27,6 +27,9 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_FIELD_DISPLAY_CHARACTERS = 256;
+constexpr size_t MAXIMUM_DISPLAYED_FIELD_CHANGES = 32;
+
 constexpr string_view HELP =
     "Usage: m1tmc compare-packets <left-capture> <left-line> <right-capture> <right-line> "
     "[--left-payload <original|result|replacement>] [--right-payload <original|result|replacement>]\n"
@@ -36,8 +39,8 @@ constexpr string_view HELP =
     "Exit 0 means the comparison ran (differences or missing bytes are not errors); exit 1 means a selection/read error.\n";
 
 string display(string_view value) {
-    string bounded(value.substr(0, 256));
-    if (value.size() > 256) {
+    string bounded(value.substr(0, MAXIMUM_FIELD_DISPLAY_CHARACTERS));
+    if (value.size() > MAXIMUM_FIELD_DISPLAY_CHARACTERS) {
         bounded += "...";
     }
     return json(bounded).dump(-1, ' ', true, json::error_handler_t::replace);
@@ -157,7 +160,7 @@ void compare_fields(ostringstream& output, const CapturedPacketSnapshot& left, c
             continue;
         }
         ++changes;
-        if (changes > 32) {
+        if (changes > MAXIMUM_DISPLAYED_FIELD_CHANGES) {
             continue;
         }
         output << display(path) << ": ";

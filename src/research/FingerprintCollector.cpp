@@ -37,6 +37,11 @@ using std::vector;
 
 namespace {
 
+constexpr size_t GAMEPLAY_EVIDENCE_SHARE = 4;
+constexpr size_t MAXIMUM_GAMEPLAY_EVIDENCE = 32;
+constexpr size_t MAXIMUM_PENDING_REQUESTS = 64;
+constexpr size_t MAXIMUM_GAMEPLAY_VALUE_BYTES = 512;
+
 bool is_relevant_packet(const FingerprintSource& source) {
     if (source.session == 0) {
         return false;
@@ -282,7 +287,7 @@ void FingerprintCollector::record(span<const byte> payload, FingerprintSource so
 }
 
 bool FingerprintCollector::make_room(size_t bytes, bool gameplay) {
-    const size_t gameplay_limit = std::min(limits.evidence / 4, size_t{32});
+    const size_t gameplay_limit = std::min(limits.evidence / GAMEPLAY_EVIDENCE_SHARE, MAXIMUM_GAMEPLAY_EVIDENCE);
     while (true) {
         const bool rows_full = evidence.size() >= limits.evidence;
         const bool bytes_full = bytes > limits.payload_bytes - retained_bytes;
@@ -505,7 +510,7 @@ void FingerprintCollector::record_request(span<const byte> payload, const Finger
         ++counters.requests_evicted;
         return;
     }
-    while (requests.size() >= std::min(limits.pending_requests, size_t{64})) {
+    while (requests.size() >= std::min(limits.pending_requests, MAXIMUM_PENDING_REQUESTS)) {
         requests.pop_front();
         ++counters.requests_evicted;
     }
@@ -515,7 +520,7 @@ void FingerprintCollector::record_request(span<const byte> payload, const Finger
 void FingerprintCollector::record_gameplay(span<const byte> payload, const FingerprintSource& source) {
     const auto signal = source.packet_id == v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER ? FingerprintSignal::SystemMessage : FingerprintSignal::MenuTitle;
     const MinecraftPacket packet{source.packet_id, vector<byte>(payload.begin(), payload.end())};
-    const auto value = fingerprint_gameplay_value(packet, source.context, signal, std::min(limits.value_bytes, size_t{512}));
+    const auto value = fingerprint_gameplay_value(packet, source.context, signal, std::min(limits.value_bytes, MAXIMUM_GAMEPLAY_VALUE_BYTES));
     if (!value) {
         if (value.error() == StructuredDecodeStatus::Malformed) {
             ++counters.malformed_packets;

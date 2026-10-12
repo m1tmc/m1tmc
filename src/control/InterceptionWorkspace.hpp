@@ -1,11 +1,14 @@
 #pragma once
 
 #include "control/PacketHistory.hpp"
+#include "control/PacketInterception.hpp"
 #include <expected>
 #include <functional>
 #include <string_view>
 
 namespace m1tmc {
+
+inline constexpr std::size_t MAXIMUM_INTERCEPTION_RULE_CHARACTERS = 96;
 
 enum class InterceptionAction {
     Arm,
@@ -22,7 +25,7 @@ struct InterceptionCommand {
     PacketDirection direction = PacketDirection::ClientToServer;
     std::int32_t identifier = 0;
     std::uint64_t sequence = 0;
-    std::uint64_t timeout_ms = 5000;
+    std::uint64_t timeout_ms = DEFAULT_INTERCEPTION_TIMEOUT_MS;
     std::vector<std::byte> payload = {};
     std::string expression = {};
 };

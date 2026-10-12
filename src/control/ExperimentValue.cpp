@@ -17,6 +17,12 @@ using std::unexpected;
 
 namespace {
 
+constexpr size_t MAXIMUM_EXPRESSION_DEPTH = 16;
+constexpr size_t MAXIMUM_EXPRESSION_NODES = 128;
+constexpr size_t MAXIMUM_VARIABLE_NAME_CHARACTERS = 32;
+constexpr size_t MAXIMUM_EXPRESSION_CHARACTERS = 512;
+constexpr size_t MAXIMUM_CAPTURE_PAYLOAD_BYTES = 64 * 1024;
+
 constexpr double maximum_value = 9007199254740991.0;
 constexpr std::int64_t maximum_integer = 9007199254740991LL;
 
@@ -58,7 +64,7 @@ private:
 
     expected<double, string> read_primary(unsigned depth) {
         skip_spaces();
-        if (depth > 16 || ++nodes > 128) {
+        if (depth > MAXIMUM_EXPRESSION_DEPTH || ++nodes > MAXIMUM_EXPRESSION_NODES) {
             return unexpected("Expression exceeds its nesting or operation limit.");
         }
         if (offset == text.size()) {
@@ -227,14 +233,14 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
 }
 
 bool experiment_name(string_view name) {
-    if (name.empty() || name.size() > 32 || !name_letter(name.front())) {
+    if (name.empty() || name.size() > MAXIMUM_VARIABLE_NAME_CHARACTERS || !name_letter(name.front())) {
         return false;
     }
     return std::all_of(name.begin(), name.end(), name_character);
 }
 
 expected<double, string> evaluate_experiment_value(string_view expression, const ExperimentVariables& variables, bool validate_only) {
-    if (expression.size() > 512) {
+    if (expression.size() > MAXIMUM_EXPRESSION_CHARACTERS) {
         return unexpected("Expression exceeds 512 characters.");
     }
     ExpressionParser parser(expression, variables, validate_only);
@@ -242,7 +248,7 @@ expected<double, string> evaluate_experiment_value(string_view expression, const
 }
 
 expected<double, string> capture_experiment_value(const MinecraftPacket& packet, const PacketContext& context, string_view path) {
-    if (packet.payload.size() > 65536) {
+    if (packet.payload.size() > MAXIMUM_CAPTURE_PAYLOAD_BYTES) {
         return unexpected("Capture requires a packet of at most 64 KiB.");
     }
     const auto decoded = decode_packet_structure(packet, context);

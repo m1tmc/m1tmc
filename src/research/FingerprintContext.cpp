@@ -22,6 +22,10 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_COMPONENT_DEPTH = 32;
+constexpr size_t MAXIMUM_COMPLETION_CHARACTERS = 512;
+constexpr StructuredDecodeLimits GAMEPLAY_PACKET_LIMITS{.nodes = 8192, .depth = 32, .entries = 512, .packet_bytes = 65536};
+
 constexpr size_t INVALID_UTF16_OFFSET = std::numeric_limits<size_t>::max();
 
 optional<size_t> utf8_continuation_count(unsigned char lead) {
@@ -78,7 +82,7 @@ bool is_command_space(unsigned char value) {
 }
 
 bool component_text(const json& tag, string& text, size_t maximum, size_t depth = 0) {
-    if (depth > 32 || !tag.is_object() || !tag.contains("type") || !tag.contains("value")) {
+    if (depth > MAXIMUM_COMPONENT_DEPTH || !tag.is_object() || !tag.contains("type") || !tag.contains("value")) {
         return false;
     }
     const auto& value = tag.at("value");
@@ -212,7 +216,7 @@ optional<CompletionContext> completion_context(const FingerprintEvidence& eviden
 }
 
 optional<string> completed_root(const CompletionContext& context, string_view suggestion) {
-    if (context.target != CompletionTarget::Root || suggestion.size() > 512 || !utf16_offsets(suggestion)) {
+    if (context.target != CompletionTarget::Root || suggestion.size() > MAXIMUM_COMPLETION_CHARACTERS || !utf16_offsets(suggestion)) {
         return nullopt;
     }
     const auto prefix = context.input.substr(context.root_start, context.start - context.root_start);
@@ -221,7 +225,7 @@ optional<string> completed_root(const CompletionContext& context, string_view su
     const bool invalid_character = std::ranges::any_of(result, [](unsigned char value) {
         return is_command_space(value) || value == '/';
     });
-    if (result.empty() || result.size() > 512 || invalid_character) {
+    if (result.empty() || result.size() > MAXIMUM_COMPLETION_CHARACTERS || invalid_character) {
         return nullopt;
     }
     return result;
@@ -243,7 +247,7 @@ expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const Minecr
     if (context.direction != PacketDirection::ServerToClient || packet.identifier != identifier) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
-    const auto layout = decode_packet_structure(packet, context, {8192, 32, 512, 65536});
+    const auto layout = decode_packet_structure(packet, context, GAMEPLAY_PACKET_LIMITS);
     if (layout.status != StructuredDecodeStatus::Complete) {
         return unexpected(layout.status);
     }

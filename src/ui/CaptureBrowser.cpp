@@ -1,4 +1,5 @@
 #include "ui/CaptureBrowser.hpp"
+#include "ui/TuiModel.hpp"
 #include "control/PacketInspection.hpp"
 
 #include <boost/asio/signal_set.hpp>
@@ -22,6 +23,15 @@ using std::to_string;
 using std::vector;
 
 namespace {
+
+constexpr auto SEARCH_BATCH_TIME_LIMIT = std::chrono::milliseconds(25);
+constexpr size_t MAXIMUM_SEARCH_BATCH_RECORDS = 2048;
+constexpr long long MAXIMUM_DETAIL_OFFSET = 100000;
+constexpr size_t MAXIMUM_HIDDEN_PACKET_TYPES = 256;
+constexpr size_t MAXIMUM_ANALYSIS_DISPLAY_LINES = 4096;
+constexpr size_t MAXIMUM_HEX_FILTER_CHARACTERS = 1024;
+constexpr size_t MAXIMUM_TEXT_FILTER_CHARACTERS = 128;
+constexpr size_t CAPTURE_EVENT_PREFIX_CHARACTERS = 12;
 
 string lower(string text) {
     for (char& value : text) {
@@ -110,10 +120,10 @@ void CaptureBrowser::advance_search() {
     if (!searching) {
         return;
     }
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+    const auto until = std::chrono::steady_clock::now() + SEARCH_BATCH_TIME_LIMIT;
     size_t batch = 0;
     const bool empty = matches.empty();
-    while (search_position < candidates.size() && batch++ < 2048) {
+    while (search_position < candidates.size() && batch++ < MAXIMUM_SEARCH_BATCH_RECORDS) {
         const auto position = candidates[search_position++];
         const auto record = index.load(position);
         if (!record) {
@@ -244,7 +254,7 @@ void CaptureBrowser::navigate(int amount) {
         return;
     }
     if (detail_view || help_view || statistics_view || comparison_view) {
-        detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + amount, 0LL, 100000LL));
+        detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + amount, 0LL, MAXIMUM_DETAIL_OFFSET));
         return;
     }
     if (matches.empty()) {
@@ -265,17 +275,17 @@ void CaptureBrowser::escape(string_view sequence) {
     } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
         navigate(1);
     } else if (sequence == "\x1b[5~") {
-        navigate(-10);
+        navigate(-TERMINAL_PAGE_STEP);
     } else if (sequence == "\x1b[6~") {
-        navigate(10);
+        navigate(TERMINAL_PAGE_STEP);
     }
 }
 
 void CaptureBrowser::paste(unsigned char value) {
-    if (editing == Input::None || value < 32 || value > 126) {
+    if (editing == Input::None || value < ' ' || value > '~') {
         return;
     }
-    if (input.size() >= (editing == Input::Hex ? 1024U : 128U) || input_overflow) {
+    if (input.size() >= (editing == Input::Hex ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_TEXT_FILTER_CHARACTERS) || input_overflow) {
         input_overflow = true;
         message = "Filter input too long. Ctrl+U clears; Esc cancels.";
         return;
@@ -404,11 +414,11 @@ bool CaptureBrowser::key(unsigned char value) {
     if (editing != Input::None) {
         if (value == '\n' || value == '\r') {
             apply_input();
-        } else if (value == 21) {
+        } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
             input_overflow = false;
             message.clear();
-        } else if (value == 127 || value == 8) {
+        } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
             if (!input.empty()) {
                 input.pop_back();
             }
@@ -447,7 +457,7 @@ bool CaptureBrowser::key(unsigned char value) {
     } else if (value == 'k') {
         navigate(-1);
     } else if (value == '[' || value == ']') {
-        detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + (value == '[' ? -5 : 5), 0LL, 100000LL));
+        detail_offset = static_cast<size_t>(clamp(static_cast<long long>(detail_offset) + (value == '[' ? -5 : 5), 0LL, MAXIMUM_DETAIL_OFFSET));
     } else if (help_view) {
         return false;
     } else if (value == '\n' || value == '\r') {
@@ -498,7 +508,7 @@ bool CaptureBrowser::key(unsigned char value) {
     } else if (value == 'a') {
         clear_filters();
     } else if (value == 'h' && !matches.empty()) {
-        if (hidden_types.size() >= 256) {
+        if (hidden_types.size() >= MAXIMUM_HIDDEN_PACKET_TYPES) {
             message = "Hidden type limit reached; x clears hidden types.";
         } else {
             const auto& entry = index.entries()[matches[selected]];
@@ -570,16 +580,16 @@ string CaptureBrowser::search_status() const {
 
 vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
     advance_search();
-    if (columns < 80 || rows < 24) {
+    if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
         return {"m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit"};
     }
-    rows = min(rows, size_t{70});
-    const size_t width = min(columns - 1, size_t{199});
+    rows = min(rows, MAXIMUM_TERMINAL_ROWS);
+    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     vector<string> screen(rows);
     screen[0] = "m1tmc | OFFLINE CAPTURE | READ ONLY | " + string(baseline ? "baseline L" + to_string(baseline->line) + " " + string(capture_payload_name(baseline->variant)) + " | " : "") + index.name();
     screen[1] = "Indexed " + to_string(index.entries().size()) + "/" + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : " | reopen to refresh");
     screen[2] = "Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_types.size());
-    screen[3] = "Event " + (options.event ? options.event->substr(12) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + string(capture_payload_name(payload_variant));
+    screen[3] = "Event " + (options.event ? options.event->substr(CAPTURE_EVENT_PREFIX_CHARACTERS) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + string(capture_payload_name(payload_variant));
     size_t detail_start = 4;
     if (options.hex) {
         screen[3] = "Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B)" + " | checked " + to_string(search_position) + "/" + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status();
@@ -589,7 +599,7 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
         const size_t start = selected >= list_rows ? selected - list_rows + 1 : 0;
         for (size_t row = 0; row < list_rows && start + row < matches.size(); ++row) {
             const auto& entry = index.entries()[matches[start + row]];
-            screen[4 + row] = string(start + row == selected ? "> " : "  ") + "L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + " " + direction(entry.context.direction) + " " + packet_id(entry.identifier) + " " + packet_name({entry.identifier, {}}, entry.context) + " " + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(12));
+            screen[4 + row] = string(start + row == selected ? "> " : "  ") + "L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + " " + direction(entry.context.direction) + " " + packet_id(entry.identifier) + " " + packet_name({entry.identifier, {}}, entry.context) + " " + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS));
         }
         if (matches.empty()) {
             screen[4] = "No matching indexed records. a clears filters; ? shows help and read diagnostics.";
@@ -601,7 +611,7 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
     if (comparison_view) {
         content = comparison;
     } else if (statistics_view) {
-        content = analysis.lines(0, 4096);
+        content = analysis.lines(0, MAXIMUM_ANALYSIS_DISPLAY_LINES);
     }
     if (comparison_view && content.empty()) {
         content.push_back("No readable packet selected for comparison.");

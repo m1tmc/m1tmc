@@ -1,4 +1,5 @@
 #include "research/FingerprintSignatures.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "research/FingerprintArchive.hpp"
 #include "research/FingerprintComparison.hpp"
 #include "control/FingerprintInspection.hpp"
@@ -12,6 +13,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -92,7 +95,7 @@ MinecraftPacket tree(const vector<string>& roots) {
 }
 
 FingerprintSource source(uint64_t session, int32_t packet, ProtocolState state = ProtocolState::Play, uint64_t sequence = 10) {
-    return {session, {772, state, PacketDirection::ServerToClient}, packet, state == ProtocolState::Play ? std::optional<uint64_t>{sequence} : std::nullopt, static_cast<std::int64_t>(100 + sequence)};
+    return {session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient}, packet, state == ProtocolState::Play ? std::optional<uint64_t>{sequence} : std::nullopt, static_cast<std::int64_t>(100 + sequence)};
 }
 
 void roots(FingerprintCollector& collector, const vector<string>& names, uint64_t session = 7, uint64_t sequence = 10) {
@@ -211,7 +214,7 @@ void test_excluded_traffic_and_bounds() {
     provenance.context.protocol_version = 773;
     ignored.record(packet.payload, provenance);
     PlayPacketEvent event;
-    event.original.context = {772, ProtocolState::Play, PacketDirection::ServerToClient};
+    event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
     event.original.identifier = packet.identifier;
     event.original.payload = packet.payload;
     event.injected = true;

@@ -29,6 +29,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 public final class AgentProtocolTests {
+    private static final int SHARED_SECRET_BYTES = 16;
+    private static final int TEST_RSA_KEY_BITS = 1024;
+    private static final int REGISTRATION_BYTES = 60;
+    private static final int PROCESS_IDENTIFIER_OFFSET = 4;
+    private static final int FINGERPRINT_OFFSET = 12;
+    private static final int SHARED_SECRET_OFFSET = 44;
+
     private AgentProtocolTests() {}
 
     public static class EncryptionFixture {
@@ -54,7 +61,7 @@ public final class AgentProtocolTests {
             return plaintext;
         }
         public static byte[] generateSecretKey() {
-            return new byte[16];
+            return new byte[SHARED_SECRET_BYTES];
         }
     }
 
@@ -74,7 +81,7 @@ public final class AgentProtocolTests {
 
     private static KeyPair keyPair() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(1024);
+        generator.initialize(TEST_RSA_KEY_BITS);
         return generator.generateKeyPair();
     }
 
@@ -97,7 +104,7 @@ public final class AgentProtocolTests {
             byte[] token = {1, 2, 3, 4};
             encrypt.invoke(null, keys.getPublic(), token);
             require(output.size() == 0, "Verify-token encryption must not publish a secret.");
-            byte[] secret = new byte[16];
+            byte[] secret = new byte[SHARED_SECRET_BYTES];
             Arrays.fill(secret, (byte) 0xA5);
             byte[] result = (byte[]) encrypt.invoke(null, keys.getPublic(), secret);
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
@@ -120,7 +127,7 @@ public final class AgentProtocolTests {
     }
 
     private static byte[] readRegistration(SocketChannel connection, String incompleteMessage) throws IOException {
-        ByteBuffer message = ByteBuffer.allocate(60);
+        ByteBuffer message = ByteBuffer.allocate(REGISTRATION_BYTES);
         while (message.hasRemaining()) {
             if (connection.read(message) < 0) {
                 throw new AssertionError(incompleteMessage);
@@ -161,7 +168,7 @@ public final class AgentProtocolTests {
                     throw new RuntimeException(exception);
                 }
             });
-            byte[] secret = new byte[16];
+            byte[] secret = new byte[SHARED_SECRET_BYTES];
             Arrays.fill(secret, (byte) 0x5A);
             Future<byte[]> encrypted = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), secret));
             byte[] message = received.get(3, TimeUnit.SECONDS);
@@ -169,10 +176,10 @@ public final class AgentProtocolTests {
             releaseAcknowledgement.complete(null);
             byte[] ciphertext = encrypted.get(3, TimeUnit.SECONDS);
             serverTask.get(3, TimeUnit.SECONDS);
-            require(Arrays.equals(Arrays.copyOfRange(message, 0, 4), new byte[]{'M', '1', 'K', '2'}), "Agent protocol must be versioned.");
-            require(ByteBuffer.wrap(message).getLong(4) == ProcessHandle.current().pid(), "Agent PID must use big-endian encoding.");
-            require(Arrays.equals(Arrays.copyOfRange(message, 12, 44), MessageDigest.getInstance("SHA-256").digest(ciphertext)), "Fingerprint must identify the actual RSA ciphertext.");
-            require(Arrays.equals(Arrays.copyOfRange(message, 44, 60), secret), "Agent message must preserve the AES secret.");
+            require(Arrays.equals(Arrays.copyOfRange(message, 0, PROCESS_IDENTIFIER_OFFSET), new byte[]{'M', '1', 'K', '2'}), "Agent protocol must be versioned.");
+            require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(), "Agent PID must use big-endian encoding.");
+            require(Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), MessageDigest.getInstance("SHA-256").digest(ciphertext)), "Fingerprint must identify the actual RSA ciphertext.");
+            require(Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secret), "Agent message must preserve the AES secret.");
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
             require(Arrays.equals(decrypt.doFinal(ciphertext), secret), "Acknowledgement outcome must not modify the Minecraft packet.");
@@ -224,8 +231,8 @@ public final class AgentProtocolTests {
                     }
                 }
             });
-            byte[] firstSecret = new byte[16];
-            byte[] secondSecret = new byte[16];
+            byte[] firstSecret = new byte[SHARED_SECRET_BYTES];
+            byte[] secondSecret = new byte[SHARED_SECRET_BYTES];
             Arrays.fill(firstSecret, (byte) 0x11);
             Arrays.fill(secondSecret, (byte) 0x22);
             Future<byte[]> first = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), firstSecret));
@@ -240,9 +247,9 @@ public final class AgentProtocolTests {
                 byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertexts[index]);
                 int matches = 0;
                 for (byte[] message : messages) {
-                    require(ByteBuffer.wrap(message).getLong(4) == ProcessHandle.current().pid(), "Concurrent registrations must retain their shared JVM PID.");
-                    if (Arrays.equals(Arrays.copyOfRange(message, 12, 44), fingerprint)) {
-                        require(Arrays.equals(Arrays.copyOfRange(message, 44, 60), secrets[index]), "Concurrent logins must not exchange secrets.");
+                    require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(), "Concurrent registrations must retain their shared JVM PID.");
+                    if (Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), fingerprint)) {
+                        require(Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secrets[index]), "Concurrent logins must not exchange secrets.");
                         ++matches;
                     }
                 }

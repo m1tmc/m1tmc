@@ -94,7 +94,7 @@ expected<void, string> CaptureIndex::open() {
     std::map<string, size_t> sessions;
     read_stats = scan_capture(input, [&](const CaptureRecord& record, const CaptureRecordLocation& location) {
         const bool new_session = !sessions.contains(record.session);
-        if (records.size() >= maximum_records || (new_session && sessions.size() >= 1024)) {
+        if (records.size() >= maximum_records || (new_session && sessions.size() >= MAXIMUM_CAPTURE_SESSIONS)) {
             limit_reached = true;
             return;
         }
@@ -104,7 +104,7 @@ expected<void, string> CaptureIndex::open() {
         }
         records.push_back(make_index_entry(record, location, session->second));
     }, [this](uint64_t line, string_view problem) {
-        if (diagnostics.size() < 10) {
+        if (diagnostics.size() < MAXIMUM_CAPTURE_DIAGNOSTICS) {
             diagnostics.push_back("Line " + to_string(line) + ": " + string(problem));
         }
     });

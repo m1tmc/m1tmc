@@ -26,6 +26,8 @@ using std::vector;
 
 namespace {
 
+constexpr StructuredDecodeLimits COMMAND_TREE_LIMITS{.nodes = 65536, .depth = 32, .entries = 4096, .packet_bytes = 128 * 1024};
+
 const PacketField& find_field(const vector<PacketField>& fields, string_view name) {
     const auto found = std::ranges::find(fields, name, &PacketField::name);
     if (found == fields.end()) {
@@ -169,7 +171,7 @@ CommandEvidence decode_command_evidence(const MinecraftPacket& packet, const Pac
         result.message = "No command evidence decoder for this packet context.";
         return result;
     }
-    const auto decoded = decode_packet_structure(packet, context, {65536, 32, 4096, 128 * 1024});
+    const auto decoded = decode_packet_structure(packet, context, COMMAND_TREE_LIMITS);
     if (decoded.status != StructuredDecodeStatus::Complete) {
         result.status = CommandEvidenceStatus::Limited;
         if (decoded.status == StructuredDecodeStatus::Malformed) {
@@ -197,7 +199,7 @@ bool command_evidence_matches(const CommandEvidence& evidence, const MinecraftPa
     if (evidence.status != CommandEvidenceStatus::Complete || packet.identifier != v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER) {
         return false;
     }
-    return packet.payload.size() <= 128 * 1024 && evidence.summary == tree_summary(evidence, packet);
+    return packet.payload.size() <= COMMAND_TREE_LIMITS.packet_bytes && evidence.summary == tree_summary(evidence, packet);
 }
 
 string command_namespace(const string& command) {

@@ -22,7 +22,7 @@ expected<void, string> PacketReplacement::arm(const MinecraftPacket& replacement
     if (replacement_packet) {
         return unexpected("A script replacement is already armed.");
     }
-    if (timeout_ms < 100 || timeout_ms > 10000) {
+    if (timeout_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || timeout_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
         return unexpected("Replacement timeout must be 100..10000 milliseconds.");
     }
     if (replacement.payload.size() > MAXIMUM_PAYLOAD_BYTES) {

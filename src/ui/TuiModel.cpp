@@ -24,6 +24,14 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_SIZE_FILTER_BYTES = 64 * 1024;
+constexpr long long MAXIMUM_PACKET_DETAIL_LINES = 4096;
+constexpr size_t MAXIMUM_NAME_FILTER_CHARACTERS = 64;
+constexpr size_t MAXIMUM_EXCLUSION_FILTER_CHARACTERS = 1024;
+constexpr size_t MAXIMUM_EXCLUDED_PACKET_TYPES = 32;
+constexpr size_t MAXIMUM_BOOKMARKS = 32;
+constexpr size_t MAXIMUM_BOOKMARK_PAYLOAD_BYTES = 1024 * 1024;
+
 string state_name(ProtocolState state) {
     switch (state) {
         case ProtocolState::Handshake:
@@ -65,7 +73,7 @@ string filter_size(const PacketHistoryFilter& filter) {
     if (!filter.minimum_bytes && !filter.maximum_bytes) {
         return "any";
     }
-    return to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(65536));
+    return to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(MAXIMUM_SIZE_FILTER_BYTES));
 }
 
 }
@@ -77,7 +85,7 @@ string terminal_text(string_view text, size_t maximum) {
         if (result.size() == maximum) {
             break;
         }
-        result.push_back(character >= 32 && character <= 126 ? static_cast<char>(character) : '?');
+        result.push_back(character >= ' ' && character <= '~' ? static_cast<char>(character) : '?');
     }
     return result;
 }
@@ -178,7 +186,7 @@ void TuiModel::move_selection(int offset) {
 
 void TuiModel::scroll_detail(int offset) {
     paused = true;
-    detail_offset = static_cast<size_t>(std::clamp(static_cast<long long>(detail_offset) + offset, 0LL, 4096LL));
+    detail_offset = static_cast<size_t>(std::clamp(static_cast<long long>(detail_offset) + offset, 0LL, MAXIMUM_PACKET_DETAIL_LINES));
 }
 
 void TuiModel::toggle_pause() {
@@ -224,7 +232,7 @@ bool TuiModel::set_packet_filter(string_view text) {
 }
 
 bool TuiModel::set_name_filter(string_view text) {
-    if (text.size() > 64 || terminal_text(text, text.size()) != text) {
+    if (text.size() > MAXIMUM_NAME_FILTER_CHARACTERS || terminal_text(text, text.size()) != text) {
         message = "Name filter must contain at most 64 printable ASCII characters.";
         return false;
     }
@@ -244,7 +252,7 @@ bool TuiModel::set_size_filter(string_view text) {
         size_t high = 0;
         const auto parse = [](string_view value, size_t& number) {
             const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
-            return !value.empty() && result.ec == std::errc{} && result.ptr == value.data() + value.size() && number <= 65536;
+            return !value.empty() && result.ec == std::errc{} && result.ptr == value.data() + value.size() && number <= MAXIMUM_SIZE_FILTER_BYTES;
         };
         if (separator == string_view::npos || !parse(text.substr(0, separator), low) || !parse(text.substr(separator + 1), high) || low > high) {
             message = "Size filter: min:max bytes, 0 <= min <= max <= 65536, or blank.";
@@ -285,7 +293,7 @@ string TuiModel::exclusions_text() const {
 
 bool TuiModel::set_exclusions(string_view text) {
     const string error = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs hide both directions.";
-    if (text.size() > 1024) {
+    if (text.size() > MAXIMUM_EXCLUSION_FILTER_CHARACTERS) {
         message = error;
         return false;
     }
@@ -320,7 +328,7 @@ bool TuiModel::set_exclusions(string_view text) {
             if (std::find(excluded.begin(), excluded.end(), item) == excluded.end()) {
                 excluded.push_back(item);
             }
-            if (excluded.size() > 32) {
+            if (excluded.size() > MAXIMUM_EXCLUDED_PACKET_TYPES) {
                 message = error;
                 return false;
             }
@@ -344,7 +352,7 @@ void TuiModel::hide_selected_type() {
     const auto& entry = history.entries[selected];
     const PacketHistoryExclusion item{entry.context.direction, entry.packet.identifier};
     if (std::find(filter.excluded.begin(), filter.excluded.end(), item) == filter.excluded.end()) {
-        if (filter.excluded.size() == 32) {
+        if (filter.excluded.size() == MAXIMUM_EXCLUDED_PACKET_TYPES) {
             message = "Exclusion limit reached. Press x to edit the list.";
             return;
         }
@@ -377,7 +385,7 @@ void TuiModel::toggle_bookmark() {
         bookmarks.erase(found);
         message = "Bookmark removed.";
     } else {
-        if (bookmarks.size() >= 32 || entry.packet.payload.size() > 1024 * 1024 - bookmark_bytes) {
+        if (bookmarks.size() >= MAXIMUM_BOOKMARKS || entry.packet.payload.size() > MAXIMUM_BOOKMARK_PAYLOAD_BYTES - bookmark_bytes) {
             message = "Bookmark limit reached (32 packets / 1 MiB total); remove one first.";
             return;
         }
@@ -471,11 +479,11 @@ vector<string> TuiModel::packet_details(size_t width) const {
 }
 
 vector<string> TuiModel::render(size_t columns, size_t rows) const {
-    if (columns < 80 || rows < 20) {
+    if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_TERMINAL_ROWS) {
         return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
     }
-    const size_t width = min(columns - 1, size_t{199});
-    rows = min(rows, size_t{70});
+    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
+    rows = min(rows, MAXIMUM_TERMINAL_ROWS);
     vector<string> screen(rows);
     string_view view_state = "live";
     if (bookmarks_only) {

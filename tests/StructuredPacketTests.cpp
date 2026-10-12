@@ -1,10 +1,13 @@
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <bit>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -21,8 +24,8 @@ using std::string;
 using std::string_view;
 using std::vector;
 
-constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
-constexpr PacketContext S2C{772, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 
 void require(bool condition, string_view message) {
     if (!condition) throw std::runtime_error(string(message));

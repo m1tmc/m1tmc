@@ -15,6 +15,9 @@
 
 namespace m1tmc {
 
+inline constexpr std::size_t MAXIMUM_CAPTURE_SESSIONS = 1024;
+inline constexpr std::size_t MAXIMUM_CAPTURE_DIAGNOSTICS = 10;
+
 struct CapturedPacket {
     std::int32_t identifier = 0;
     std::uint64_t payload_size = 0;

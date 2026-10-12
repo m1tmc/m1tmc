@@ -1,4 +1,5 @@
 #include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/play/PlayPacketTransformer.hpp"
 #include "protocol/play/PlayPacketTransformConfig.hpp"
 
@@ -10,6 +11,8 @@
 #include <vector>
 #include <utility>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+
 namespace {
 
 using m1tmc::decode_keep_alive_packet;
@@ -20,8 +23,8 @@ using m1tmc::PacketDirection;
 using m1tmc::PacketContext;
 using m1tmc::ProtocolState;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 using m1tmc::PlayPacketDecodeError;
 using m1tmc::decode_difficulty_packet;
 using m1tmc::Difficulty;

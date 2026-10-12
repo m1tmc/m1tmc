@@ -1,4 +1,5 @@
 #include "ui/TuiWorkspace.hpp"
+#include "ui/TuiModel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,13 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::vector;
+
+namespace {
+
+constexpr size_t MAXIMUM_HEX_FILTER_CHARACTERS = 1024;
+constexpr size_t MAXIMUM_NAME_FILTER_CHARACTERS = 64;
+
+}
 
 TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs) : sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs), repeater(move(drafts)), intercept(move(interception)), scripts(move(scripts)) {}
 
@@ -128,7 +136,7 @@ void TuiWorkspace::back() {
         return;
     }
     if (mutations.visible && mutations.input_active()) {
-        mutations.key(27);
+        mutations.key(TERMINAL_KEY_ESCAPE);
         return;
     }
     if (page == Page::Repeater && repeater.input_active()) {
@@ -215,9 +223,9 @@ void TuiWorkspace::escape(string_view sequence) {
         } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
             navigate(1);
         } else if (sequence == "\x1b[5~") {
-            navigate(-10);
+            navigate(-TERMINAL_PAGE_STEP);
         } else if (sequence == "\x1b[6~") {
-            navigate(10);
+            navigate(TERMINAL_PAGE_STEP);
         }
         return;
     }
@@ -253,9 +261,9 @@ void TuiWorkspace::escape(string_view sequence) {
     } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
         navigate(1);
     } else if (sequence == "\x1b[5~") {
-        navigate(-10);
+        navigate(-TERMINAL_PAGE_STEP);
     } else if (sequence == "\x1b[6~") {
-        navigate(10);
+        navigate(TERMINAL_PAGE_STEP);
     }
 }
 
@@ -269,7 +277,7 @@ void TuiWorkspace::paste(unsigned char value) {
         return;
     }
     if (filter_kind) {
-        if (value >= 32 && value <= 126) {
+        if (value >= ' ' && value <= '~') {
             edit_filter(value);
         }
         return;
@@ -322,13 +330,13 @@ void TuiWorkspace::edit_filter(unsigned char value) {
         if (applied) {
             filter_kind = 0;
         }
-    } else if (value == 21) {
+    } else if (value == TERMINAL_KEY_CLEAR) {
         filter_text.clear();
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (!filter_text.empty()) {
             filter_text.pop_back();
         }
-    } else if (value >= 32 && value <= 126 && filter_text.size() < (filter_kind == 'x' ? 1024U : 64U)) {
+    } else if (value >= ' ' && value <= '~' && filter_text.size() < (filter_kind == 'x' ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_NAME_FILTER_CHARACTERS)) {
         filter_text.push_back(static_cast<char>(value));
     }
 }
@@ -535,7 +543,7 @@ bool TuiWorkspace::key(unsigned char value) {
     if (value == 4) {
         return true;
     }
-    if (value == 27) {
+    if (value == TERMINAL_KEY_ESCAPE) {
         back();
         return false;
     }
@@ -636,11 +644,11 @@ vector<string> TuiWorkspace::render_info(vector<string> screen, size_t columns) 
 }
 
 vector<string> TuiWorkspace::render(size_t columns, size_t rows) {
-    if (columns < 80 || rows < 24) {
+    if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
         return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
     }
-    columns = min(columns, size_t{200});
-    rows = min(rows, size_t{70});
+    columns = min(columns, MAXIMUM_TERMINAL_COLUMNS);
+    rows = min(rows, MAXIMUM_TERMINAL_ROWS);
     vector<string> screen(rows - 2);
     if (help || page == Page::Status) {
         screen = render_info(move(screen), columns);

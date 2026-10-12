@@ -1,4 +1,6 @@
 #include "ui/TuiScripts.hpp"
+#include "control/ExperimentScript.hpp"
+#include "ui/TuiModel.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -25,8 +27,11 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_SCRIPT_NAME_CHARACTERS = 64;
+constexpr size_t MAXIMUM_SAVED_SCRIPTS = 128;
+
 bool valid_name(string_view name) {
-    if (name.empty() || name.size() > 64) {
+    if (name.empty() || name.size() > MAXIMUM_SCRIPT_NAME_CHARACTERS) {
         return false;
     }
     return std::all_of(name.begin(), name.end(), [](unsigned char value) {
@@ -137,7 +142,7 @@ void TuiScripts::list() {
         if (entry.path().extension() == ".m1t" && valid_name(entry.path().stem().string()) && std::filesystem::is_regular_file(entry.symlink_status(error))) {
             files.push_back(entry.path().filename().string());
         }
-        if (files.size() == 128) {
+        if (files.size() == MAXIMUM_SAVED_SCRIPTS) {
             message = "Showing at most 128 saved scripts.";
             break;
         }
@@ -158,9 +163,9 @@ void TuiScripts::load(const string& filename) {
         return;
     }
     std::ifstream stream(path, std::ios::binary);
-    string contents(65537, '\0');
+    string contents(MAXIMUM_SCRIPT_BYTES + 1, '\0');
     stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
-    if (stream.bad() || (!stream && !stream.eof()) || stream.gcount() > 65536) {
+    if (stream.bad() || (!stream && !stream.eof()) || stream.gcount() > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
         message = "Cannot read script, or file exceeds 64 KiB.";
         return;
     }
@@ -220,13 +225,13 @@ void TuiScripts::insert(unsigned char value) {
     if (value == '\r') {
         value = '\n';
     }
-    if (value != '\n' && value != '\t' && value < 32) {
+    if (value != '\n' && value != '\t' && value < ' ') {
         return;
     }
-    if (value == 127) {
+    if (value == TERMINAL_KEY_DELETE) {
         return;
     }
-    if (text.size() == 65536) {
+    if (text.size() == MAXIMUM_SCRIPT_BYTES) {
         message = "Script exceeds 64 KiB.";
         return;
     }
@@ -237,7 +242,7 @@ void TuiScripts::insert(unsigned char value) {
 void TuiScripts::paste(unsigned char value) {
     if (editing && !naming) {
         insert(value);
-    } else if (naming && value >= 32 && value <= 126 && input.size() < 64) {
+    } else if (naming && value >= ' ' && value <= '~' && input.size() < MAXIMUM_SCRIPT_NAME_CHARACTERS) {
         input.push_back(static_cast<char>(value));
     }
 }
@@ -245,11 +250,11 @@ void TuiScripts::paste(unsigned char value) {
 void TuiScripts::name_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
         save();
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (!input.empty()) {
             input.pop_back();
         }
-    } else if (value == 21) {
+    } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
     } else {
         paste(value);
@@ -261,13 +266,13 @@ void TuiScripts::edit_key(unsigned char value) {
         editing = false;
         return;
     }
-    if (value == 21) {
+    if (value == TERMINAL_KEY_CLEAR) {
         text.clear();
         cursor = 0;
-    } else if (value == 18) {
+    } else if (value == TERMINAL_KEY_RELOAD) {
         text = saved;
         cursor = 0;
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (cursor > 0) {
             --cursor;
             text.erase(cursor, 1);
@@ -291,7 +296,7 @@ void TuiScripts::key(unsigned char value) {
         name_key(value);
         return;
     }
-    if (value == 19) {
+    if (value == TERMINAL_KEY_SAVE) {
         naming = true;
         input = name;
         return;
@@ -411,7 +416,7 @@ void TuiScripts::escape(string_view sequence) {
                 ++selected;
             }
         } else if (trace_view) {
-            if (up && trace_offset < 127) {
+            if (up && trace_offset < MAXIMUM_SCRIPT_TRACE_LINES - 1) {
                 ++trace_offset;
             }
             if (down && trace_offset > 0) {

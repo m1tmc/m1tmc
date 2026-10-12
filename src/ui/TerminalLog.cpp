@@ -1,4 +1,5 @@
 #include "ui/TerminalLog.hpp"
+#include "ui/TuiModel.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -11,6 +12,13 @@ using std::streamsize;
 using std::string;
 using std::to_string;
 using std::vector;
+
+namespace {
+
+constexpr size_t MAXIMUM_LOG_LINES = 256;
+constexpr size_t MAXIMUM_LOG_LINE_CHARACTERS = 512;
+
+}
 
 TerminalLogSnapshot TerminalLog::snapshot() {
     lock_guard lock(mutex);
@@ -40,14 +48,14 @@ TerminalLog::int_type TerminalLog::overflow(int_type value) {
 
 void TerminalLog::append(char value) {
     if (value == '\n') {
-        if (lines.size() == 256) {
+        if (lines.size() == MAXIMUM_LOG_LINES) {
             lines.pop_front();
             ++discarded;
         }
         lines.push_back(std::move(pending));
         pending.clear();
         pending_truncated = false;
-    } else if (pending.size() < 512) {
+    } else if (pending.size() < MAXIMUM_LOG_LINE_CHARACTERS) {
         pending.push_back(value);
     } else if (!pending_truncated) {
         pending_truncated = true;
@@ -79,7 +87,7 @@ void TerminalLogView::toggle_pause(TerminalLog& log) {
 }
 
 vector<string> TerminalLogView::render(vector<string> screen, TerminalLog& log) {
-    if (screen.size() < 20) {
+    if (screen.size() < MINIMUM_TERMINAL_ROWS) {
         return screen;
     }
     if (!paused) {

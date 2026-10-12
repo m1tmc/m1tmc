@@ -10,6 +10,9 @@
 
 namespace m1tmc {
 
+inline constexpr std::size_t MAXIMUM_SCRIPT_TRACE_LINES = 128;
+inline constexpr std::size_t MAXIMUM_SCRIPT_TRACE_CHARACTERS = 1024;
+
 struct ScriptWorkspaceAccess {
     std::filesystem::path directory;
     std::function<std::string(std::string_view)> check;

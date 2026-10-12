@@ -1,4 +1,5 @@
 #include "control/PacketInterception.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketInjection.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
@@ -9,6 +10,8 @@
 #include <array>
 #include <stdexcept>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -34,8 +37,8 @@ using std::string;
 using std::vector;
 using std::chrono::milliseconds;
 
-constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToServer};
-constexpr PacketContext S2C{772, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 const MinecraftPacket SLOT{0x34, {byte{0}, byte{5}}};
 const PacketInterception::Clock::time_point NOW{};
 

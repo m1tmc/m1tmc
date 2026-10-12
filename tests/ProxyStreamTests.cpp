@@ -1,4 +1,5 @@
 #include "transport/ProxyServer.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
@@ -20,6 +21,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -167,10 +170,10 @@ struct Fixture {
     }
 
     void begin_login() {
-        const auto handshake = encode_handshake_packet({772, "local.invalid", 25565, HandshakeIntent::Login});
+        const auto handshake = encode_handshake_packet({MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "local.invalid", 25565, HandshakeIntent::Login});
         require(handshake.has_value(), "Fixture handshake must encode.");
         const auto frame = encode_minecraft_frame(*handshake).value();
-        const auto rewritten = encode_handshake_packet({772, "127.0.0.1", upstream.local_endpoint().port(), HandshakeIntent::Login});
+        const auto rewritten = encode_handshake_packet({MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "127.0.0.1", upstream.local_endpoint().port(), HandshakeIntent::Login});
         const auto expected = encode_minecraft_frame(*rewritten).value();
         write(client, buffer(frame.data(), 1));
         context.restart();

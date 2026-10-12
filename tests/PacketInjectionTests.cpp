@@ -1,4 +1,5 @@
 #include "control/PacketInjection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include <boost/asio/error.hpp>
 #include "codec/MinecraftFrameDecoder.hpp"
@@ -10,6 +11,8 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -37,8 +40,8 @@ using std::runtime_error;
 using std::string;
 using std::vector;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, const string& message) {
     if (!condition) {
@@ -85,8 +88,8 @@ void test_encoding() {
     require(!encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}}, SERVERBOUND, nullopt), "Invalid held slot must be rejected.");
     require(!encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{4}, byte{0}}}, CLIENTBOUND, nullopt), "Invalid difficulty must be rejected.");
     require(!encode_injected_packet(difficulty, {773, ProtocolState::Play, PacketDirection::ServerToClient}, nullopt), "Unsupported versions must be rejected.");
-    require(!encode_injected_packet(difficulty, {772, ProtocolState::Login, PacketDirection::ServerToClient}, nullopt), "Login injection must be rejected.");
-    require(!encode_injected_packet(difficulty, {772, ProtocolState::Play, static_cast<PacketDirection>(99)}, nullopt), "Invalid directions must be rejected.");
+    require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Login, PacketDirection::ServerToClient}, nullopt), "Login injection must be rejected.");
+    require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}, nullopt), "Invalid directions must be rejected.");
     require(!encode_injected_packet({-1, {}}, CLIENTBOUND, nullopt), "Negative IDs must be rejected.");
     require(!encode_injected_packet({0x7FFF, vector<byte>(1024 * 1024 + 1)}, CLIENTBOUND, nullopt), "Oversized packets must be rejected.");
 }

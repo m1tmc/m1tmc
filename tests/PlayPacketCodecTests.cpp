@@ -1,4 +1,5 @@
 #include "codec/MinecraftCompression.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketEncoder.hpp"
@@ -14,6 +15,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -51,8 +54,8 @@ using std::string;
 using std::uint16_t;
 using std::vector;
 
-constexpr PacketContext CLIENTBOUND{772, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{772, ProtocolState::Play, PacketDirection::ClientToServer};
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void require(bool condition, const string& message) {
     if (!condition) {
@@ -106,10 +109,10 @@ void test_context_is_required_for_interpretation() {
     const array unsupported_contexts{
         PacketContext{773, ProtocolState::Play, PacketDirection::ServerToClient},
         PacketContext{-1, ProtocolState::Play, PacketDirection::ServerToClient},
-        PacketContext{772, ProtocolState::Handshake, PacketDirection::ServerToClient},
-        PacketContext{772, ProtocolState::Status, PacketDirection::ServerToClient},
-        PacketContext{772, ProtocolState::Login, PacketDirection::ServerToClient},
-        PacketContext{772, ProtocolState::Configuration, PacketDirection::ServerToClient}
+        PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Handshake, PacketDirection::ServerToClient},
+        PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Status, PacketDirection::ServerToClient},
+        PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Login, PacketDirection::ServerToClient},
+        PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, PacketDirection::ServerToClient}
     };
     for (auto context : unsupported_contexts) {
         for (const auto direction : {PacketDirection::ServerToClient, PacketDirection::ClientToServer}) {

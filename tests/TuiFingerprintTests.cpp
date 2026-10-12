@@ -1,4 +1,5 @@
 #include "ui/TuiFingerprint.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
@@ -17,6 +18,8 @@
 #include <stdexcept>
 #include <termios.h>
 #include <unistd.h>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -87,7 +90,7 @@ vector<byte> text(string_view value) {
 FingerprintSource source(ProtocolState state, uint64_t session, uint64_t sequence = 0) {
     FingerprintSource result;
     result.session = session;
-    result.context = {772, state, PacketDirection::ServerToClient};
+    result.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient};
     if (state == ProtocolState::Status) {
         result.packet_id = 0;
     } else if (state == ProtocolState::Configuration) {
@@ -104,7 +107,7 @@ FingerprintSource source(ProtocolState state, uint64_t session, uint64_t sequenc
 
 struct Fixture {
     FingerprintCollector collector;
-    vector<SessionSnapshot> sessions{{2, ProtocolState::Play, 772, true, true}};
+    vector<SessionSnapshot> sessions{{2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     optional<FingerprintSnapshot> overridden;
     size_t reads = 0;
     size_t draft_commands = 0;
@@ -118,7 +121,7 @@ struct Fixture {
     }
 
     void status(string_view description, uint64_t timestamp = 100) {
-        const json document{{"version", {{"name", "Paper 1.21.8"}, {"protocol", 772}}}, {"enforcesSecureChat", true}, {"description", description}};
+        const json document{{"version", {{"name", "Paper 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"enforcesSecureChat", true}, {"description", description}};
         auto context = source(ProtocolState::Status, 1);
         context.timestamp_unix_us = static_cast<int64_t>(timestamp);
         collector.record(text(document.dump()), context);

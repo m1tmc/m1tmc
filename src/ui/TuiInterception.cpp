@@ -1,4 +1,5 @@
 #include "ui/TuiInterception.hpp"
+#include "ui/TuiModel.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketHex.hpp"
 
@@ -23,6 +24,10 @@ using std::uint64_t;
 using std::vector;
 
 namespace {
+
+constexpr int MAXIMUM_INTERCEPTION_DETAIL_LINES = 8192;
+constexpr size_t MAXIMUM_HEX_EDIT_CHARACTERS = 256 * 1024;
+constexpr size_t MAXIMUM_FIELD_EDIT_CHARACTERS = 8192;
 
 string selector(PacketDirection direction, int32_t identifier) {
     ostringstream output;
@@ -115,7 +120,7 @@ void TuiInterception::close() {
 }
 
 void TuiInterception::scroll(int offset) {
-    detail_offset = static_cast<size_t>(clamp(static_cast<int>(detail_offset) + offset, 0, 8192));
+    detail_offset = static_cast<size_t>(clamp(static_cast<int>(detail_offset) + offset, 0, MAXIMUM_INTERCEPTION_DETAIL_LINES));
 }
 optional<PacketHistoryEntry> TuiInterception::inspection_packet() const {
     auto packet = workspace.held;
@@ -126,13 +131,13 @@ optional<PacketHistoryEntry> TuiInterception::inspection_packet() const {
 }
 
 void TuiInterception::paste_character(unsigned char value) {
-    size_t limit = 96;
+    size_t limit = MAXIMUM_INTERCEPTION_RULE_CHARACTERS;
     if (editing == InterceptionAction::Edit) {
-        limit = 262144;
+        limit = MAXIMUM_HEX_EDIT_CHARACTERS;
     } else if (editing == InterceptionAction::EditField) {
-        limit = 8192;
+        limit = MAXIMUM_FIELD_EDIT_CHARACTERS;
     }
-    if (!editing || value < 32 || value > 126) {
+    if (!editing || value < ' ' || value > '~') {
         return;
     }
     if (input.size() == limit || input_overflow) {
@@ -211,11 +216,11 @@ void TuiInterception::apply_edit() {
 void TuiInterception::edit_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
         apply_edit();
-    } else if (value == 21) {
+    } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         input_overflow = false;
         message.clear();
-    } else if (value == 127 || value == 8) {
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         if (!input.empty()) {
             input.pop_back();
         }
@@ -258,7 +263,7 @@ void TuiInterception::held_packet_key(unsigned char value) {
 }
 
 void TuiInterception::key(unsigned char value) {
-    if (value == 27) {
+    if (value == TERMINAL_KEY_ESCAPE) {
         cancel_input();
         message = "Cancelled. Interception unchanged.";
         return;
@@ -336,7 +341,7 @@ string TuiInterception::confirmation_label() const {
 }
 
 vector<string> TuiInterception::render(vector<string> screen, size_t columns) const {
-    if (screen.size() < 20 || columns < 80) {
+    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
         return screen;
     }
     for (auto& line : screen) {
@@ -364,7 +369,7 @@ vector<string> TuiInterception::render(vector<string> screen, size_t columns) co
     vector<string> lines;
     istringstream content(description);
     string line;
-    const auto width = min(columns - 1, size_t{199});
+    const auto width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     while (std::getline(content, line)) {
         if (line.empty()) {
             lines.emplace_back();

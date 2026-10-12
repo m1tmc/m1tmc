@@ -11,6 +11,20 @@
 
 namespace m1tmc {
 
+inline constexpr unsigned int NBT_TAG_END = 0;
+inline constexpr unsigned int NBT_TAG_BYTE = 1;
+inline constexpr unsigned int NBT_TAG_SHORT = 2;
+inline constexpr unsigned int NBT_TAG_INT = 3;
+inline constexpr unsigned int NBT_TAG_LONG = 4;
+inline constexpr unsigned int NBT_TAG_FLOAT = 5;
+inline constexpr unsigned int NBT_TAG_DOUBLE = 6;
+inline constexpr unsigned int NBT_TAG_BYTE_ARRAY = 7;
+inline constexpr unsigned int NBT_TAG_STRING = 8;
+inline constexpr unsigned int NBT_TAG_LIST = 9;
+inline constexpr unsigned int NBT_TAG_COMPOUND = 10;
+inline constexpr unsigned int NBT_TAG_INT_ARRAY = 11;
+inline constexpr unsigned int NBT_TAG_LONG_ARRAY = 12;
+
 enum class StructuredDecodeStatus {
     Complete,
     Partial,

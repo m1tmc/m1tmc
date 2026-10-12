@@ -1,4 +1,5 @@
 #include "research/FingerprintCollector.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
@@ -13,6 +14,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <utility>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
@@ -81,7 +84,7 @@ vector<byte> custom(string_view channel, const vector<byte>& data = {}) {
 FingerprintSource source(ProtocolState state, uint64_t session = 1, uint64_t sequence = 1) {
     FingerprintSource result;
     result.session = session;
-    result.context = {772, state, PacketDirection::ServerToClient};
+    result.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient};
     result.packet_id = state == ProtocolState::Status ? m1tmc::STATUS_INFORMATION_PACKET_IDENTIFIER : state == ProtocolState::Configuration ? CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     if (state == ProtocolState::Play) {
         result.play_sequence = sequence;
@@ -94,7 +97,7 @@ PlayPacketEvent event(const vector<byte>& payload, uint64_t sequence = 1) {
     PlayPacketEvent result;
     result.sequence = sequence;
     result.timestamp_unix_us = static_cast<std::int64_t>(sequence * 100);
-    result.original.context = {772, ProtocolState::Play, PacketDirection::ServerToClient};
+    result.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
     result.original.identifier = CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     result.original.payload = payload;
     return result;
@@ -117,7 +120,7 @@ void test_status_claims() {
     auto snapshot = collector.snapshot(1);
     require(snapshot.entries.size() == 3, "Status must extract only the supported advertised fields.");
     const auto version = entry(snapshot, FingerprintSignal::StatusVersion, "Paper 1.21.8");
-    require(version.first.session == 1 && version.first.context.protocol_version == 772 && !version.first.play_sequence, "Status provenance must retain the handshake version without inventing a Play sequence.");
+    require(version.first.session == 1 && version.first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && !version.first.play_sequence, "Status provenance must retain the handshake version without inventing a Play sequence.");
     require(version.sample.identifier == 0 && version.sample.payload == payload, "Status evidence must own the original payload.");
     entry(snapshot, FingerprintSignal::StatusProtocol, "773");
     entry(snapshot, FingerprintSignal::SecureChat, "true");
@@ -163,7 +166,7 @@ void test_originals_and_exclusions() {
     received.original.context.direction = PacketDirection::ServerToClient;
     received.original.context.protocol_version = 773;
     collector.record_play(received, 3);
-    received.original.context.protocol_version = 772;
+    received.original.context.protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     received.original.identifier = CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER + 1;
     collector.record_play(received, 3);
     collector.record_play(event(custom("example:channel")), 0);

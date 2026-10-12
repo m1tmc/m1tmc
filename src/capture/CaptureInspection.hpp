@@ -10,6 +10,8 @@
 
 namespace m1tmc {
 
+inline constexpr std::uint64_t DEFAULT_CAPTURE_INSPECTION_LIMIT = 20;
+
 struct CaptureInspectionOptions {
     std::filesystem::path path;
     std::optional<std::string> session;
@@ -18,7 +20,7 @@ struct CaptureInspectionOptions {
     std::optional<std::uint64_t> sequence;
     std::optional<std::string> event;
     std::uint64_t offset = 0;
-    std::uint64_t limit = 20;
+    std::uint64_t limit = DEFAULT_CAPTURE_INSPECTION_LIMIT;
     std::optional<CaptureBytePattern> hex;
     CapturePayloadSelection payload_selection = CapturePayloadSelection::Any;
     bool statistics = false;

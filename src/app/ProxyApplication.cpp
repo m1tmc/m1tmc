@@ -24,6 +24,12 @@ using std::to_string;
 using std::uint64_t;
 using std::vector;
 
+namespace {
+
+constexpr std::size_t MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS = 160;
+
+}
+
 ProxyApplication::ProxyApplication(ProxyOptions options) : options(move(options)), signals(context, SIGINT, SIGTERM) {}
 
 ProxyApplication::~ProxyApplication() {
@@ -122,10 +128,10 @@ void ProxyApplication::start_experiments() {
         return server->script_send(session, packet, direction);
     };
     const auto record_trace = [this](const string& line) {
-        if (script_trace.size() == 128) {
+        if (script_trace.size() == MAXIMUM_SCRIPT_TRACE_LINES) {
             script_trace.erase(script_trace.begin());
         }
-        script_trace.push_back(line.substr(0, 1024));
+        script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
         osyncstream(cout) << line << '\n';
     };
     const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
@@ -256,7 +262,7 @@ vector<string> ProxyApplication::status_lines() const {
             identifiers += "all";
         } else {
             for (const auto id : status.options.packet_ids) {
-                if (identifiers.size() > 160) {
+                if (identifiers.size() > MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS) {
                     identifiers += " ...";
                     break;
                 }

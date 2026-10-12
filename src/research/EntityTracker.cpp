@@ -25,6 +25,13 @@ using std::vector;
 
 namespace {
 
+constexpr size_t MAXIMUM_PROFILE_NAME_BYTES = 64;
+constexpr size_t MAXIMUM_ENTITY_SUMMARY_CHARACTERS = 384;
+constexpr size_t MAXIMUM_ENTITY_SNAPSHOT_ENTRIES = 50;
+constexpr size_t MAXIMUM_HISTORY_LIFETIMES = 20;
+constexpr size_t MAXIMUM_HISTORY_EVENTS = 40;
+constexpr StructuredDecodeLimits ENTITY_PACKET_LIMITS{.nodes = 8192, .depth = 32, .entries = 1024};
+
 enum class EntitySearch {
     Any,
     Id,
@@ -70,7 +77,7 @@ optional<string> read_profile_name(const PacketField* field, const vector<byte>&
         if (part & 0x80) {
             continue;
         }
-        if (length == 0 || length > 64 || length != field->length - prefix - 1) {
+        if (length == 0 || length > MAXIMUM_PROFILE_NAME_BYTES || length != field->length - prefix - 1) {
             return {};
         }
         string result;
@@ -92,8 +99,8 @@ string summarize_packet(const StructuredPacket& packet) {
             result += ", ";
         }
         result += field.name + "=" + field.value;
-        if (result.size() > 384) {
-            result.resize(384);
+        if (result.size() > MAXIMUM_ENTITY_SUMMARY_CHARACTERS) {
+            result.resize(MAXIMUM_ENTITY_SUMMARY_CHARACTERS);
             result += "...";
             break;
         }
@@ -226,7 +233,7 @@ string_view entity_state_name(EntityState state) {
 EntityTracker::EntityTracker(EntityTrackerLimits limits) : limits(limits) {}
 
 void EntityTracker::set_local_profile(string name, const std::array<byte, 16>& uuid) {
-    if (name.empty() || name.size() > 64) {
+    if (name.empty() || name.size() > MAXIMUM_PROFILE_NAME_BYTES) {
         return;
     }
     ostringstream output;
@@ -514,7 +521,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
         return;
     }
     const MinecraftPacket packet{event.original.identifier, event.original.payload};
-    const auto decoded = decode_packet_structure(packet, event.original.context, {8192, 32, 1024});
+    const auto decoded = decode_packet_structure(packet, event.original.context, ENTITY_PACKET_LIMITS);
     if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != packet.payload.size()) {
         ++counters.skipped_packets;
         record_partial_reference(event, *name, decoded);
@@ -593,7 +600,7 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed)
         return left->last_sequence > right->last_sequence;
     });
     for (const EntityRecord* entity : selected) {
-        if (result.entries.size() == 50) {
+        if (result.entries.size() == MAXIMUM_ENTITY_SNAPSHOT_ENTRIES) {
             break;
         }
         result.entries.push_back(*entity);
@@ -611,7 +618,7 @@ EntityHistorySnapshot EntityTracker::history(int32_t id, uint64_t generation) co
             continue;
         }
         ++result.matching_lifetimes;
-        if (result.lifetimes.size() < 20) {
+        if (result.lifetimes.size() < MAXIMUM_HISTORY_LIFETIMES) {
             result.lifetimes.push_back(entity);
         }
     }
@@ -620,7 +627,7 @@ EntityHistorySnapshot EntityTracker::history(int32_t id, uint64_t generation) co
             continue;
         }
         ++result.matching_events;
-        if (result.entries.size() < 40) {
+        if (result.entries.size() < MAXIMUM_HISTORY_EVENTS) {
             result.entries.push_back(*entry);
         }
     }
