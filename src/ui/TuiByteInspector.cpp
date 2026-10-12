@@ -11,6 +11,7 @@
 namespace m1tmc {
 
 using std::byte;
+using std::expected;
 using std::max;
 using std::min;
 using std::move;
@@ -21,6 +22,7 @@ using std::string;
 using std::string_view;
 using std::to_integer;
 using std::to_string;
+using std::unexpected;
 using std::vector;
 
 namespace {
@@ -35,22 +37,38 @@ string bit_text(unsigned int value, unsigned int mask) {
     bool inside = false;
     for (int bit = 7; bit >= 0; --bit) {
         const bool selected = (mask & (1U << bit)) != 0;
-        if (selected != inside) text += selected ? '[' : ']';
+        if (selected != inside) {
+            text += selected ? '[' : ']';
+        }
         text += value & (1U << bit) ? '1' : '0';
         inside = selected;
     }
-    if (inside) text += ']';
+    if (inside) {
+        text += ']';
+    }
     return text;
 }
 
 bool same_draft(const PacketDraft& left, const PacketDraft& right) {
-    return left.id == right.id && left.source_sequence == right.source_sequence && left.context.protocol_version == right.context.protocol_version && left.context.state == right.context.state && left.context.direction == right.context.direction && left.packet.identifier == right.packet.identifier && left.packet.payload == right.packet.payload && left.original_payload == right.original_payload;
+    if (left.id != right.id || left.source_sequence != right.source_sequence || left.packet.identifier != right.packet.identifier) {
+        return false;
+    }
+    const auto& before = left.context;
+    const auto& after = right.context;
+    if (before.protocol_version != after.protocol_version || before.state != after.state || before.direction != after.direction) {
+        return false;
+    }
+    return left.packet.payload == right.packet.payload && left.original_payload == right.original_payload;
 }
 
 bool same_fields(const PacketFieldMap& before, const PacketFieldMap& after) {
-    if (before.fields.size() != after.fields.size()) return false;
+    if (before.fields.size() != after.fields.size()) {
+        return false;
+    }
     for (size_t index = 0; index < before.fields.size(); ++index) {
-        if (before.fields[index].path != after.fields[index].path || before.fields[index].type != after.fields[index].type) return false;
+        if (before.fields[index].path != after.fields[index].path || before.fields[index].type != after.fields[index].type) {
+            return false;
+        }
     }
     return true;
 }
@@ -58,7 +76,9 @@ bool same_fields(const PacketFieldMap& before, const PacketFieldMap& after) {
 }
 
 bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& packet, string title) {
-    if (packet.packet.payload.size() > 65536) return false;
+    if (packet.packet.payload.size() > 65536) {
+        return false;
+    }
     close();
     session = number;
     entry = packet;
@@ -67,7 +87,8 @@ bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& pack
     selected_field = 0;
     offset = 0;
     length = 8;
-    little_endian = field_mode = false;
+    little_endian = false;
+    field_mode = false;
     candidates = fields.fields.empty();
     visible = true;
     follow_bytes();
@@ -75,14 +96,17 @@ bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& pack
 }
 
 bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& source, DraftWorkspaceAccess workspace) {
-    if (source.original_payload.size() > 65536 || !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) return false;
+    if (source.original_payload.size() > 65536 || !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) {
+        return false;
+    }
     draft = source;
     access = move(workspace);
     return true;
 }
 
 void TuiByteInspector::close() {
-    visible = field_mode = false;
+    visible = false;
+    field_mode = false;
     comparing = false;
     cancel_input();
     access = {};
@@ -92,7 +116,9 @@ void TuiByteInspector::close() {
     message.clear();
 }
 
-bool TuiByteInspector::input_active() const { return editing; }
+bool TuiByteInspector::input_active() const {
+    return editing;
+}
 
 void TuiByteInspector::cancel_input() {
     editing = false;
@@ -110,18 +136,32 @@ size_t TuiByteInspector::selection_size() const {
 }
 
 std::optional<PacketDraft> TuiByteInspector::current_draft() const {
-    if (!draft || !access.snapshot) return {};
+    if (!draft || !access.snapshot) {
+        return {};
+    }
     const auto workspace = access.snapshot(session);
     const auto found = std::find_if(workspace.drafts.begin(), workspace.drafts.end(), [this](const auto& item) { return item.id == draft->id; });
     return found == workspace.drafts.end() ? std::optional<PacketDraft>{} : *found;
 }
 
 void TuiByteInspector::begin_edit() {
-    if (!draft || !access.change || !access.snapshot) { message = "Read-only snapshot. Create a draft to edit its bytes."; return; }
+    if (!draft || !access.change || !access.snapshot) {
+        message = "Read-only snapshot. Create a draft to edit its bytes.";
+        return;
+    }
     const auto current = current_draft();
-    if (!current) { message = "Draft deleted or session closed. Return to packets."; return; }
-    if (!same_draft(*draft, *current)) { message = "Draft changed. Close and reopen its byte view."; return; }
-    if (offset > entry.packet.payload.size() || (offset == entry.packet.payload.size() && offset)) { message = "Removed bytes have no editable range. Select an edited byte."; return; }
+    if (!current) {
+        message = "Draft deleted or session closed. Return to packets.";
+        return;
+    }
+    if (!same_draft(*draft, *current)) {
+        message = "Draft changed. Close and reopen its byte view.";
+        return;
+    }
+    if (offset > entry.packet.payload.size() || (offset == entry.packet.payload.size() && offset)) {
+        message = "Removed bytes have no editable range. Select an edited byte.";
+        return;
+    }
     if (field_mode && (fields.status != StructuredDecodeStatus::Complete || selected_field >= fields.fields.size() || !fields.fields[selected_field].encoding)) {
         message = "Field edit needs a complete scalar layout. Press f for raw bytes.";
         return;
@@ -133,73 +173,124 @@ void TuiByteInspector::begin_edit() {
     message.clear();
 }
 
-void TuiByteInspector::apply_edit() {
-    const auto current = current_draft();
-    if (!current) { message = "Draft deleted or session closed. Nothing saved."; return; }
-    if (!same_draft(*draft, *current)) { message = "Draft changed. Cancel and reopen its byte view."; return; }
-    auto replacement = parse_packet_hex(input);
-    if (!replacement) { message = replacement.error(); return; }
+expected<vector<byte>, string> TuiByteInspector::edited_payload(vector<byte> replacement) const {
     const size_t removed = selection_size();
-    if (entry.packet.payload.size() - removed + replacement->size() > 65536) { message = "Edited draft exceeds 64 KiB. Nothing saved."; return; }
+    if (entry.packet.payload.size() - removed + replacement.size() > 65536) {
+        return unexpected("Edited draft exceeds 64 KiB. Nothing saved.");
+    }
     vector<byte> payload = entry.packet.payload;
-    string path;
     if (field_mode) {
         const auto& field = fields.fields[selected_field];
-        path = field.path;
         if (field.encoding->bits) {
-            if (replacement->size() != removed) { message = "Packed fields keep their byte width. Nothing saved."; return; }
+            if (replacement.size() != removed) {
+                return unexpected("Packed fields keep their byte width. Nothing saved.");
+            }
             for (size_t index = 0; index < removed; ++index) {
                 const auto mask = packet_field_byte_mask(field, offset + index);
-                (*replacement)[index] = static_cast<byte>((to_integer<unsigned int>(payload[offset + index]) & (255U ^ mask)) | (to_integer<unsigned int>((*replacement)[index]) & mask));
+                const auto original = to_integer<unsigned int>(payload[offset + index]);
+                const auto edited = to_integer<unsigned int>(replacement[index]);
+                replacement[index] = static_cast<byte>((original & (255U ^ mask)) | (edited & mask));
             }
         }
     }
     payload.erase(payload.begin() + offset, payload.begin() + offset + removed);
-    payload.insert(payload.begin() + offset, replacement->begin(), replacement->end());
+    payload.insert(payload.begin() + offset, replacement.begin(), replacement.end());
+    return payload;
+}
+
+void TuiByteInspector::apply_edit() {
+    const auto current = current_draft();
+    if (!current) {
+        message = "Draft deleted or session closed. Nothing saved.";
+        return;
+    }
+    if (!same_draft(*draft, *current)) {
+        message = "Draft changed. Cancel and reopen its byte view.";
+        return;
+    }
+    auto replacement = parse_packet_hex(input);
+    if (!replacement) {
+        message = replacement.error();
+        return;
+    }
+    const size_t replacement_bytes = replacement->size();
+    auto edited = edited_payload(move(*replacement));
+    if (!edited) {
+        message = edited.error();
+        return;
+    }
+    vector<byte> payload = move(*edited);
+    string path;
+    if (field_mode) {
+        path = fields.fields[selected_field].path;
+    }
     auto mapped = make_packet_field_map({entry.packet.identifier, payload}, entry.context);
-    if (field_mode && (mapped.status != StructuredDecodeStatus::Complete || !same_fields(fields, mapped))) { message = "Edit changes the field layout. Use byte mode for raw edits."; return; }
+    if (field_mode && (mapped.status != StructuredDecodeStatus::Complete || !same_fields(fields, mapped))) {
+        message = "Edit changes the field layout. Use byte mode for raw edits.";
+        return;
+    }
     const auto changed = access.change(session, {DraftAction::Edit, draft->id, payload});
     if (!changed) {
         message = changed.error();
         return;
     }
     auto updated = current_draft();
-    auto expected = *draft;
-    expected.packet.payload = payload;
-    if (!updated || !same_draft(expected, *updated)) return;
+    auto expected_draft = *draft;
+    expected_draft.packet.payload = payload;
+    if (!updated || !same_draft(expected_draft, *updated)) {
+        return;
+    }
     draft = move(updated);
     entry.packet.payload = move(payload);
     fields = move(mapped);
-    length = max(size_t{1}, replacement->size());
+    length = max(size_t{1}, replacement_bytes);
     offset = entry.packet.payload.empty() ? 0 : min(offset, entry.packet.payload.size() - 1);
     if (field_mode) {
-        const auto found = std::find_if(fields.fields.begin(), fields.fields.end(), [&path](const auto& field) { return field.path == path; });
-        if (found != fields.fields.end()) select_field(static_cast<size_t>(found - fields.fields.begin()));
-    } else follow_bytes();
+        const auto found = std::find_if(fields.fields.begin(), fields.fields.end(), [&path](const PacketFieldRange& field) {
+            return field.path == path;
+        });
+        if (found != fields.fields.end()) {
+            select_field(static_cast<size_t>(found - fields.fields.begin()));
+        }
+    } else {
+        follow_bytes();
+    }
     cancel_input();
     message = "Saved to draft " + to_string(draft->id) + ". Nothing sent.";
 }
 
 void TuiByteInspector::paste_character(unsigned char value) {
-    if (!editing) return;
-    if (value == '\r' || value == '\n' || value == '\t') value = ' ';
-    if (value >= 32 && value <= 126) key(value);
+    if (!editing) {
+        return;
+    }
+    if (value == '\r' || value == '\n' || value == '\t') {
+        value = ' ';
+    }
+    if (value >= 32 && value <= 126) {
+        key(value);
+    }
 }
 
 void TuiByteInspector::follow_bytes() {
     const auto overlaps = packet_fields_overlapping(fields, offset, selection_size());
-    if (!overlaps.empty() && std::find(overlaps.begin(), overlaps.end(), selected_field) == overlaps.end()) selected_field = overlaps.front();
+    if (!overlaps.empty() && std::find(overlaps.begin(), overlaps.end(), selected_field) == overlaps.end()) {
+        selected_field = overlaps.front();
+    }
 }
 
 void TuiByteInspector::navigate(int amount) {
-    if (editing || !payload_extent()) return;
+    if (editing || !payload_extent()) {
+        return;
+    }
     field_mode = false;
     offset = static_cast<size_t>(std::clamp(static_cast<long long>(offset) + amount, 0LL, static_cast<long long>(payload_extent() - 1)));
     follow_bytes();
 }
 
 void TuiByteInspector::select_field(size_t index) {
-    if (index >= fields.fields.size()) return;
+    if (index >= fields.fields.size()) {
+        return;
+    }
     selected_field = index;
     offset = fields.fields[index].offset;
     length = fields.fields[index].length;
@@ -207,53 +298,123 @@ void TuiByteInspector::select_field(size_t index) {
 }
 
 void TuiByteInspector::move_field(int amount) {
-    if (fields.fields.empty()) return;
+    if (fields.fields.empty()) {
+        return;
+    }
     const auto index = static_cast<size_t>(std::clamp(static_cast<long long>(selected_field) + amount, 0LL, static_cast<long long>(fields.fields.size() - 1)));
     select_field(index);
 }
 
+void TuiByteInspector::edit_key(unsigned char value) {
+    if (value == 27) {
+        cancel_input();
+        message = "Edit cancelled. Draft unchanged.";
+    } else if (value == '\r' || value == '\n' || value == 19) {
+        apply_edit();
+    } else if (value == 21) {
+        input.clear();
+        cursor = 0;
+    } else if (value == 18) {
+        input = initial_input;
+        cursor = input.size();
+    } else if (value == 127 || value == 8) {
+        if (cursor) {
+            --cursor;
+            input.erase(cursor, 1);
+        }
+    } else if (value >= 32 && value <= 126) {
+        if (input.size() < 262144) {
+            input.insert(cursor, 1, static_cast<char>(value));
+            ++cursor;
+        } else {
+            message = "Hex input limit reached.";
+        }
+    }
+}
+
 void TuiByteInspector::key(unsigned char value) {
     if (editing) {
-        if (value == 27) { cancel_input(); message = "Edit cancelled. Draft unchanged."; }
-        else if (value == '\r' || value == '\n' || value == 19) apply_edit();
-        else if (value == 21) { input.clear(); cursor = 0; }
-        else if (value == 18) { input = initial_input; cursor = input.size(); }
-        else if (value == 127 || value == 8) { if (cursor) input.erase(--cursor, 1); }
-        else if (value >= 32 && value <= 126) {
-            if (input.size() < 262144) input.insert(cursor++, 1, static_cast<char>(value));
-            else message = "Hex input limit reached.";
-        }
+        edit_key(value);
         return;
     }
-    if (value == 'e') { begin_edit(); return; }
+    if (value == 'e') {
+        begin_edit();
+        return;
+    }
     if (value == 'c') {
-        if (draft) comparing = !comparing;
-        else message = "Original/edited comparison is available in drafts.";
+        if (draft) {
+            comparing = !comparing;
+        } else {
+            message = "Original/edited comparison is available in drafts.";
+        }
         offset = payload_extent() ? min(offset, payload_extent() - 1) : 0;
         return;
     }
     if (value == 'f' && !fields.fields.empty()) {
         field_mode = !field_mode;
         candidates = false;
-        if (field_mode) select_field(selected_field);
-    } else if (value == 'i') candidates = !candidates;
-    else if (value == 'h') navigate(-1);
-    else if (value == 'l') navigate(1);
-    else if (value == 'k') { if (field_mode) move_field(-1); else navigate(-static_cast<int>(row_bytes)); }
-    else if (value == 'j') { if (field_mode) move_field(1); else navigate(static_cast<int>(row_bytes)); }
-    else if (value == '[') { if (field_mode) move_field(-10); else navigate(-256); }
-    else if (value == ']') { if (field_mode) move_field(10); else navigate(256); }
-    else if (value == '0') { if (field_mode) select_field(0); else { offset = 0; follow_bytes(); } }
-    else if (value == '$') { if (field_mode && !fields.fields.empty()) select_field(fields.fields.size() - 1); else { offset = payload_extent() ? payload_extent() - 1 : 0; follow_bytes(); } }
-    else if (value == '+' || value == '=' || value == '-') {
+        if (field_mode) {
+            select_field(selected_field);
+        }
+    } else if (value == 'i') {
+        candidates = !candidates;
+    } else if (value == 'h') {
+        navigate(-1);
+    } else if (value == 'l') {
+        navigate(1);
+    } else if (value == 'k') {
+        if (field_mode) {
+            move_field(-1);
+        } else {
+            navigate(-static_cast<int>(row_bytes));
+        }
+    } else if (value == 'j') {
+        if (field_mode) {
+            move_field(1);
+        } else {
+            navigate(static_cast<int>(row_bytes));
+        }
+    } else if (value == '[') {
+        if (field_mode) {
+            move_field(-10);
+        } else {
+            navigate(-256);
+        }
+    } else if (value == ']') {
+        if (field_mode) {
+            move_field(10);
+        } else {
+            navigate(256);
+        }
+    } else if (value == '0') {
+        if (field_mode) {
+            select_field(0);
+        } else {
+            offset = 0;
+            follow_bytes();
+        }
+    } else if (value == '$') {
+        if (field_mode && !fields.fields.empty()) {
+            select_field(fields.fields.size() - 1);
+        } else {
+            offset = payload_extent() ? payload_extent() - 1 : 0;
+            follow_bytes();
+        }
+    } else if (value == '+' || value == '=' || value == '-') {
         field_mode = false;
         length = min(length, size_t{64});
-        if (value == '-') { if (length > 1) --length; }
-        else length = min(length + 1, size_t{64});
+        if (value == '-') {
+            if (length > 1) {
+                --length;
+            }
+        } else {
+            length = min(length + 1, size_t{64});
+        }
         follow_bytes();
     } else if (value == 'n' || value == 'p') {
-        if (field_mode) move_field(value == 'n' ? 1 : -1);
-        else {
+        if (field_mode) {
+            move_field(value == 'n' ? 1 : -1);
+        } else {
             const auto overlaps = packet_fields_overlapping(fields, offset, selection_size());
             const auto found = std::find(overlaps.begin(), overlaps.end(), selected_field);
             if (!overlaps.empty()) {
@@ -261,14 +422,18 @@ void TuiByteInspector::key(unsigned char value) {
                 selected_field = overlaps[(index + (value == 'n' ? 1 : overlaps.size() - 1)) % overlaps.size()];
             }
         }
-    } else if (value == 't') little_endian = !little_endian;
+    } else if (value == 't') {
+        little_endian = !little_endian;
+    }
 }
 
 vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) const {
     vector<string> lines{"Field: " + field.path + " [" + field.type + ", @" + to_string(field.offset) + "+" + to_string(field.length) + "]", "Value: " + field.value};
     if (!field.encoding || !field.encoding->bits) {
         lines.push_back("Range: full bytes; offsets exclude packet ID, compression and framing.");
-        if (!field.encoding) lines.push_back("This range is structural or opaque; it has no scalar editor.");
+        if (!field.encoding) {
+            lines.push_back("This range is structural or opaque; it has no scalar editor.");
+        }
         return lines;
     }
     const auto& encoding = *field.encoding;
@@ -278,64 +443,102 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
     for (size_t index = field.offset; index < field.offset + field.length; ++index) {
         const auto mask = packet_field_byte_mask(field, index);
         masks += " @" + to_string(index) + "=" + hex_byte(mask);
-        if (mask != 255) bits += " @" + to_string(index) + "=" + bit_text(to_integer<unsigned int>(entry.packet.payload[index]), mask);
+        if (mask != 255) {
+            bits += " @" + to_string(index) + "=" + bit_text(to_integer<unsigned int>(entry.packet.payload[index]), mask);
+        }
     }
     lines.push_back(move(masks));
-    if (bits != "Bits:") lines.push_back(move(bits));
+    if (bits != "Bits:") {
+        lines.push_back(move(bits));
+    }
     lines.push_back("Brackets in Bits mark this field's bits, including boundaries shared with other fields.");
     return lines;
 }
 
 void TuiByteInspector::escape(string_view sequence) {
     if (editing) {
-        if (sequence == "\x1b[C" || sequence == "\x1bOC") cursor = min(cursor + 1, input.size());
-        else if (sequence == "\x1b[D" || sequence == "\x1bOD") { if (cursor) --cursor; }
-        else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") cursor = 0;
-        else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") cursor = input.size();
-        else if (sequence == "\x1b[3~" && cursor < input.size()) input.erase(cursor, 1);
+        if (sequence == "\x1b[C" || sequence == "\x1bOC") {
+            cursor = min(cursor + 1, input.size());
+        } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
+            if (cursor) {
+                --cursor;
+            }
+        } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
+            cursor = 0;
+        } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
+            cursor = input.size();
+        } else if (sequence == "\x1b[3~" && cursor < input.size()) {
+            input.erase(cursor, 1);
+        }
         return;
     }
-    if (sequence == "\x1b[A" || sequence == "\x1bOA") key('k');
-    else if (sequence == "\x1b[B" || sequence == "\x1bOB") key('j');
-    else if (sequence == "\x1b[C" || sequence == "\x1bOC") key('l');
-    else if (sequence == "\x1b[D" || sequence == "\x1bOD") key('h');
-    else if (sequence == "\x1b[5~") key('[');
-    else if (sequence == "\x1b[6~") key(']');
-    else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") key('0');
-    else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") key('$');
+    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
+        key('k');
+    } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
+        key('j');
+    } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
+        key('l');
+    } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
+        key('h');
+    } else if (sequence == "\x1b[5~") {
+        key('[');
+    } else if (sequence == "\x1b[6~") {
+        key(']');
+    } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
+        key('0');
+    } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
+        key('$');
+    }
 }
 
-vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
-    if (screen.size() < 20 || columns < 80) return screen;
-    for (auto& line : screen) line.clear();
+void TuiByteInspector::render_header(vector<string>& screen) const {
     const auto& bytes = entry.packet.payload;
-    offset = payload_extent() ? min(offset, payload_extent() - 1) : 0;
     const size_t selected = selection_size();
-    const auto overlaps = packet_fields_overlapping(fields, offset, selected);
-    const auto width = min(columns - 1, size_t{199});
     screen[0] = "BYTE INSPECTOR | " + string(field_mode ? "FIELDS" : "BYTES") + " | session " + to_string(session) + " | " + label;
     screen[1] = "Name: " + packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(entry.packet.identifier) + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes";
     screen[2] = "Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates";
-    const auto status = fields.status == StructuredDecodeStatus::Complete ? "complete" : fields.status == StructuredDecodeStatus::Partial ? "partial" : fields.status == StructuredDecodeStatus::Malformed ? "malformed" : "unknown";
+    string_view status = "unknown";
+    switch (fields.status) {
+        case StructuredDecodeStatus::Complete:
+            status = "complete";
+            break;
+        case StructuredDecodeStatus::Partial:
+            status = "partial";
+            break;
+        case StructuredDecodeStatus::Malformed:
+            status = "malformed";
+            break;
+        default:
+            break;
+    }
     screen[3] = "Layout: " + string(status) + " (" + to_string(fields.consumed) + "/" + to_string(bytes.size()) + "B) | [xx] bytes, {xx} bits";
     if (draft) {
         size_t changes = 0;
         for (size_t index = 0; index < max(bytes.size(), draft->original_payload.size()); ++index) {
-            if (index >= bytes.size() || index >= draft->original_payload.size() || bytes[index] != draft->original_payload[index]) ++changes;
+            if (index >= bytes.size() || index >= draft->original_payload.size() || bytes[index] != draft->original_payload[index]) {
+                ++changes;
+            }
         }
         screen[1] += " | original " + to_string(draft->original_payload.size()) + "B";
         screen[3] += " | " + to_string(changes) + " changed";
     }
-    row_bytes = comparing ? columns >= 160 ? 16 : 8 : columns >= (draft ? 120 : 100) ? 16 : 8;
+}
+
+vector<string> TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t selected, size_t width, size_t screen_rows) const {
+    const auto& bytes = entry.packet.payload;
     const bool show_candidates = candidates || (!field_mode && overlaps.empty());
     vector<string> panel;
     if (show_candidates) {
-        if (overlaps.empty()) panel.push_back("No mapped field at selection; remaining bytes stay opaque.");
+        if (overlaps.empty()) {
+            panel.push_back("No mapped field at selection; remaining bytes stay opaque.");
+        }
         for (const auto& line : interpret_packet_bytes(span<const byte>(bytes).subspan(min(offset, bytes.size()), selected), little_endian)) {
-            for (size_t start = 0; start < line.size(); start += width) panel.push_back(line.substr(start, width));
+            for (size_t start = 0; start < line.size(); start += width) {
+                panel.push_back(line.substr(start, width));
+            }
         }
     } else {
-        const auto rows = min(size_t{5}, (screen.size() - 10) / 3);
+        const auto rows = min(size_t{5}, (screen_rows - 10) / 3);
         const auto& indices = overlaps;
         panel.push_back(field_mode ? "Fields: " + to_string(selected_field + 1) + "/" + to_string(fields.fields.size()) + " | arrows/jk select; hex follows the field" : "Fields overlapping selection: " + to_string(overlaps.size()) + " | n/p choose overlap; f follows its bytes");
         const auto current = field_mode ? selected_field : static_cast<size_t>(std::find(indices.begin(), indices.end(), selected_field) - indices.begin());
@@ -346,53 +549,95 @@ vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
             const auto& field = fields.fields[index];
             panel.push_back(string(index == selected_field ? "> " : "  ") + field.path + " = " + field.value + " [@" + to_string(field.offset) + "+" + to_string(field.length) + "]");
         }
-        if (first || first + rows < count) panel.push_back("More fields available; use " + string(field_mode ? "j/k or PgUp/PgDn." : "n/p to cycle all overlaps."));
+        if (first || first + rows < count) {
+            panel.push_back("More fields available; use " + string(field_mode ? "j/k or PgUp/PgDn." : "n/p to cycle all overlaps."));
+        }
         if (selected_field < fields.fields.size()) {
             auto details = field_details(fields.fields[selected_field]);
             panel.insert(panel.end(), details.begin(), details.end());
         }
     }
-    const size_t footer_rows = editing || !message.empty() ? 3 : 2;
-    const size_t maximum_panel = screen.size() - 7 - footer_rows;
-    if (panel.size() > maximum_panel) panel.resize(maximum_panel);
-    const size_t hex_rows = screen.size() - panel.size() - 4 - footer_rows;
-    const size_t current_row = offset / row_bytes;
-    const size_t first_row = current_row >= hex_rows ? current_row - hex_rows + 1 : 0;
-    for (size_t row = 0; row < hex_rows; ++row) {
-        const size_t start = (first_row + row) * row_bytes;
-        if (start >= payload_extent()) break;
-        ostringstream line;
-        line << std::hex << std::setfill('0') << std::setw(comparing ? 6 : 8) << start << (comparing ? " O " : "  ");
-        if (comparing) {
-            for (size_t index = start; index < start + row_bytes; ++index) {
-                const auto& original = draft->original_payload;
-                if (index >= payload_extent()) { line << "   "; continue; }
-                const bool changed = index >= original.size() || index >= bytes.size() || original[index] != bytes[index];
-                line << (changed ? '*' : ' ');
-                if (index < original.size()) line << std::setw(2) << to_integer<unsigned int>(original[index]);
-                else line << "--";
-            }
-            line << " | E ";
-        }
-        string ascii;
-        for (size_t index = start; index < start + row_bytes; ++index) {
-            if (index >= bytes.size()) { line << (comparing && index < payload_extent() ? "* -- " : draft ? "     " : "    "); continue; }
-            const auto value = to_integer<unsigned int>(bytes[index]);
-            if (draft) line << (index >= draft->original_payload.size() || bytes[index] != draft->original_payload[index] ? '*' : ' ');
-            const auto mask = field_mode && selected_field < fields.fields.size() ? packet_field_byte_mask(fields.fields[selected_field], index) : index >= offset && index - offset < selected ? 255 : 0;
-            line << (mask == 255 ? '[' : mask ? '{' : ' ') << std::setw(2) << value << (mask == 255 ? ']' : mask ? '}' : ' ');
-            ascii += value >= 32 && value <= 126 ? static_cast<char>(value) : '.';
-        }
-        if (!comparing) line << " |" << ascii << '|';
-        screen[4 + row] = line.str();
+    return panel;
+}
+
+unsigned int TuiByteInspector::selection_mask(size_t index, size_t selected_bytes) const {
+    if (field_mode && selected_field < fields.fields.size()) {
+        return packet_field_byte_mask(fields.fields[selected_field], index);
     }
-    for (size_t index = 0; index < panel.size(); ++index) screen[4 + hex_rows + index] = panel[index];
+    if (index >= offset && index - offset < selected_bytes) {
+        return 255;
+    }
+    return 0;
+}
+
+string TuiByteInspector::hex_row(size_t start, size_t selected_bytes) const {
+    const auto& bytes = entry.packet.payload;
+    ostringstream line;
+    line << std::hex << std::setfill('0') << std::setw(comparing ? 6 : 8) << start << (comparing ? " O " : "  ");
+    if (comparing) {
+        const auto& original = draft->original_payload;
+        for (size_t index = start; index < start + row_bytes; ++index) {
+            if (index >= payload_extent()) {
+                line << "   ";
+                continue;
+            }
+            const bool changed = index >= original.size() || index >= bytes.size() || original[index] != bytes[index];
+            line << (changed ? '*' : ' ');
+            if (index < original.size()) {
+                line << std::setw(2) << to_integer<unsigned int>(original[index]);
+            } else {
+                line << "--";
+            }
+        }
+        line << " | E ";
+    }
+    string ascii;
+    for (size_t index = start; index < start + row_bytes; ++index) {
+        if (index >= bytes.size()) {
+            if (comparing && index < payload_extent()) {
+                line << "* -- ";
+            } else {
+                line << (draft ? "     " : "    ");
+            }
+            continue;
+        }
+        const auto value = to_integer<unsigned int>(bytes[index]);
+        if (draft) {
+            const bool changed = index >= draft->original_payload.size() || bytes[index] != draft->original_payload[index];
+            line << (changed ? '*' : ' ');
+        }
+        const auto mask = selection_mask(index, selected_bytes);
+        char opening = ' ';
+        char closing = ' ';
+        if (mask == 255) {
+            opening = '[';
+            closing = ']';
+        } else if (mask != 0) {
+            opening = '{';
+            closing = '}';
+        }
+        line << opening << std::setw(2) << value << closing;
+        ascii += value >= 32 && value <= 126 ? static_cast<char>(value) : '.';
+    }
+    if (!comparing) {
+        line << " |" << ascii << '|';
+    }
+    return line.str();
+}
+
+void TuiByteInspector::render_footer(vector<string>& screen, size_t width, size_t selected) const {
     screen[screen.size() - 2] = field_mode ? "j/k fields | h/l bytes | PgUp/Dn fields | f bytes | i candidates" : "Arrows/hjkl bytes | +/- length | f fields | n/p overlaps | i candidates";
     screen.back() = draft ? "e edit selection | c compare | u draft | Esc packets | 0/$ start/end" : "0/$ start/end | t candidate endian | u back | Esc packets | Read-only snapshot";
-    if (comparing) screen[screen.size() - 2] = "O original | E edited | * differs at same offset | -- missing | c back";
-    if (!message.empty()) screen[screen.size() - 3] = message;
+    if (comparing) {
+        screen[screen.size() - 2] = "O original | E edited | * differs at same offset | -- missing | c back";
+    }
+    if (!message.empty()) {
+        screen[screen.size() - 3] = message;
+    }
     if (editing) {
-        if (message.empty()) screen[screen.size() - 3] = "Replace @" + to_string(offset) + "+" + to_string(selected) + (field_mode ? " | field " + fields.fields[selected_field].path + (fields.fields[selected_field].encoding->bits ? " | other bits preserved" : "") : " | raw bytes; length may change");
+        if (message.empty()) {
+            screen[screen.size() - 3] = "Replace @" + to_string(offset) + "+" + to_string(selected) + (field_mode ? " | field " + fields.fields[selected_field].path + (fields.fields[selected_field].encoding->bits ? " | other bits preserved" : "") : " | raw bytes; length may change");
+        }
         const size_t available = width - 6;
         const size_t start = cursor >= available ? cursor - available + 1 : 0;
         auto text = input.substr(start, available);
@@ -400,7 +645,49 @@ vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
         screen[screen.size() - 2] = "Hex: " + text;
         screen.back() = "Enter/Ctrl+S saves locally | Esc cancels | Ctrl+U clear | Ctrl+R restore";
     }
-    for (auto& line : screen) line = terminal_text(line, width);
+}
+
+vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
+    if (screen.size() < 20 || columns < 80) {
+        return screen;
+    }
+    for (auto& line : screen) {
+        line.clear();
+    }
+    const size_t extent = payload_extent();
+    offset = extent > 0 ? min(offset, extent - 1) : 0;
+    const size_t selected_bytes = selection_size();
+    const auto overlaps = packet_fields_overlapping(fields, offset, selected_bytes);
+    const size_t width = min(columns - 1, size_t{199});
+    render_header(screen);
+    size_t wide_threshold = draft ? 120 : 100;
+    if (comparing) {
+        wide_threshold = 160;
+    }
+    row_bytes = columns >= wide_threshold ? 16 : 8;
+    auto panel = detail_panel(overlaps, selected_bytes, width, screen.size());
+    const size_t footer_rows = editing || !message.empty() ? 3 : 2;
+    const size_t maximum_panel = screen.size() - 7 - footer_rows;
+    if (panel.size() > maximum_panel) {
+        panel.resize(maximum_panel);
+    }
+    const size_t hex_rows = screen.size() - panel.size() - 4 - footer_rows;
+    const size_t current_row = offset / row_bytes;
+    const size_t first_row = current_row >= hex_rows ? current_row - hex_rows + 1 : 0;
+    for (size_t row = 0; row < hex_rows; ++row) {
+        const size_t start = (first_row + row) * row_bytes;
+        if (start >= extent) {
+            break;
+        }
+        screen[4 + row] = hex_row(start, selected_bytes);
+    }
+    for (size_t index = 0; index < panel.size(); ++index) {
+        screen[4 + hex_rows + index] = panel[index];
+    }
+    render_footer(screen, width, selected_bytes);
+    for (auto& line : screen) {
+        line = terminal_text(line, width);
+    }
     return screen;
 }
 

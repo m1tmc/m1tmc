@@ -28,13 +28,25 @@ public:
     std::vector<std::string> render(std::size_t columns, std::size_t rows);
 
 private:
-    enum class Page { Packets, Repeater, Intercept, Scripts, Entities, Server, Logs, Status };
+    enum class Page {
+        Packets,
+        Repeater,
+        Intercept,
+        Scripts,
+        Entities,
+        Server,
+        Logs,
+        Status
+    };
     bool input_active() const;
     void select_page(Page next);
     void create_draft();
     void open_inspector();
     void begin_filter(unsigned char kind);
     void edit_filter(unsigned char value);
+    void edit_active_input(unsigned char value);
+    bool handle_navigation_key(unsigned char value);
+    void handle_page_key(unsigned char value);
     std::vector<std::string> help_lines() const;
     std::vector<std::string> render_info(std::vector<std::string> screen, std::size_t columns);
     SessionReader sessions;

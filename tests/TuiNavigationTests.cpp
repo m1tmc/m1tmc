@@ -41,7 +41,9 @@ constexpr array<string_view, 8> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x
 constexpr array<string_view, 8> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status"};
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 bool contains(const vector<string>& screen, string_view text) {
@@ -49,7 +51,9 @@ bool contains(const vector<string>& screen, string_view text) {
 }
 
 void type(TuiWorkspace& ui, string_view text) {
-    for (const unsigned char value : text) ui.key(value);
+    for (const unsigned char value : text) {
+        ui.key(value);
+    }
 }
 
 PlayPacketEvent packet(uint64_t sequence, unsigned char slot) {
@@ -132,15 +136,22 @@ struct Fixture {
     TuiWorkspace workspace(std::filesystem::path directory = {}) {
         ScriptWorkspaceAccess scripts;
         scripts.directory = std::move(directory);
-        scripts.run = [this](auto, auto) { ++script_runs; return string("Started."); };
+        scripts.run = [this](auto, auto) {
+            ++script_runs;
+            return string("Started.");
+        };
         return TuiWorkspace([this] { return sessions; }, [this](auto, const auto& filter) { return history.snapshot(filter); }, draft_access(), [] { return vector<string>{"Capture: off", "Output controls: \x1b[2J"}; }, interception_access(), scripts, log);
     }
 };
 
 void assert_layout(const vector<string>& screen, size_t rows, size_t columns) {
     require(screen.size() == rows, "The composed screen must fit the terminal height.");
-    for (const auto& line : screen) require(line.size() < columns && line.find('\x1b') == string::npos, "All data and key hints must fit without terminal control injection.");
-    for (const auto label : labels) require(contains(screen, label), "Every workspace key must stay visible at minimum size.");
+    for (const auto& line : screen) {
+        require(line.size() < columns && line.find('\x1b') == string::npos, "All data and key hints must fit without terminal control injection.");
+    }
+    for (const auto label : labels) {
+        require(contains(screen, label), "Every workspace key must stay visible at minimum size.");
+    }
 }
 
 void test_navigation_and_help() {
@@ -156,15 +167,21 @@ void test_navigation_and_help() {
         ui.key('?');
         auto help = ui.render(80, 24);
         require(contains(help, "Help | current workspace"), "Help must be available in every workspace.");
-        if (index == 1) require(contains(help, "s then Enter"), "Repeater help must explain explicit sending.");
-        if (index == 5) require(contains(help, "No probes are sent"), "Server help must state its passive behavior.");
+        if (index == 1) {
+            require(contains(help, "s then Enter"), "Repeater help must explain explicit sending.");
+        }
+        if (index == 5) {
+            require(contains(help, "No probes are sent"), "Server help must state its passive behavior.");
+        }
         ui.key('?');
         require(!contains(ui.render(80, 24), "Help | current workspace"), "Closing help must restore its source page.");
         ui.back();
         require(contains(ui.render(80, 24), "[F1 Packets]"), "Esc must return each workspace to packets.");
     }
     require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0, "Navigation and help must never perform network actions.");
-    for (const auto sequence : {"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"}) ui.escape(sequence);
+    for (const auto sequence : {"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"}) {
+        ui.escape(sequence);
+    }
     require(contains(ui.render(80, 24), "[F4 Scripts]"), "CSI forms of F1-F4 must also navigate.");
     ui.back();
     ui.key('b');
@@ -194,7 +211,9 @@ void test_filter_cancellation() {
     ui.refresh();
     require(contains(ui.render(80, 24), "ID 0x34"), "Corrected filter input must apply normally.");
     ui.key('/');
-    for (const unsigned char value : string("q?\n")) ui.paste(value);
+    for (const unsigned char value : string("q?\n")) {
+        ui.paste(value);
+    }
     ui.back();
     require(contains(ui.render(80, 24), "held_item_slot") && fixture.sends == 0, "Cancelled paste must neither change the filter nor trigger shortcut actions.");
     ui.escape(keys[6]);
@@ -293,7 +312,9 @@ void test_script_buffer_and_resize() {
     require(contains(ui.render(80, 24), "*unsaved*"), "Cancelling Save As must not drop the script text.");
     ui.key('r');
     require(fixture.script_runs == 0 && contains(ui.render(80, 24), "Save the script"), "Unsaved buffers must not run.");
-    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 35U}, std::pair{200U, 70U}}) assert_layout(ui.render(dimensions.first, dimensions.second), dimensions.second, dimensions.first);
+    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 35U}, std::pair{200U, 70U}}) {
+        assert_layout(ui.render(dimensions.first, dimensions.second), dimensions.second, dimensions.first);
+    }
     require(contains(ui.render(40, 10), "80 columns"), "Small terminals must show a resize message.");
     ui.key('e');
     require(ui.key(4), "Ctrl+D must quit even while editing.");

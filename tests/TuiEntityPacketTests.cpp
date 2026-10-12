@@ -55,7 +55,9 @@ using std::unexpected;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw runtime_error(string(message));
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
 }
 
 bool contains(const vector<string>& screen, string_view text) {
@@ -117,7 +119,9 @@ struct Fixture {
             snapshot.enabled = active;
             if (active) {
                 auto record = entity;
-                if (number == 2) record.name = "Bob";
+                if (number == 2) {
+                    record.name = "Bob";
+                }
                 snapshot.entries.push_back(move(record));
                 snapshot.matches = 1;
             }
@@ -129,20 +133,30 @@ struct Fixture {
             if (active) {
                 auto lifetime = entity;
                 auto entry = event;
-                if (number == 2) lifetime.name = entry.name = "Bob";
+                if (number == 2) {
+                    lifetime.name = "Bob";
+                    entry.name = "Bob";
+                }
                 snapshot.lifetimes.push_back(move(lifetime));
                 snapshot.entries.push_back(move(entry));
-                snapshot.matching_lifetimes = snapshot.matching_events = 1;
+                snapshot.matching_lifetimes = 1;
+                snapshot.matching_events = 1;
             }
             return snapshot;
         };
         result.packet = [this](uint64_t number, uint64_t sequence) -> expected<PacketHistoryEntry, string> {
             ++packet_reads;
             last_session = number;
-            if (!active) return unexpected("Session is no longer active.");
-            if (override_packet) return *override_packet;
+            if (!active) {
+                return unexpected("Session is no longer active.");
+            }
+            if (override_packet) {
+                return *override_packet;
+            }
             const auto packet = history.find(sequence);
-            if (!packet) return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+            if (!packet) {
+                return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+            }
             return *packet;
         };
         return result;
@@ -171,7 +185,10 @@ struct Fixture {
 
 };
 
-void timeline(TuiEntities& browser) { browser.open(1); browser.key('\r'); }
+void timeline(TuiEntities& browser) {
+    browser.open(1);
+    browser.key('\r');
+}
 
 void test_packet_and_byte_views() {
     Fixture fixture;
@@ -222,12 +239,24 @@ void test_context_and_limits() {
         Fixture fixture;
         fixture.override_packet = fixture.history.find(900);
         auto& packet = *fixture.override_packet;
-        if (kind == 0) ++packet.sequence;
-        if (kind == 1) packet.injected = true;
-        if (kind == 2) packet.context.direction = PacketDirection::ClientToServer;
-        if (kind == 3) packet.context.state = ProtocolState::Login;
-        if (kind == 4) packet.context.protocol_version = 773;
-        if (kind == 5) ++packet.packet.identifier;
+        if (kind == 0) {
+            ++packet.sequence;
+        }
+        if (kind == 1) {
+            packet.injected = true;
+        }
+        if (kind == 2) {
+            packet.context.direction = PacketDirection::ClientToServer;
+        }
+        if (kind == 3) {
+            packet.context.state = ProtocolState::Login;
+        }
+        if (kind == 4) {
+            packet.context.protocol_version = 773;
+        }
+        if (kind == 5) {
+            ++packet.packet.identifier;
+        }
         TuiEntities browser(fixture.access());
         timeline(browser);
         require(!browser.packet_for_draft(), "Mismatched sequence, origin, direction, state, version or ID must reject packet lookup.");
@@ -253,8 +282,12 @@ void test_context_and_limits() {
 void test_partial_and_unknown_packets() {
     for (const bool unknown : {false, true}) {
         Fixture fixture;
-        if (unknown) { fixture.event.packet_id = 1000000; fixture.event.packet_name = "unknown"; }
-        else fixture.event.action = "partial_reference";
+        if (unknown) {
+            fixture.event.packet_id = 1000000;
+            fixture.event.packet_name = "unknown";
+        } else {
+            fixture.event.action = "partial_reference";
+        }
         fixture.record(900, {byte{42}});
         TuiEntities browser(fixture.access());
         timeline(browser);
@@ -323,7 +356,12 @@ void run_terminal_fixture(bool disconnect) {
     steady_timer closing(context);
     if (disconnect) {
         closing.expires_after(std::chrono::seconds(2));
-        closing.async_wait([&](const auto& error) { if (!error) { sessions.clear(); fixture.active = false; } });
+        closing.async_wait([&](const auto& error) {
+            if (!error) {
+                sessions.clear();
+                fixture.active = false;
+            }
+        });
     }
     {
         TerminalUi ui(context, [&] { return sessions; }, [](auto, const auto&) { return PacketHistorySnapshot{}; }, fixture.draft_access());
@@ -341,8 +379,9 @@ void run_terminal_fixture(bool disconnect) {
 }
 
 int main(int count, char** arguments) {
-    if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
-    else {
+    if (count == 2) {
+        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
+    } else {
         test_packet_and_byte_views();
         test_eviction_and_owned_snapshots();
         test_context_and_limits();

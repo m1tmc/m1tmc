@@ -31,11 +31,17 @@ constexpr PacketContext C2S{772, ProtocolState::Play, PacketDirection::ClientToS
 const PacketHistoryEntry SELECTED{20, C2S, {0x34, {byte{0}, byte{7}}}, false};
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 bool contains(const vector<string>& lines, string_view value) {
-    for (const auto& line : lines) if (line.find(value) != string::npos) return true;
+    for (const auto& line : lines) {
+        if (line.find(value) != string::npos) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -49,7 +55,9 @@ struct Fixture {
     std::optional<m1tmc::PlayPacketDelivery> last_write;
 
     InterceptionSnapshot snapshot(uint64_t number) {
-        if (number != 2 || !active) return {};
+        if (number != 2 || !active) {
+            return {};
+        }
         if (queue.expired(now)) {
             last = PlayPacketInterception{queue.head()->sequence, "timeout_forward", queue.queued_frames(), queue.queued_bytes()};
             output = queue.disable();
@@ -88,7 +96,9 @@ struct Fixture {
             return "Disabled";
         }
         const auto released = command.action == InterceptionAction::Forward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
-        if (!released) return released.error();
+        if (!released) {
+            return released.error();
+        }
         output = *released;
         return "Released";
     }
@@ -160,14 +170,25 @@ void test_stale_confirmations() {
         view.refresh(2);
         view.open();
         view.key('d');
-        if (change == 0) fixture.now += milliseconds(30000);
-        if (change == 1) { fixture.queue.clear(); fixture.hold(99); }
-        if (change == 2) fixture.active = false;
-        if (change == 3) view.refresh(3);
+        if (change == 0) {
+            fixture.now += milliseconds(30000);
+        }
+        if (change == 1) {
+            fixture.queue.clear();
+            fixture.hold(99);
+        }
+        if (change == 2) {
+            fixture.active = false;
+        }
+        if (change == 3) {
+            view.refresh(3);
+        }
         view.key('\n');
         require(fixture.commands.empty(), "Timeout, replacement, closure, or session switch must cancel a stale confirmation even before a render tick.");
         require(!view.input_active(), "Stale confirmation must leave input mode.");
-        if (change == 1) require(fixture.queue.head()->sequence == 99, "Stale drop must not affect a newer held packet.");
+        if (change == 1) {
+            require(fixture.queue.head()->sequence == 99, "Stale drop must not affect a newer held packet.");
+        }
     }
 }
 
@@ -192,13 +213,19 @@ void test_oversized_input_and_write_status() {
     view.open();
     view.key('e');
     view.key(21);
-    for (const auto value : string("00 08")) view.paste_character(value);
-    for (int index = 0; index < 262144; ++index) view.paste_character(' ');
+    for (const auto value : string("00 08")) {
+        view.paste_character(value);
+    }
+    for (int index = 0; index < 262144; ++index) {
+        view.paste_character(' ');
+    }
     view.key('\n');
     require(fixture.commands.empty() && !fixture.queue.edited() && view.input_active(), "An oversized paste must not save its valid but truncated prefix.");
     require(contains(view.render(vector<string>(24), 120), "Input exceeds its limit"), "Input overflow must be visible.");
     view.key(21);
-    for (const auto value : string("0008")) view.paste_character(value);
+    for (const auto value : string("0008")) {
+        view.paste_character(value);
+    }
     view.key('\n');
     require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{8}, "Explicit clearing must allow a fresh edit after overflow.");
     fixture.last_write = m1tmc::PlayPacketDelivery{100, true, "", 41};
@@ -216,7 +243,9 @@ void test_held_editing() {
     view.refresh(2);
     view.open();
     view.key('E');
-    for (const auto value : string("slotId=5")) view.paste_character(value);
+    for (const auto value : string("slotId=5")) {
+        view.paste_character(value);
+    }
     view.key('\n');
     require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{5} && fixture.output.empty(), "Saving a typed edit must not send traffic.");
     require(contains(view.render(vector<string>(30), 120), "EDITED locally") && view.inspection_packet()->packet.payload[1] == byte{5}, "Both field view and byte inspector must expose the working copy.");
@@ -226,7 +255,9 @@ void test_held_editing() {
     require(!fixture.queue.edited(), "Reset must restore the original without forwarding.");
     view.key('e');
     view.key(21);
-    for (const auto value : string("00 08")) view.paste_character(value);
+    for (const auto value : string("00 08")) {
+        view.paste_character(value);
+    }
     view.key('\n');
     require(fixture.queue.edited()->payload[1] == byte{8}, "Hex editor must accept byte pairs separated by spaces.");
     view.key('f');
@@ -236,7 +267,9 @@ void test_held_editing() {
     view.key('\n');
     require(fixture.commands.size() == before && fixture.queue.head(), "Changed edits must invalidate pending forwarding confirmation.");
     view.key('E');
-    for (const auto value : string("slotId=4")) view.paste_character(value);
+    for (const auto value : string("slotId=4")) {
+        view.paste_character(value);
+    }
     fixture.now += milliseconds(30000);
     view.key('\n');
     require(!view.input_active() && !fixture.queue.head() && fixture.output == vector<byte>{byte{1}, byte{2}}, "Expiry during editing must cancel input and release the original bytes.");
@@ -253,11 +286,15 @@ void test_rule_input_and_missing_sessions() {
     view.refresh(2);
     view.key('a');
     view.key(21);
-    for (const auto value : string("s2c 0x0a 99")) view.paste_character(value);
+    for (const auto value : string("s2c 0x0a 99")) {
+        view.paste_character(value);
+    }
     view.key('\n');
     require(view.input_active() && fixture.commands.empty(), "Invalid rules must stay editable without backend calls.");
     view.key(21);
-    for (const auto value : string("s2c 0x0a 5000")) view.paste_character(value);
+    for (const auto value : string("s2c 0x0a 5000")) {
+        view.paste_character(value);
+    }
     view.paste_character('\n');
     require(fixture.commands.empty(), "Pasted newline must not arm a rule.");
     view.key('\n');

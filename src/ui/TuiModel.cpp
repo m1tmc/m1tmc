@@ -19,17 +19,23 @@ using std::size_t;
 using std::string;
 using std::string_view;
 using std::to_string;
+using std::uint64_t;
 using std::vector;
 
 namespace {
 
 string state_name(ProtocolState state) {
     switch (state) {
-        case ProtocolState::Handshake: return "Handshake";
-        case ProtocolState::Status: return "Status";
-        case ProtocolState::Login: return "Login";
-        case ProtocolState::Configuration: return "Configuration";
-        case ProtocolState::Play: return "Play";
+        case ProtocolState::Handshake:
+            return "Handshake";
+        case ProtocolState::Status:
+            return "Status";
+        case ProtocolState::Login:
+            return "Login";
+        case ProtocolState::Configuration:
+            return "Configuration";
+        case ProtocolState::Play:
+            return "Play";
     }
     return "Unknown";
 }
@@ -40,13 +46,37 @@ string identifier_text(int32_t identifier) {
     return text.str();
 }
 
+
+string_view filter_direction(const PacketHistoryFilter& filter) {
+    if (!filter.direction) {
+        return "both";
+    }
+    return *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+}
+
+string_view filter_origin(const PacketHistoryFilter& filter) {
+    if (!filter.injected) {
+        return "any";
+    }
+    return *filter.injected ? "injected" : "received";
+}
+
+string filter_size(const PacketHistoryFilter& filter) {
+    if (!filter.minimum_bytes && !filter.maximum_bytes) {
+        return "any";
+    }
+    return to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(65536));
+}
+
 }
 
 string terminal_text(string_view text, size_t maximum) {
     string result;
     result.reserve(min(text.size(), maximum));
     for (const unsigned char character : text) {
-        if (result.size() == maximum) break;
+        if (result.size() == maximum) {
+            break;
+        }
         result.push_back(character >= 32 && character <= 126 ? static_cast<char>(character) : '?');
     }
     return result;
@@ -54,15 +84,35 @@ string terminal_text(string_view text, size_t maximum) {
 
 vector<string> wrap_terminal_lines(string_view text, size_t width) {
     vector<string> lines;
-    if (width == 0) return lines;
+    if (width == 0) {
+        return lines;
+    }
     while (!text.empty()) {
         const auto newline = text.find('\n');
         const auto count = min(width, newline == string_view::npos ? text.size() : newline);
         lines.emplace_back(text.substr(0, count));
         text.remove_prefix(count);
-        if (!text.empty() && text.front() == '\n') text.remove_prefix(1);
+        if (!text.empty() && text.front() == '\n') {
+            text.remove_prefix(1);
+        }
     }
     return lines;
+}
+
+bool TuiModel::BookmarkKey::operator<(const BookmarkKey& other) const {
+    if (session != other.session) {
+        return session < other.session;
+    }
+    return sequence < other.sequence;
+}
+
+const SessionSnapshot* TuiModel::find_session(uint64_t number) const {
+    for (const SessionSnapshot& active : sessions) {
+        if (active.number == number) {
+            return &active;
+        }
+    }
+    return nullptr;
 }
 
 void TuiModel::reset_view() {
@@ -74,16 +124,24 @@ void TuiModel::reset_view() {
 
 void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history) {
     sessions = move(active_sessions);
-    std::erase_if(bookmarks, [this](const auto& item) {
-        const bool closed = find_if(sessions.begin(), sessions.end(), [&item](const auto& active) { return active.number == item.first.first; }) == sessions.end();
-        if (closed) bookmark_bytes -= item.second.packet.payload.size();
-        return closed;
-    });
-    if (!session || find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return item.number == *session; }) == sessions.end()) {
+    for (auto bookmark = bookmarks.begin(); bookmark != bookmarks.end();) {
+        if (find_session(bookmark->first.session)) {
+            ++bookmark;
+            continue;
+        }
+        bookmark_bytes -= bookmark->second.packet.payload.size();
+        bookmark = bookmarks.erase(bookmark);
+    }
+    if (!session || !find_session(*session)) {
         const bool closed = session.has_value();
-        session = sessions.empty() ? nullopt : std::optional(sessions.back().number);
+        session.reset();
+        if (!sessions.empty()) {
+            session = sessions.back().number;
+        }
         reset_view();
-        if (closed) message = "Previous session closed; its displayed packets were released.";
+        if (closed) {
+            message = "Previous session closed; its displayed packets were released.";
+        }
     }
     if (bookmarks_only) {
         refresh_bookmarks();
@@ -95,9 +153,14 @@ void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySna
 }
 
 void TuiModel::next_session() {
-    if (sessions.empty()) return;
-    const auto current = find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return session && item.number == *session; });
-    const auto index = current == sessions.end() ? 0 : (static_cast<size_t>(current - sessions.begin()) + 1) % sessions.size();
+    if (sessions.empty()) {
+        return;
+    }
+    const SessionSnapshot* current = session ? find_session(*session) : nullptr;
+    size_t index = 0;
+    if (current) {
+        index = (static_cast<size_t>(current - sessions.data()) + 1) % sessions.size();
+    }
     session = sessions[index].number;
     reset_view();
     message.clear();
@@ -106,7 +169,9 @@ void TuiModel::next_session() {
 void TuiModel::move_selection(int offset) {
     paused = true;
     detail_offset = 0;
-    if (history.entries.empty()) return;
+    if (history.entries.empty()) {
+        return;
+    }
     const auto next = static_cast<long long>(selected) + offset;
     selected = static_cast<size_t>(std::clamp(next, 0LL, static_cast<long long>(history.entries.size() - 1)));
 }
@@ -117,15 +182,23 @@ void TuiModel::scroll_detail(int offset) {
 }
 
 void TuiModel::toggle_pause() {
-    if (bookmarks_only) return;
+    if (bookmarks_only) {
+        return;
+    }
     paused = !paused;
-    if (!paused) selected = 0;
+    if (!paused) {
+        selected = 0;
+    }
 }
 
 void TuiModel::cycle_direction() {
-    if (!filter.direction) filter.direction = PacketDirection::ClientToServer;
-    else if (*filter.direction == PacketDirection::ClientToServer) filter.direction = PacketDirection::ServerToClient;
-    else filter.direction.reset();
+    if (!filter.direction) {
+        filter.direction = PacketDirection::ClientToServer;
+    } else if (*filter.direction == PacketDirection::ClientToServer) {
+        filter.direction = PacketDirection::ServerToClient;
+    } else {
+        filter.direction.reset();
+    }
     reset_view();
 }
 
@@ -134,7 +207,9 @@ bool TuiModel::set_packet_filter(string_view text) {
         filter.identifier.reset();
     } else {
         const bool hexadecimal = text.starts_with("0x") || text.starts_with("0X");
-        if (hexadecimal) text.remove_prefix(2);
+        if (hexadecimal) {
+            text.remove_prefix(2);
+        }
         int32_t identifier = 0;
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), identifier, hexadecimal ? 16 : 10);
         if (text.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || identifier < 0) {
@@ -165,7 +240,8 @@ bool TuiModel::set_size_filter(string_view text) {
         filter.maximum_bytes.reset();
     } else {
         const auto separator = text.find(':');
-        size_t low = 0, high = 0;
+        size_t low = 0;
+        size_t high = 0;
         const auto parse = [](string_view value, size_t& number) {
             const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
             return !value.empty() && result.ec == std::errc{} && result.ptr == value.data() + value.size() && number <= 65536;
@@ -183,17 +259,25 @@ bool TuiModel::set_size_filter(string_view text) {
 }
 
 void TuiModel::cycle_origin() {
-    if (!filter.injected) filter.injected = false;
-    else if (!*filter.injected) filter.injected = true;
-    else filter.injected.reset();
+    if (!filter.injected) {
+        filter.injected = false;
+    } else if (!*filter.injected) {
+        filter.injected = true;
+    } else {
+        filter.injected.reset();
+    }
     reset_view();
 }
 
 string TuiModel::exclusions_text() const {
     string text;
     for (const auto& excluded : filter.excluded) {
-        if (!text.empty()) text += ',';
-        if (excluded.direction) text += *excluded.direction == PacketDirection::ClientToServer ? "c2s:" : "s2c:";
+        if (!text.empty()) {
+            text += ',';
+        }
+        if (excluded.direction) {
+            text += *excluded.direction == PacketDirection::ClientToServer ? "c2s:" : "s2c:";
+        }
         text += identifier_text(excluded.identifier);
     }
     return text;
@@ -201,24 +285,48 @@ string TuiModel::exclusions_text() const {
 
 bool TuiModel::set_exclusions(string_view text) {
     const string error = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs hide both directions.";
-    if (text.size() > 1024) { message = error; return false; }
+    if (text.size() > 1024) {
+        message = error;
+        return false;
+    }
     vector<PacketHistoryExclusion> excluded;
     if (!text.empty() && text != "all") {
         while (true) {
             const auto comma = text.find(',');
             auto token = text.substr(0, comma);
-            while (token.starts_with(' ')) token.remove_prefix(1);
-            while (token.ends_with(' ')) token.remove_suffix(1);
+            while (token.starts_with(' ')) {
+                token.remove_prefix(1);
+            }
+            while (token.ends_with(' ')) {
+                token.remove_suffix(1);
+            }
             PacketHistoryExclusion item{{}, 0};
-            if (token.starts_with("c2s:")) { item.direction = PacketDirection::ClientToServer; token.remove_prefix(4); }
-            else if (token.starts_with("s2c:")) { item.direction = PacketDirection::ServerToClient; token.remove_prefix(4); }
+            if (token.starts_with("c2s:")) {
+                item.direction = PacketDirection::ClientToServer;
+                token.remove_prefix(4);
+            } else if (token.starts_with("s2c:")) {
+                item.direction = PacketDirection::ServerToClient;
+                token.remove_prefix(4);
+            }
             const bool hexadecimal = token.starts_with("0x") || token.starts_with("0X");
-            if (hexadecimal) token.remove_prefix(2);
+            if (hexadecimal) {
+                token.remove_prefix(2);
+            }
             const auto parsed = std::from_chars(token.data(), token.data() + token.size(), item.identifier, hexadecimal ? 16 : 10);
-            if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() || item.identifier < 0) { message = error; return false; }
-            if (std::find(excluded.begin(), excluded.end(), item) == excluded.end()) excluded.push_back(item);
-            if (excluded.size() > 32) { message = error; return false; }
-            if (comma == string_view::npos) break;
+            if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() || item.identifier < 0) {
+                message = error;
+                return false;
+            }
+            if (std::find(excluded.begin(), excluded.end(), item) == excluded.end()) {
+                excluded.push_back(item);
+            }
+            if (excluded.size() > 32) {
+                message = error;
+                return false;
+            }
+            if (comma == string_view::npos) {
+                break;
+            }
             text.remove_prefix(comma + 1);
         }
     }
@@ -229,11 +337,17 @@ bool TuiModel::set_exclusions(string_view text) {
 }
 
 void TuiModel::hide_selected_type() {
-    if (!session || history.entries.empty()) { message = "Select a packet to hide its type."; return; }
+    if (!session || history.entries.empty()) {
+        message = "Select a packet to hide its type.";
+        return;
+    }
     const auto& entry = history.entries[selected];
     const PacketHistoryExclusion item{entry.context.direction, entry.packet.identifier};
     if (std::find(filter.excluded.begin(), filter.excluded.end(), item) == filter.excluded.end()) {
-        if (filter.excluded.size() == 32) { message = "Exclusion limit reached. Press x to edit the list."; return; }
+        if (filter.excluded.size() == 32) {
+            message = "Exclusion limit reached. Press x to edit the list.";
+            return;
+        }
         filter.excluded.push_back(item);
     }
     message = "Hidden " + string(entry.context.direction == PacketDirection::ClientToServer ? "c2s:" : "s2c:") + identifier_text(entry.packet.identifier) + ". Press x to edit exclusions or a to clear filters.";
@@ -256,7 +370,7 @@ void TuiModel::toggle_bookmark() {
         return;
     }
     const auto& entry = history.entries[selected];
-    const auto key = std::pair(*session, entry.sequence);
+    const BookmarkKey key{*session, entry.sequence};
     const auto found = bookmarks.find(key);
     if (found != bookmarks.end()) {
         bookmark_bytes -= found->second.packet.payload.size();
@@ -272,79 +386,118 @@ void TuiModel::toggle_bookmark() {
         message = "Bookmarked. Retained until removed or this session closes.";
     }
     paused = true;
-    if (bookmarks_only) refresh_bookmarks();
+    if (bookmarks_only) {
+        refresh_bookmarks();
+    }
 }
 
 void TuiModel::toggle_bookmarks() {
     bookmarks_only = !bookmarks_only;
     reset_view();
-    if (bookmarks_only) refresh_bookmarks();
+    if (bookmarks_only) {
+        refresh_bookmarks();
+    }
 }
 
 void TuiModel::refresh_bookmarks() {
     const auto sequence = history.entries.empty() ? std::optional<std::uint64_t>{} : history.entries[selected].sequence;
     history = {};
     for (auto item = bookmarks.rbegin(); item != bookmarks.rend(); ++item) {
-        if (item->first.first != session) continue;
+        if (item->first.session != session) {
+            continue;
+        }
         ++history.retained;
         history.retained_bytes += item->second.packet.payload.size();
-        if (matches_history_filter(item->second, filter)) history.entries.push_back(item->second);
+        if (matches_history_filter(item->second, filter)) {
+            history.entries.push_back(item->second);
+        }
     }
     selected = 0;
     if (sequence) {
         const auto found = find_if(history.entries.begin(), history.entries.end(), [sequence](const auto& entry) { return entry.sequence == *sequence; });
-        if (found != history.entries.end()) selected = static_cast<size_t>(found - history.entries.begin());
+        if (found != history.entries.end()) {
+            selected = static_cast<size_t>(found - history.entries.begin());
+        }
     }
 }
 
 vector<string> TuiModel::status_lines() const {
     vector<string> lines;
-    const auto current = find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return session && item.number == *session; });
-    if (current != sessions.end()) {
+    const SessionSnapshot* current = session ? find_session(*session) : nullptr;
+    if (current) {
         lines.push_back("Session " + to_string(current->number) + ": " + state_name(current->state) + ", protocol " + (current->protocol ? to_string(*current->protocol) : "unknown"));
         lines.push_back("AES: " + string(current->encrypted ? "enabled" : "disabled") + " | inspection: " + (current->inspecting ? "enabled" : "disabled") + " | injection: " + (current->ready ? "ready" : "not ready"));
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
         lines.push_back("Session byte counters: c2s=" + to_string(current->client_bytes) + " s2c=" + to_string(current->server_bytes));
-    } else lines.push_back("No active session selected.");
+    } else {
+        lines.push_back("No active session selected.");
+    }
     lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
     lines.push_back("Packet filters (AND):");
-    lines.push_back("Direction: " + string(!filter.direction ? "both" : *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID: " + (filter.identifier ? identifier_text(*filter.identifier) : "all"));
+    lines.push_back("Direction: " + string(filter_direction(filter)) + " | ID: " + (filter.identifier ? identifier_text(*filter.identifier) : "all"));
     lines.push_back("Name contains (case-insensitive): " + (filter.name.empty() ? string("any") : filter.name));
-    lines.push_back("Origin: " + string(!filter.injected ? "any" : *filter.injected ? "injected" : "received") + " | payload bytes: " + (filter.minimum_bytes || filter.maximum_bytes ? to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(65536)) : "any"));
+    lines.push_back("Origin: " + string(filter_origin(filter)) + " | payload bytes: " + filter_size(filter));
     lines.push_back("Excluded packet types: " + (filter.excluded.empty() ? string("none") : exclusions_text()));
     lines.push_back("Bookmarks: " + to_string(bookmarks.size()) + "/32, " + to_string(bookmark_bytes) + "/1048576 bytes across active sessions.");
     lines.push_back("Bookmarks are local and expire when their session closes.");
     return lines;
 }
 
+string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current) const {
+    string row = current ? "> " : "  ";
+    row += to_string(entry.sequence);
+    row += is_bookmarked(entry.sequence) ? " B " : " ";
+    row += entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+    row += " " + identifier_text(entry.packet.identifier);
+    row += " " + to_string(entry.packet.payload.size()) + "B ";
+    if (entry.injected) {
+        row += "* ";
+    }
+    row += packet_name(entry.packet, entry.context);
+    return row;
+}
+
+vector<string> TuiModel::packet_details(size_t width) const {
+    if (history.entries.empty()) {
+        return {"No matching packets.", "a clears filters; Play starts after login."};
+    }
+    const auto& entry = history.entries[selected];
+    vector<string> detail;
+    detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
+    detail.push_back(to_string(entry.packet.payload.size()) + "B original payload");
+    const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), width);
+    detail.insert(detail.end(), fields.begin(), fields.end());
+    return detail;
+}
+
 vector<string> TuiModel::render(size_t columns, size_t rows) const {
-    if (columns < 80 || rows < 20) return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
+    if (columns < 80 || rows < 20) {
+        return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
+    }
     const size_t width = min(columns - 1, size_t{199});
     rows = min(rows, size_t{70});
     vector<string> screen(rows);
-    screen[0] = string(bookmarks_only ? "Bookmarks" : "Packets") + " | " + (bookmarks_only ? "saved snapshots" : paused ? "paused view; traffic continues" : "live") + " | " + to_string(history.retained) + " retained";
-    const auto current = find_if(sessions.begin(), sessions.end(), [this](const auto& item) { return session && item.number == *session; });
-    if (current != sessions.end()) {
+    string_view view_state = "live";
+    if (bookmarks_only) {
+        view_state = "saved snapshots";
+    } else if (paused) {
+        view_state = "paused view; traffic continues";
+    }
+    screen[0] = string(bookmarks_only ? "Bookmarks" : "Packets") + " | " + string(view_state) + " | " + to_string(history.retained) + " retained";
+    const SessionSnapshot* current = session ? find_session(*session) : nullptr;
+    if (current) {
         screen[1] = "Session " + to_string(current->number) + " | " + state_name(current->state) + " | protocol " + (current->protocol ? to_string(*current->protocol) : "unknown") + " | AES " + (current->encrypted ? "on" : "off") + " | " + (current->ready ? "ready" : "not ready");
-    } else screen[1] = "No active session. Join Minecraft through the proxy.";
-    screen[2] = "Filter: " + string(!filter.direction ? "both" : *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " | name " + (filter.name.empty() ? "any" : filter.name);
-    const string size = filter.minimum_bytes || filter.maximum_bytes ? to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(65536)) : "any";
-    const string origin = !filter.injected ? "any" : *filter.injected ? "injected" : "received";
+    } else {
+        screen[1] = "No active session. Join Minecraft through the proxy.";
+    }
+    screen[2] = "Filter: " + string(filter_direction(filter)) + " | ID " + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " | name " + (filter.name.empty() ? "any" : filter.name);
+    const string size = filter_size(filter);
+    const string origin(filter_origin(filter));
     screen[3] = "Origin " + origin + " | size " + size + " | hidden " + to_string(filter.excluded.size()) + " | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped);
     const size_t left_width = width / 2;
     const size_t right_width = width - left_width - 3;
     const size_t body_rows = rows - 8;
-    vector<string> detail;
-    if (!history.entries.empty()) {
-        const auto& entry = history.entries[selected];
-        detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
-        detail.push_back(to_string(entry.packet.payload.size()) + "B original payload");
-        const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), right_width);
-        detail.insert(detail.end(), fields.begin(), fields.end());
-    } else {
-        detail.push_back("No matching packets.");
-        detail.push_back("a clears filters; Play starts after login.");
-    }
+    const auto detail = packet_details(right_width);
     auto pane = [left_width, right_width](string_view left, string_view right) {
         auto first = terminal_text(left, left_width);
         first.resize(left_width, ' ');
@@ -358,14 +511,16 @@ vector<string> TuiModel::render(size_t columns, size_t rows) const {
         const size_t index = first + row;
         if (index < history.entries.size()) {
             const auto& entry = history.entries[index];
-            left = string(index == selected ? "> " : "  ") + to_string(entry.sequence) + (is_bookmarked(entry.sequence) ? " B " : " ") + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " " + identifier_text(entry.packet.identifier) + " " + to_string(entry.packet.payload.size()) + "B " + (entry.injected ? "* " : "") + packet_name(entry.packet, entry.context);
+            left = packet_row(entry, index == selected);
         }
         screen[5 + row] = pane(left, detail_first + row < detail.size() ? detail[detail_first + row] : "");
     }
     screen[rows - 3] = message;
     screen[rows - 2] = "Space live/pause | / name | f ID | d direction | h hide | b bookmark";
     screen.back() = "n draft | u bytes | B bookmarks | Tab session | [ ] details";
-    for (auto& line : screen) line = terminal_text(line, width);
+    for (auto& line : screen) {
+        line = terminal_text(line, width);
+    }
     return screen;
 }
 

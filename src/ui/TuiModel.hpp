@@ -43,10 +43,19 @@ public:
     std::string message;
 
 private:
+    struct BookmarkKey {
+        std::uint64_t session;
+        std::uint64_t sequence;
+        bool operator<(const BookmarkKey& other) const;
+    };
+
+    const SessionSnapshot* find_session(std::uint64_t number) const;
+    std::string packet_row(const PacketHistoryEntry& entry, bool current) const;
+    std::vector<std::string> packet_details(std::size_t width) const;
     void reset_view();
     void refresh_bookmarks();
     bool is_bookmarked(std::uint64_t sequence) const;
-    std::map<std::pair<std::uint64_t, std::uint64_t>, PacketHistoryEntry> bookmarks;
+    std::map<BookmarkKey, PacketHistoryEntry> bookmarks;
     std::size_t bookmark_bytes = 0;
 };
 

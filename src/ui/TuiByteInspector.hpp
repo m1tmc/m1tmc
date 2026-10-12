@@ -32,6 +32,13 @@ private:
     void follow_bytes();
     void begin_edit();
     void apply_edit();
+    void edit_key(unsigned char value);
+    std::expected<std::vector<std::byte>, std::string> edited_payload(std::vector<std::byte> replacement) const;
+    unsigned int selection_mask(std::size_t index, std::size_t selected_bytes) const;
+    void render_header(std::vector<std::string>& screen) const;
+    std::vector<std::string> detail_panel(const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t width, std::size_t screen_rows) const;
+    std::string hex_row(std::size_t start, std::size_t selected_bytes) const;
+    void render_footer(std::vector<std::string>& screen, std::size_t width, std::size_t selected_bytes) const;
     std::size_t payload_extent() const;
     std::size_t selection_size() const;
     std::optional<PacketDraft> current_draft() const;

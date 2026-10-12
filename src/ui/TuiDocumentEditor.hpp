@@ -22,11 +22,16 @@ public:
 private:
     void insert(unsigned char value);
     void load();
+    void move_cursor_up();
+    void move_cursor_down();
+    void render_editor(std::vector<std::string>& screen, std::size_t width) const;
     std::vector<std::string> paths;
     std::vector<std::string> details;
     std::size_t selected = 0;
     PacketDraft source{};
-    std::string path, text, original;
+    std::string path;
+    std::string text;
+    std::string original;
     std::size_t cursor = 0;
     bool whole_packet = false;
     PacketDocumentFormat format = PacketDocumentFormat::Nbt;

@@ -22,6 +22,7 @@ public:
     bool visible = false;
 
 private:
+    enum class Input { None, Recipe, JsonPath, ScriptPath };
     void apply_input();
     void generate_cases();
     void save_batch();
@@ -34,9 +35,11 @@ private:
     std::optional<PacketMutationBatch> batch;
     std::size_t selected = 0;
     std::size_t detail_offset = 0;
-    char editing = 0;
+    Input editing = Input::None;
     std::string recipe_text = "bytes 16 772";
-    std::string input, message, detail;
+    std::string input;
+    std::string message;
+    std::string detail;
 };
 
 }

@@ -34,6 +34,8 @@ public:
     bool visible = false;
 
 private:
+    void filter_key(unsigned char value);
+    void packet_key(unsigned char value);
     void reload();
     void reload_history();
     void open_history();

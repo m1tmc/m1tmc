@@ -32,7 +32,9 @@ using std::uint64_t;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 bool contains(const vector<string>& screen, string_view text) {
@@ -76,7 +78,9 @@ PlayPacketEvent profile(uint64_t sequence, unsigned char uuid, string_view name)
     bytes.insert(bytes.end(), 15, byte{0});
     bytes.push_back(static_cast<byte>(uuid));
     varint(bytes, static_cast<int32_t>(name.size()));
-    for (const unsigned char character : name) bytes.push_back(static_cast<byte>(character));
+    for (const unsigned char character : name) {
+        bytes.push_back(static_cast<byte>(character));
+    }
     bytes.push_back(byte{0});
     return packet(sequence, "player_info", std::move(bytes));
 }
@@ -112,7 +116,9 @@ struct Fixture {
 };
 
 void type(TuiEntities& browser, string_view text) {
-    for (const unsigned char value : text) browser.key(value);
+    for (const unsigned char value : text) {
+        browser.key(value);
+    }
 }
 
 void test_lifetimes_and_filters() {
@@ -132,20 +138,38 @@ void test_lifetimes_and_filters() {
     require(browser.selected_event()->name == "Alice" && browser.selected_event()->generation != bob_generation, "The old lifetime's events must not be relabeled with the current name.");
     browser.escape("\x1b[D");
     require(browser.selected_entity()->generation == bob_generation, "Left arrow must switch back to the newer lifetime.");
-    browser.key('b'); browser.key('/'); browser.key(21); type(browser, "aLiCe\n");
+    browser.key('b');
+    browser.key('/');
+    browser.key(21);
+    type(browser, "aLiCe\n");
     require(fixture.last_filter == "aLiCe" && browser.selected_entity()->name == "Alice", "Name filters must use tracker case-insensitive matching and retain the all toggle.");
-    browser.key('/'); browser.key(21); type(browser, "uuid:000000000002\n");
+    browser.key('/');
+    browser.key(21);
+    type(browser, "uuid:000000000002\n");
     require(browser.selected_entity()->name == "Bob", "UUID substring filters must resolve the matching lifetime.");
-    browser.key('/'); browser.key(21); type(browser, "43\n");
+    browser.key('/');
+    browser.key(21);
+    type(browser, "43\n");
     require(!browser.selected_entity() && contains(browser.render(vector<string>(30), 160), "No retained lifetimes match"), "An unmatched ID must show no entity, not a stale selection.");
-    browser.key('x'); browser.key('/'); type(browser, "42\n");
+    browser.key('x');
+    browser.key('/');
+    type(browser, "42\n");
     require(browser.selected_entity()->name == "Bob" && !fixture.last_include_closed, "Clear must restore open entities and exact-ID filters must work.");
     const auto reads = fixture.reads;
-    browser.key('/'); browser.key(21); type(browser, string(129, 'q')); browser.key('\n');
+    browser.key('/');
+    browser.key(21);
+    type(browser, string(129, 'q'));
+    browser.key('\n');
     require(browser.input_active() && fixture.reads == reads && contains(browser.render(vector<string>(30), 160), "exceeds 128 characters"), "Overlong filters must not silently become a truncated query.");
     browser.cancel_input();
     require(browser.selected_entity()->name == "Bob", "Cancelling a filter must preserve the displayed entity.");
-    browser.key('/'); browser.key(21); browser.paste_character(27); browser.paste_character('\n'); browser.paste_character('4'); browser.paste_character('2'); browser.key('\n');
+    browser.key('/');
+    browser.key(21);
+    browser.paste_character(27);
+    browser.paste_character('\n');
+    browser.paste_character('4');
+    browser.paste_character('2');
+    browser.key('\n');
     require(fixture.last_filter == "42", "Pasted filter controls must not become actions or terminal escapes.");
 }
 
@@ -163,11 +187,16 @@ void test_pause_and_session_changes() {
     fixture.first.record(packet(7, "entity_destroy", {byte{1}, byte{42}}));
     browser.refresh(1);
     require(browser.selected_entity()->id == 99 && contains(browser.render(vector<string>(30), 160), "Selected lifetime is no longer"), "Removing the selected entity must disclose that the selection changed.");
-    browser.key('a'); browser.key('/'); type(browser, "42\n"); browser.key('\n');
+    browser.key('a');
+    browser.key('/');
+    type(browser, "42\n");
+    browser.key('\n');
     require(browser.selected_entity()->name == "Bob", "Closed entity histories must remain browsable.");
     browser.refresh(2);
     require(browser.selected_entity()->name == "OtherSession" && !browser.selected_event() && !fixture.last_include_closed && fixture.last_filter.empty(), "Changing session must clear timeline, filters and all prior-session identities.");
-    browser.key('\n'); browser.navigate(1); browser.key('/');
+    browser.key('\n');
+    browser.navigate(1);
+    browser.key('/');
     browser.refresh(std::nullopt);
     require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() && contains(browser.render(vector<string>(30), 160), "No active session"), "Session closure must clear even paused snapshots and active input.");
     browser.close();
@@ -181,11 +210,15 @@ void test_event_identity_and_eviction() {
     fixture.first.record(spawn(6, 90, 8));
     fixture.first.record(profile(7, 8, "LateName"));
     TuiEntities browser(fixture.access());
-    browser.open(1); browser.key('\n'); browser.navigate(1);
+    browser.open(1);
+    browser.key('\n');
+    browser.navigate(1);
     require(browser.selected_entity()->name == "LateName" && !browser.selected_event()->name, "Current name evidence must not rewrite an earlier event's unknown identity.");
     require(contains(browser.render(vector<string>(40), 160), "Name at event: unknown"), "Event details must explicitly display what was known at the time.");
     const auto sequence = browser.selected_event()->sequence;
-    for (uint64_t next = 8; next < 80; ++next) fixture.first.record(packet(next, "entity_metadata", {byte{90}, byte{255}}));
+    for (uint64_t next = 8; next < 80; ++next) {
+        fixture.first.record(packet(next, "entity_metadata", {byte{90}, byte{255}}));
+    }
     browser.refresh(1);
     require(browser.selected_event()->sequence == sequence, "A paused event snapshot must remain inspectable when it leaves the newest-40 event window.");
     browser.key(' ');
@@ -197,7 +230,8 @@ void test_event_identity_and_eviction() {
     small.record(spawn(1, 42, 1));
     EntityWorkspaceAccess access{[&small](auto, auto filter, bool closed) { return small.snapshot(filter, closed); }, [&small](auto, auto id, auto generation) { return small.history(id, generation); }};
     TuiEntities evicting(access);
-    evicting.open(1); evicting.key('\n');
+    evicting.open(1);
+    evicting.key('\n');
     small.record(spawn(2, 43, 2));
     evicting.key(' ');
     require(!evicting.selected_entity() && evicting.selected_event()->id == 42 && contains(evicting.render(vector<string>(30), 160), "Lifetime metadata was evicted"), "Retained historical events must remain identified even when their lifetime record is evicted.");
@@ -205,19 +239,28 @@ void test_event_identity_and_eviction() {
 
 void test_bounds_and_terminal_text() {
     EntityTracker tracker;
-    for (uint64_t sequence = 1; sequence <= 60; ++sequence) tracker.record(spawn(sequence, static_cast<int32_t>(sequence), 1));
+    for (uint64_t sequence = 1; sequence <= 60; ++sequence) {
+        tracker.record(spawn(sequence, static_cast<int32_t>(sequence), 1));
+    }
     EntityWorkspaceAccess access{[&tracker](auto, auto filter, bool closed) { return tracker.snapshot(filter, closed); }, [&tracker](auto, auto id, auto generation) { return tracker.history(id, generation); }};
     TuiEntities browser(access);
     browser.open(1);
     require(contains(browser.render(vector<string>(24), 80), "50/60 matches"), "Capped lists must disclose matches beyond the visible snapshot.");
-    browser.key('/'); type(browser, "1\n");
+    browser.key('/');
+    type(browser, "1\n");
     require(browser.selected_entity()->id == 1, "An ID filter must find records outside the initial newest-50 list.");
-    browser.key('/'); browser.key(21); type(browser, "id:0002\n");
+    browser.key('/');
+    browser.key(21);
+    type(browser, "id:0002\n");
     require(browser.selected_entity()->id == 2, "Explicit ID searches must parse decimal values without UUID substring matches.");
-    browser.key('/'); browser.key(21); type(browser, "2147483648\n");
+    browser.key('/');
+    browser.key(21);
+    type(browser, "2147483648\n");
     require(!browser.selected_entity(), "An out-of-range decimal query must not turn into a name or UUID search.");
     tracker.record(profile(61, 1, "1"));
-    browser.key('/'); browser.key(21); type(browser, "name:1\n");
+    browser.key('/');
+    browser.key(21);
+    type(browser, "name:1\n");
     require(browser.selected_entity() && browser.selected_entity()->name == "1", "Numeric player names must remain searchable with an explicit prefix.");
     browser.key('x');
     browser.escape("\x1b[F");
@@ -225,9 +268,11 @@ void test_bounds_and_terminal_text() {
     browser.escape("\x1b[H");
     require(browser.selected_entity()->id == 60, "Home must return to the newest displayed record.");
     browser.key('\n');
-    browser.navigate(2147483647); browser.navigate(-2147483647);
+    browser.navigate(2147483647);
+    browser.navigate(-2147483647);
     require(browser.selected_event()->id == 60, "Extreme navigation offsets must remain in bounds.");
-    browser.key('{'); browser.key('}');
+    browser.key('{');
+    browser.key('}');
     tracker.record(profile(62, 1, "unsafe\x1b[2J\n\r\tname"));
     browser.key(' ');
     for (const auto columns : {80U, 120U, 200U}) {
@@ -239,7 +284,8 @@ void test_bounds_and_terminal_text() {
         }
     }
     require(browser.render(vector<string>(10), 60).size() == 1, "Small terminals must display a resize message.");
-    browser.close(); browser.open(std::nullopt);
+    browser.close();
+    browser.open(std::nullopt);
     require(!browser.selected_entity() && !browser.selected_event(), "Reopening without a session must release prior entity data.");
 }
 
@@ -252,11 +298,19 @@ void run_terminal_fixture(bool disconnect) {
     termios original{};
     require(tcgetattr(STDIN_FILENO, &original) == 0, "Terminal fixture must read original settings.");
     boost::asio::signal_set signals(context, SIGINT, SIGTERM);
-    signals.async_wait([&context](const auto& error, int) { if (!error) context.stop(); });
+    signals.async_wait([&context](const auto& error, int) {
+        if (!error) {
+            context.stop();
+        }
+    });
     boost::asio::steady_timer closing(context);
     if (disconnect) {
         closing.expires_after(std::chrono::seconds(2));
-        closing.async_wait([&sessions](const auto& error) { if (!error) sessions.clear(); });
+        closing.async_wait([&sessions](const auto& error) {
+            if (!error) {
+                sessions.clear();
+            }
+        });
     }
     {
         TerminalUi ui(context, [&sessions] { return sessions; }, [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; });
@@ -273,8 +327,9 @@ void run_terminal_fixture(bool disconnect) {
 }
 
 int main(int count, char** arguments) {
-    if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
-    else {
+    if (count == 2) {
+        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
+    } else {
         test_lifetimes_and_filters();
         test_pause_and_session_changes();
         test_event_identity_and_eviction();

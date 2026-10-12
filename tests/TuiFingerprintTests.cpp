@@ -60,7 +60,9 @@ using std::unexpected;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw runtime_error(string(message));
+    if (!condition) {
+        throw runtime_error(string(message));
+    }
 }
 
 bool contains(const vector<string>& screen, string_view text) {
@@ -69,7 +71,9 @@ bool contains(const vector<string>& screen, string_view text) {
 
 vector<byte> bytes(string_view value) {
     vector<byte> result;
-    for (const unsigned char character : value) result.push_back(static_cast<byte>(character));
+    for (const unsigned char character : value) {
+        result.push_back(static_cast<byte>(character));
+    }
     return result;
 }
 
@@ -84,9 +88,17 @@ FingerprintSource source(ProtocolState state, uint64_t session, uint64_t sequenc
     FingerprintSource result;
     result.session = session;
     result.context = {772, state, PacketDirection::ServerToClient};
-    result.packet_id = state == ProtocolState::Status ? 0 : state == ProtocolState::Configuration ? m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    if (state == ProtocolState::Status) {
+        result.packet_id = 0;
+    } else if (state == ProtocolState::Configuration) {
+        result.packet_id = m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    } else {
+        result.packet_id = m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    }
     result.timestamp_unix_us = static_cast<int64_t>(100 + sequence);
-    if (state == ProtocolState::Play) result.play_sequence = sequence;
+    if (state == ProtocolState::Play) {
+        result.play_sequence = sequence;
+    }
     return result;
 }
 
@@ -119,7 +131,10 @@ struct Fixture {
     }
 
     FingerprintWorkspaceAccess access() {
-        return {[this] { ++reads; return overridden ? *overridden : collector.snapshot(); }};
+        return {[this] {
+            ++reads;
+            return overridden ? *overridden : collector.snapshot();
+        }};
     }
 
     DraftWorkspaceAccess drafts() {
@@ -139,7 +154,9 @@ struct Fixture {
 void select_finding(TuiFingerprint& browser, uint64_t session, FingerprintFindingKind kind, string_view key, string_view value) {
     for (size_t index = 0; index < 384; ++index) {
         const auto* finding = browser.selected_finding();
-        if (finding && finding->session == session && finding->kind == kind && finding->key == key && finding->value == value) return;
+        if (finding && finding->session == session && finding->kind == kind && finding->key == key && finding->value == value) {
+            return;
+        }
         browser.navigate(1);
     }
     throw runtime_error("Finding selection was unavailable.");
@@ -148,25 +165,32 @@ void select_finding(TuiFingerprint& browser, uint64_t session, FingerprintFindin
 void select_evidence(TuiFingerprint& browser, ProtocolState state) {
     for (size_t index = 0; index < 128; ++index) {
         const auto* evidence = browser.selected_evidence();
-        if (evidence && evidence->first.context.state == state) return;
+        if (evidence && evidence->first.context.state == state) {
+            return;
+        }
         browser.navigate(1);
     }
     throw runtime_error("Evidence selection was unavailable.");
 }
 
 void type(TuiFingerprint& browser, string_view value) {
-    for (const unsigned char character : value) browser.key(character);
+    for (const unsigned char character : value) {
+        browser.key(character);
+    }
 }
 
 void add_completion_fixture(Fixture& fixture) {
     vector<byte> query{byte{7}};
-    const auto input = text("/vu"); query.insert(query.end(), input.begin(), input.end());
+    const auto input = text("/vu");
+    query.insert(query.end(), input.begin(), input.end());
     auto request = source(ProtocolState::Play, 2, 960);
     request.context.direction = PacketDirection::ClientToServer;
     request.packet_id = m1tmc::v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
     fixture.collector.record(query, request);
     vector<byte> reply{byte{7}, byte{1}, byte{2}, byte{1}};
-    const auto value = text("vulcan"); reply.insert(reply.end(), value.begin(), value.end()); reply.push_back(byte{0});
+    const auto value = text("vulcan");
+    reply.insert(reply.end(), value.begin(), value.end());
+    reply.push_back(byte{0});
     auto response = source(ProtocolState::Play, 2, 961);
     response.packet_id = m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
     fixture.collector.record(reply, response);
@@ -176,7 +200,9 @@ void test_completion_request_navigation() {
     Fixture fixture;
     add_completion_fixture(fixture);
     TuiFingerprint browser(fixture.access());
-    browser.open(); browser.key('/'); type(browser, "command.completion.root\n");
+    browser.open();
+    browser.key('/');
+    type(browser, "command.completion.root\n");
     select_finding(browser, 2, FingerprintFindingKind::Observed, "command.completion.root", "vulcan");
     require(browser.selected_finding() && browser.selected_finding()->value == "vulcan", "A transaction-matched root must be discoverable through contextual finding filters.");
     browser.key('\r');
@@ -187,12 +213,19 @@ void test_completion_request_navigation() {
     require(contains(screen, "BYTE INSPECTOR") && contains(screen, "matched request") && contains(screen, "c2s"), "Request inspection must open the retained client sample rather than the server reply.");
     browser.key('e');
     require(contains(browser.render(vector<string>(50), 200), "Read-only snapshot") && !fixture.draft_commands, "Request bytes must remain read-only and must not issue sends or drafts.");
-    fixture.sessions.clear(); fixture.collector.close_session(2);
+    fixture.sessions.clear();
+    fixture.collector.close_session(2);
     browser.key('u');
     require(contains(browser.render(vector<string>(50), 200), "Input: \"/vu\""), "The pinned request/reply pair must survive session closure.");
     browser.key('u');
     require(contains(browser.render(vector<string>(50), 200), "s2c"), "Reply inspection must keep its original server direction after inspecting the request.");
-    browser.key('b'); browser.key('b'); browser.key('b'); browser.key('e'); browser.key('/'); browser.key(21); type(browser, "/vu\n");
+    browser.key('b');
+    browser.key('b');
+    browser.key('b');
+    browser.key('e');
+    browser.key('/');
+    browser.key(21);
+    type(browser, "/vu\n");
     require(browser.selected_evidence() && browser.selected_evidence()->id == evidence.id, "Evidence search must include the retained input without converting client input into a server finding.");
     browser.close();
     require(!browser.visible && fixture.collector.find(evidence.id)->request->sample.payload == evidence.request->sample.payload && !fixture.draft_commands, "Closing the browser must preserve both samples without mutation.");
@@ -235,10 +268,15 @@ void test_command_evidence_navigation() {
     browser.key('u');
     browser.key('e');
     require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot") && !fixture.draft_commands, "Command-tree byte inspection must remain read-only.");
-    browser.key('b'); browser.key('b'); browser.key('b');
-    browser.key('/'); browser.key(21); type(browser, "command.suggestion\n");
+    browser.key('b');
+    browser.key('b');
+    browser.key('b');
+    browser.key('/');
+    browser.key(21);
+    type(browser, "command.suggestion\n");
     require(browser.selected_finding() && browser.selected_finding()->value == "Alice" && browser.selected_finding()->kind == FingerprintFindingKind::Observed, "Player-name suggestions must remain observed text rather than inferred plugins.");
-    browser.key('\r'); browser.key('\r');
+    browser.key('\r');
+    browser.key('\r');
     require(contains(browser.render(vector<string>(40), 180), "Name: tab_complete") && contains(browser.render(vector<string>(40), 180), "Transaction: 7"), "Autocomplete findings must open their response packet with transaction and range metadata.");
     fixture.sessions.clear();
     browser.refresh();
@@ -258,13 +296,19 @@ void test_signature_evidence_navigation() {
     require(candidate && candidate->key == "anticheat.candidate" && candidate->value == "Vulcan" && candidate->kind == FingerprintFindingKind::Inferred, "Signature identifiers must be searchable without turning candidates into advertised installation facts.");
     auto screen = browser.render(vector<string>(50), 200);
     require(contains(screen, "Confidence: low") && contains(screen, "Signature: vulcan.command") && contains(screen, "Matched: command.root=") && contains(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") && contains(screen, "findings 1 | evidence 1"), "Signature details must expose confidence, exact input, primary reference and the matching original evidence count.");
-    browser.key('\r'); browser.key('\r');
+    browser.key('\r');
+    browser.key('\r');
     screen = browser.render(vector<string>(40), 180);
     require(contains(screen, "Name: declare_commands") && contains(screen, "play-sequence=950"), "Signature navigation must open the same owning received packet with its sequence provenance.");
-    browser.key('u'); browser.key('e');
+    browser.key('u');
+    browser.key('e');
     require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot") && !fixture.draft_commands, "Identity evidence inspection must not create drafts or send probes.");
-    browser.key('b'); browser.key('b'); browser.key('b');
-    browser.key('/'); browser.key(21); type(browser, "plugin.candidate\n");
+    browser.key('b');
+    browser.key('b');
+    browser.key('b');
+    browser.key('/');
+    browser.key(21);
+    type(browser, "plugin.candidate\n");
     require(browser.selected_finding() && browser.selected_finding()->value == "Essentials family", "Plugin-family candidates must remain available in their own filter group.");
     fixture.sessions.clear();
     browser.refresh();
@@ -320,7 +364,9 @@ void test_owned_packets_and_read_only_bytes() {
     screen = browser.render(vector<string>(40), 180);
     require(contains(screen, "Payload offset 1") && contains(screen, "Read-only snapshot"), "The nested byte inspector must route navigation and reject editing original evidence.");
     const auto reads = fixture.reads;
-    for (size_t index = 0; index < 140; ++index) fixture.custom(ProtocolState::Play, "example:evict" + to_string(index), {}, index + 1000);
+    for (size_t index = 0; index < 140; ++index) {
+        fixture.custom(ProtocolState::Play, "example:evict" + to_string(index), {}, index + 1000);
+    }
     require(!fixture.collector.find(evidence_id), "The backend fixture must evict the evidence sample.");
     browser.refresh();
     require(fixture.reads == reads && browser.selected_evidence()->id == evidence_id, "A pinned UI sample must survive collector and history eviction without repeated lookups.");
@@ -400,7 +446,9 @@ void test_limits_and_safe_rendering() {
     browser.key('\r');
     for (const size_t columns : {80, 120, 200}) {
         const auto screen = browser.render(vector<string>(40), columns);
-        for (const auto& line : screen) require(line.size() < columns && std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value <= 126; }), "Fingerprint screens must fit the terminal and neutralize control characters.");
+        for (const auto& line : screen) {
+            require(line.size() < columns && std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value <= 126; }), "Fingerprint screens must fit the terminal and neutralize control characters.");
+        }
     }
     require(contains(browser.render(vector<string>(40), 200), "Paper\\n\\u001b[2J"), "Control characters in server brands must remain visibly escaped in packet details.");
     require(browser.render(vector<string>(10), 60).size() == 1, "Small terminals must show a resize message.");
@@ -408,7 +456,9 @@ void test_limits_and_safe_rendering() {
     disabled.open();
     require(!disabled.selected_finding() && contains(disabled.render(vector<string>(40), 180), "unavailable"), "Missing workspace access must not invent findings.");
     fixture.overridden = fixture.collector.snapshot();
-    for (auto& evidence : fixture.overridden->entries) evidence.first.context.direction = PacketDirection::ClientToServer;
+    for (auto& evidence : fixture.overridden->entries) {
+        evidence.first.context.direction = PacketDirection::ClientToServer;
+    }
     browser.close();
     browser.open();
     browser.key('e');
@@ -439,7 +489,13 @@ void test_malformed_and_large_packet_display() {
 void test_saved_snapshots_and_comparison() {
     const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-tui-fingerprint-" + to_string(getpid()));
     std::filesystem::create_directory(directory);
-    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); } } cleanup{directory};
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{directory};
     const auto baseline = (directory / "baseline sample.json").string();
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
@@ -508,15 +564,23 @@ void test_saved_snapshots_and_comparison() {
 
 void run_terminal_fixture(bool disconnect, bool commands, bool completion = false) {
     Fixture fixture;
-    if (commands) add_command_fixture(fixture);
-    if (completion) add_completion_fixture(fixture);
+    if (commands) {
+        add_command_fixture(fixture);
+    }
+    if (completion) {
+        add_completion_fixture(fixture);
+    }
     io_context context;
     signal_set signals(context, SIGINT, SIGTERM);
     signals.async_wait([&](const auto&, int) { context.stop(); });
     steady_timer closing(context);
     if (disconnect) {
         closing.expires_after(std::chrono::milliseconds(1500));
-        closing.async_wait([&](const auto& error) { if (!error) fixture.sessions.clear(); });
+        closing.async_wait([&](const auto& error) {
+            if (!error) {
+                fixture.sessions.clear();
+            }
+        });
     }
     termios original{};
     require(tcgetattr(STDIN_FILENO, &original) == 0, "Terminal fixture must read original settings.");
@@ -539,8 +603,9 @@ void run_terminal_fixture(bool disconnect, bool commands, bool completion = fals
 
 int main(int count, char** arguments) {
     try {
-        if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands", string_view(arguments[1]) == "--terminal-context");
-        else {
+        if (count == 2) {
+            run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands", string_view(arguments[1]) == "--terminal-context");
+        } else {
             test_findings_and_closed_sessions();
             test_owned_packets_and_read_only_bytes();
             test_filters_and_live_updates();

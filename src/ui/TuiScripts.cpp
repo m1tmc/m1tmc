@@ -4,13 +4,21 @@
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
+#include <expected>
+#include <utility>
 #include <fcntl.h>
 #include <sstream>
 #include <unistd.h>
 
 namespace m1tmc {
 
+using std::expected;
+using std::filesystem::path;
+using std::move;
+using std::optional;
 using std::size_t;
+using std::uint64_t;
+using std::unexpected;
 using std::string;
 using std::string_view;
 using std::vector;
@@ -18,185 +26,456 @@ using std::vector;
 namespace {
 
 bool valid_name(string_view name) {
-    return !name.empty() && name.size() <= 64 && std::all_of(name.begin(), name.end(), [](unsigned char value) { return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') || value == '_' || value == '-'; });
+    if (name.empty() || name.size() > 64) {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(), [](unsigned char value) {
+        const bool lower = value >= 'a' && value <= 'z';
+        const bool upper = value >= 'A' && value <= 'Z';
+        const bool digit = value >= '0' && value <= '9';
+        return lower || upper || digit || value == '_' || value == '-';
+    });
+}
+
+
+size_t line_start(string_view text, size_t cursor) {
+    if (cursor == 0) {
+        return 0;
+    }
+    const auto newline = text.rfind('\n', cursor - 1);
+    return newline == string_view::npos ? 0 : newline + 1;
+}
+
+expected<void, string> write_script_file(const path& file, string_view text) {
+    const int descriptor = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (descriptor < 0) {
+        return unexpected("Cannot create temporary script file.");
+    }
+    size_t offset = 0;
+    bool failed = false;
+    while (offset < text.size()) {
+        const auto count = ::write(descriptor, text.data() + offset, text.size() - offset);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            failed = true;
+            break;
+        }
+        offset += static_cast<size_t>(count);
+    }
+    if (::fsync(descriptor) != 0) {
+        failed = true;
+    }
+    if (::close(descriptor) != 0) {
+        failed = true;
+    }
+    if (failed) {
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+        return unexpected("Save failed; existing script preserved.");
+    }
+    return {};
 }
 
 }
 
-std::filesystem::path default_script_directory() {
-    const auto* config = std::getenv("XDG_CONFIG_HOME");
-    if (config && *config && std::filesystem::path(config).is_absolute()) return std::filesystem::path(config) / "m1tmc/scripts";
-    const auto* home = std::getenv("HOME");
-    if (home && *home) return std::filesystem::path(home) / ".config/m1tmc/scripts";
+path default_script_directory() {
+    const char* config_directory = std::getenv("XDG_CONFIG_HOME");
+    if (config_directory && *config_directory && path(config_directory).is_absolute()) {
+        return path(config_directory) / "m1tmc/scripts";
+    }
+    const char* home_directory = std::getenv("HOME");
+    if (home_directory && *home_directory) {
+        return path(home_directory) / ".config/m1tmc/scripts";
+    }
     return std::filesystem::current_path() / "m1tmc-scripts";
 }
 
-TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(std::move(access)) {}
-void TuiScripts::refresh(std::optional<std::uint64_t> value) { session = value; }
-void TuiScripts::open(std::optional<std::uint64_t> value) { refresh(value); visible = true; list(); }
-bool TuiScripts::input_active() const { return editing || naming || discarding; }
+TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {}
+void TuiScripts::refresh(optional<uint64_t> value) {
+    session = value;
+}
+
+void TuiScripts::open(optional<uint64_t> value) {
+    refresh(value);
+    visible = true;
+    list();
+}
+
+bool TuiScripts::input_active() const {
+    return editing || naming || discarding;
+}
+
 void TuiScripts::cancel_input() {
-    editing = naming = discarding = false;
+    editing = false;
+    naming = false;
+    discarding = false;
     input.clear();
     message = text != saved ? "Unsaved buffer retained. Save before running." : "Cancelled.";
 }
-void TuiScripts::close() { cancel_input(); visible = false; }
+
+void TuiScripts::close() {
+    cancel_input();
+    visible = false;
+}
 
 void TuiScripts::list() {
     files.clear();
     std::error_code error;
-    if (access.directory.empty()) { message = "Script workspace unavailable."; return; }
+    if (access.directory.empty()) {
+        message = "Script workspace unavailable.";
+        return;
+    }
     std::filesystem::directory_iterator entries(access.directory, error), end;
-    if (error) { message = "No script directory yet, or directory unreadable. Save creates it."; return; }
+    if (error) {
+        message = "No script directory yet, or directory unreadable. Save creates it.";
+        return;
+    }
     for (; entries != end && !error; entries.increment(error)) {
         const auto& entry = *entries;
-        if (entry.path().extension() == ".m1t" && valid_name(entry.path().stem().string()) && std::filesystem::is_regular_file(entry.symlink_status(error))) files.push_back(entry.path().filename().string());
-        if (files.size() == 128) { message = "Showing at most 128 saved scripts."; break; }
+        if (entry.path().extension() == ".m1t" && valid_name(entry.path().stem().string()) && std::filesystem::is_regular_file(entry.symlink_status(error))) {
+            files.push_back(entry.path().filename().string());
+        }
+        if (files.size() == 128) {
+            message = "Showing at most 128 saved scripts.";
+            break;
+        }
     }
     std::sort(files.begin(), files.end());
     selected = files.empty() ? 0 : std::min(selected, files.size() - 1);
 }
 
 void TuiScripts::load(const string& filename) {
-    if (text != saved) { message = "Unsaved edits: save or discard before loading another script."; return; }
+    if (text != saved) {
+        message = "Unsaved edits: save or discard before loading another script.";
+        return;
+    }
     std::error_code error;
     const auto path = access.directory / filename;
-    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) { message = "Script must be a regular file, not a symlink."; return; }
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) {
+        message = "Script must be a regular file, not a symlink.";
+        return;
+    }
     std::ifstream stream(path, std::ios::binary);
     string contents(65537, '\0');
     stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
-    if (stream.bad() || (!stream && !stream.eof()) || stream.gcount() > 65536) { message = "Cannot read script, or file exceeds 64 KiB."; return; }
+    if (stream.bad() || (!stream && !stream.eof()) || stream.gcount() > 65536) {
+        message = "Cannot read script, or file exceeds 64 KiB.";
+        return;
+    }
     contents.resize(static_cast<size_t>(stream.gcount()));
-    text = saved = std::move(contents);
+    saved = move(contents);
+    text = saved;
     name = std::filesystem::path(filename).stem().string();
     cursor = 0;
-    file_view = trace_view = false;
+    file_view = false;
+    trace_view = false;
     message = "Loaded. Nothing executed.";
 }
 
 void TuiScripts::save() {
-    if (!valid_name(input)) { message = "Name: 1..64 ASCII letters, digits, underscores or hyphens; no extension."; return; }
-    if (access.directory.empty()) { message = "Script workspace unavailable."; return; }
+    if (!valid_name(input)) {
+        message = "Name: 1..64 ASCII letters, digits, underscores or hyphens; no extension.";
+        return;
+    }
+    if (access.directory.empty()) {
+        message = "Script workspace unavailable.";
+        return;
+    }
     std::error_code error;
     std::filesystem::create_directories(access.directory, error);
-    if (error) { message = "Cannot create script directory: " + error.message(); return; }
-    const auto destination = access.directory / (input + ".m1t");
-    if (input != name && std::filesystem::exists(destination, error)) { message = "Name already exists; choose another name or load that script first."; return; }
-    static unsigned serial = 0;
-    const auto temporary = access.directory / (".save-" + std::to_string(getpid()) + "-" + std::to_string(++serial));
-    const int descriptor = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (descriptor < 0) { message = "Cannot create temporary script file."; return; }
-    size_t offset = 0;
-    bool failed = false;
-    while (offset < text.size()) {
-        const auto count = ::write(descriptor, text.data() + offset, text.size() - offset);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) { failed = true; break; }
-        offset += static_cast<size_t>(count);
+    if (error) {
+        message = "Cannot create script directory: " + error.message();
+        return;
     }
-    if (::fsync(descriptor) != 0) failed = true;
-    if (::close(descriptor) != 0) failed = true;
-    if (!failed) std::filesystem::rename(temporary, destination, error);
-    if (failed || error) {
+    const auto destination = access.directory / (input + ".m1t");
+    if (input != name && std::filesystem::exists(destination, error)) {
+        message = "Name already exists; choose another name or load that script first.";
+        return;
+    }
+    static unsigned serial = 0;
+    ++serial;
+    const auto temporary = access.directory / (".save-" + std::to_string(getpid()) + "-" + std::to_string(serial));
+    const auto written = write_script_file(temporary, text);
+    if (!written) {
+        message = written.error();
+        return;
+    }
+    std::filesystem::rename(temporary, destination, error);
+    if (error) {
         std::filesystem::remove(temporary, error);
         message = "Save failed; existing script preserved.";
         return;
     }
     name = input;
     saved = text;
-    naming = editing = false;
+    naming = false;
+    editing = false;
     list();
     message = "Saved " + name + ".m1t. Nothing executed.";
 }
 
 void TuiScripts::insert(unsigned char value) {
-    if (value == '\r') value = '\n';
-    if (value != '\n' && value != '\t' && value < 32) return;
-    if (value == 127) return;
-    if (text.size() == 65536) { message = "Script exceeds 64 KiB."; return; }
-    text.insert(cursor++, 1, static_cast<char>(value));
+    if (value == '\r') {
+        value = '\n';
+    }
+    if (value != '\n' && value != '\t' && value < 32) {
+        return;
+    }
+    if (value == 127) {
+        return;
+    }
+    if (text.size() == 65536) {
+        message = "Script exceeds 64 KiB.";
+        return;
+    }
+    text.insert(cursor, 1, static_cast<char>(value));
+    ++cursor;
 }
 
 void TuiScripts::paste(unsigned char value) {
-    if (editing && !naming) insert(value);
-    else if (naming && value >= 32 && value <= 126 && input.size() < 64) input.push_back(static_cast<char>(value));
+    if (editing && !naming) {
+        insert(value);
+    } else if (naming && value >= 32 && value <= 126 && input.size() < 64) {
+        input.push_back(static_cast<char>(value));
+    }
+}
+
+void TuiScripts::name_key(unsigned char value) {
+    if (value == '\r' || value == '\n') {
+        save();
+    } else if (value == 127 || value == 8) {
+        if (!input.empty()) {
+            input.pop_back();
+        }
+    } else if (value == 21) {
+        input.clear();
+    } else {
+        paste(value);
+    }
+}
+
+void TuiScripts::edit_key(unsigned char value) {
+    if (value == 5) {
+        editing = false;
+        return;
+    }
+    if (value == 21) {
+        text.clear();
+        cursor = 0;
+    } else if (value == 18) {
+        text = saved;
+        cursor = 0;
+    } else if (value == 127 || value == 8) {
+        if (cursor > 0) {
+            --cursor;
+            text.erase(cursor, 1);
+        }
+    } else {
+        insert(value);
+    }
 }
 
 void TuiScripts::key(unsigned char value) {
     if (discarding) {
         discarding = false;
-        if (value == 'y' || value == 'Y') { text = saved; cursor = 0; message = "Unsaved edits discarded."; }
+        if (value == 'y' || value == 'Y') {
+            text = saved;
+            cursor = 0;
+            message = "Unsaved edits discarded.";
+        }
         return;
     }
     if (naming) {
-        if (value == '\r' || value == '\n') save();
-        else if (value == 127 || value == 8) { if (!input.empty()) input.pop_back(); }
-        else if (value == 21) input.clear();
-        else paste(value);
+        name_key(value);
         return;
     }
-    if (value == 19) { naming = true; input = name; return; }
+    if (value == 19) {
+        naming = true;
+        input = name;
+        return;
+    }
     if (editing) {
-        if (value == 5) { editing = false; return; }
-        if (value == 21) { text.clear(); cursor = 0; }
-        else if (value == 18) { text = saved; cursor = 0; }
-        else if (value == 127 || value == 8) { if (cursor) text.erase(--cursor, 1); }
-        else insert(value);
+        edit_key(value);
         return;
     }
-    if (value == 'n') {
-        if (text != saved) { message = "Save or discard unsaved edits first."; return; }
-        name.clear(); text.clear(); saved.clear(); cursor = 0;
-        file_view = trace_view = false; editing = true;
-    } else if (value == 'e') { file_view = trace_view = false; editing = true; }
-    else if (value == 's') { naming = true; input = name; }
-    else if (value == 'f') { file_view = !file_view; trace_view = false; list(); }
-    else if (value == 't') { trace_view = !trace_view; file_view = false; trace_offset = 0; }
-    else if (value == 'd') discarding = true;
-    else if (value == 'v' && access.check) message = access.check(text);
-    else if (value == 'r') {
-        if (file_view || trace_view) message = "Open the script editor before running.";
-        else if (!session) message = "No active session selected.";
-        else if (text != saved || name.empty()) message = "Save the script before running.";
-        else if (access.run) message = access.run(*session, text);
-    } else if (value == 'x' && access.stop) message = access.stop();
-    else if ((value == '\r' || value == '\n') && file_view && !files.empty()) load(files[selected]);
-    else if (value == 'j' || value == 'k') escape(value == 'j' ? "\x1b[B" : "\x1b[A");
+    switch (value) {
+        case 'n':
+            if (text != saved) {
+                message = "Save or discard unsaved edits first.";
+                return;
+            }
+            name.clear();
+            text.clear();
+            saved.clear();
+            cursor = 0;
+            file_view = false;
+            trace_view = false;
+            editing = true;
+            break;
+        case 'e':
+            file_view = false;
+            trace_view = false;
+            editing = true;
+            break;
+        case 's':
+            naming = true;
+            input = name;
+            break;
+        case 'f':
+            file_view = !file_view;
+            trace_view = false;
+            list();
+            break;
+        case 't':
+            trace_view = !trace_view;
+            file_view = false;
+            trace_offset = 0;
+            break;
+        case 'd':
+            discarding = true;
+            break;
+        case 'v':
+            if (access.check) {
+                message = access.check(text);
+            }
+            break;
+        case 'r':
+            if (file_view || trace_view) {
+                message = "Open the script editor before running.";
+            } else if (!session) {
+                message = "No active session selected.";
+            } else if (text != saved || name.empty()) {
+                message = "Save the script before running.";
+            } else if (access.run) {
+                message = access.run(*session, text);
+            }
+            break;
+        case 'x':
+            if (access.stop) {
+                message = access.stop();
+            }
+            break;
+        case '\r':
+        case '\n':
+            if (file_view && !files.empty()) {
+                load(files[selected]);
+            }
+            break;
+        case 'j':
+        case 'k':
+            escape(value == 'j' ? "\x1b[B" : "\x1b[A");
+            break;
+        default:
+            break;
+    }
+}
+
+void TuiScripts::move_cursor_up() {
+    const size_t begin = line_start(text, cursor);
+    if (begin == 0) {
+        return;
+    }
+    const auto previous = begin < 2 ? string::npos : text.rfind('\n', begin - 2);
+    const size_t previous_start = previous == string::npos ? 0 : previous + 1;
+    const size_t previous_length = begin - 1 - previous_start;
+    const size_t column = cursor - begin;
+    cursor = previous_start + std::min(column, previous_length);
+}
+
+void TuiScripts::move_cursor_down() {
+    const auto end = text.find('\n', cursor);
+    if (end == string::npos) {
+        return;
+    }
+    const auto next = text.find('\n', end + 1);
+    const size_t next_end = next == string::npos ? text.size() : next;
+    const size_t next_length = next_end - end - 1;
+    const size_t column = cursor - line_start(text, cursor);
+    cursor = end + 1 + std::min(column, next_length);
 }
 
 void TuiScripts::escape(string_view sequence) {
-    if (naming || discarding) return;
+    if (naming || discarding) {
+        return;
+    }
     const bool up = sequence == "\x1b[A" || sequence == "\x1bOA";
     const bool down = sequence == "\x1b[B" || sequence == "\x1bOB";
     if (!editing) {
         if (file_view && !files.empty()) {
-            if (up && selected) --selected;
-            if (down && selected + 1 < files.size()) ++selected;
+            if (up && selected > 0) {
+                --selected;
+            }
+            if (down && selected + 1 < files.size()) {
+                ++selected;
+            }
         } else if (trace_view) {
-            if (up && trace_offset < 127) ++trace_offset;
-            if (down && trace_offset) --trace_offset;
+            if (up && trace_offset < 127) {
+                ++trace_offset;
+            }
+            if (down && trace_offset > 0) {
+                --trace_offset;
+            }
         }
-        if (file_view || trace_view || (!up && !down)) return;
+        if (file_view || trace_view || (!up && !down)) {
+            return;
+        }
     }
-    const auto begin = cursor == 0 || text.rfind('\n', cursor - 1) == string::npos ? 0 : text.rfind('\n', cursor - 1) + 1;
-    const auto end = text.find('\n', cursor);
-    if (sequence == "\x1b[D" || sequence == "\x1bOD") { if (cursor) --cursor; }
-    else if (sequence == "\x1b[C" || sequence == "\x1bOC") { if (cursor < text.size()) ++cursor; }
-    else if (sequence == "\x1b[H" || sequence == "\x1b[1~") cursor = begin;
-    else if (sequence == "\x1b[F" || sequence == "\x1b[4~") cursor = end == string::npos ? text.size() : end;
-    else if (sequence == "\x1b[3~") { if (cursor < text.size()) text.erase(cursor, 1); }
-    else if (up && begin) {
-        const auto previous = begin < 2 ? string::npos : text.rfind('\n', begin - 2);
-        const auto start = previous == string::npos ? 0 : previous + 1;
-        cursor = start + std::min(cursor - begin, begin - 1 - start);
-    } else if (down && end != string::npos) {
-        const auto next = text.find('\n', end + 1);
-        cursor = end + 1 + std::min(cursor - begin, (next == string::npos ? text.size() : next) - end - 1);
+    if (sequence == "\x1b[D" || sequence == "\x1bOD") {
+        if (cursor > 0) {
+            --cursor;
+        }
+    } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
+        if (cursor < text.size()) {
+            ++cursor;
+        }
+    } else if (sequence == "\x1b[H" || sequence == "\x1b[1~") {
+        cursor = line_start(text, cursor);
+    } else if (sequence == "\x1b[F" || sequence == "\x1b[4~") {
+        const auto end = text.find('\n', cursor);
+        cursor = end == string::npos ? text.size() : end;
+    } else if (sequence == "\x1b[3~") {
+        if (cursor < text.size()) {
+            text.erase(cursor, 1);
+        }
+    } else if (up) {
+        move_cursor_up();
+    } else if (down) {
+        move_cursor_down();
     }
 }
 
+size_t TuiScripts::render_buffer(vector<string>& body, size_t columns) const {
+    size_t position = 0;
+    string displayed = text;
+    if (editing) {
+        displayed.insert(cursor, "|");
+    }
+    std::istringstream lines(displayed);
+    string line;
+    size_t number = 1;
+    while (std::getline(lines, line)) {
+        body.push_back(std::to_string(number++) + " " + line);
+    }
+    if (body.empty()) {
+        body.push_back("1 |");
+    }
+    position = std::count(text.begin(), text.begin() + cursor, '\n');
+    const auto beginning = line_start(text, cursor);
+    const auto column = cursor - beginning;
+    if (editing && position < body.size() && columns > 16 && column + 8 >= columns) {
+        const auto skip = column + 12 - columns;
+        const auto prefix = std::to_string(position + 1) + " ";
+        body[position] = prefix + "..." + body[position].substr(prefix.size() + skip);
+    }
+    return position;
+}
+
 vector<string> TuiScripts::render(vector<string> screen, size_t columns) const {
-    if (screen.size() < 10) return screen;
+    if (screen.size() < 10) {
+        return screen;
+    }
     std::fill(screen.begin(), screen.end(), "");
     screen[0] = "Scripts | " + (name.empty() ? string("untitled") : name + ".m1t") + (text != saved ? " *unsaved*" : "") + " | selected session " + (session ? std::to_string(*session) : "none");
     screen[1] = access.status ? access.status() : "Script runner unavailable";
@@ -205,33 +484,33 @@ vector<string> TuiScripts::render(vector<string> screen, size_t columns) const {
     size_t position = 0;
     if (file_view) {
         body = files;
-        if (body.empty()) body.push_back("No saved scripts. Press n to create one.");
-        else { body[selected] = "> " + body[selected]; position = selected; }
+        if (body.empty()) {
+            body.push_back("No saved scripts. Press n to create one.");
+        } else {
+            body[selected] = "> " + body[selected];
+            position = selected;
+        }
     } else if (trace_view) {
         body = access.trace ? access.trace() : vector<string>{};
         position = body.empty() ? 0 : body.size() - 1 - std::min(trace_offset, body.size() - 1);
     } else {
-        string displayed = text;
-        if (editing) displayed.insert(cursor, "|");
-        std::istringstream lines(displayed);
-        string line;
-        size_t number = 1;
-        while (std::getline(lines, line)) body.push_back(std::to_string(number++) + " " + line);
-        if (body.empty()) body.push_back("1 |");
-        position = std::count(text.begin(), text.begin() + cursor, '\n');
-        const auto line_start = cursor == 0 || text.rfind('\n', cursor - 1) == string::npos ? 0 : text.rfind('\n', cursor - 1) + 1;
-        const auto column = cursor - line_start;
-        if (editing && position < body.size() && columns > 16 && column + 8 >= columns) {
-            const auto skip = column + 12 - columns;
-            const auto prefix = std::to_string(position + 1) + " ";
-            body[position] = prefix + "..." + body[position].substr(prefix.size() + skip);
-        }
+        position = render_buffer(body, columns);
     }
     const auto rows = screen.size() - 7;
     const auto first = position >= rows ? position - rows + 1 : 0;
-    for (size_t index = 0; index < rows && first + index < body.size(); ++index) screen[index + 3] = body[first + index];
+    for (size_t index = 0; index < rows && first + index < body.size(); ++index) {
+        screen[index + 3] = body[first + index];
+    }
     screen[screen.size() - 4] = message;
-    screen[screen.size() - 3] = naming ? "Save name (without .m1t): " + input : discarding ? "Discard unsaved edits? y/N" : editing ? "EDIT | arrows/Home/End/Delete | Enter newline | Ctrl+E finish | Ctrl+S save" : "n new | e edit | s save | f files | Enter load | d discard | v validate";
+    if (naming) {
+        screen[screen.size() - 3] = "Save name (without .m1t): " + input;
+    } else if (discarding) {
+        screen[screen.size() - 3] = "Discard unsaved edits? y/N";
+    } else if (editing) {
+        screen[screen.size() - 3] = "EDIT | arrows/Home/End/Delete | Enter newline | Ctrl+E finish | Ctrl+S save";
+    } else {
+        screen[screen.size() - 3] = "n new | e edit | s save | f files | Enter load | d discard | v validate";
+    }
     screen[screen.size() - 2] = editing ? "Ctrl+U clear | Ctrl+R restore | Esc finish; buffer retained" : "r run | x stop | t trace | j/k scroll | Tab session";
     screen.back() = "Esc packets | Buffer retained; a running script continues";
     return screen;

@@ -25,6 +25,13 @@ public:
 private:
     void reload();
     void confirm(InterceptionAction action);
+    void apply_confirmation();
+    void apply_edit();
+    void edit_key(unsigned char value);
+    void held_packet_key(unsigned char value);
+    std::string state_label() const;
+    std::string input_label() const;
+    std::string confirmation_label() const;
     InterceptionWorkspaceAccess access;
     std::optional<std::uint64_t> session;
     InterceptionSnapshot workspace;

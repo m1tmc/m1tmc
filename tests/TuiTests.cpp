@@ -43,7 +43,9 @@ using std::unexpected;
 using std::vector;
 
 void require(bool condition, string_view message) {
-    if (!condition) throw std::runtime_error(string(message));
+    if (!condition) {
+        throw std::runtime_error(string(message));
+    }
 }
 
 PlayPacketEvent packet(std::uint64_t sequence, PacketDirection direction, std::int32_t identifier, std::size_t bytes = 2) {
@@ -57,7 +59,9 @@ PlayPacketEvent packet(std::uint64_t sequence, PacketDirection direction, std::i
 
 void test_history_snapshots() {
     PacketHistory history(1000, 16 * 1024 * 1024);
-    for (std::uint64_t sequence = 1; sequence <= 150; ++sequence) history.record(packet(sequence, PacketDirection::ClientToServer, 0x34));
+    for (std::uint64_t sequence = 1; sequence <= 150; ++sequence) {
+        history.record(packet(sequence, PacketDirection::ClientToServer, 0x34));
+    }
     auto frozen = history.snapshot({});
     require(frozen.entries.size() == 100 && frozen.entries.front().sequence == 150 && frozen.entries.back().sequence == 51, "Snapshot must keep at most 100 newest matching packets.");
     history.record(packet(151, PacketDirection::ServerToClient, 0x0a));
@@ -68,7 +72,9 @@ void test_history_snapshots() {
     require(history.snapshot({{}, 0x0a}).entries.size() == 1, "ID-only filtering should work.");
     require(history.snapshot({PacketDirection::ClientToServer, 0x0a}).entries.empty(), "Direction and ID filters must combine with AND.");
     PacketHistory large;
-    for (std::uint64_t sequence = 1; sequence <= 25; ++sequence) large.record(packet(sequence, PacketDirection::ClientToServer, 99, 65536));
+    for (std::uint64_t sequence = 1; sequence <= 25; ++sequence) {
+        large.record(packet(sequence, PacketDirection::ClientToServer, 99, 65536));
+    }
     require(large.snapshot({}).entries.size() == 16, "Snapshots must retain at most 1 MiB of payloads.");
     PacketHistory evicting(1, 2);
     evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -218,7 +224,9 @@ void test_exclusions() {
         require(!model.set_exclusions(invalid) && model.exclusions_text() == previous, "Invalid exclusions must preserve the existing filter.");
     }
     string excessive;
-    for (int id = 0; id < 33; ++id) excessive += (id == 0 ? "" : ",") + std::to_string(id);
+    for (int id = 0; id < 33; ++id) {
+        excessive += (id == 0 ? "" : ",") + std::to_string(id);
+    }
     require(!model.set_exclusions(excessive) && model.exclusions_text() == previous, "Exclusion count must stay bounded without partial updates.");
     PacketHistory history;
     history.record(packet(1, PacketDirection::ClientToServer, 0x26));
@@ -247,7 +255,9 @@ void test_exclusions() {
 void test_log_view() {
     m1tmc::TerminalLog log;
     std::ostream output(&log);
-    for (int index = 0; index < 300; ++index) output << "Line " << index << '\n';
+    for (int index = 0; index < 300; ++index) {
+        output << "Line " << index << '\n';
+    }
     output << string(700, 'x') << '\n';
     const auto snapshot = log.snapshot();
     require(snapshot.lines.size() == 256 && snapshot.discarded == 45 && snapshot.truncated == 1 && snapshot.lines.back().size() == 512, "Log retention must bound both line count and line length.");
@@ -260,7 +270,9 @@ void test_log_view() {
     view.toggle_pause(log);
     const auto live = view.render(vector<string>(24), log);
     string all;
-    for (const auto& line : live) all += line;
+    for (const auto& line : live) {
+        all += line;
+    }
     require(all.find("NEW LOG LINE") != string::npos && all.find("live tail") != string::npos, "Resuming logs must return to the latest lines.");
 }
 
@@ -322,12 +334,16 @@ void test_repeater() {
     require(repeater.visible && fixture.store.find(1).has_value(), "A pinned packet must create a draft without consulting live history.");
     repeater.key('e');
     repeater.key(21);
-    for (auto c : string("0005")) repeater.key(c);
+    for (auto c : string("0005")) {
+        repeater.key(c);
+    }
     repeater.key('\r');
     require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Editing must update the draft without sending.");
     repeater.key('e');
     repeater.key(21);
-    for (auto c : string("0009")) repeater.key(c);
+    for (auto c : string("0009")) {
+        repeater.key(c);
+    }
     repeater.key('\r');
     require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Invalid known payloads must preserve the valid draft.");
     require(repeater.message.find("validation") != string::npos, "Validation errors must be visible.");
@@ -344,7 +360,9 @@ void test_repeater() {
     repeater.key('c');
     auto screen = repeater.render(vector<string>(24), 100);
     string rendered;
-    for (const auto& line : screen) rendered += line + '\n';
+    for (const auto& line : screen) {
+        rendered += line + '\n';
+    }
     require(rendered.find("written to socket") != string::npos && rendered.find("Original:") != string::npos, "Repeater must show comparison and correlated delivery status.");
     repeater.key('r');
     require(fixture.store.find(1)->packet.payload[1] == byte{0} && fixture.sent == 1, "Reset must restore the original without sending.");
@@ -423,17 +441,26 @@ void test_document_repeater() {
     repeater.refresh(1);
     vector<byte> bytes{byte{8}, byte{1}, byte{44}};
     bytes.insert(bytes.end(), 296, byte{'a'});
-    for (const auto c : string("TAIL")) bytes.push_back(static_cast<byte>(c));
+    for (const auto c : string("TAIL")) {
+        bytes.push_back(static_cast<byte>(c));
+    }
     repeater.create({7, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {0x1c, bytes}, false});
     const auto open = [&] { repeater.key('J'); };
-    const auto replace = [&](string_view value) { repeater.key(21); for (const unsigned char c : value) repeater.paste_character(c); };
+    const auto replace = [&](string_view value) {
+        repeater.key(21);
+        for (const unsigned char character : value) {
+            repeater.paste_character(character);
+        }
+    };
     open();
     require(repeater.input_active(), "Document editing must be active after choosing a path.");
     repeater.escape("\x1b[6~");
     repeater.escape("\x1b[A");
     repeater.escape("\x1b[F");
     string screen;
-    for (const auto& line : repeater.render(vector<string>(24), 100)) screen += line + "\n";
+    for (const auto& line : repeater.render(vector<string>(24), 100)) {
+        screen += line + "\n";
+    }
     require(screen.contains("TAIL"), "Long values must be fully loaded and reachable with the cursor.");
     repeater.key(19);
     require(!repeater.input_active() && fixture.store.find(1)->packet.payload == bytes && fixture.sent == 0, "Applying an untouched document must preserve bytes and send nothing.");
@@ -469,12 +496,16 @@ void test_document_repeater() {
 void test_document_unicode_display() {
     const string content = "{\"text\":\"\xc3\xa9\xf0\x9f\x98\x80\"}";
     vector<byte> bytes{static_cast<byte>(content.size())};
-    for (unsigned char character : content) bytes.push_back(static_cast<byte>(character));
+    for (unsigned char character : content) {
+        bytes.push_back(static_cast<byte>(character));
+    }
     m1tmc::TuiDocumentEditor editor;
     editor.open({1, 7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, bytes}, bytes});
     require(editor.editing, "A single document must open directly without a path prompt.");
     string screen;
-    for (const auto& line : editor.render(vector<string>(24), 120)) screen += line;
+    for (const auto& line : editor.render(vector<string>(24), 120)) {
+        screen += line;
+    }
     require(screen.contains("\\u00e9") && screen.contains("\\ud83d\\ude00"), "Unicode values must remain readable as complete JSON escapes in the terminal.");
     require(editor.apply() == bytes, "Display escaping must not change an untouched document's wire bytes.");
 }
@@ -486,13 +517,17 @@ void test_document_selection() {
     editor.open({1, 7, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, bytes});
     require(editor.active && !editor.editing, "Multiple whole documents must show a selection list.");
     string screen;
-    for (const auto& line : editor.render(vector<string>(24), 120)) screen += line;
+    for (const auto& line : editor.render(vector<string>(24), 120)) {
+        screen += line;
+    }
     require(screen.contains("header") && screen.contains("footer") && !screen.contains("Field path:"), "Document selection must list actual fields rather than request a typed path.");
     editor.escape("\x1b[B");
     editor.key('\r');
     require(editor.editing, "Choosing a document must open its complete value.");
     editor.key(21);
-    for (const auto c : string("{\"type\":\"string\",\"value\":\"new footer\"}")) editor.paste(c);
+    for (const auto c : string("{\"type\":\"string\",\"value\":\"new footer\"}")) {
+        editor.paste(c);
+    }
     const auto result = editor.apply();
     require(result && std::equal(bytes.begin(), bytes.begin() + 4, result->begin()), "Editing one selected document must preserve the other document.");
     const auto footer = m1tmc::read_packet_document({id, *result}, {772, ProtocolState::Play, PacketDirection::ServerToClient}, "footer");
@@ -500,7 +535,9 @@ void test_document_selection() {
     editor.open({2, 8, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, {byte{0}, byte{5}}});
     require(editor.editing && editor.apply() == vector<byte>{byte{0}, byte{5}}, "Packets without NBT or text values must open their decoded fields as editable packet JSON.");
     screen.clear();
-    for (const auto& line : editor.render(vector<string>(24), 120)) screen += line;
+    for (const auto& line : editor.render(vector<string>(24), 120)) {
+        screen += line;
+    }
     require(screen.contains("held_item_slot | c2s | ID 52 | protocol 772") && screen.contains("Packet JSON") && screen.contains("\"slotId\": 5"), "The packet JSON editor must identify the packet and show its decoded values.");
     editor.key(27);
     require(!editor.active, "Escape must return from packet JSON without applying anything.");
@@ -515,9 +552,16 @@ void test_packet_json_repeater() {
     repeater.create({7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false});
     repeater.key('J');
     string screen;
-    for (const auto& line : repeater.render(vector<string>(30), 120)) screen += line;
+    for (const auto& line : repeater.render(vector<string>(30), 120)) {
+        screen += line;
+    }
     require(repeater.input_active() && screen.contains("Packet JSON") && screen.contains("\"x\": 915") && screen.contains("\"y\": 114") && screen.contains("\"z\": 419"), "Shift+J must display the reported block_dig packet as a full JSON document.");
-    const auto replace = [&](string_view value) { repeater.key(21); for (const unsigned char c : value) repeater.paste_character(c); };
+    const auto replace = [&](string_view value) {
+        repeater.key(21);
+        for (const unsigned char character : value) {
+            repeater.paste_character(character);
+        }
+    };
     replace(R"({"status":0,"location":{"x":916,"y":115,"z":420},"face":1,"sequence":300})");
     repeater.paste_character(19);
     require(fixture.store.find(1)->packet.payload == bytes && fixture.sent == 0, "Pasted control bytes must not apply or send packet JSON.");
@@ -561,10 +605,14 @@ void test_nested_document_repeater() {
     repeater.create({7, {772, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, false});
     repeater.key('J');
     string screen;
-    for (const auto& line : repeater.render(vector<string>(24), 120)) screen += line;
+    for (const auto& line : repeater.render(vector<string>(24), 120)) {
+        screen += line;
+    }
     require(screen.contains("NBT typed JSON") && screen.contains("items[0].anonymous.components[0].data") && screen.contains("test"), "Shift+J must automatically load an NBT document nested inside item components.");
     repeater.key(21);
-    for (const unsigned char value : string("{\"type\":\"string\",\"value\":\"renamed item\"}")) repeater.paste_character(value);
+    for (const unsigned char value : string("{\"type\":\"string\",\"value\":\"renamed item\"}")) {
+        repeater.paste_character(value);
+    }
     repeater.key(19);
     const auto draft = fixture.store.find(1);
     require(draft && !repeater.input_active() && fixture.sent == 0, "A nested document apply must save to the draft without sending.");
@@ -577,20 +625,30 @@ void test_typed_repeater_edit() {
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
     repeater.create({7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
-    auto type = [&](string_view expression) { repeater.key('E'); for (unsigned char c : expression) repeater.key(c); repeater.key('\r'); };
+    auto type = [&](string_view expression) {
+        repeater.key('E');
+        for (const unsigned char character : expression) {
+            repeater.key(character);
+        }
+        repeater.key('\r');
+    };
     type("slotId=5");
     require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must save locally without sending.");
     type("slotId=9");
     require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must retain existing packet validation and roll back invalid values.");
     repeater.key('E');
-    for (unsigned char c : string("slotId=2")) repeater.paste_character(c);
+    for (unsigned char c : string("slotId=2")) {
+        repeater.paste_character(c);
+    }
     repeater.paste_character('\r');
     require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Pasted newlines must not save typed edits.");
     repeater.key(27);
     repeater.key('\r');
     require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Escape must cancel typed edits.");
     repeater.key('E');
-    for (unsigned char c : string("slotId=1")) repeater.key(c);
+    for (unsigned char c : string("slotId=1")) {
+        repeater.key(c);
+    }
     repeater.refresh(2);
     repeater.key('\r');
     require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Session switches must cancel typed edits.");
@@ -608,7 +666,9 @@ void test_structured_inspection_view() {
     model.refresh({{1, ProtocolState::Play, 772, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
     string visible;
     for (int page = 0; page < 12; ++page) {
-        for (const auto& line : model.render(120, 30)) visible += line + "\n";
+        for (const auto& line : model.render(120, 30)) {
+            visible += line + "\n";
+        }
         model.scroll_detail(5);
     }
     require(visible.find("fully decoded layout") != string::npos && visible.find("x: 100") != string::npos && visible.find("@0+8") != string::npos, "Packet pane must show structured coordinates and byte ranges.");
@@ -662,12 +722,18 @@ void test_byte_inspector() {
     require(inspector.offset == 0, "Navigation must not underflow.");
     inspector.key(']');
     require(inspector.offset == 256, "Page navigation must reach beyond old preview limit.");
-    for (int index = 0; index < 100; ++index) inspector.key('+');
+    for (int index = 0; index < 100; ++index) {
+        inspector.key('+');
+    }
     require(inspector.length == 64, "Byte selection must be bounded.");
     screen = inspector.render(vector<string>(24), 80);
     require(contains_line(screen, "ASCII") && contains_line(screen, "VarLong"), "Long selections must retain every interpretation in a small terminal.");
-    for (size_t row = 4; row + 2 < screen.size(); ++row) require(screen[row].size() <= 79, "Hex and interpretations must fit without silently clipping values.");
-    for (int index = 0; index < 100; ++index) inspector.key('-');
+    for (size_t row = 4; row + 2 < screen.size(); ++row) {
+        require(screen[row].size() <= 79, "Hex and interpretations must fit without silently clipping values.");
+    }
+    for (int index = 0; index < 100; ++index) {
+        inspector.key('-');
+    }
     require(inspector.length == 1, "Byte selection must remain nonzero.");
     inspector.key('t');
     require(inspector.little_endian, "Endian toggle must work.");
@@ -706,7 +772,9 @@ void test_semantic_byte_inspector() {
     inspector.key('j');
     screen = inspector.render(vector<string>(24), 80);
     require(inspector.offset == 7 && inspector.length == 2 && contains_line(screen, "@7=0f") && contains_line(screen, "[72]"), "Y must highlight four bits in its first byte and all bits in its second.");
-    for (const auto& line : screen) require(line.size() <= 79, "Semantic inspection must fit a minimum-width terminal.");
+    for (const auto& line : screen) {
+        require(line.size() <= 79, "Semantic inspection must fit a minimum-width terminal.");
+    }
     inspector.escape("\x1b[F");
     require(inspector.offset == 10 && inspector.length == 1, "End in field mode must select the final field.");
     inspector.escape("\x1b[H");
@@ -716,7 +784,9 @@ void test_semantic_byte_inspector() {
     require(inspector.offset == 10, "Field page navigation must clamp at the last field.");
     inspector.key('f');
     inspector.key('0');
-    for (int index = 0; index < 4; ++index) inspector.key('l');
+    for (int index = 0; index < 4; ++index) {
+        inspector.key('l');
+    }
     screen = inspector.render(vector<string>(24), 80);
     require(!inspector.field_mode && inspector.offset == 4 && contains_line(screen, "Fields overlapping selection: 2") && contains_line(screen, "location.x = 915") && contains_line(screen, "location.z = 419"), "Selecting a shared byte must show both X and Z.");
     inspector.key('n');
@@ -756,14 +826,18 @@ void test_draft_byte_inspector() {
     inspector.key('f');
     inspector.key('e');
     inspector.escape("\x1b[H");
-    for (int index = 0; index < 3; ++index) inspector.escape("\x1b[C");
+    for (int index = 0; index < 3; ++index) {
+        inspector.escape("\x1b[C");
+    }
     inspector.escape("\x1b[3~");
     inspector.key('5');
     require(contains_line(inspector.render(vector<string>(24), 80), "Hex: 0005|"), "Selected hex must support cursor movement and Delete.");
     inspector.key(18);
     require(contains_line(inspector.render(vector<string>(24), 80), "Hex: 0000|"), "Ctrl+R must restore the selection without changing the draft.");
     inspector.key(21);
-    for (const auto value : string("00 05\r\n")) inspector.paste_character(value);
+    for (const auto value : string("00 05\r\n")) {
+        inspector.paste_character(value);
+    }
     inspector.paste_character(19);
     inspector.paste_character(4);
     require(inspector.input_active() && fixture.store.find(*id)->packet.payload == entry.packet.payload && fixture.sent == 0, "Pasted newlines and control keys must neither save nor send.");
@@ -774,10 +848,14 @@ void test_draft_byte_inspector() {
     inspector.key('c');
     screen = inspector.render(vector<string>(24), 80);
     require(contains_line(screen, "O ") && contains_line(screen, "| E ") && contains_line(screen, "*[05]") && contains_line(screen, "1 changed"), "Comparison must display original and edited bytes with differing offsets marked.");
-    for (const auto& line : screen) require(line.size() <= 79, "Original and edited byte columns must fit an 80-column terminal.");
+    for (const auto& line : screen) {
+        require(line.size() <= 79, "Original and edited byte columns must fit an 80-column terminal.");
+    }
     inspector.key('e');
     inspector.key(21);
-    for (const auto value : string("0009")) inspector.key(value);
+    for (const auto value : string("0009")) {
+        inspector.key(value);
+    }
     inspector.key(19);
     require(inspector.input_active() && fixture.store.find(*id)->packet.payload.back() == byte{5} && contains_line(inspector.render(vector<string>(24), 80), "Known packet payload failed validation"), "Rejected known-packet bytes must leave the edit open and preserve the draft.");
     inspector.key(27);
@@ -789,7 +867,9 @@ void test_draft_byte_inspector() {
     require(inspector.input_active() && contains_line(inspector.render(vector<string>(24), 80), "complete hexadecimal byte pairs"), "Odd hex input must be rejected without saving.");
     require(fixture.store.edit(*id, {byte{0}, byte{6}}).has_value(), "An external draft edit must succeed in the fixture.");
     inspector.key(21);
-    for (const auto value : string("0007")) inspector.key(value);
+    for (const auto value : string("0007")) {
+        inspector.key(value);
+    }
     inspector.key('\r');
     require(fixture.store.find(*id)->packet.payload.back() == byte{6} && contains_line(inspector.render(vector<string>(24), 80), "Draft changed"), "A stale byte editor must not overwrite an external draft edit.");
     inspector.close();
@@ -814,7 +894,9 @@ void test_packed_byte_edits() {
     inspector.key('j');
     inspector.key('e');
     inspector.key(21);
-    for (const auto value : string("ffffffff")) inspector.key(value);
+    for (const auto value : string("ffffffff")) {
+        inspector.key(value);
+    }
     inspector.key('\r');
     auto edited = fixture.store.find(*id)->packet.payload;
     require(edited[1] == byte{0xff} && edited[2] == byte{0xff} && edited[3] == byte{0xff} && edited[4] == byte{0xc0} && edited[7] == byte{0x30} && edited[8] == byte{0x72}, "Packed X replacement must merge its mask and preserve both neighboring coordinates.");
@@ -833,7 +915,9 @@ void test_packed_byte_edits() {
     inspector.key('0');
     inspector.key('e');
     inspector.key(21);
-    for (const auto value : string("ac02")) inspector.key(value);
+    for (const auto value : string("ac02")) {
+        inspector.key(value);
+    }
     inspector.key('\r');
     require(!inspector.input_active() && inspector.offset == 0 && inspector.length == 2 && fixture.store.find(*id)->packet.payload.size() == 12, "A field VarInt replacement may grow and must update its selection.");
     inspector.key('j');
@@ -841,7 +925,9 @@ void test_packed_byte_edits() {
     inspector.key('$');
     inspector.key('e');
     inspector.key(21);
-    for (const auto value : string("ac02")) inspector.key(value);
+    for (const auto value : string("ac02")) {
+        inspector.key(value);
+    }
     inspector.key(19);
     require(!inspector.input_active() && inspector.offset == 11 && inspector.length == 2 && contains_line(inspector.render(vector<string>(24), 80), "Value: 300"), "A trailing VarInt edit must grow without using stale ranges.");
     inspector.key('c');
@@ -892,7 +978,9 @@ void test_raw_byte_edits() {
     inspector.length = 1;
     inspector.key('e');
     inspector.key(21);
-    for (const auto value : string("0001")) inspector.key(value);
+    for (const auto value : string("0001")) {
+        inspector.key(value);
+    }
     inspector.key('\r');
     require(inspector.input_active() && fixture.store.find(*large_id)->packet.payload.size() == 65536 && contains_line(inspector.render(vector<string>(24), 80), "Edited draft exceeds 64 KiB"), "A selected-byte splice must enforce the total draft size limit before saving.");
     require(fixture.sent == 0, "Raw, missing-session and size-limit paths must never send.");
@@ -954,26 +1042,42 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
     boost::asio::signal_set signals(context, SIGINT, SIGTERM);
-    signals.async_wait([&context](const auto& error, int) { if (!error) context.stop(); });
+    signals.async_wait([&context](const auto& error, int) {
+        if (!error) {
+            context.stop();
+        }
+    });
     boost::asio::steady_timer closing(context);
     if (disconnect) {
         closing.expires_after(std::chrono::seconds(1));
-        closing.async_wait([&sessions](const auto& error) { if (!error) sessions.clear(); });
+        closing.async_wait([&sessions](const auto& error) {
+            if (!error) {
+                sessions.clear();
+            }
+        });
     }
     {
         DraftFixture drafts;
         InterceptFixture interception;
         m1tmc::MutationWorkspace workspace;
         m1tmc::ScriptWorkspaceAccess scripts;
-        if (mutations) scripts.directory = m1tmc::default_script_directory();
+        if (mutations) {
+            scripts.directory = m1tmc::default_script_directory();
+        }
         TerminalUi ui(context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access(), {}, interception.access(), scripts);
-        if (mutations) ui.set_mutation_workspace({[&](auto, auto draft, const auto& specification) { return workspace.generate(drafts.store, draft, specification); }, [&](auto, std::string_view batch, auto index) { return workspace.stage(drafts.store, batch, index); }}, scripts.directory);
-        for (int index = 0; index < 100; ++index) std::cout << "Fixture log " << index << '\n';
+        if (mutations) {
+            ui.set_mutation_workspace({[&](auto, auto draft, const auto& specification) { return workspace.generate(drafts.store, draft, specification); }, [&](auto, std::string_view batch, auto index) { return workspace.stage(drafts.store, batch, index); }}, scripts.directory);
+        }
+        for (int index = 0; index < 100; ++index) {
+            std::cout << "Fixture log " << index << '\n';
+        }
         std::cout << "Remote log: \x1b[31m control sequence\n";
         ui.start();
         context.run();
         total_sends = drafts.sent;
-        if (mutations) require(drafts.sent == 0, "Mutation preview fixture must not send packets.");
+        if (mutations) {
+            require(drafts.sent == 0, "Mutation preview fixture must not send packets.");
+        }
     }
     require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Terminal descriptor flags must be restored.");
     std::cout << "Draft sends: " << total_sends << '\n';
@@ -985,27 +1089,44 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
 void test_script_workspace() {
     const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
-    unsigned runs = 0, checks = 0, stops = 0;
+    unsigned runs = 0;
+    unsigned checks = 0;
+    unsigned stops = 0;
     std::string executed;
     m1tmc::ScriptWorkspaceAccess access;
     access.directory = directory;
-    access.check = [&](std::string_view source) { ++checks; return source.empty() ? "Empty" : "Valid"; };
-    access.run = [&](auto session, std::string_view source) { require(session == 7, "TUI run must target the selected session."); ++runs; executed = source; return "Started"; };
-    access.stop = [&] { ++stops; return "Stopped"; };
+    access.check = [&](std::string_view source) {
+        ++checks;
+        return source.empty() ? "Empty" : "Valid";
+    };
+    access.run = [&](auto session, std::string_view source) {
+        require(session == 7, "TUI run must target the selected session.");
+        ++runs;
+        executed = source;
+        return "Started";
+    };
+    access.stop = [&] {
+        ++stops;
+        return "Stopped";
+    };
     access.status = [] { return "idle"; };
     access.trace = [] { return std::vector<std::string>{"Script line 1: test trace"}; };
     {
         m1tmc::TuiScripts scripts(access);
         scripts.open(7);
         scripts.key('n');
-        for (const auto value : std::string("send c2s 0x34 0000\n")) scripts.paste(value);
+        for (const auto value : std::string("send c2s 0x34 0000\n")) {
+            scripts.paste(value);
+        }
         scripts.key(5);
         scripts.key('v');
         require(checks == 1 && runs == 0, "Validation must not run scripts.");
         scripts.key('r');
         require(runs == 0, "Unsaved scripts must not run.");
         scripts.key(19);
-        for (const auto value : std::string("example")) scripts.paste(value);
+        for (const auto value : std::string("example")) {
+            scripts.paste(value);
+        }
         scripts.key('\r');
         require(std::filesystem::is_regular_file(directory / "example.m1t"), "Save must persist the script.");
         scripts.key('r');
@@ -1041,7 +1162,9 @@ void test_script_workspace() {
         require(runs == 4 && executed == "send c2s 0x34 0000\n", "External edits must not silently change the visible run snapshot.");
         reopened.key('s');
         reopened.key(21);
-        for (const auto value : std::string("../escape")) reopened.paste(value);
+        for (const auto value : std::string("../escape")) {
+            reopened.paste(value);
+        }
         reopened.key('\r');
         const auto screen = reopened.render(std::vector<std::string>(24));
         require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Name: 1..64") != std::string::npos; }), "Save must reject path traversal.");
@@ -1054,7 +1177,9 @@ void test_script_workspace() {
         m1tmc::TuiScripts scripts(access);
         scripts.open(7);
         scripts.key('n');
-        for (unsigned index = 0; index < 300; ++index) scripts.paste('a');
+        for (unsigned index = 0; index < 300; ++index) {
+            scripts.paste('a');
+        }
         scripts.escape("\x1b[H");
         scripts.escape("\x1b[3~");
         scripts.paste('b');
@@ -1062,7 +1187,9 @@ void test_script_workspace() {
         const auto screen = scripts.render(std::vector<std::string>(24), 60);
         require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.starts_with("1 ...") && line.find('|') != std::string::npos; }), "Long-line editing must keep the cursor visible.");
         scripts.key(19);
-        for (const auto value : std::string("example")) scripts.paste(value);
+        for (const auto value : std::string("example")) {
+            scripts.paste(value);
+        }
         scripts.key('\r');
         std::ifstream original(directory / "example.m1t");
         std::string contents;
@@ -1073,8 +1200,9 @@ void test_script_workspace() {
 }
 
 int main(int count, char** arguments) {
-    if (count == 2) run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations");
-    else {
+    if (count == 2) {
+        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations");
+    } else {
         test_script_workspace();
         test_history_snapshots();
         test_model();
@@ -1090,7 +1218,7 @@ int main(int count, char** arguments) {
         test_structured_inspection_view();
         test_typed_repeater_edit();
         test_rejected_unchanged_edits();
-    test_document_repeater();
+        test_document_repeater();
         test_document_unicode_display();
         test_document_selection();
         test_packet_json_repeater();
