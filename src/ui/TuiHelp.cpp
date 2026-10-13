@@ -18,9 +18,12 @@ vector<string> TuiWorkspace::help_lines() const {
             "j/k: cases. [ ]: details. u: read-only candidate bytes.",
             "d: copy a valid case to an unsent draft. F2 opens drafts.",
             "w: save JSON. S: save script. These actions send nothing.",
-            "r: run <first case> <last case> <delay ms>; Enter starts sending.",
+            "r: run <first> <last> <delay ms> [response ms]; Enter starts.",
             "x: stop future cases. Leaving this view also stops future cases.",
             "One queued case at a time. Written means socket write, not acceptance.",
+            "v: server observations. j/k: response packet. u: read-only bytes.",
+            "E: save current run evidence; existing files are never overwritten.",
+            "Response windows follow writes; timing does not prove causation.",
             "Rejected cases are skipped; validators do not prove acceptance."
         });
     } else if (inspector.visible) {

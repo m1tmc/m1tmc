@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/PacketMutation.hpp"
+#include "control/PacketCampaignAnalysis.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "events/PlayPacketEvent.hpp"
 
@@ -15,6 +16,8 @@ inline constexpr std::uint64_t MAXIMUM_CAMPAIGN_DELAY_MS = 10'000;
 inline constexpr std::uint64_t MAXIMUM_CAMPAIGN_PACING_MS = 60'000;
 inline constexpr std::uint64_t DEFAULT_CAMPAIGN_WRITE_TIMEOUT_MS = 5'000;
 inline constexpr std::uint64_t MAXIMUM_CAMPAIGN_WRITE_TIMEOUT_MS = 30'000;
+inline constexpr std::uint64_t DEFAULT_CAMPAIGN_RESPONSE_MS = 500;
+inline constexpr std::uint64_t MAXIMUM_CAMPAIGN_RESPONSE_MS = 10'000;
 inline constexpr std::size_t MAXIMUM_CAMPAIGN_INPUT_CHARACTERS = 128;
 
 struct PacketCampaignOptions {
@@ -22,6 +25,7 @@ struct PacketCampaignOptions {
     std::size_t last_case = 1;
     std::uint64_t delay_ms = DEFAULT_CAMPAIGN_DELAY_MS;
     std::uint64_t write_timeout_ms = DEFAULT_CAMPAIGN_WRITE_TIMEOUT_MS;
+    std::uint64_t response_ms = 0;
 };
 
 enum class PacketCampaignStatus { Idle, Running, Stopping, Completed, Stopped, Failed };
@@ -32,11 +36,15 @@ struct PacketCampaignCase {
     PacketCampaignCaseStatus status = PacketCampaignCaseStatus::Pending;
     std::optional<std::uint64_t> send_sequence;
     std::string error;
+    std::optional<MinecraftPacket> packet = {};
+    std::int64_t written_timestamp_unix_us = 0;
+    PacketCampaignResponses responses{};
 };
 
 struct PacketCampaignSnapshot {
     std::uint64_t run_id = 0;
     std::uint64_t session = 0;
+    std::string capture_session_id;
     std::string batch_id;
     PacketContext context{};
     std::uint64_t source_sequence = 0;
@@ -44,6 +52,8 @@ struct PacketCampaignSnapshot {
     PacketCampaignStatus status = PacketCampaignStatus::Idle;
     std::vector<PacketCampaignCase> cases;
     std::string message;
+    bool session_closed = false;
+    std::int64_t session_closed_timestamp_unix_us = 0;
 };
 
 std::expected<PacketCampaignOptions, std::string> parse_packet_campaign_options(std::string_view text);

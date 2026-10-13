@@ -18,6 +18,8 @@ using std::expected;
 using std::from_chars;
 using std::istringstream;
 using std::make_shared;
+using std::max;
+using std::min;
 using std::move;
 using std::nullopt;
 using std::size_t;
@@ -27,10 +29,16 @@ using std::uint64_t;
 using std::unexpected;
 using std::weak_ptr;
 using std::chrono::milliseconds;
+using std::chrono::microseconds;
+using std::chrono::duration_cast;
+using std::chrono::steady_clock;
+using std::chrono::system_clock;
 
 namespace {
 
 constexpr size_t MAXIMUM_CAMPAIGN_ERROR_CHARACTERS = 512;
+constexpr size_t MAXIMUM_CAPTURE_SESSION_CHARACTERS = 256;
+constexpr uint64_t MICROSECONDS_PER_MILLISECOND = 1'000;
 
 expected<void, string> validate_options(const PacketCampaignOptions& options) {
     if (options.first_case == 0 || options.last_case < options.first_case || options.last_case > MAXIMUM_MUTATION_CASES) {
@@ -39,9 +47,12 @@ expected<void, string> validate_options(const PacketCampaignOptions& options) {
     if (options.delay_ms > MAXIMUM_CAMPAIGN_DELAY_MS) {
         return unexpected("Campaign delay must be within 0..10000 ms.");
     }
+    if (options.response_ms > MAXIMUM_CAMPAIGN_RESPONSE_MS) {
+        return unexpected("Response window must be within 0..10000 ms; 0 disables observation.");
+    }
     const size_t intervals = options.last_case - options.first_case;
-    if (intervals * options.delay_ms > MAXIMUM_CAMPAIGN_PACING_MS) {
-        return unexpected("Campaign pacing exceeds 60000 ms. Choose fewer cases or a shorter delay.");
+    if (intervals * max(options.delay_ms, options.response_ms) + options.response_ms > MAXIMUM_CAMPAIGN_PACING_MS) {
+        return unexpected("Campaign pacing and response windows exceed 60000 ms. Choose fewer cases or shorter timing.");
     }
     if (options.write_timeout_ms == 0 || options.write_timeout_ms > MAXIMUM_CAMPAIGN_WRITE_TIMEOUT_MS) {
         return unexpected("Write confirmation timeout must be within 1..30000 ms.");
@@ -59,16 +70,22 @@ expected<PacketCampaignOptions, string> parse_packet_campaign_options(string_vie
     string first;
     string last;
     string delay;
+    string response;
     string extra;
-    if (!(input >> first >> last >> delay) || input >> extra) {
-        return unexpected("Use <first case> <last case> <delay ms>, for example: 1 4 250.");
+    if (!(input >> first >> last >> delay)) {
+        return unexpected("Use <first case> <last case> <delay ms> [response ms], for example: 1 4 250 500.");
+    }
+    input >> response;
+    if (input >> extra) {
+        return unexpected("Use <first case> <last case> <delay ms> [response ms], for example: 1 4 250 500.");
     }
     PacketCampaignOptions options;
     const auto read_unsigned = [](const string& value, auto& number) {
         const auto parsed = from_chars(value.data(), value.data() + value.size(), number);
         return parsed.ec == errc{} && parsed.ptr == value.data() + value.size();
     };
-    if (!read_unsigned(first, options.first_case) || !read_unsigned(last, options.last_case) || !read_unsigned(delay, options.delay_ms)) {
+    if (!read_unsigned(first, options.first_case) || !read_unsigned(last, options.last_case) || !read_unsigned(delay, options.delay_ms)
+        || (!response.empty() && !read_unsigned(response, options.response_ms))) {
         return unexpected("Campaign settings must be unsigned decimal integers.");
     }
     const auto valid = validate_options(options);
@@ -104,6 +121,7 @@ string_view packet_campaign_case_status_name(PacketCampaignCaseStatus status) {
 }
 
 struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
+    enum class Wait { Send, Write, Responses };
     State(io_context& context, Send send, SessionReader sessions) : timer(context), send(move(send)), sessions(move(sessions)) {}
 
     bool pending_write() const {
@@ -136,25 +154,92 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
+    void close_response_window(PacketCampaignWindowStatus status) {
+        if (!response_case) {
+            return;
+        }
+        auto& responses = record.cases[*response_case].responses;
+        const auto elapsed = duration_cast<microseconds>(steady_clock::now() - response_started).count();
+        responses.elapsed_us = min<uint64_t>(static_cast<uint64_t>(elapsed), record.options.response_ms * MICROSECONDS_PER_MILLISECOND);
+        responses.status = status;
+        response_case.reset();
+    }
+
     void finish(PacketCampaignStatus status, string message) {
+        close_response_window(PacketCampaignWindowStatus::Interrupted);
         cancel_timer();
         record.status = status;
         record.message = move(message);
         cancel_remaining_cases();
     }
 
-    void schedule(uint64_t delay, bool waiting_for_write) {
+    void schedule(uint64_t delay, Wait action) {
+        ++generation;
         timer.expires_after(milliseconds(delay));
-        timer.async_wait([self = shared_from_this(), generation = generation, waiting_for_write](const error_code& error) {
+        timer.async_wait([self = shared_from_this(), generation = generation, action](const error_code& error) {
             if (error || generation != self->generation) {
                 return;
             }
-            if (waiting_for_write) {
-                self->write_timeout();
-            } else {
-                self->advance();
+            switch (action) {
+                case Wait::Write:
+                    self->write_timeout();
+                    break;
+                case Wait::Responses:
+                    self->response_window_finished();
+                    break;
+                case Wait::Send:
+                    self->advance();
+                    break;
             }
         });
+    }
+
+    void schedule_next_case() {
+        ++next_case;
+        const bool remaining = any_of(record.cases.begin(), record.cases.end(), [](const PacketCampaignCase& candidate) {
+            return candidate.status == PacketCampaignCaseStatus::Pending;
+        });
+        if (remaining) {
+            const uint64_t delay = record.options.delay_ms > record.options.response_ms ? record.options.delay_ms - record.options.response_ms : 0;
+            schedule(delay, Wait::Send);
+        } else {
+            finish(PacketCampaignStatus::Completed, "Campaign completed. Evidence records observed traffic; Minecraft acceptance remains unconfirmed.");
+        }
+    }
+
+    void response_window_finished() {
+        if (record.status != PacketCampaignStatus::Running || !response_case) {
+            return;
+        }
+        close_response_window(PacketCampaignWindowStatus::Completed);
+        schedule_next_case();
+    }
+
+    void begin_response_window(size_t position) {
+        response_case = position;
+        response_started = steady_clock::now();
+        response_deadline = response_started + milliseconds(record.options.response_ms);
+        record.cases[position].responses.status = PacketCampaignWindowStatus::Open;
+        schedule(record.options.response_ms, Wait::Responses);
+    }
+
+    void observe_response(const PlayPacketEvent& event) {
+        if (record.status != PacketCampaignStatus::Running || !response_case) {
+            return;
+        }
+        if (steady_clock::now() >= response_deadline) {
+            response_window_finished();
+            return;
+        }
+        auto& item = record.cases[*response_case];
+        if (!item.send_sequence || event.sequence <= *item.send_sequence || event.original.context.protocol_version != record.context.protocol_version) {
+            return;
+        }
+        const auto elapsed = duration_cast<microseconds>(steady_clock::now() - response_started).count();
+        record_campaign_response(item.responses, event, static_cast<uint64_t>(elapsed));
+        if (item.responses.disconnect_packets) {
+            finish(PacketCampaignStatus::Failed, "Server disconnect packet observed. Future cases cancelled; evidence retained.");
+        }
     }
 
     void write_timeout() {
@@ -168,7 +253,7 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     }
 
     void advance() {
-        if (record.status != PacketCampaignStatus::Running || pending_write()) {
+        if (record.status != PacketCampaignStatus::Running || pending_write() || response_case) {
             return;
         }
         while (next_case < record.cases.size() && record.cases[next_case].status == PacketCampaignCaseStatus::Skipped) {
@@ -207,15 +292,23 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         }
         item.send_sequence = *queued;
         if (record.status == PacketCampaignStatus::Running || record.status == PacketCampaignStatus::Stopping) {
-            schedule(record.options.write_timeout_ms, true);
+            schedule(record.options.write_timeout_ms, Wait::Write);
         }
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
-        if (number != record.session || !event.delivery) {
+        if (number != record.session) {
             return;
         }
-        for (auto& item : record.cases) {
+        if (record.run_id && record.capture_session_id.empty() && event.session_id.size() <= MAXIMUM_CAPTURE_SESSION_CHARACTERS) {
+            record.capture_session_id = event.session_id;
+        }
+        if (!event.delivery) {
+            observe_response(event);
+            return;
+        }
+        for (size_t position = 0; position < record.cases.size(); ++position) {
+            auto& item = record.cases[position];
             if (item.send_sequence != event.delivery->send_sequence || (item.status != PacketCampaignCaseStatus::Queued && item.status != PacketCampaignCaseStatus::Unconfirmed)) {
                 continue;
             }
@@ -230,18 +323,17 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
             item.status = PacketCampaignCaseStatus::Written;
+            item.written_timestamp_unix_us = event.timestamp_unix_us;
             item.error.clear();
             if (record.status == PacketCampaignStatus::Stopping) {
+                item.responses.status = record.options.response_ms ? PacketCampaignWindowStatus::Interrupted : PacketCampaignWindowStatus::Disabled;
                 finish(PacketCampaignStatus::Stopped, "Campaign stopped. The previously queued packet was written; no future cases will run.");
             } else if (record.status == PacketCampaignStatus::Running) {
-                ++next_case;
-                const bool remaining = any_of(record.cases.begin(), record.cases.end(), [](const PacketCampaignCase& candidate) {
-                    return candidate.status == PacketCampaignCaseStatus::Pending;
-                });
-                if (remaining) {
-                    schedule(record.options.delay_ms, false);
+                if (record.options.response_ms) {
+                    begin_response_window(position);
                 } else {
-                    finish(PacketCampaignStatus::Completed, "Campaign completed. Written confirms a socket write, not Minecraft acceptance.");
+                    item.responses.status = PacketCampaignWindowStatus::Disabled;
+                    schedule_next_case();
                 }
             } else {
                 record.message = "Campaign remains stopped after failure. The previously unconfirmed write was later confirmed.";
@@ -251,7 +343,18 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     }
 
     void session_closed(uint64_t number) {
-        if (number != record.session || (record.status != PacketCampaignStatus::Running && record.status != PacketCampaignStatus::Stopping && !pending_write())) {
+        if (number != record.session || !record.run_id) {
+            return;
+        }
+        record.session_closed = true;
+        record.session_closed_timestamp_unix_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+        if (response_case && steady_clock::now() >= response_deadline) {
+            response_window_finished();
+        }
+        if (response_case) {
+            record.cases[*response_case].responses.session_closed = true;
+        }
+        if (record.status != PacketCampaignStatus::Running && record.status != PacketCampaignStatus::Stopping && !pending_write()) {
             return;
         }
         for (auto& item : record.cases) {
@@ -284,6 +387,9 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     size_t next_case = 0;
     uint64_t next_run = 1;
     uint64_t generation = 0;
+    std::optional<size_t> response_case;
+    steady_clock::time_point response_started;
+    steady_clock::time_point response_deadline;
 };
 
 PacketCampaignRunner::PacketCampaignRunner(io_context& context, Send send, SessionReader sessions) : state(make_shared<State>(context, move(send), move(sessions))) {}
@@ -330,6 +436,7 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
         const auto& candidate = batch.cases[index - 1];
         PacketCampaignCase item{index, PacketCampaignCaseStatus::Pending, {}, {}};
         if (packet_mutation_can_stage(candidate)) {
+            item.packet = candidate.packet;
             ++sendable;
         } else {
             item.status = PacketCampaignCaseStatus::Skipped;
@@ -345,7 +452,7 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
     state->record = move(record);
     state->batch = batch;
     state->next_case = 0;
-    state->schedule(0, false);
+    state->schedule(0, State::Wait::Send);
     return {};
 }
 
@@ -354,7 +461,12 @@ string PacketCampaignRunner::stop() {
 }
 
 PacketCampaignSnapshot PacketCampaignRunner::snapshot() const {
-    return state->record;
+    auto record = state->record;
+    if (state->response_case) {
+        const auto elapsed = duration_cast<microseconds>(steady_clock::now() - state->response_started).count();
+        record.cases[*state->response_case].responses.elapsed_us = min<uint64_t>(static_cast<uint64_t>(elapsed), record.options.response_ms * MICROSECONDS_PER_MILLISECOND);
+    }
+    return record;
 }
 
 std::function<void(uint64_t, const PlayPacketEvent&)> PacketCampaignRunner::observer() {

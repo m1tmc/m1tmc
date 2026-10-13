@@ -8,6 +8,7 @@
 #include "crypto/AesCfb8Cipher.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
+#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
@@ -45,7 +46,9 @@ using m1tmc::InterceptionAction;
 using m1tmc::MinecraftPacket;
 using m1tmc::MinecraftSharedSecret;
 using m1tmc::PacketCampaignRunner;
+using m1tmc::PacketCampaignOptions;
 using m1tmc::PacketCampaignStatus;
+using m1tmc::PacketCampaignWindowStatus;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketEventDispatcher;
@@ -59,6 +62,8 @@ using m1tmc::encode_minecraft_packet;
 using m1tmc::encode_varint;
 using m1tmc::fingerprint_agent_secret;
 using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::v772::find_play_packet_identifier;
+using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using std::byte;
 using std::expected;
 using std::chrono::milliseconds;
@@ -255,9 +260,32 @@ void test_encrypted_campaign() {
     fixture.server.set_session_closed_observer(runner.closed_observer());
     const auto zero = framed({0x34, {byte{0}, byte{0}}}, COMPRESSION);
     const auto one = framed({0x34, {byte{0}, byte{1}}}, COMPRESSION);
-    require(runner.start(1, *batch, {1, 3, 5}).has_value(), "The encrypted campaign must start.");
-    fixture.expect_upstream(joined(zero, one));
+    PacketCampaignOptions options{1, 3, 5};
+    options.response_ms = 100;
+    require(runner.start(1, *batch, options).has_value(), "The encrypted campaign must start.");
+    fixture.expect_upstream(zero);
+    fixture.until([&] { return runner.snapshot().cases[0].responses.status == PacketCampaignWindowStatus::Open; });
+    const MinecraftPacket inventory{find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "set_slot"), {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}}};
+    const auto inventory_frame = framed(inventory, COMPRESSION);
+    fixture.server_packet(inventory_frame);
+    fixture.expect_client(inventory_frame);
+    fixture.expect_upstream(one);
+    fixture.until([&] { return runner.snapshot().cases[2].responses.status == PacketCampaignWindowStatus::Open; });
+    vector<byte> position_payload = encode_varint(1);
+    for (int component = 0; component < 6; ++component) {
+        m1tmc::test::append_big_endian(position_payload, 0, 8);
+    }
+    for (int component = 0; component < 3; ++component) {
+        m1tmc::test::append_big_endian(position_payload, 0, 4);
+    }
+    const MinecraftPacket position{find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "position"), move(position_payload)};
+    const auto position_frame = framed(position, COMPRESSION);
+    fixture.server_packet(position_frame);
+    fixture.expect_client(position_frame);
     fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Completed; });
+    const auto result = runner.snapshot();
+    require(result.cases[0].responses.inventory_updates == 1 && result.cases[2].responses.player_corrections == 1, "Encrypted replies must remain associated with separate confirmed-write observation windows.");
+    require(result.cases[0].responses.packets[0].packet.payload == inventory.payload && result.cases[2].responses.packets[0].packet.payload == position.payload, "Response analysis must preserve original decoded wire bytes without changing forwarding.");
     size_t injections = 0;
     size_t deliveries = 0;
     for (const auto& event : events) {

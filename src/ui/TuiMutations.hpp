@@ -22,12 +22,15 @@ public:
     bool visible = false;
 
 private:
-    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign };
+    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign, EvidencePath };
     void apply_input();
     void generate_cases();
     void save_batch();
     void run_campaign();
     void refresh_campaign();
+    void save_evidence();
+    const PacketCampaignCase* selected_campaign_case() const;
+    const PacketCampaignResponse* selected_campaign_response() const;
     void describe_selection();
     MutationWorkspaceAccess access;
     std::filesystem::path script_directory;
@@ -38,6 +41,9 @@ private:
     std::optional<PacketCampaignSnapshot> campaign;
     std::size_t selected = 0;
     std::size_t detail_offset = 0;
+    std::size_t selected_response = 0;
+    std::uint64_t saving_run = 0;
+    bool viewing_responses = false;
     Input editing = Input::None;
     std::string recipe_text = "bytes 16 772";
     std::string input;

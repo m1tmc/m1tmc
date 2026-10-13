@@ -65,6 +65,7 @@ add_library(m1tmc_core STATIC
     src/control/InterceptionWorkspace.cpp
     src/control/MutationWorkspace.cpp
     src/control/PacketCampaign.cpp
+    src/control/PacketCampaignAnalysis.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHex.cpp
     src/control/PacketHistory.cpp
@@ -174,6 +175,7 @@ if(BUILD_TESTING)
 
     m1tmc_add_test(packet_mutation_tests tests/PacketMutationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_campaign_tests tests/PacketCampaignTests.cpp m1tmc_ui)
+    m1tmc_add_test(packet_campaign_analysis_tests tests/PacketCampaignAnalysisTests.cpp m1tmc_ui)
     m1tmc_add_test(fingerprint_context_tests tests/FingerprintContextTests.cpp m1tmc_core)
     m1tmc_add_test(fingerprint_signature_tests tests/FingerprintSignatureTests.cpp m1tmc_core)
     m1tmc_add_test(command_fingerprint_tests tests/CommandFingerprintTests.cpp m1tmc_core)
@@ -230,5 +232,5 @@ if(BUILD_TESTING)
     m1tmc_add_test(application_tests tests/ApplicationTests.cpp m1tmc_app)
     m1tmc_add_test(proxy_stream_tests tests/ProxyStreamTests.cpp m1tmc_transport)
 
-    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests proxy_stream_tests packet_campaign_tests PROPERTIES TIMEOUT 15)
+    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests proxy_stream_tests packet_campaign_tests packet_campaign_analysis_tests PROPERTIES TIMEOUT 15)
 endif()
