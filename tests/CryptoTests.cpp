@@ -1,5 +1,6 @@
 #include "TestSupport.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
+#include "codec/Hex.hpp"
 
 #include <cstddef>
 #include <span>
@@ -26,6 +27,20 @@ MinecraftSharedSecret create_fixed_shared_secret() {
     }
 
     return shared_secret;
+}
+
+void test_sha256_digest() {
+    const auto bytes = m1tmc::test::packet_bytes("abc");
+    const auto digest = m1tmc::sha256_digest(bytes);
+    require(digest.has_value(), "SHA-256 must produce a digest through the shared crypto module.");
+    std::string encoded;
+    m1tmc::append_hex(encoded, *digest);
+    require(encoded == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "The digest must match the standard independent reference vector.");
+    const auto empty = m1tmc::sha256_digest({});
+    require(empty.has_value(), "The empty input is valid for a general SHA-256 primitive.");
+    encoded.clear();
+    m1tmc::append_hex(encoded, *empty);
+    require(encoded == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "The empty-input digest must match its standard reference vector.");
 }
 
 vector<byte> create_byte_vector(const string& value) {
@@ -145,6 +160,7 @@ void test_aes_cfb8_wire_bytes_at_every_split() {
 }
 
 int main() {
+    test_sha256_digest();
     test_aes_cfb8_stream();
     test_aes_cfb8_transparent_reencryption();
     test_aes_cfb8_wire_bytes_at_every_split();

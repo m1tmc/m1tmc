@@ -35,6 +35,7 @@ private:
     const PacketCampaignCase* selected_campaign_case() const;
     const PacketCampaignResponse* selected_campaign_response() const;
     void describe_selection();
+    static constexpr std::string_view DEFAULT_RECIPE = "bytes 16 0";
     MutationWorkspaceAccess access;
     std::filesystem::path script_directory;
     std::filesystem::path campaign_directory;
@@ -51,7 +52,7 @@ private:
     bool configured_options = false;
     PacketCampaignOptions run_options;
     Input editing = Input::None;
-    std::string recipe_text = "bytes 16 772";
+    std::string recipe_text{DEFAULT_RECIPE};
     std::string input;
     std::string message;
     std::string detail;

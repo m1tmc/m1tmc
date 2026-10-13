@@ -1,13 +1,21 @@
 #pragma once
 
-#include "protocol/play/PlayPacketObservation.hpp"
 #include "protocol/PacketValidation.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace m1tmc {
+
+struct PlayPacketObservation {
+    PacketContext context;
+    std::int32_t identifier;
+    std::optional<std::string_view> name;
+    std::vector<std::byte> payload;
+};
 
 struct PlayPacketDelivery {
     std::uint64_t send_sequence;

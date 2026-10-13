@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "research/EntityTracker.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -61,8 +61,8 @@ PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload
     result.sequence = sequence;
     result.elapsed_us = static_cast<std::int64_t>(sequence * 100);
     result.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction};
-    const auto& client = m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
-    const auto& server = m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
+    const auto& client = m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+    const auto& server = m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES;
     const auto names = direction == PacketDirection::ServerToClient ? std::span<const string_view>{client} : std::span<const string_view>{server};
     const auto found = std::ranges::find(names, name);
     require(found != names.end(), "Test packet must exist in the version registry.");

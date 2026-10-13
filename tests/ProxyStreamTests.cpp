@@ -6,10 +6,10 @@
 #include "codec/VarInt.hpp"
 #include "control/PacketCampaign.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
@@ -64,8 +64,8 @@ using m1tmc::fingerprint_agent_secret;
 using m1tmc::parse_packet_mutation_recipe;
 using m1tmc::parse_packet_campaign_evidence;
 using m1tmc::serialize_packet_campaign_evidence;
-using m1tmc::v772::find_play_packet_identifier;
-using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+using m1tmc::test::v772::find_play_packet_identifier;
+using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using std::byte;
 using std::expected;
 using std::chrono::milliseconds;

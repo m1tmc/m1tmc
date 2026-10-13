@@ -18,7 +18,6 @@ using std::unexpected;
 
 namespace {
 
-constexpr int32_t HANDSHAKE_PACKET_IDENTIFIER = 0x00;
 constexpr int32_t STATUS_INTENT_IDENTIFIER = 1;
 constexpr int32_t LOGIN_INTENT_IDENTIFIER = 2;
 constexpr int32_t TRANSFER_INTENT_IDENTIFIER = 3;

@@ -1,6 +1,7 @@
 #include "protocol/login/LoginPacketDecoder.hpp"
 
 #include "codec/PacketReader.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,9 +25,6 @@ using std::unexpected;
 
 namespace {
 
-constexpr int32_t LOGIN_START_PACKET_IDENTIFIER = 0x00;
-constexpr int32_t ENCRYPTION_PACKET_IDENTIFIER = 0x01;
-constexpr int32_t SET_COMPRESSION_PACKET_IDENTIFIER = 0x03;
 constexpr size_t PLAYER_UUID_BYTE_COUNT = 16;
 constexpr size_t MAXIMUM_USERNAME_BYTE_COUNT = 64;
 constexpr size_t MAXIMUM_SERVER_IDENTIFIER_BYTE_COUNT = 80;
@@ -47,7 +45,11 @@ expected<int32_t, LoginPacketDecodeError> decode_login_packet_identifier(span<co
     return *packet_identifier;
 }
 
-expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packet(span<const byte> packet_data) {
+expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packet(span<const byte> packet_data, const PacketContext& context) {
+    const auto identifiers = get_login_packet_identifiers(context);
+    if (!identifiers || context.direction != PacketDirection::ClientToServer) {
+        return unexpected(LoginPacketDecodeError::UnsupportedPacketContext);
+    }
     PacketReader packet_reader(packet_data);
 
     const auto packet_identifier = packet_reader.read_varint();
@@ -56,7 +58,7 @@ expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packet(spa
         return unexpected(LoginPacketDecodeError::InvalidPacketData);
     }
 
-    if (*packet_identifier != LOGIN_START_PACKET_IDENTIFIER) {
+    if (*packet_identifier != identifiers->start) {
         return unexpected(LoginPacketDecodeError::UnexpectedPacketIdentifier);
     }
 
@@ -77,7 +79,11 @@ expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packet(spa
     return LoginStartPacket{move(*username), player_uuid};
 }
 
-expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_request_packet(span<const byte> packet_data) {
+expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_request_packet(span<const byte> packet_data, const PacketContext& context) {
+    const auto identifiers = get_login_packet_identifiers(context);
+    if (!identifiers || context.direction != PacketDirection::ServerToClient) {
+        return unexpected(LoginPacketDecodeError::UnsupportedPacketContext);
+    }
     PacketReader packet_reader(packet_data);
 
     const auto packet_identifier = packet_reader.read_varint();
@@ -86,7 +92,7 @@ expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_requ
         return unexpected(LoginPacketDecodeError::InvalidPacketData);
     }
 
-    if (*packet_identifier != ENCRYPTION_PACKET_IDENTIFIER) {
+    if (*packet_identifier != identifiers->encryption_request) {
         return unexpected(LoginPacketDecodeError::UnexpectedPacketIdentifier);
     }
 
@@ -106,7 +112,11 @@ expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_requ
     return EncryptionRequestPacket{move(*server_identifier), move(*public_key), move(*verify_token), *should_authenticate};
 }
 
-expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_response_packet(span<const byte> packet_data) {
+expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_response_packet(span<const byte> packet_data, const PacketContext& context) {
+    const auto identifiers = get_login_packet_identifiers(context);
+    if (!identifiers || context.direction != PacketDirection::ClientToServer) {
+        return unexpected(LoginPacketDecodeError::UnsupportedPacketContext);
+    }
     PacketReader packet_reader(packet_data);
 
     const auto packet_identifier = packet_reader.read_varint();
@@ -115,7 +125,7 @@ expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_res
         return unexpected(LoginPacketDecodeError::InvalidPacketData);
     }
 
-    if (*packet_identifier != ENCRYPTION_PACKET_IDENTIFIER) {
+    if (*packet_identifier != identifiers->encryption_response) {
         return unexpected(LoginPacketDecodeError::UnexpectedPacketIdentifier);
     }
 
@@ -133,7 +143,11 @@ expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_res
     return EncryptionResponsePacket{move(*encrypted_shared_secret), move(*encrypted_verify_token)};
 }
 
-expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_packet(span<const byte> packet_data) {
+expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_packet(span<const byte> packet_data, const PacketContext& context) {
+    const auto identifiers = get_login_packet_identifiers(context);
+    if (!identifiers || context.direction != PacketDirection::ServerToClient) {
+        return unexpected(LoginPacketDecodeError::UnsupportedPacketContext);
+    }
     PacketReader packet_reader(packet_data);
 
     const auto packet_identifier = packet_reader.read_varint();
@@ -142,7 +156,7 @@ expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_pa
         return unexpected(LoginPacketDecodeError::InvalidPacketData);
     }
 
-    if (*packet_identifier != SET_COMPRESSION_PACKET_IDENTIFIER) {
+    if (*packet_identifier != identifiers->set_compression) {
         return unexpected(LoginPacketDecodeError::UnexpectedPacketIdentifier);
     }
 
@@ -157,6 +171,26 @@ expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_pa
     }
 
     return SetCompressionPacket{*threshold};
+}
+
+
+expected<void, LoginPacketDecodeError> decode_login_acknowledged_packet(span<const byte> packet_data, const PacketContext& context) {
+    const auto identifiers = get_login_packet_identifiers(context);
+    if (!identifiers || context.direction != PacketDirection::ClientToServer) {
+        return unexpected(LoginPacketDecodeError::UnsupportedPacketContext);
+    }
+    PacketReader reader(packet_data);
+    const auto identifier = reader.read_varint();
+    if (!identifier) {
+        return unexpected(LoginPacketDecodeError::InvalidPacketData);
+    }
+    if (*identifier != identifiers->acknowledged) {
+        return unexpected(LoginPacketDecodeError::UnexpectedPacketIdentifier);
+    }
+    if (reader.has_remaining_data()) {
+        return unexpected(LoginPacketDecodeError::TrailingPacketData);
+    }
+    return {};
 }
 
 }

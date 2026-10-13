@@ -1,6 +1,5 @@
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "v772/PlayPacketSchemaData.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,7 +23,7 @@ namespace {
 constexpr array DEFINITIONS{
     ProtocolDefinition{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "1.21.7 to 1.21.8", v772::SERVERBOUND_PLAY_PACKET_NAMES,
         v772::CLIENTBOUND_PLAY_PACKET_NAMES, v772::PLAY_PACKET_SCHEMA, v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER,
-        v772::FINISH_CONFIGURATION_PACKET_IDENTIFIER}
+        v772::FINISH_CONFIGURATION_PACKET_IDENTIFIER, v772::LOGIN_PACKET_IDENTIFIERS}
 };
 
 map<int32_t, json> load_schemas() {
@@ -54,6 +53,15 @@ const ProtocolDefinition* get_protocol_definition(int32_t protocol_version) {
     return nullptr;
 }
 
+const LoginPacketIdentifiers* get_login_packet_identifiers(const PacketContext& context) {
+    const auto definition = get_protocol_definition(context.protocol_version);
+    const bool valid_direction = context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient;
+    if (!definition || context.state != ProtocolState::Login || !valid_direction) {
+        return nullptr;
+    }
+    return &definition->login;
+}
+
 bool is_supported_interception_protocol(int32_t protocol_version) {
     return get_protocol_definition(protocol_version) != nullptr;
 }
@@ -68,16 +76,6 @@ span<const string_view> get_play_packet_names(const PacketContext& context) {
         return {};
     }
     return context.direction == PacketDirection::ClientToServer ? definition->serverbound_play_names : definition->clientbound_play_names;
-}
-
-optional<int32_t> get_play_packet_identifier(string_view name, const PacketContext& context) {
-    const auto names = get_play_packet_names(context);
-    for (size_t index = 0; index < names.size(); ++index) {
-        if (names[index] == name) {
-            return static_cast<int32_t>(index);
-        }
-    }
-    return nullopt;
 }
 
 bool is_play_packet(int32_t identifier, string_view name, const PacketContext& context) {

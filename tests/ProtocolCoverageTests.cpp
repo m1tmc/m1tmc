@@ -2,7 +2,7 @@
 #include "protocol/ProtocolCoverage.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +35,7 @@ using std::vector;
 
 void test_registry_coverage() {
     const auto rows = audit_play_schema();
-    const auto packet_count = m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES.size() + m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES.size();
+    const auto packet_count = m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES.size() + m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES.size();
     require(rows.size() == packet_count, "Every registered direction/ID must be audited.");
 
     set<pair<PacketDirection, int32_t>> keys;

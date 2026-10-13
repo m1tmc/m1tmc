@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "ui/TuiCampaigns.hpp"
 #include "ui/TuiMutations.hpp"
 
@@ -63,7 +63,7 @@ PacketCampaignSettings settings() {
 
 PacketMutationBatch batch() {
     const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
-        {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
+        {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     return *generate_packet_mutations(source, settings().recipe);
 }
 
@@ -92,7 +92,7 @@ PacketCampaignSnapshot run() {
     event.sequence = 201;
     event.timestamp_unix_us = 1'000'200;
     event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
-    event.original.identifier = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "set_slot");
+    event.original.identifier = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "set_slot");
     event.original.payload = {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}};
     value.cases[0].responses.status = PacketCampaignWindowStatus::Open;
     record_campaign_response(value.cases[0].responses, event, 200);
@@ -221,7 +221,7 @@ void test_maximum_retention() {
         item.responses.status = PacketCampaignWindowStatus::Open;
         PlayPacketEvent event;
         event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
-        event.original.identifier = m1tmc::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
+        event.original.identifier = m1tmc::test::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
         event.original.payload = vector<byte>(6000, byte{0});
         for (size_t response = 1; response <= 40; ++response) {
             event.sequence = *item.send_sequence + response;

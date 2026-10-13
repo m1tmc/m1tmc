@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <bit>
 #include <iostream>
@@ -116,7 +116,7 @@ void test_other_layouts() {
 }
 
 void test_item_component_counts() {
-    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
+    constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
     const vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{2}, byte{0}};
     auto result = decode_packet_structure({id, bytes}, S2C);
     require(result.status == StructuredDecodeStatus::Complete && result.consumed == bytes.size(), "Item components must resolve counts from the preceding fields.");
@@ -167,7 +167,7 @@ void test_custom_payload_and_unknown() {
 void test_schema_bounds() {
     std::uint32_t random = 12345;
     for (const auto context : {C2S, S2C}) {
-        const size_t count = context.direction == PacketDirection::ClientToServer ? m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES.size() : m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES.size();
+        const size_t count = context.direction == PacketDirection::ClientToServer ? m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES.size() : m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES.size();
         for (size_t id = 0; id < count; ++id) {
             for (size_t sample = 0; sample < 24; ++sample) {
                 vector<byte> payload(sample * 3);

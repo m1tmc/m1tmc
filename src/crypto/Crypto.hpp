@@ -1,8 +1,6 @@
 #pragma once
 
-#include "crypto/CryptoError.hpp"
-#include "crypto/MinecraftSharedSecret.hpp"
-
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <memory>
@@ -10,6 +8,21 @@
 #include <vector>
 
 namespace m1tmc {
+
+inline constexpr std::size_t MINECRAFT_SHARED_SECRET_BYTE_COUNT = 16;
+using MinecraftSharedSecret = std::array<std::byte, MINECRAFT_SHARED_SECRET_BYTE_COUNT>;
+
+enum class CryptoError {
+    CipherInitializationFailed,
+    CipherUpdateFailed,
+    InputTooLarge,
+    DigestFailed
+};
+
+inline constexpr std::size_t SHA256_DIGEST_BYTE_COUNT = 32;
+using Sha256Digest = std::array<std::byte, SHA256_DIGEST_BYTE_COUNT>;
+
+std::expected<Sha256Digest, CryptoError> sha256_digest(std::span<const std::byte> bytes);
 
 class AesCfb8Cipher {
 public:

@@ -1,6 +1,6 @@
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/PacketValidation.hpp"
-#include "protocol/play/PlayPacketObserver.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -39,7 +39,7 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
     if (!checked) {
         event.decode_error = checked.error();
     }
-    event.original = make_play_packet_observation(move(packet), context);
+    event.original = {context, packet.identifier, get_play_packet_name(packet.identifier, context), move(packet.payload)};
     return event;
 }
 

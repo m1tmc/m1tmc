@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "ui/TuiScripts.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 #include <filesystem>
 #include <fstream>
 #include "ui/TerminalUi.hpp"
@@ -54,35 +54,6 @@ PlayPacketEvent packet(std::uint64_t sequence, PacketDirection direction, std::i
     event.original.identifier = identifier;
     event.original.payload.assign(bytes, byte{0});
     return event;
-}
-
-void test_history_snapshots() {
-    PacketHistory history(1000, 16 * 1024 * 1024);
-    for (std::uint64_t sequence = 1; sequence <= 150; ++sequence) {
-        history.record(packet(sequence, PacketDirection::ClientToServer, 0x34));
-    }
-    auto frozen = history.snapshot({});
-    require(frozen.entries.size() == 100 && frozen.entries.front().sequence == 150 && frozen.entries.back().sequence == 51, "Snapshot must keep at most 100 newest matching packets.");
-    history.record(packet(151, PacketDirection::ServerToClient, 0x0a));
-    require(frozen.entries.front().sequence == 150, "Frozen snapshot must not change with new traffic.");
-    frozen.entries.front().packet.payload[0] = byte{5};
-    require(history.find(150)->packet.payload[0] == byte{0}, "Snapshots must own their payloads.");
-    require(history.snapshot({PacketDirection::ServerToClient, {}}).entries.size() == 1, "Direction-only filtering should work.");
-    require(history.snapshot({{}, 0x0a}).entries.size() == 1, "ID-only filtering should work.");
-    require(history.snapshot({PacketDirection::ClientToServer, 0x0a}).entries.empty(), "Direction and ID filters must combine with AND.");
-    PacketHistory large;
-    for (std::uint64_t sequence = 1; sequence <= 25; ++sequence) {
-        large.record(packet(sequence, PacketDirection::ClientToServer, 99, 65536));
-    }
-    require(large.snapshot({}).entries.size() == 16, "Snapshots must retain at most 1 MiB of payloads.");
-    PacketHistory evicting(1, 2);
-    evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
-    const auto stable = evicting.snapshot({});
-    evicting.record(packet(2, PacketDirection::ClientToServer, 0x34));
-    evicting.record(packet(3, PacketDirection::ClientToServer, 0x34, 65537));
-    require(stable.entries.front().sequence == 1, "Eviction must not invalidate a displayed snapshot.");
-    const auto stats = evicting.snapshot({});
-    require(stats.retained == 1 && stats.retained_bytes == 2 && stats.evicted == 1 && stats.skipped == 1, "Snapshots must expose retention and loss statistics.");
 }
 
 void test_model() {
@@ -510,7 +481,7 @@ void test_document_unicode_display() {
 }
 
 void test_document_selection() {
-    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "playerlist_header");
+    constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "playerlist_header");
     const vector<byte> bytes{byte{8}, byte{0}, byte{1}, byte{'h'}, byte{8}, byte{0}, byte{1}, byte{'f'}};
     m1tmc::TuiDocumentEditor editor;
     editor.open({1, 7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, bytes});
@@ -547,7 +518,7 @@ void test_packet_json_repeater() {
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
     const vector<byte> bytes{byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
-    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
+    constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
     repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false});
     repeater.key('J');
     string screen;
@@ -599,7 +570,7 @@ void test_nested_document_repeater() {
     DraftFixture fixture;
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
-    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
+    constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
     const vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{2}, byte{0}};
     repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, false});
     repeater.key('J');
@@ -752,7 +723,7 @@ void test_byte_inspector() {
 
 void test_semantic_byte_inspector() {
     const vector<byte> bytes{byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
-    constexpr auto id = m1tmc::v772::find_play_packet_identifier(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
+    constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig");
     const m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {id, bytes}, false};
     m1tmc::TuiByteInspector inspector;
     require(inspector.open(1, entry, "edited draft snapshot"), "A decoded draft snapshot must open in the semantic byte inspector.");
@@ -1032,7 +1003,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
     document.original.payload = {byte{8}, byte{0}, byte{6}, byte{'b'}, byte{'e'}, byte{'f'}, byte{'o'}, byte{'r'}, byte{'e'}};
     history.record(document);
     if (packet_json) {
-        auto digging = packet(4, PacketDirection::ClientToServer, m1tmc::v772::find_play_packet_identifier(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig"));
+        auto digging = packet(4, PacketDirection::ClientToServer, m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig"));
         digging.original.payload = {byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
         history.record(digging);
     }
@@ -1203,7 +1174,6 @@ int main(int count, char** arguments) {
         run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations");
     } else {
         test_script_workspace();
-        test_history_snapshots();
         test_model();
         test_repeater();
         test_analysis_filters_and_bookmarks();

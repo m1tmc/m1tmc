@@ -2,12 +2,14 @@
 
 #include "codec/VarInt.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <span>
 #include <vector>
 
 namespace m1tmc::test {
@@ -60,5 +62,37 @@ inline void append_nbt_tag(vector<byte>& bytes, unsigned int type, string_view n
         append_nbt_text(bytes, name);
     }
 }
+
+}
+
+namespace m1tmc::test::v772 {
+
+using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+using m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
+using m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+using std::int32_t;
+using std::size_t;
+using std::span;
+using std::string_view;
+
+consteval int32_t find_play_packet_identifier(span<const string_view> names, string_view name) {
+    for (size_t index = 0; index < names.size(); ++index) {
+        if (names[index] == name) {
+            return static_cast<int32_t>(index);
+        }
+    }
+    throw "Required Play packet is missing from the version definition";
+}
+
+inline constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "difficulty");
+inline constexpr int32_t SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "held_item_slot");
+inline constexpr int32_t CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "keep_alive");
+inline constexpr int32_t CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "custom_payload");
+inline constexpr int32_t CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "declare_commands");
+inline constexpr int32_t CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "tab_complete");
+inline constexpr int32_t SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "tab_complete");
+inline constexpr int32_t CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "system_chat");
+inline constexpr int32_t CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "open_window");
+inline constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "keep_alive");
 
 }

@@ -5,9 +5,9 @@
 #include <boost/asio/error.hpp>
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftCompression.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <array>
 #include <stdexcept>
@@ -30,8 +30,8 @@ using m1tmc::PacketDirection;
 using m1tmc::PacketWriteQueue;
 using m1tmc::PendingPacketWrite;
 using m1tmc::ProtocolState;
-using m1tmc::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER;
-using m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER;
+using m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
 using std::array;
 using std::byte;
 using std::int32_t;

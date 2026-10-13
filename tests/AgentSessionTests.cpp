@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 #include "agent/AgentKeyStore.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/local/stream_protocol.hpp>

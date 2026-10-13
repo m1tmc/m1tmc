@@ -1,5 +1,5 @@
 #include "app/ProxyApplication.hpp"
-#include "protocol/play/PlayPacketConsoleLogger.hpp"
+#include "app/PacketLogging.hpp"
 
 #include <csignal>
 #include <iostream>

@@ -3,7 +3,7 @@
 #include "research/FingerprintContext.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/status/StatusProtocolConstants.hpp"
+#include "protocol/status/StatusPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>

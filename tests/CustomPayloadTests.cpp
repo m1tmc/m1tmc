@@ -3,7 +3,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/PacketFieldEditor.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <stdexcept>
 
@@ -39,7 +39,7 @@ void text(vector<byte>& bytes, string_view value) {
 }
 
 MinecraftPacket packet(PacketDirection direction, string_view channel, string_view value) {
-    const auto names = direction == PacketDirection::ClientToServer ? span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES) : span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
+    const auto names = direction == PacketDirection::ClientToServer ? span<const string_view>(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES) : span<const string_view>(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
     vector<byte> bytes;
     text(bytes, channel);
     text(bytes, value);

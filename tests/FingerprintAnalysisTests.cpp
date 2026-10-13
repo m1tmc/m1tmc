@@ -3,8 +3,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -55,7 +54,7 @@ void custom(FingerprintCollector& collector, uint64_t session, string_view chann
     FingerprintSource source;
     source.session = session;
     source.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient};
-    source.packet_id = state == ProtocolState::Configuration ? m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    source.packet_id = state == ProtocolState::Configuration ? m1tmc::test::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     collector.record(payload, source);
 }
 

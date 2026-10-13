@@ -2,7 +2,7 @@
 #include "control/PacketCampaign.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "ui/TuiMutations.hpp"
 
 #include <nlohmann/json.hpp>
@@ -38,7 +38,7 @@ using m1tmc::parse_packet_campaign_options;
 using m1tmc::parse_packet_mutation_recipe;
 using m1tmc::save_packet_campaign_evidence;
 using m1tmc::serialize_packet_campaign_evidence;
-using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using nlohmann::json;
 using std::byte;
 using std::cout;
@@ -62,7 +62,7 @@ using std::chrono::steady_clock;
 
 PacketMutationBatch generated() {
     const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
-        {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
+        {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     const auto recipe = parse_packet_mutation_recipe("field slotId 0,1");
     const auto batch = generate_packet_mutations(source, *recipe);
     require(batch.has_value(), "Analysis fixture must generate.");

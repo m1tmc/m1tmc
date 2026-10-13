@@ -5,7 +5,8 @@
 #include "protocol/PacketValidation.hpp"
 
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
+#include "crypto/Crypto.hpp"
+#include "codec/Hex.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,12 +18,14 @@
 namespace m1tmc {
 
 using nlohmann::json;
+using std::as_bytes;
 using std::byte;
 using std::expected;
 using std::from_chars;
 using std::istringstream;
 using std::move;
 using std::size_t;
+using std::span;
 using std::string;
 using std::string_view;
 using std::to_string;
@@ -209,17 +212,12 @@ expected<string, string> batch_identity(const PacketMutationSource& source, cons
         {"offset", recipe.offset ? json(*recipe.offset) : json(nullptr)}
     };
     const string text = canonical.dump();
-    std::array<unsigned char, 32> digest{};
-    unsigned int length = 0;
-    if (EVP_Digest(text.data(), text.size(), digest.data(), &length, EVP_sha256(), nullptr) != 1 || length != digest.size()) {
+    const auto digest = sha256_digest(as_bytes(span(text.data(), text.size())));
+    if (!digest) {
         return unexpected("Could not calculate the mutation batch identity.");
     }
     string result;
-    constexpr string_view digits = "0123456789abcdef";
-    for (const auto value : digest) {
-        result += digits[value >> 4];
-        result += digits[value & 15];
-    }
+    append_hex(result, *digest);
     return result;
 }
 

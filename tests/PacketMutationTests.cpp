@@ -8,7 +8,7 @@
 #include "control/ExperimentScript.hpp"
 #include "control/ExperimentValue.hpp"
 #include "ui/TuiMutations.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -47,8 +47,8 @@ using m1tmc::parse_packet_mutations;
 using m1tmc::save_packet_mutations;
 using m1tmc::save_packet_mutation_script;
 using m1tmc::serialize_packet_mutations;
-using m1tmc::v772::find_play_packet_identifier;
-using m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
+using m1tmc::test::v772::find_play_packet_identifier;
+using m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES;
 using nlohmann::json;
 using std::byte;
 using std::size_t;
@@ -57,7 +57,7 @@ using std::string_view;
 using std::vector;
 
 PacketMutationSource slot() {
-    return {1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
+    return {1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
 }
 
 PacketMutationSource opaque(size_t bytes = 3) {

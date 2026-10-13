@@ -5,7 +5,7 @@
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -44,8 +44,8 @@ using m1tmc::describe_fingerprint_report;
 using m1tmc::encode_fingerprint_archive;
 using m1tmc::encode_varint;
 using m1tmc::make_fingerprint_archive;
-using m1tmc::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
-using m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
 using nlohmann::json;
 using std::byte;
 using std::int32_t;

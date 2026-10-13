@@ -1,6 +1,5 @@
 #include "agent/AgentKey.hpp"
 
-#include <openssl/evp.h>
 
 namespace m1tmc {
 
@@ -13,13 +12,11 @@ optional<AgentKeyFingerprint> fingerprint_agent_secret(span<const byte> encrypte
     if (encrypted_secret.empty()) {
         return nullopt;
     }
-    AgentKeyFingerprint fingerprint{};
-    unsigned int digest_bytes = 0;
-    const int result = EVP_Digest(encrypted_secret.data(), encrypted_secret.size(), reinterpret_cast<unsigned char*>(fingerprint.data()), &digest_bytes, EVP_sha256(), nullptr);
-    if (result != 1 || digest_bytes != fingerprint.size()) {
+    const auto fingerprint = sha256_digest(encrypted_secret);
+    if (!fingerprint) {
         return nullopt;
     }
-    return fingerprint;
+    return *fingerprint;
 }
 
 }

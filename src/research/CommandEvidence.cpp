@@ -3,16 +3,15 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
-#include <openssl/sha.h>
+#include "crypto/Crypto.hpp"
+#include "codec/Hex.hpp"
 
 #include <algorithm>
-#include <array>
 #include <limits>
 #include <stdexcept>
 
 namespace m1tmc {
 
-using std::array;
 using std::byte;
 using std::int32_t;
 using std::int64_t;
@@ -64,14 +63,12 @@ string read_text(const PacketField& field, const MinecraftPacket& packet) {
 }
 
 string payload_digest(const vector<byte>& payload) {
-    array<unsigned char, SHA256_DIGEST_LENGTH> hash{};
-    SHA256(reinterpret_cast<const unsigned char*>(payload.data()), payload.size(), hash.data());
-    constexpr string_view digits = "0123456789abcdef";
-    string result;
-    for (const auto value : hash) {
-        result += digits[value >> 4];
-        result += digits[value & 15];
+    const auto digest = sha256_digest(payload);
+    if (!digest) {
+        throw runtime_error("Could not fingerprint the command payload.");
     }
+    string result;
+    append_hex(result, *digest);
     return result;
 }
 

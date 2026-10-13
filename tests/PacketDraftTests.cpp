@@ -2,7 +2,7 @@
 #include "control/PacketDraftStore.hpp"
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <stdexcept>
 
@@ -19,7 +19,7 @@ using m1tmc::PacketHistory;
 using m1tmc::PacketHistoryEntry;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
-using m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
+using m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
 using std::byte;
 using std::string;
 using std::uint64_t;
@@ -131,9 +131,9 @@ void test_inspection_and_comparison() {
     require(describe_packet(entry.packet, entry.context).find("slotId: 2") != string::npos, "Inspection must decode held slot fields.");
     auto clientbound = entry.context;
     clientbound.direction = PacketDirection::ServerToClient;
-    const auto difficulty = describe_packet({m1tmc::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{3}, byte{1}}}, clientbound);
+    const auto difficulty = describe_packet({m1tmc::test::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{3}, byte{1}}}, clientbound);
     require(difficulty.contains("difficulty: hard") && difficulty.contains("difficultyLocked: true"), "Inspection must decode difficulty and lock state through the shared schema.");
-    require(describe_packet({m1tmc::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER, vector<byte>(8)}, clientbound).find("keepAliveId: 0") != string::npos, "Inspection must decode keep-alive IDs through the shared schema.");
+    require(describe_packet({m1tmc::test::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER, vector<byte>(8)}, clientbound).find("keepAliveId: 0") != string::npos, "Inspection must decode keep-alive IDs through the shared schema.");
     require(describe_packet({entry.packet.identifier, {byte{0}}}, entry.context).find("Structure: malformed") != string::npos, "Malformed typed packets must retain a clear decode status.");
     const auto opaque = describe_packet({0x7FFF, {}}, entry.context);
     require(opaque.find("Name: unknown") != string::npos && opaque.find("Hex: -") != string::npos, "Unknown packets must remain inspectable.");

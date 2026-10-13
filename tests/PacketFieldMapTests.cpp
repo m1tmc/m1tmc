@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "protocol/PacketFieldMap.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -37,7 +37,7 @@ using std::vector;
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 int32_t identifier(string_view name) {
-    const auto& names = m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
+    const auto& names = m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES;
     for (size_t index = 0; index < names.size(); ++index) {
         if (names[index] == name) {
             return static_cast<int32_t>(index);

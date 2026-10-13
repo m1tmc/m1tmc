@@ -1,4 +1,4 @@
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
 
 #include <openssl/evp.h>
 
@@ -87,6 +87,17 @@ expected<vector<byte>, CryptoError> AesCfb8Cipher::process(span<const byte> inpu
 
     output_data.resize(static_cast<size_t>(output_byte_count));
     return output_data;
+}
+
+
+expected<Sha256Digest, CryptoError> sha256_digest(span<const byte> bytes) {
+    Sha256Digest digest{};
+    unsigned int length = 0;
+    const int result = EVP_Digest(bytes.data(), bytes.size(), reinterpret_cast<unsigned char*>(digest.data()), &length, EVP_sha256(), nullptr);
+    if (result != 1 || length != digest.size()) {
+        return unexpected(CryptoError::DigestFailed);
+    }
+    return digest;
 }
 
 }

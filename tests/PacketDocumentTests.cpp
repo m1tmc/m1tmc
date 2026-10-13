@@ -3,7 +3,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketJsonEditor.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -37,7 +37,7 @@ constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 std::int32_t identifier(string_view name, PacketDirection direction = PacketDirection::ServerToClient) {
-    const auto names = direction == PacketDirection::ServerToClient ? std::span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES) : std::span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES);
+    const auto names = direction == PacketDirection::ServerToClient ? std::span<const string_view>(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES) : std::span<const string_view>(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES);
     for (size_t index = 0; index < names.size(); ++index) {
         if (names[index] == name) {
             return static_cast<std::int32_t>(index);

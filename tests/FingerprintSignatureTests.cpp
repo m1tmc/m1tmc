@@ -5,8 +5,7 @@
 #include "research/FingerprintComparison.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -72,7 +71,7 @@ MinecraftPacket tree(const vector<string>& roots) {
         payload.insert(payload.end(), data.begin(), data.end());
     }
     payload.push_back(byte{0});
-    return {m1tmc::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER, payload};
+    return {m1tmc::test::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER, payload};
 }
 
 FingerprintSource source(uint64_t session, int32_t packet, ProtocolState state = ProtocolState::Play, uint64_t sequence = 10) {
@@ -87,7 +86,7 @@ void roots(FingerprintCollector& collector, const vector<string>& names, uint64_
 void custom(FingerprintCollector& collector, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Play, uint64_t sequence = 20) {
     auto payload = encode_minecraft_string(channel);
     payload.insert(payload.end(), data.begin(), data.end());
-    collector.record(payload, source(7, state == ProtocolState::Play ? m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER, state, sequence));
+    collector.record(payload, source(7, state == ProtocolState::Play ? m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : m1tmc::test::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER, state, sequence));
 }
 
 const FingerprintFinding* find(const FingerprintReport& report, string_view key, string_view value, uint64_t session = 7) {
@@ -136,7 +135,7 @@ void test_names_and_suggestions() {
         response.push_back(byte{0});
     }
     FingerprintCollector suggestions;
-    suggestions.record(response, source(7, m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER));
+    suggestions.record(response, source(7, m1tmc::test::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER));
     const auto observed = analyze_fingerprint(suggestions.snapshot());
     require(observed.findings.size() == 3 && std::ranges::none_of(observed.findings, [](const auto& row) { return !row.signature_matches.empty(); }), "Uncorrelated autocomplete text may be player names or arguments and cannot identify plugins.");
 }

@@ -1,5 +1,4 @@
 #include "protocol/status/StatusPacketDecoder.hpp"
-#include "protocol/status/StatusProtocolConstants.hpp"
 
 #include "codec/PacketReader.hpp"
 

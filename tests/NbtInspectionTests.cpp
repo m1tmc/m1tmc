@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <bit>
 #include <stdexcept>
@@ -24,7 +24,7 @@ using std::string_view;
 using std::vector;
 
 auto decode(const vector<byte>& bytes, string_view name = "kick_disconnect") {
-    const auto& names = m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+    const auto& names = m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
     for (size_t id = 0; id < names.size(); ++id) {
         if (names[id] == name) {
             return decode_packet_structure({static_cast<std::int32_t>(id), bytes}, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ServerToClient});

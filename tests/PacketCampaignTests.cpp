@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "control/PacketCampaign.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "ui/TuiMutations.hpp"
 
 #include <algorithm>
@@ -49,7 +49,7 @@ using std::chrono::steady_clock;
 
 PacketMutationBatch generated(string_view specification = "field slotId 0,9,1,2") {
     const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
-        {m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
+        {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     const auto recipe = parse_packet_mutation_recipe(specification);
     require(recipe.has_value(), "Campaign fixture recipe must parse.");
     const auto batch = generate_packet_mutations(source, *recipe);

@@ -10,7 +10,7 @@
 #include "control/PacketInterception.hpp"
 #include "control/PacketReplacement.hpp"
 #include "control/SessionSnapshot.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/PacketContext.hpp"

@@ -5,7 +5,7 @@
 #include "control/PacketInjection.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftCompression.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
+#include "crypto/Crypto.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 
 #include <array>

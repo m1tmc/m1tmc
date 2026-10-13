@@ -1,6 +1,8 @@
 #pragma once
 
 
+#include "protocol/ProtocolVersion.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -221,27 +223,16 @@ inline constexpr array<string_view, 0x42> SERVERBOUND_PLAY_PACKET_NAMES{
     "custom_click_action"
 };
 
+inline constexpr std::int32_t CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER = 0x01;
+inline constexpr std::int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
 
-consteval int32_t find_play_packet_identifier(span<const string_view> names, string_view name) {
-    for (size_t index = 0; index < names.size(); ++index) {
-        if (names[index] == name) {
-            return static_cast<int32_t>(index);
-        }
-    }
-    throw "Required Play packet is missing from the version definition";
-}
-
-inline constexpr int32_t CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "difficulty");
-inline constexpr int32_t SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "held_item_slot");
-inline constexpr int32_t CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "keep_alive");
-inline constexpr int32_t CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "custom_payload");
-inline constexpr int32_t CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "declare_commands");
-inline constexpr int32_t CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "tab_complete");
-inline constexpr int32_t SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "tab_complete");
-inline constexpr int32_t CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "system_chat");
-inline constexpr int32_t CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "open_window");
-inline constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "keep_alive");
-
-
+inline constexpr LoginPacketIdentifiers LOGIN_PACKET_IDENTIFIERS{
+    .start = 0x00,
+    .encryption_response = 0x01,
+    .encryption_request = 0x01,
+    .success = 0x02,
+    .acknowledged = 0x03,
+    .set_compression = 0x03
+};
 
 }

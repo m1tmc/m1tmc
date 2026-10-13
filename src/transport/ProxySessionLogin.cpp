@@ -1,6 +1,7 @@
 #include "transport/ProxySession.hpp"
 
 #include "protocol/login/LoginPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -14,16 +15,6 @@ using std::int32_t;
 using std::move;
 using std::osyncstream;
 
-namespace {
-
-constexpr int32_t LOGIN_START_PACKET_IDENTIFIER = 0x00;
-constexpr int32_t LOGIN_ENCRYPTION_PACKET_IDENTIFIER = 0x01;
-constexpr int32_t LOGIN_SUCCESS_PACKET_IDENTIFIER = 0x02;
-constexpr int32_t LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER = 0x03;
-constexpr int32_t SET_COMPRESSION_PACKET_IDENTIFIER = 0x03;
-
-}
-
 void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
     if (!packet_identifier) {
@@ -32,24 +23,28 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
         return;
     }
 
-    switch (*packet_identifier) {
-        case LOGIN_START_PACKET_IDENTIFIER:
-            inspect_login_start(frame);
-            return;
-        case LOGIN_ENCRYPTION_PACKET_IDENTIFIER:
-            inspect_encryption_response(frame);
-            return;
-        case LOGIN_ACKNOWLEDGED_PACKET_IDENTIFIER:
-            inspect_login_acknowledged(frame);
-            return;
-        default:
-            osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
-            return;
+    const auto identifiers = get_login_packet_identifiers({client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer});
+    if (!identifiers) {
+        handle_inspection_failure();
+        return;
     }
+    if (*packet_identifier == identifiers->start) {
+        inspect_login_start(frame);
+        return;
+    }
+    if (*packet_identifier == identifiers->encryption_response) {
+        inspect_encryption_response(frame);
+        return;
+    }
+    if (*packet_identifier == identifiers->acknowledged) {
+        inspect_login_acknowledged(frame);
+        return;
+    }
+    osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
 }
 
 void ProxySession::inspect_login_start(const MinecraftFrame& frame) {
-    const auto login_start = decode_login_start_packet(frame.packet_data);
+    const auto login_start = decode_login_start_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer});
     if (!login_start) {
         osyncstream(cout) << "Client -> server Login Start was malformed.\n";
         handle_inspection_failure();
@@ -73,7 +68,7 @@ void ProxySession::inspect_encryption_response(const MinecraftFrame& frame) {
         return;
     }
 
-    const auto response = decode_encryption_response_packet(frame.packet_data);
+    const auto response = decode_encryption_response_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer});
     if (!response) {
         osyncstream(cout) << "Client -> server Encryption Response was malformed.\n";
         handle_inspection_failure();
@@ -150,7 +145,7 @@ void ProxySession::inspect_login_acknowledged(const MinecraftFrame& frame) {
         handle_inspection_failure();
         return;
     }
-    if (frame.packet_data.size() != 1) {
+    if (!decode_login_acknowledged_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer})) {
         osyncstream(cout) << "Client -> server Login Acknowledged was malformed.\n";
         handle_inspection_failure();
         return;
@@ -170,19 +165,23 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
         return;
     }
 
-    switch (*packet_identifier) {
-        case LOGIN_ENCRYPTION_PACKET_IDENTIFIER:
-            inspect_encryption_request(frame);
-            return;
-        case SET_COMPRESSION_PACKET_IDENTIFIER:
-            inspect_set_compression(frame);
-            return;
-        case LOGIN_SUCCESS_PACKET_IDENTIFIER:
-            login_success_received = true;
-            osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
-            return;
-        default:
-            return;
+    const auto identifiers = get_login_packet_identifiers({client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
+    if (!identifiers) {
+        handle_inspection_failure();
+        return;
+    }
+    if (*packet_identifier == identifiers->encryption_request) {
+        inspect_encryption_request(frame);
+        return;
+    }
+    if (*packet_identifier == identifiers->set_compression) {
+        inspect_set_compression(frame);
+        return;
+    }
+    if (*packet_identifier == identifiers->success) {
+        login_success_received = true;
+        osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
+        return;
     }
 }
 
@@ -193,7 +192,7 @@ void ProxySession::inspect_encryption_request(const MinecraftFrame& frame) {
         return;
     }
 
-    const auto request = decode_encryption_request_packet(frame.packet_data);
+    const auto request = decode_encryption_request_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
     if (!request) {
         osyncstream(cout) << "Server -> client Encryption Request was malformed.\n";
         handle_inspection_failure();
@@ -221,7 +220,7 @@ void ProxySession::inspect_set_compression(const MinecraftFrame& frame) {
         return;
     }
 
-    const auto set_compression = decode_set_compression_packet(frame.packet_data);
+    const auto set_compression = decode_set_compression_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
     if (!set_compression) {
         osyncstream(cout) << "Server -> client Set Compression was malformed.\n";
         handle_inspection_failure();

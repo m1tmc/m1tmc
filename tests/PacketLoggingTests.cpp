@@ -1,5 +1,5 @@
 #include "TestSupport.hpp"
-#include "protocol/play/PlayPacketLogging.hpp"
+#include "app/PacketLogging.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <stdexcept>

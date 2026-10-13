@@ -3,7 +3,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TuiRepeater.hpp"
 #include "ui/TerminalUi.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
 #include <boost/asio/steady_timer.hpp>
@@ -38,7 +38,7 @@ using m1tmc::SessionSnapshot;
 using m1tmc::TerminalUi;
 using m1tmc::TuiEntities;
 using m1tmc::TuiRepeater;
-using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using boost::asio::io_context;
 using boost::asio::steady_timer;
 using std::ranges::all_of;

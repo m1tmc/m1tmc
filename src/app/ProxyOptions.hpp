@@ -1,7 +1,7 @@
 #pragma once
 
 #include "capture/PlayPacketCaptureOptions.hpp"
-#include "transport/PlayLogMode.hpp"
+#include "app/PacketLogging.hpp"
 #include "transport/ProxyMode.hpp"
 
 #include <boost/asio/ip/tcp.hpp>

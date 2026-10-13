@@ -4,7 +4,7 @@
 #include "research/FingerprintComparison.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -38,11 +38,11 @@ using m1tmc::describe_fingerprint_packet;
 using m1tmc::encode_fingerprint_archive;
 using m1tmc::encode_varint;
 using m1tmc::make_fingerprint_archive;
-using m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
-using m1tmc::v772::CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER;
-using m1tmc::v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER;
-using m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
-using m1tmc::v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+using m1tmc::test::v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
 using nlohmann::json;
 using std::byte;
 using std::int32_t;
@@ -217,7 +217,7 @@ void test_utf16_and_original_events() {
         } else if (kind == 2) {
             event.interception = PlayPacketInterception{2, "held", 1, 5};
         } else {
-            event.original.identifier = m1tmc::v772::SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
+            event.original.identifier = m1tmc::test::v772::SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
             event.interception = PlayPacketInterception{2, "script_replaced", 0, 0, query};
         }
         originals.record_play(event, 1);

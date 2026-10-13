@@ -35,7 +35,7 @@ void test_payload_validation() {
         require(!validate_play_packet({0x0a, payload}, S2C), "Invalid enum values, booleans and lengths must be rejected.");
     }
     for (const auto context : {C2S, S2C}) {
-        const auto id = *m1tmc::get_play_packet_identifier("keep_alive", context);
+        const auto id = context.direction == PacketDirection::ClientToServer ? m1tmc::test::v772::SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER : m1tmc::test::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
         for (std::size_t size : {0, 7, 8, 9}) {
             require(validate_play_packet({id, vector<byte>(size)}, context).has_value() == (size == 8), "Keep-alive layouts must consume exactly eight bytes in either direction.");
         }

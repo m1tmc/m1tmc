@@ -36,7 +36,7 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
     session = number;
     source = draft;
     visible = true;
-    recipe_text = "bytes 16 772";
+    recipe_text = DEFAULT_RECIPE;
     run_options = PacketCampaignOptions{};
     run_options.response_ms = DEFAULT_CAMPAIGN_RESPONSE_MS;
     configured_options = false;
@@ -50,8 +50,8 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
         "field slotId -1,0,1,8,9\n"
         "field x -1,0,1,100.5\n"
         "field flags.onGround false,true\n"
-        "bytes 16 772\n"
-        "bytes 16 772 1\n"
+        "bytes 16 0\n"
+        "bytes 16 0 1\n"
         "\n"
         "Each case starts from the same source snapshot. Byte cases xor one payload byte; packet ID, direction and protocol state stay unchanged.\n"
         "\n"

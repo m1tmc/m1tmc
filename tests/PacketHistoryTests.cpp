@@ -26,9 +26,45 @@ PlayPacketEvent event(uint64_t sequence, std::size_t size) {
     return result;
 }
 
+void test_history_snapshots() {
+    const auto packet = [](uint64_t sequence, PacketDirection direction, std::int32_t identifier, std::size_t bytes = 2) {
+        auto result = event(sequence, bytes);
+        result.original.context.direction = direction;
+        result.original.identifier = identifier;
+        return result;
+    };
+    PacketHistory history(1000, 16 * 1024 * 1024);
+    for (std::uint64_t sequence = 1; sequence <= 150; ++sequence) {
+        history.record(packet(sequence, PacketDirection::ClientToServer, 0x34));
+    }
+    auto frozen = history.snapshot({});
+    require(frozen.entries.size() == 100 && frozen.entries.front().sequence == 150 && frozen.entries.back().sequence == 51, "Snapshot must keep at most 100 newest matching packets.");
+    history.record(packet(151, PacketDirection::ServerToClient, 0x0a));
+    require(frozen.entries.front().sequence == 150, "Frozen snapshot must not change with new traffic.");
+    frozen.entries.front().packet.payload[0] = byte{5};
+    require(history.find(150)->packet.payload[0] == byte{0}, "Snapshots must own their payloads.");
+    require(history.snapshot({PacketDirection::ServerToClient, {}}).entries.size() == 1, "Direction-only filtering should work.");
+    require(history.snapshot({{}, 0x0a}).entries.size() == 1, "ID-only filtering should work.");
+    require(history.snapshot({PacketDirection::ClientToServer, 0x0a}).entries.empty(), "Direction and ID filters must combine with AND.");
+    PacketHistory large;
+    for (std::uint64_t sequence = 1; sequence <= 25; ++sequence) {
+        large.record(packet(sequence, PacketDirection::ClientToServer, 99, 65536));
+    }
+    require(large.snapshot({}).entries.size() == 16, "Snapshots must retain at most 1 MiB of payloads.");
+    PacketHistory evicting(1, 2);
+    evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
+    const auto stable = evicting.snapshot({});
+    evicting.record(packet(2, PacketDirection::ClientToServer, 0x34));
+    evicting.record(packet(3, PacketDirection::ClientToServer, 0x34, 65537));
+    require(stable.entries.front().sequence == 1, "Eviction must not invalidate a displayed snapshot.");
+    const auto stats = evicting.snapshot({});
+    require(stats.retained == 1 && stats.retained_bytes == 2 && stats.evicted == 1 && stats.skipped == 1, "Snapshots must expose retention and loss statistics.");
+}
+
 }
 
 int main() {
+    test_history_snapshots();
     PacketHistory history(2, 4);
     auto decision = event(99, 0);
     decision.interception = m1tmc::PlayPacketInterception{1, "held", 1, 4};

@@ -86,9 +86,9 @@ void TuiInterception::open(const PacketHistoryEntry* selected) {
     visible = true;
     cancel_input();
     if (selected) {
-        rule = selector(selected->context.direction, selected->packet.identifier) + " 30000";
+        rule = selector(selected->context.direction, selected->packet.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
     } else if (workspace.armed || workspace.held) {
-        rule = selector(workspace.direction, workspace.identifier) + " 30000";
+        rule = selector(workspace.direction, workspace.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
     }
     message = "a configures a one-shot rule. Nothing armed by opening this screen.";
 }
@@ -292,7 +292,7 @@ void TuiInterception::key(unsigned char value) {
             input_overflow = false;
             input = rule;
             editing = InterceptionAction::Arm;
-            message = "Enter direction, packet ID, and optional timeout in milliseconds (100..30000).";
+            message = "Enter direction, packet ID, and optional timeout in milliseconds (" + to_string(MINIMUM_INTERCEPTION_TIMEOUT_MS) + ".." + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS) + ").";
         }
     } else if (value == 'f') {
         confirm(InterceptionAction::Forward);

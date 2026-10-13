@@ -1,6 +1,6 @@
 #pragma once
 
-#include "crypto/MinecraftSharedSecret.hpp"
+#include "crypto/Crypto.hpp"
 
 #include <array>
 #include <cstddef>
@@ -10,9 +10,7 @@
 
 namespace m1tmc {
 
-inline constexpr std::size_t AGENT_KEY_FINGERPRINT_BYTE_COUNT = 32;
-
-using AgentKeyFingerprint = std::array<std::byte, AGENT_KEY_FINGERPRINT_BYTE_COUNT>;
+using AgentKeyFingerprint = Sha256Digest;
 
 struct AgentKey {
     std::uint64_t process_identifier;

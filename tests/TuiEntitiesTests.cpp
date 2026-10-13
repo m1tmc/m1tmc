@@ -2,7 +2,7 @@
 #include "ui/TuiEntities.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -50,7 +50,7 @@ void varint(vector<byte>& output, int32_t value) {
 }
 
 PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload) {
-    const auto& names = m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+    const auto& names = m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
     const auto found = std::ranges::find(names, name);
     require(found != names.end(), "Fixture packet must exist in protocol 772.");
     PlayPacketEvent event;

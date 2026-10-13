@@ -223,31 +223,6 @@ void describe_payload_hex(ostringstream& output, const vector<std::byte>& payloa
 
 }
 
-string describe_fingerprint(const FingerprintSnapshot& snapshot) {
-    if (!snapshot.enabled) {
-        return "Fingerprint collection is disabled. Start with --tui on before connecting.";
-    }
-    ostringstream output;
-    output << "Passive server evidence; advertised values, observed channels and commands are not verified plugin identities or versions.\n";
-    output << snapshot.entries.size() << " matching rows; " << snapshot.stats.evidence << " retained, " << snapshot.stats.payload_bytes << " sample payload bytes, " << snapshot.stats.evicted_evidence << " evicted.\n";
-    output << "Relevant packets=" << snapshot.stats.relevant_packets << " malformed=" << snapshot.stats.malformed_packets << " skipped=" << snapshot.stats.skipped_packets << " rejected signals=" << snapshot.stats.rejected_signals << " (collector totals).\n";
-    output << "Autocomplete requests=" << snapshot.stats.requests_observed << " expired/evicted=" << snapshot.stats.requests_evicted << " unmatched replies=" << snapshot.stats.responses_unmatched << ". Request samples count toward the retained byte budget.\n";
-    for (const auto& entry : snapshot.entries) {
-        output << entry.id << ' ' << fingerprint_signal_name(entry.signal) << '=' << json(entry.value).dump() << " observations=" << entry.observations << '\n';
-        describe_source(output, "first", entry.first);
-        if (entry.observations > 1) {
-            describe_source(output, "last", entry.last);
-        }
-        if (entry.request) {
-            describe_source(output, "first matched request", entry.request->source);
-        }
-    }
-    if (snapshot.entries.empty()) {
-        output << "No retained evidence matches. Status evidence requires a server-list ping through this proxy.\n";
-    }
-    return output.str();
-}
-
 string describe_fingerprint_report(const FingerprintReport& report) {
     if (!report.enabled) {
         return "Fingerprint collection is disabled. Start with --tui on before connecting.";

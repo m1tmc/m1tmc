@@ -14,7 +14,7 @@ vector<string> TuiWorkspace::help_lines() const {
     if (mutations.visible) {
         lines.insert(lines.end(), {
             "Mutation previews",
-            "g: recipe; field slotId 0,1,8,9 or bytes 16 772 [offset].",
+            "g: recipe; field slotId 0,1,8,9 or bytes 16 0 [offset].",
             "j/k: cases. [ ]: details. u: read-only candidate bytes.",
             "d: copy a valid case to an unsent draft. F2 opens drafts.",
             "w: save JSON. S: save script. These actions send nothing.",

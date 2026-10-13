@@ -31,7 +31,7 @@ void test_finish_configuration() {
         byte{0x03}
     };
 
-    const auto result = decode_finish_configuration_packet(packet_data);
+    const auto result = decode_finish_configuration_packet(packet_data, {772, m1tmc::ProtocolState::Configuration, m1tmc::PacketDirection::ClientToServer});
 
     require(result.has_value(), "Valid Finish Configuration should decode.");
 }
@@ -41,7 +41,7 @@ void test_finish_configuration_rejects_wrong_identifier() {
         byte{0x02}
     };
 
-    const auto result = decode_finish_configuration_packet(packet_data);
+    const auto result = decode_finish_configuration_packet(packet_data, {772, m1tmc::ProtocolState::Configuration, m1tmc::PacketDirection::ClientToServer});
 
     require(!result.has_value(), "Wrong Finish Configuration identifier should be rejected.");
 }
@@ -52,7 +52,7 @@ void test_finish_configuration_rejects_trailing_data() {
         byte{0x00}
     };
 
-    const auto result = decode_finish_configuration_packet(packet_data);
+    const auto result = decode_finish_configuration_packet(packet_data, {772, m1tmc::ProtocolState::Configuration, m1tmc::PacketDirection::ClientToServer});
 
     require(!result.has_value(), "Finish Configuration with trailing data should be rejected.");
 }

@@ -10,6 +10,9 @@
 
 namespace {
 
+constexpr m1tmc::PacketContext C2S{772, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer};
+constexpr m1tmc::PacketContext S2C{772, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ServerToClient};
+
 using m1tmc::test::require;
 using m1tmc::decode_encryption_request_packet;
 using m1tmc::decode_encryption_response_packet;
@@ -43,7 +46,7 @@ void test_login_start() {
         packet_data.push_back(byte{static_cast<unsigned char>(byte_value)});
     }
 
-    const auto result = decode_login_start_packet(packet_data);
+    const auto result = decode_login_start_packet(packet_data, C2S);
 
     require(result.has_value(), "Valid Login Start should decode.");
     require(result->username == "Player", "Login Start username should decode correctly.");
@@ -58,7 +61,7 @@ void test_encryption_request() {
     append_byte_array(packet_data, {byte{0x04}, byte{0x05}, byte{0x06}, byte{0x07}});
     packet_data.push_back(byte{0x01});
 
-    const auto result = decode_encryption_request_packet(packet_data);
+    const auto result = decode_encryption_request_packet(packet_data, S2C);
 
     require(result.has_value(), "Valid Encryption Request should decode.");
     require(result->server_identifier.empty(), "Encryption Request server identifier should decode.");
@@ -72,7 +75,7 @@ void test_encryption_response() {
     append_byte_array(packet_data, {byte{0x01}, byte{0x02}, byte{0x03}});
     append_byte_array(packet_data, {byte{0x04}, byte{0x05}});
 
-    const auto result = decode_encryption_response_packet(packet_data);
+    const auto result = decode_encryption_response_packet(packet_data, C2S);
 
     require(result.has_value(), "Valid Encryption Response should decode.");
     require(result->encrypted_shared_secret.size() == 3, "Encrypted shared secret should decode.");
@@ -85,7 +88,7 @@ void test_set_compression() {
     const vector<byte> encoded_threshold = encode_varint(256);
     packet_data.insert(packet_data.end(), encoded_threshold.begin(), encoded_threshold.end());
 
-    const auto result = decode_set_compression_packet(packet_data);
+    const auto result = decode_set_compression_packet(packet_data, S2C);
 
     require(result.has_value(), "Valid Set Compression should decode.");
     require(result->threshold == 256, "Set Compression threshold should decode correctly.");
@@ -98,7 +101,7 @@ void test_set_compression_rejects_trailing_data() {
     packet_data.insert(packet_data.end(), encoded_threshold.begin(), encoded_threshold.end());
     packet_data.push_back(byte{0x00});
 
-    const auto result = decode_set_compression_packet(packet_data);
+    const auto result = decode_set_compression_packet(packet_data, S2C);
 
     require(!result.has_value(), "Set Compression with trailing data should be rejected.");
 }
@@ -109,10 +112,29 @@ void test_set_compression_preserves_negative_threshold() {
     const vector<byte> encoded_threshold = encode_varint(-1);
     packet_data.insert(packet_data.end(), encoded_threshold.begin(), encoded_threshold.end());
 
-    const auto result = decode_set_compression_packet(packet_data);
+    const auto result = decode_set_compression_packet(packet_data, S2C);
 
     require(result.has_value(), "Negative Set Compression threshold should decode as a wire value.");
     require(result->threshold == -1, "Negative Set Compression threshold should be preserved.");
+}
+
+void test_context_and_acknowledgement() {
+    const std::vector<std::byte> acknowledged{std::byte{3}};
+    require(m1tmc::decode_login_acknowledged_packet(acknowledged, C2S).has_value(), "A client acknowledgement must validate its version, direction and empty payload.");
+    require(m1tmc::decode_login_acknowledged_packet(std::vector<std::byte>{std::byte{0x83}, std::byte{0}}, C2S).has_value(), "An otherwise valid VarInt identifier must not assume a single-byte encoding.");
+    for (const auto& bytes : std::vector<std::vector<std::byte>>{{}, {std::byte{2}}, {std::byte{3}, std::byte{0}}}) {
+        require(!m1tmc::decode_login_acknowledged_packet(bytes, C2S), "Missing, wrong and trailing acknowledgement data must be rejected.");
+    }
+    for (auto context : {C2S, S2C}) {
+        context.protocol_version = 773;
+        require(!m1tmc::decode_login_start_packet({}, context) && !m1tmc::decode_encryption_request_packet({}, context)
+            && !m1tmc::decode_encryption_response_packet({}, context) && !m1tmc::decode_set_compression_packet({}, context)
+            && !m1tmc::decode_login_acknowledged_packet(acknowledged, context), "Unknown protocols must not borrow the bundled Login layout.");
+        context.protocol_version = 772;
+        context.state = m1tmc::ProtocolState::Play;
+        require(!m1tmc::decode_login_acknowledged_packet(acknowledged, context), "The same ID in Play must not change the Login state.");
+    }
+    require(!m1tmc::decode_login_acknowledged_packet(acknowledged, S2C), "Server traffic must not be interpreted as a client acknowledgement.");
 }
 
 }
@@ -124,5 +146,6 @@ int main() {
     test_set_compression();
     test_set_compression_rejects_trailing_data();
     test_set_compression_preserves_negative_threshold();
+    test_context_and_acknowledgement();
     return 0;
 }

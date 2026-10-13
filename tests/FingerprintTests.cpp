@@ -1,15 +1,13 @@
 #include "TestSupport.hpp"
 #include "research/FingerprintCollector.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "control/FingerprintInspection.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
-#include "crypto/AesCfb8Cipher.hpp"
-#include "protocol/status/StatusProtocolConstants.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "crypto/Crypto.hpp"
+#include "protocol/status/StatusPacketDecoder.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -41,8 +39,8 @@ using m1tmc::decode_compressed_packet;
 using m1tmc::encode_compressed_packet;
 using m1tmc::encode_minecraft_frame;
 using m1tmc::encode_varint;
-using m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
-using m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+using m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
 using std::byte;
 using std::cerr;
 using std::cout;
@@ -303,14 +301,6 @@ void test_frames_compression_and_encryption() {
     require(collector.snapshot().stats.malformed_packets == 1, "Incomplete IDs must not enter the collector.");
 }
 
-void test_output() {
-    FingerprintCollector collector;
-    collector.record(custom("minecraft:brand", encode_minecraft_string("Paper\n\033[31m")), source(ProtocolState::Configuration));
-    const auto output = m1tmc::describe_fingerprint(collector.snapshot());
-    require(output.find("Paper\\n\\u001b[31m") != string::npos && output.find('\033') == string::npos, "Server strings must be escaped for terminal display.");
-    require(output.find("not verified plugin") != string::npos && output.find("state=configuration s2c protocol=772 id=0x1") != string::npos, "Output must expose evidence provenance without claiming confirmed plugins.");
-    require(m1tmc::describe_fingerprint({}).find("disabled") != string::npos, "Disabled collection must be distinguishable from no evidence.");
-}
 
 }
 
@@ -326,8 +316,7 @@ int main() {
         test_limits_and_owned_samples();
         test_channel_and_value_limits();
         test_frames_compression_and_encryption();
-        test_output();
-        cout << "Fingerprint tests passed.\n";
+            cout << "Fingerprint tests passed.\n";
         return 0;
     } catch (const exception& error) {
         cerr << error.what() << '\n';

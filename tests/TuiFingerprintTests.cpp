@@ -4,8 +4,7 @@
 #include "ui/TerminalUi.hpp"
 #include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -89,9 +88,9 @@ FingerprintSource source(ProtocolState state, uint64_t session, uint64_t sequenc
     if (state == ProtocolState::Status) {
         result.packet_id = 0;
     } else if (state == ProtocolState::Configuration) {
-        result.packet_id = m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+        result.packet_id = m1tmc::test::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     } else {
-        result.packet_id = m1tmc::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+        result.packet_id = m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     }
     result.timestamp_unix_us = static_cast<int64_t>(100 + sequence);
     if (state == ProtocolState::Play) {
@@ -183,14 +182,14 @@ void add_completion_fixture(Fixture& fixture) {
     query.insert(query.end(), input.begin(), input.end());
     auto request = source(ProtocolState::Play, 2, 960);
     request.context.direction = PacketDirection::ClientToServer;
-    request.packet_id = m1tmc::v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    request.packet_id = m1tmc::test::v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
     fixture.collector.record(query, request);
     vector<byte> reply{byte{7}, byte{1}, byte{2}, byte{1}};
     const auto value = text("vulcan");
     reply.insert(reply.end(), value.begin(), value.end());
     reply.push_back(byte{0});
     auto response = source(ProtocolState::Play, 2, 961);
-    response.packet_id = m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    response.packet_id = m1tmc::test::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
     fixture.collector.record(reply, response);
 }
 
@@ -238,7 +237,7 @@ void add_command_fixture(Fixture& fixture) {
     tree.insert(tree.end(), home.begin(), home.end());
     tree.push_back(byte{0});
     auto provenance = source(ProtocolState::Play, 2, 950);
-    provenance.packet_id = m1tmc::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
+    provenance.packet_id = m1tmc::test::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
     fixture.collector.record(tree, provenance);
     vector<byte> response{byte{7}, byte{1}, byte{0}, byte{2}};
     for (const string_view suggestion : {"vulcan", "Alice"}) {
@@ -247,7 +246,7 @@ void add_command_fixture(Fixture& fixture) {
         response.push_back(byte{0});
     }
     provenance.play_sequence = 951;
-    provenance.packet_id = m1tmc::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    provenance.packet_id = m1tmc::test::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
     fixture.collector.record(response, provenance);
 }
 
