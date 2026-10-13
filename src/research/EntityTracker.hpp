@@ -115,7 +115,7 @@ private:
     void record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
-    void record_spawn(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void record_spawn(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     EntityTrackerStats stats() const;
 

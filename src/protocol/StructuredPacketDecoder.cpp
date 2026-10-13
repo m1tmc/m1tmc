@@ -171,13 +171,18 @@ public:
         }
         field.type = kind;
 
-        if (!parameters) {
-            const json* alias = find_alias(kind);
-            if (alias && *alias != "native") {
-                auto expanded = read(*alias, field.name, symbols, depth + 1);
-                expanded.type = kind + " / " + expanded.type;
-                return expanded;
+        const json* alias = find_alias(kind);
+        if (alias && *alias != "native") {
+            json instantiated;
+            const json* expanded_definition = alias;
+            if (parameters) {
+                instantiated = *alias;
+                substitute_parameters(instantiated, *parameters);
+                expanded_definition = &instantiated;
             }
+            auto expanded = read(*expanded_definition, field.name, symbols, depth + 1);
+            expanded.type = kind + " / " + expanded.type;
+            return expanded;
         }
 
         if (kind == "container" && parameters) {
@@ -188,6 +193,8 @@ public:
             read_switch(field, *parameters, symbols, depth);
         } else if (kind == "option" && parameters) {
             read_option(field, *parameters, symbols, depth);
+        } else if (kind == "entityMetadataLoop" && parameters) {
+            read_metadata(field, *parameters, symbols, depth);
         } else if ((kind == "array" || kind == "buffer" || kind == "pstring") && parameters) {
             read_sized_field(field, kind, *parameters, symbols, depth);
         } else if (kind == "bitflags" && parameters) {
@@ -274,6 +281,19 @@ public:
     string message;
 
 private:
+    void substitute_parameters(json& definition, const json& parameters) {
+        if (definition.is_string()) {
+            const auto& value = definition.get_ref<const string&>();
+            if (value.starts_with('$') && parameters.is_object() && parameters.contains(value.substr(1))) {
+                definition = parameters.at(value.substr(1));
+            }
+        } else if (definition.is_array() || definition.is_object()) {
+            for (auto& child : definition) {
+                substitute_parameters(child, parameters);
+            }
+        }
+    }
+
     const json* find_alias(const string& name) const {
         if (direction_types.contains(name)) {
             return &direction_types.at(name);
@@ -292,6 +312,11 @@ private:
         for (const auto& definition : parameters) {
             auto child = read(definition.at("type"), definition.value("name", string{"anonymous"}), symbols, depth + 1);
             bind(symbols, child.name, child);
+            if (definition.value("anon", false)) {
+                for (const auto& member : child.children) {
+                    bind(symbols, member.name, member);
+                }
+            }
             field.children.push_back(move(child));
             if (stopped) {
                 break;
@@ -340,6 +365,34 @@ private:
         if (!stopped && enabled) {
             field.children.push_back(read(definition, "value", symbols, depth + 1));
         }
+    }
+
+    void read_metadata(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
+        const auto terminator = parameters.at("endVal").get<unsigned int>();
+        if (terminator > 255) {
+            fail(StructuredDecodeStatus::Partial, "Unsupported metadata terminator");
+            return;
+        }
+        size_t entries = 0;
+        while (!stopped && available(1)) {
+            if (to_integer<unsigned int>(bytes[position]) == terminator) {
+                auto end = read("u8", "terminator", symbols, depth + 1);
+                end.encoding.reset();
+                field.children.push_back(move(end));
+                break;
+            }
+            if (entries >= limits.entries) {
+                fail(StructuredDecodeStatus::Partial, "Entity metadata inspection limit reached");
+                break;
+            }
+            const size_t start = position;
+            field.children.push_back(read(parameters.at("type"), "[" + to_string(entries) + "]", symbols, depth + 1));
+            if (!stopped && position == start) {
+                fail(StructuredDecodeStatus::Partial, "Entity metadata entry consumed no bytes");
+            }
+            ++entries;
+        }
+        field.value = to_string(entries) + " entries";
     }
 
     optional<size_t> read_count(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {

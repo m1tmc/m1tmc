@@ -91,7 +91,7 @@ vector<string> TuiWorkspace::help_lines() const {
             case Page::Scripts:
                 lines.insert(lines.end(), {
                     "Saved scripts",
-                    "First line: protocol 772. Older scripts default to 772.",
+                    "First line: protocol <number>. Older scripts default to 772.",
                     "n: new. e: edit. f: files. Enter: load. t: execution trace.",
                     "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
                     "r: run the saved buffer on the selected session. x: stop.",

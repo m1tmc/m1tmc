@@ -18,7 +18,7 @@ enum class CompletionTarget {
 };
 
 struct CompletionRequest {
-    std::int32_t transaction;
+    std::optional<std::int32_t> transaction;
     std::string input;
 };
 

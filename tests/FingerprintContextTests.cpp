@@ -405,6 +405,114 @@ void test_archive_validation_and_comparison() {
     require(comparison && std::ranges::all_of(comparison->changes, [](const auto& row) { return row.change == FingerprintChangeKind::Unchanged; }), "Transaction IDs, local sequences and source-session numbers must not create semantic differences.");
 }
 
+void test_versioned_completions() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const int32_t protocol = definition.version;
+        const m1tmc::PacketContext client{protocol, ProtocolState::Play, PacketDirection::ClientToServer};
+        const m1tmc::PacketContext server{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        MinecraftPacket query{m1tmc::test::play_packet_identifier(protocol, client.direction, "tab_complete"), {}};
+        if (protocol >= 393) {
+            append_varint(query.payload, 7);
+        }
+        encode_string(query.payload, "/vu");
+        if (protocol == 47) {
+            query.payload.push_back(byte{0});
+        } else if (protocol > 47 && protocol < 393) {
+            query.payload.insert(query.payload.end(), 2, byte{0});
+        }
+        MinecraftPacket answer{m1tmc::test::play_packet_identifier(protocol, server.direction, "tab_complete"), {}};
+        if (protocol >= 393) {
+            answer.payload.insert(answer.payload.end(), {byte{7}, byte{1}, byte{2}});
+        }
+        answer.payload.push_back(byte{1});
+        encode_string(answer.payload, "vulcan");
+        if (protocol >= 393) {
+            answer.payload.push_back(byte{0});
+        }
+        const auto input = m1tmc::decode_completion_request(query, client);
+        const auto commands = m1tmc::decode_command_evidence(answer, server);
+        require(input && input->input == "/vu" && input->transaction.has_value() == (protocol >= 393), "Requests must follow the selected wire layout without fabricating legacy transaction IDs.");
+        require(commands.status == m1tmc::CommandEvidenceStatus::Complete && commands.suggestions == vector<string>{"vulcan"} && commands.transaction_id.has_value() == (protocol >= 393), "Both string arrays and structured completion matches must decode through their own schemas.");
+        FingerprintCollector collector;
+        collector.record(query.payload, {1, client, query.identifier, 1, 1000});
+        collector.record(answer.payload, {1, server, answer.identifier, 2, 2000});
+        const auto snapshot = collector.snapshot();
+        require(snapshot.entries.size() == 1 && snapshot.entries.front().first.context.protocol_version == protocol && snapshot.entries.front().sample.payload == answer.payload, "Completion observations must retain the selected version and exact server bytes.");
+        const auto& row = snapshot.entries.front();
+        require(row.request.has_value() == (protocol >= 393) && completion_context(row).has_value() == (protocol >= 393), "Only replies with transaction IDs may receive a correlated input range.");
+        const auto report = analyze_fingerprint(snapshot);
+        require(static_cast<bool>(find(report, "anticheat.candidate", "Vulcan")) == (protocol >= 393), "Legacy suggestions without a proven input context must not identify an advertised command root.");
+        const auto archive = make_fingerprint_archive(snapshot);
+        require(archive.has_value(), "Versioned completion evidence must pass archive validation.");
+        const auto encoded = encode_fingerprint_archive(*archive);
+        require(encoded && decode_fingerprint_archive(*encoded), "Versioned completion evidence must survive archive round trips.");
+        const auto details = describe_fingerprint_packet(row);
+        require(protocol >= 393 || details.contains("Legacy completion: no transaction ID"), "Legacy inspection must disclose the metadata the server did not send.");
+        for (size_t size = 0; size < answer.payload.size(); ++size) {
+            auto truncated = answer;
+            truncated.payload.resize(size);
+            require(m1tmc::decode_command_evidence(truncated, server).status == m1tmc::CommandEvidenceStatus::Malformed, "Truncated completion replies must retain no usable command evidence.");
+        }
+    }
+}
+
+void test_versioned_text_components() {
+    const string component = R"({"text":"Claim created","hoverEvent":{"action":"show_text","contents":{"text":"vulcan"}}})";
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const int32_t protocol = definition.version;
+        const m1tmc::PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        MinecraftPacket title{m1tmc::test::play_packet_identifier(protocol, context.direction, "open_window"), {byte{1}}};
+        if (protocol == 5 || protocol >= 477) {
+            title.payload.push_back(byte{0});
+        } else {
+            encode_string(title.payload, "minecraft:chest");
+        }
+        if (protocol >= 765) {
+            title.payload.push_back(byte{8});
+            append_nbt_string(title.payload, "Inventory!");
+        } else {
+            encode_string(title.payload, protocol == 5 ? "Inventory!" : R"({"text":"Inventory","extra":[{"text":"!"}]})");
+        }
+        if (protocol < 477) {
+            title.payload.push_back(byte{9});
+            if (protocol == 5) {
+                title.payload.push_back(byte{1});
+            }
+        }
+        const auto value = m1tmc::fingerprint_gameplay_value(title, context, m1tmc::FingerprintSignal::MenuTitle);
+        require(value && *value == "Inventory!", "Legacy plain titles, JSON components and NBT components must decode into bounded observations.");
+        MinecraftPacket chat{m1tmc::test::play_packet_identifier(protocol, context.direction, protocol < 759 ? "chat" : "system_chat"), {}};
+        if (protocol >= 765) {
+            chat.payload.push_back(byte{8});
+            append_nbt_string(chat.payload, "Claim created");
+        } else {
+            encode_string(chat.payload, component);
+        }
+        if (protocol != 5) {
+            chat.payload.push_back(protocol < 759 ? byte{1} : byte{0});
+        }
+        if (protocol >= 735 && protocol < 759) {
+            chat.payload.insert(chat.payload.end(), 16, byte{0});
+        }
+        FingerprintCollector collector;
+        collector.record(title.payload, {1, context, title.identifier, 1, 1000});
+        collector.record(chat.payload, {1, context, chat.identifier, 2, 2000});
+        const auto snapshot = collector.snapshot();
+        require(snapshot.entries.size() == (protocol == 5 ? 1 : 2) && snapshot.entries.front().value == "Inventory!", "Chat without an explicit system position must not become system-message evidence.");
+        if (protocol != 5) {
+            require(snapshot.entries.back().value == "Claim created", "JSON hover metadata must remain outside the visible text observation.");
+        }
+        require(make_fingerprint_archive(snapshot).has_value(), "Text observations must be rederived correctly during archive validation.");
+        if (protocol > 5 && protocol < 759) {
+            const size_t position = chat.payload.size() - (protocol >= 735 ? 17 : 1);
+            for (const byte other : {byte{0}, byte{2}}) {
+                chat.payload[position] = other;
+                require(!m1tmc::fingerprint_gameplay_value(chat, context, m1tmc::FingerprintSignal::SystemMessage), "Player chat and action-bar text must remain distinct from system-message observations.");
+            }
+        }
+    }
+}
+
 }
 
 int main() {
@@ -415,6 +523,8 @@ int main() {
         test_invalid_utf8_requests();
         test_gameplay_and_priority();
         test_archive_validation_and_comparison();
+        test_versioned_completions();
+        test_versioned_text_components();
         std::cout << "Fingerprint context tests passed.\n";
         return 0;
     } catch (const std::exception& error) {

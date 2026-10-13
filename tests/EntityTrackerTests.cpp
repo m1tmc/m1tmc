@@ -1,6 +1,7 @@
 #include "TestSupport.hpp"
 #include "research/EntityTracker.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
@@ -56,14 +57,12 @@ array<byte, 16> uuid(unsigned int value) {
     return result;
 }
 
-PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload, PacketDirection direction = PacketDirection::ServerToClient) {
+PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload, PacketDirection direction = PacketDirection::ServerToClient, int32_t protocol = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8) {
     PlayPacketEvent result;
     result.sequence = sequence;
     result.elapsed_us = static_cast<std::int64_t>(sequence * 100);
-    result.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction};
-    const auto& client = m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
-    const auto& server = m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES;
-    const auto names = direction == PacketDirection::ServerToClient ? std::span<const string_view>{client} : std::span<const string_view>{server};
+    result.original.context = {protocol, ProtocolState::Play, direction};
+    const auto names = m1tmc::get_play_packet_names(result.original.context);
     const auto found = std::ranges::find(names, name);
     require(found != names.end(), "Test packet must exist in the version registry.");
     result.original.identifier = static_cast<int32_t>(found - names.begin());
@@ -86,16 +85,22 @@ PlayPacketEvent spawn(uint64_t sequence, int32_t id, unsigned int value, int32_t
     return packet(sequence, "spawn_entity", std::move(payload));
 }
 
-PlayPacketEvent profiles(uint64_t sequence, const vector<std::pair<unsigned int, string>>& entries) {
-    vector<byte> payload{byte{1}};
+PlayPacketEvent profiles(uint64_t sequence, const vector<std::pair<unsigned int, string>>& entries, int32_t protocol = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8) {
+    vector<byte> payload{protocol >= 761 ? byte{1} : byte{0}};
     varint(payload, static_cast<int32_t>(entries.size()));
     for (const auto& [value, name] : entries) {
         const auto identifier = uuid(value);
         payload.insert(payload.end(), identifier.begin(), identifier.end());
         text(payload, name);
         varint(payload, 0);
+        if (protocol < 761) {
+            payload.insert(payload.end(), 3, byte{0});
+            if (protocol == 759 || protocol == 760) {
+                payload.push_back(byte{0});
+            }
+        }
     }
-    return packet(sequence, "player_info", std::move(payload));
+    return packet(sequence, "player_info", std::move(payload), PacketDirection::ServerToClient, protocol);
 }
 
 PlayPacketEvent remove(uint64_t sequence, int32_t id) {
@@ -117,7 +122,7 @@ PlayPacketEvent movement(uint64_t sequence, int32_t id) {
 
 EntityRecord current(const EntityTracker& tracker, int32_t id) {
     const auto snapshot = tracker.snapshot(std::to_string(id));
-    require(snapshot.entries.size() == 1, "Entity ID must have exactly one open lifetime.");
+    require(snapshot.entries.size() == 1, "Entity " + std::to_string(id) + " must have exactly one open lifetime; skipped packets: " + std::to_string(snapshot.stats.skipped_packets));
     return snapshot.entries.front();
 }
 
@@ -293,8 +298,124 @@ void test_source_policy_and_validation() {
     tracker.record(trailing);
     tracker.record(spawn(8, -1, 8));
     tracker.record(packet(9, "entity_metadata", {byte{5}, byte{255}}));
+    tracker.record(packet(10, "entity_metadata", {byte{5}, byte{0}, byte{127}}));
     require(tracker.snapshot().matches == 1 && tracker.snapshot().stats.skipped_packets == 4 && tracker.snapshot().stats.partial_references == 1, "Malformed packets must not mutate identity state; undecoded metadata must retain only a validated entity-ID reference.");
     require(tracker.history(5).entries.front().packet_name == "entity_metadata" && tracker.history(5).entries.front().action == "partial_reference", "Metadata with an undecoded body must be labeled as a partial reference.");
+}
+
+PlayPacketEvent named_spawn(uint64_t sequence, int32_t protocol, unsigned int value, string_view name = "Alice") {
+    vector<byte> payload{byte{42}};
+    if (protocol == 5) {
+        text(payload, string(28, '0') + "01AB");
+        text(payload, name);
+        varint(payload, 0);
+    } else {
+        const auto identifier = uuid(value);
+        payload.insert(payload.end(), identifier.begin(), identifier.end());
+    }
+    payload.insert(payload.end(), protocol <= 47 ? 12 : 24, byte{0});
+    payload.insert(payload.end(), 2, byte{0});
+    if (protocol <= 47) {
+        payload.insert(payload.end(), 2, byte{0});
+    }
+    if (protocol < 573) {
+        payload.push_back(protocol <= 47 ? byte{127} : byte{255});
+    }
+    auto event = packet(sequence, "named_entity_spawn", std::move(payload), PacketDirection::ServerToClient, protocol);
+    const auto decoded = m1tmc::decode_packet_structure({event.original.identifier, event.original.payload}, event.original.context);
+    require(decoded.status == m1tmc::StructuredDecodeStatus::Complete, "Player-spawn fixture for protocol " + std::to_string(protocol) + " must decode completely: " + decoded.message);
+    return event;
+}
+
+void test_versioned_profiles_and_spawns() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const int32_t protocol = definition.version;
+        if (protocol == 5) {
+            EntityTracker tracker;
+            tracker.record(named_spawn(1, protocol, 1));
+            const auto entity = current(tracker, 42);
+            require(entity.name == "Alice" && entity.name_source == "named_entity_spawn" && entity.uuid == "00000000-0000-0000-0000-0000000001ab" && !entity.type_id, "Legacy inline player names and string UUIDs must retain their original spawn provenance.");
+            continue;
+        }
+        EntityTracker tracker;
+        tracker.record(profiles(1, {{1, "Alice"}}, protocol));
+        require(tracker.snapshot().stats.profiles == 1, "Every UUID-bearing player-info layout must populate the profile cache.");
+        if (protocol >= 764) {
+            continue;
+        }
+        tracker.record(named_spawn(2, protocol, 1));
+        const auto entity = current(tracker, 42);
+        require(entity.name == "Alice" && entity.uuid == "00000000-0000-0000-0000-000000000001" && !entity.type_id, "Separate player spawns must resolve observed profiles without inventing a numeric entity type.");
+        vector<byte> removal;
+        if (protocol < 761) {
+            removal.push_back(byte{4});
+        }
+        removal.push_back(byte{1});
+        const auto identifier = uuid(1);
+        removal.insert(removal.end(), identifier.begin(), identifier.end());
+        tracker.record(packet(3, protocol < 761 ? "player_info" : "player_remove", removal, PacketDirection::ServerToClient, protocol));
+        require(current(tracker, 42).state == EntityState::Spawned && tracker.history(42).entries.front().action == "profile_removed", "Both profile removal layouts must retain evidence without inventing an entity despawn.");
+        vector<byte> destroyed{byte{42}};
+        if (protocol != 755) {
+            destroyed.insert(destroyed.begin(), byte{1});
+        }
+        tracker.record(packet(4, protocol == 755 ? "destroy_entity" : "entity_destroy", destroyed, PacketDirection::ServerToClient, protocol));
+        require(tracker.snapshot().matches == 0 && tracker.history(42).lifetimes.front().state == EntityState::Removed, "Single-entity and array despawns must close the correct protocol's lifetime.");
+        const auto valid = named_spawn(5, protocol, 1);
+        for (std::size_t size = 0; size < valid.original.payload.size(); ++size) {
+            auto truncated = valid;
+            truncated.original.payload.resize(size);
+            EntityTracker incomplete;
+            incomplete.record(truncated);
+            require(incomplete.snapshot().matches == 0, "Truncated historical player spawns must never establish an identity.");
+        }
+    }
+    for (const int32_t protocol : {5, 47, 107, 340, 573, 758, 764}) {
+        EntityTracker tracker;
+        vector<byte> payload{byte{7}, byte{3}};
+        if (protocol > 47) {
+            const auto identifier = uuid(2);
+            payload.insert(payload.begin() + 1, identifier.begin(), identifier.end());
+        }
+        payload.insert(payload.end(), protocol <= 47 ? 12 : 24, byte{0});
+        if (protocol >= 759) {
+            payload.insert(payload.end(), 10, byte{0});
+        } else {
+            payload.insert(payload.end(), 9, byte{0});
+        }
+        if (protocol < 573) {
+            payload.push_back(protocol <= 47 ? byte{127} : byte{255});
+        }
+        tracker.record(packet(1, protocol >= 759 ? "spawn_entity" : "spawn_entity_living", payload, PacketDirection::ServerToClient, protocol));
+        require(current(tracker, 7).state == EntityState::Spawned && current(tracker, 7).type_id == 3, "Separate living-entity spawns must retain their own UUID and metadata layout.");
+    }
+    for (const int32_t protocol : {5, 47, 107, 340, 573, 758}) {
+        EntityTracker tracker;
+        vector<byte> orb{byte{8}};
+        orb.insert(orb.end(), protocol <= 47 ? 12 : 24, byte{0});
+        fixed(orb, 5, 2);
+        tracker.record(packet(1, "spawn_entity_experience_orb", orb, PacketDirection::ServerToClient, protocol));
+        require(current(tracker, 8).state == EntityState::Spawned && !current(tracker, 8).uuid && !current(tracker, 8).type_id, "Orb spawns must establish lifetimes without inventing UUIDs or registry types.");
+        vector<byte> painting{byte{9}};
+        if (protocol > 47) {
+            const auto identifier = uuid(3);
+            painting.insert(painting.end(), identifier.begin(), identifier.end());
+        }
+        if (protocol < 393) {
+            text(painting, "Kebab");
+        } else {
+            painting.push_back(byte{0});
+        }
+        painting.insert(painting.end(), protocol == 5 ? 16 : 9, byte{0});
+        tracker.record(packet(2, "spawn_entity_painting", painting, PacketDirection::ServerToClient, protocol));
+        require(current(tracker, 9).state == EntityState::Spawned && current(tracker, 9).uuid.has_value() == (protocol > 47), "Painting spawns must retain the UUID and location envelope their protocol actually sends.");
+        if (protocol <= 47) {
+            vector<byte> object{byte{10}, byte{3}};
+            object.insert(object.end(), 18, byte{0});
+            tracker.record(packet(3, "spawn_entity", object, PacketDirection::ServerToClient, protocol));
+            require(current(tracker, 10).state == EntityState::Spawned && !current(tracker, 10).uuid, "Early object spawns must retain their type without requiring a UUID absent from the wire.");
+        }
+    }
 }
 
 void test_relationships_and_snapshot_limits() {
@@ -364,6 +485,7 @@ int main() {
         test_profiles_and_references();
         test_world_and_local_identity();
         test_source_policy_and_validation();
+        test_versioned_profiles_and_spawns();
         test_bounds();
         test_relationships_and_snapshot_limits();
         std::cout << "Entity tracker tests passed.\n";

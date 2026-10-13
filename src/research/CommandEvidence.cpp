@@ -139,6 +139,18 @@ void read_command_tree(CommandEvidence& result, const StructuredPacket& decoded,
 }
 
 void read_suggestions(CommandEvidence& result, const StructuredPacket& decoded, const MinecraftPacket& packet) {
+    const auto transaction = std::ranges::find(decoded.fields, "transactionId", &PacketField::name);
+    if (transaction == decoded.fields.end()) {
+        const auto& matches = find_field(decoded.fields, "matches").children;
+        if (read_integer(find_field(matches, "length")) != static_cast<int64_t>(matches.size() - 1)) {
+            throw runtime_error("Invalid autocomplete match count.");
+        }
+        for (size_t index = 1; index < matches.size(); ++index) {
+            result.suggestions.push_back(read_text(matches[index], packet));
+        }
+        sort_unique(result.suggestions);
+        return;
+    }
     result.transaction_id = static_cast<int32_t>(read_integer(find_field(decoded.fields, "transactionId")));
     const auto start = read_integer(find_field(decoded.fields, "start"));
     const auto length = read_integer(find_field(decoded.fields, "length"));

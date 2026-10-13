@@ -55,18 +55,16 @@ public:
             return;
         }
 
-        if (!parameters) {
-            const json* alias = find_alias(kind);
-            if (alias && *alias != "native") {
-                const bool first_visit = active_types.insert(kind).second;
-                if (!first_visit) {
-                    gaps.insert("recursive type: " + kind);
-                    return;
-                }
-                read(*alias, depth + 1);
-                active_types.erase(kind);
+        const json* alias = find_alias(kind);
+        if (alias && *alias != "native") {
+            const bool first_visit = active_types.insert(kind).second;
+            if (!first_visit) {
+                gaps.insert("recursive type: " + kind);
                 return;
             }
+            read(*alias, depth + 1);
+            active_types.erase(kind);
+            return;
         }
 
         if (kind == "container" && parameters) {
@@ -91,6 +89,11 @@ public:
         }
         if (kind == "option" && parameters) {
             read(*parameters, depth + 1);
+            return;
+        }
+        if (kind == "entityMetadataLoop" && parameters) {
+            conditions.insert("metadata entries require runtime resolution");
+            read(parameters->at("type"), depth + 1);
             return;
         }
         if ((kind == "array" || kind == "buffer" || kind == "pstring") && parameters) {

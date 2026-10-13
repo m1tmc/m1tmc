@@ -216,7 +216,7 @@ void test_event_identity_and_eviction() {
     require(contains(browser.render(vector<string>(40), 160), "Name at event: unknown"), "Event details must explicitly display what was known at the time.");
     const auto sequence = browser.selected_event()->sequence;
     for (uint64_t next = 8; next < 80; ++next) {
-        fixture.first.record(packet(next, "entity_metadata", {byte{90}, byte{255}}));
+        fixture.first.record(packet(next, "entity_metadata", {byte{90}, byte{0}, byte{127}}));
     }
     browser.refresh(1);
     require(browser.selected_event()->sequence == sequence, "A paused event snapshot must remain inspectable when it leaves the newest-40 event window.");

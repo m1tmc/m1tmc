@@ -267,6 +267,28 @@ void test_invalid_search_tables() {
         "A fallback table must cover every pattern byte.");
 }
 
+void test_versioned_capture_round_trips() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+            const PacketContext context{definition.version, ProtocolState::Play, direction};
+            const auto identifier = m1tmc::test::play_packet_identifier(definition.version, direction, "held_item_slot");
+            const vector<byte> payload = direction == PacketDirection::ClientToServer ? vector<byte>{byte{0}, byte{5}} : vector<byte>{byte{5}};
+            PlayPacketEventSource events;
+            auto event = events.make_event({identifier, payload}, context);
+            event.session_id = "versioned";
+            const auto saved = parse_capture_record(serialize_play_packet_event_json(event));
+            require(saved && saved->context.protocol_version == definition.version && saved->context.direction == direction && saved->context.state == ProtocolState::Play, "Capture serialization and loading must retain every registered protocol context.");
+            require(saved->original && saved->original->identifier == identifier && saved->original->payload == payload, "Capture round trips must retain exact packet identities and payload bytes.");
+            const auto details = m1tmc::describe_capture_record(*saved, 1);
+            require(details.contains("Name: held_item_slot") && details.contains("Structure: fully decoded layout"), "Offline inspection must decode against the capture's version and direction.");
+            auto opaque = events.make_event({999999, {byte{0xde}, byte{0xad}, byte{0}, byte{0xff}}}, context);
+            opaque.session_id = "versioned";
+            const auto unknown = parse_capture_record(serialize_play_packet_event_json(opaque));
+            require(unknown && unknown->original && unknown->original->payload == opaque.original.payload && m1tmc::describe_capture_record(*unknown, 2).contains("unknown layout"), "Unknown packets must stay opaque and preserve bytes through every versioned capture round trip.");
+        }
+    }
+}
+
 }
 
 int main() {
@@ -277,4 +299,5 @@ int main() {
     test_byte_search_and_statistics();
     test_result_filters_and_lifecycle();
     test_invalid_search_tables();
+    test_versioned_capture_round_trips();
 }

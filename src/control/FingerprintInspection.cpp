@@ -139,7 +139,11 @@ void describe_command_packet(ostringstream& output, const FingerprintEvidence& e
         }
         return;
     }
-    output << "Transaction: " << decoded.transaction_id << " | replacement start: " << decoded.start << " | length: " << decoded.length << '\n';
+    if (decoded.transaction_id) {
+        output << "Transaction: " << *decoded.transaction_id << " | replacement start: " << decoded.start << " | length: " << decoded.length << '\n';
+    } else {
+        output << "Legacy completion: no transaction ID or replacement range was sent.\n";
+    }
     if (evidence.request) {
         output << "Replacement ranges use UTF-16 positions in the first matched input. Tooltips remain in the original payload.\n";
     } else {

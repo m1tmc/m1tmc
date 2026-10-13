@@ -20,6 +20,7 @@ using std::size_t;
 using std::string;
 using std::string_view;
 using std::to_integer;
+using std::to_string;
 using std::uint64_t;
 using std::vector;
 
@@ -47,6 +48,12 @@ const PacketField* find_field(const vector<PacketField>& fields, string_view nam
     for (const PacketField& field : fields) {
         if (field.name == name) {
             return &field;
+        }
+        if (field.name == "anonymous") {
+            const auto member = find_field(field.children, name);
+            if (member) {
+                return member;
+            }
         }
     }
     return nullptr;
@@ -118,15 +125,57 @@ string ascii_lowercase(string_view value) {
     return result;
 }
 
+optional<string> entity_uuid(const PacketField* field, const vector<byte>& payload) {
+    if (!field || !field->encoding) {
+        return {};
+    }
+    if (field->encoding->kind == "UUID" && field->length == 16) {
+        return field->value;
+    }
+    const auto text = read_profile_name(field, payload);
+    if (!text || (text->size() != 32 && text->size() != 36)) {
+        return {};
+    }
+    string result;
+    size_t index = 0;
+    for (size_t digit = 0; digit < 32; ++digit) {
+        if (digit == 8 || digit == 12 || digit == 16 || digit == 20) {
+            result += '-';
+            if (text->size() == 36 && (*text)[index++] != '-') {
+                return {};
+            }
+        }
+        char character = (*text)[index++];
+        if (character >= 'A' && character <= 'F') {
+            character = static_cast<char>(character + ('a' - 'A'));
+        }
+        if ((character < '0' || character > '9') && (character < 'a' || character > 'f')) {
+            return {};
+        }
+        result += character;
+    }
+    return result;
+}
+
+bool is_spawn_packet(string_view name) {
+    return name == "spawn_entity" || name == "named_entity_spawn" || name == "spawn_entity_living" ||
+        name == "spawn_entity_painting" || name == "spawn_entity_experience_orb";
+}
+
 bool is_relevant_packet(string_view name, PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
         return name == "use_entity" || name == "entity_action" || name == "query_entity_nbt" || name == "pick_item_from_entity";
     }
     static constexpr string_view names[]{
         "spawn_entity",
+        "named_entity_spawn",
+        "spawn_entity_living",
+        "spawn_entity_painting",
+        "spawn_entity_experience_orb",
         "player_info",
         "player_remove",
         "entity_destroy",
+        "destroy_entity",
         "login",
         "respawn",
         "entity_status",
@@ -154,8 +203,8 @@ bool is_relevant_packet(string_view name, PacketDirection direction) {
 }
 
 bool is_lifecycle_packet(string_view name) {
-    return name == "spawn_entity" || name == "player_info" || name == "player_remove" ||
-        name == "entity_destroy" || name == "login" || name == "respawn";
+    return is_spawn_packet(name) || name == "player_info" || name == "player_remove" ||
+        name == "entity_destroy" || name == "destroy_entity" || name == "login" || name == "respawn";
 }
 
 void add_target(vector<int32_t>& targets, const PacketField* field) {
@@ -389,8 +438,20 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
     if (!action) {
         return;
     }
+    string action_name;
+    if (action->integer && action->encoding) {
+        const auto label = action->encoding->choices.find(to_string(*action->integer));
+        if (label != action->encoding->choices.end()) {
+            action_name = label->second;
+        }
+    }
+    if (action_name == "remove_player") {
+        record_profile_removals(event, packet);
+        return;
+    }
     const PacketField* add_player = find_field(action->children, "add_player");
-    if (!add_player || !add_player->integer || *add_player->integer == 0) {
+    const bool adding = action_name == "add_player" || (add_player && add_player->integer && *add_player->integer != 0);
+    if (!adding) {
         return;
     }
     const PacketField* data = find_field(packet.fields, "data");
@@ -405,10 +466,7 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
         }
         const PacketField* uuid = find_field(item.children, "uuid");
         const PacketField* profile = find_field(item.children, "player");
-        optional<string> name;
-        if (profile) {
-            name = read_profile_name(find_field(profile->children, "name"), event.original.payload);
-        }
+        const auto name = read_profile_name(find_field(profile ? profile->children : item.children, "name"), event.original.payload);
         if (!uuid || uuid->length != 16 || !name) {
             ++counters.skipped_packets;
             return;
@@ -423,6 +481,9 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
 void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet) {
     const PacketField* players = find_field(packet.fields, "players");
     if (!players) {
+        players = find_field(packet.fields, "data");
+    }
+    if (!players) {
         ++counters.skipped_packets;
         return;
     }
@@ -430,9 +491,16 @@ void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const 
         if (!player.name.starts_with('[')) {
             continue;
         }
+        const auto field = player.encoding ? &player : find_field(player.children, "uuid");
+        const auto uuid = entity_uuid(field, event.original.payload);
+        if (!uuid) {
+            ++counters.skipped_packets;
+            return;
+        }
         for (auto& [generation, entity] : entities) {
-            if (is_open(entity.state) && entity.uuid == player.value) {
-                append(entity, event, "player_remove", "profile_removed", "Profile removed; no entity despawn observed");
+            if (is_open(entity.state) && entity.uuid == uuid) {
+                const auto name = get_play_packet_name(event.original.identifier, event.original.context).value_or("player_remove");
+                append(entity, event, name, "profile_removed", "Profile removed; no entity despawn observed");
             }
         }
     }
@@ -463,32 +531,47 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     append(*entity, event, packet_name, "local_player", summarize_packet(packet));
 }
 
-void EntityTracker::record_spawn(const PlayPacketEvent& event, const StructuredPacket& packet) {
+void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
     const auto id = entity_identifier(find_field(packet.fields, "entityId"));
     const auto type = entity_identifier(find_field(packet.fields, "type"));
     const PacketField* uuid = find_field(packet.fields, "objectUUID");
-    if (!id || !type || !uuid || uuid->length != 16) {
+    if (!uuid) {
+        uuid = find_field(packet.fields, "playerUUID");
+    }
+    if (!uuid) {
+        uuid = find_field(packet.fields, "entityUUID");
+    }
+    const auto identity = entity_uuid(uuid, event.original.payload);
+    const auto name_field = find_field(packet.fields, "playerName");
+    const auto name = read_profile_name(name_field, event.original.payload);
+    const bool needs_type = packet_name == "spawn_entity" || packet_name == "spawn_entity_living";
+    if (!id || (needs_type && !type) || (uuid && !identity) || (name_field && !name)) {
         ++counters.skipped_packets;
         return;
     }
     EntityRecord* entity = find_current(*id);
     if (entity && is_open(entity->state)) {
         entity->state = EntityState::Superseded;
-        append(*entity, event, "spawn_entity", "superseded", "Spawn establishes a new lifetime for this entity ID");
+        append(*entity, event, packet_name, "superseded", "Spawn establishes a new lifetime for this entity ID");
     }
     entity = create(*id, event);
     if (!entity) {
         return;
     }
     entity->state = EntityState::Spawned;
-    entity->uuid = uuid->value;
+    entity->uuid = identity;
     entity->type_id = type;
     apply_profile(*entity);
-    append(*entity, event, "spawn_entity", "spawn", summarize_packet(packet));
+    if (name) {
+        entity->name = name;
+        entity->name_source = packet_name;
+        entity->name_sequence = event.sequence;
+    }
+    append(*entity, event, packet_name, "spawn", summarize_packet(packet));
 }
 
 void EntityTracker::record_references(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
-    const bool removed = packet_name == "entity_destroy";
+    const bool removed = packet_name == "entity_destroy" || packet_name == "destroy_entity";
     const auto targets = entity_targets(packet_name, packet);
     const auto detail = summarize_packet(packet);
     for (const int32_t id : targets) {
@@ -533,8 +616,8 @@ void EntityTracker::record(const PlayPacketEvent& event) {
         record_profile_removals(event, decoded);
     } else if (*name == "login" || *name == "respawn") {
         record_world_change(event, *name, decoded);
-    } else if (*name == "spawn_entity") {
-        record_spawn(event, decoded);
+    } else if (is_spawn_packet(*name)) {
+        record_spawn(event, *name, decoded);
     } else {
         record_references(event, *name, decoded);
     }

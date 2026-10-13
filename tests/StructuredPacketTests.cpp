@@ -166,23 +166,62 @@ void test_custom_payload_and_unknown() {
 
 void test_schema_bounds() {
     std::uint32_t random = 12345;
-    for (const auto context : {C2S, S2C}) {
-        const size_t count = context.direction == PacketDirection::ClientToServer ? m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES.size() : m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES.size();
-        for (size_t id = 0; id < count; ++id) {
-            for (size_t sample = 0; sample < 24; ++sample) {
-                vector<byte> payload(sample * 3);
-                for (auto& item : payload) {
-                    random = random * 1664525 + 1013904223;
-                    item = static_cast<byte>(sample % 3 == 0 ? 0 : random >> 24);
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+            const PacketContext context{definition.version, ProtocolState::Play, direction};
+            const auto names = m1tmc::get_play_packet_names(context);
+            for (size_t id = 0; id < names.size(); ++id) {
+                if (names[id].empty()) {
+                    continue;
                 }
-                const auto saved = payload;
-                const auto result = decode_packet_structure({static_cast<std::int32_t>(id), payload}, context);
-                require(result.status != StructuredDecodeStatus::Unknown, "All registered Play packet names must have a schema lookup.");
-                require(payload == saved && result.consumed <= payload.size(), "Inspection must preserve input and bound consumption.");
-                ranges(result.fields, payload.size());
-                require(!m1tmc::describe_packet_structure(result, payload.size()).empty(), "Every result must provide a readable status.");
+                const size_t samples = definition.version == 772 ? 24 : 8;
+                for (size_t sample = 0; sample < samples; ++sample) {
+                    vector<byte> payload(sample * 3);
+                    for (auto& item : payload) {
+                        random = random * 1664525 + 1013904223;
+                        item = static_cast<byte>(sample % 3 == 0 ? 0 : random >> 24);
+                    }
+                    const auto saved = payload;
+                    const auto result = decode_packet_structure({static_cast<std::int32_t>(id), payload}, context);
+                    require(result.status != StructuredDecodeStatus::Unknown, "All registered Play packet names must have a schema lookup.");
+                    require(payload == saved && result.consumed <= payload.size(), "Inspection must preserve input and bound consumption.");
+                    ranges(result.fields, payload.size());
+                    require(!m1tmc::describe_packet_structure(result, payload.size()).empty(), "Every result must provide a readable status.");
+                }
             }
         }
+    }
+}
+
+void test_versioned_entity_metadata() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const auto protocol = definition.version;
+        const PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto identifier = m1tmc::test::play_packet_identifier(protocol, context.direction, "entity_metadata");
+        vector<byte> payload{byte{42}};
+        if (protocol == 5) {
+            payload.insert(payload.begin(), 3, byte{0});
+        }
+        payload.push_back(byte{2});
+        if (protocol > 47) {
+            payload.push_back(byte{0});
+        }
+        payload.push_back(byte{7});
+        payload.push_back(protocol <= 47 ? byte{127} : byte{255});
+        const auto decoded = decode_packet_structure({identifier, payload}, context);
+        require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == payload.size(), "Every supported protocol must decode its byte-metadata entry and terminator.");
+        const auto& metadata = field(decoded.fields, "metadata");
+        require(field(metadata.children.front().children, "value").integer == 7 && metadata.children.back().name == "terminator", "Parameterized and mapped metadata types must preserve their values and terminator boundaries.");
+        ranges(decoded.fields, payload.size());
+        for (size_t size = 0; size < payload.size(); ++size) {
+            const auto truncated = decode_packet_structure({identifier, vector<byte>(payload.begin(), payload.begin() + size)}, context);
+            require(truncated.status == StructuredDecodeStatus::Malformed, "A metadata entry requires its full value and terminating byte.");
+            ranges(truncated.fields, size);
+        }
+        const auto limited = decode_packet_structure({identifier, payload}, context, {.entries = 0});
+        require(limited.status == StructuredDecodeStatus::Partial, "Metadata inspection must honor the collection budget.");
+        payload.push_back(byte{0});
+        require(decode_packet_structure({identifier, payload}, context).status == StructuredDecodeStatus::Malformed, "Bytes following the metadata terminator must not be silently accepted.");
     }
 }
 
@@ -193,6 +232,7 @@ int main() {
     test_other_layouts();
     test_item_component_counts();
     test_custom_payload_and_unknown();
+    test_versioned_entity_metadata();
     test_schema_bounds();
     std::cout << "Structured packet tests passed.\n";
 }

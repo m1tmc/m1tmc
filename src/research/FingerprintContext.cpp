@@ -11,10 +11,14 @@
 namespace m1tmc {
 
 using nlohmann::json;
+using std::byte;
 using std::expected;
+using std::int32_t;
+using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
+using std::span;
 using std::string;
 using std::string_view;
 using std::unexpected;
@@ -24,6 +28,7 @@ namespace {
 
 constexpr size_t MAXIMUM_COMPONENT_DEPTH = 32;
 constexpr size_t MAXIMUM_COMPLETION_CHARACTERS = 512;
+constexpr StructuredDecodeLimits COMPLETION_PACKET_LIMITS{.nodes = 128, .depth = 16, .entries = 16, .packet_bytes = COMPLETION_REQUEST_BYTES};
 constexpr StructuredDecodeLimits GAMEPLAY_PACKET_LIMITS{.nodes = 8192, .depth = 32, .entries = 512, .packet_bytes = 65536};
 
 constexpr size_t INVALID_UTF16_OFFSET = std::numeric_limits<size_t>::max();
@@ -132,6 +137,50 @@ bool component_text(const json& tag, string& text, size_t maximum, size_t depth 
     return true;
 }
 
+bool json_component_text(const json& component, string& text, size_t maximum, size_t depth = 0) {
+    if (depth > MAXIMUM_COMPONENT_DEPTH) {
+        return false;
+    }
+    if (component.is_string()) {
+        const auto& literal = component.get_ref<const string&>();
+        if (literal.size() > maximum - text.size()) {
+            return false;
+        }
+        text += literal;
+        return true;
+    }
+    if (component.is_array()) {
+        for (const auto& child : component) {
+            if (!json_component_text(child, text, maximum, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (!component.is_object()) {
+        return false;
+    }
+    for (const string_view name : {"text", "translate", "extra"}) {
+        if (!component.contains(name)) {
+            continue;
+        }
+        if (name == "translate") {
+            constexpr string_view prefix = "[translate:";
+            if (!component.at(name).is_string() || prefix.size() > maximum - text.size()) {
+                return false;
+            }
+            text += prefix;
+            if (!json_component_text(component.at(name), text, maximum, depth + 1) || text.size() == maximum) {
+                return false;
+            }
+            text += ']';
+        } else if (!json_component_text(component.at(name), text, maximum, depth + 1)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool matching_provenance(const FingerprintRequest& request, const FingerprintSource& response) {
     const auto& source = request.source;
     if (source.session == 0 || source.session != response.session || source.packet_id != request.sample.identifier) {
@@ -161,13 +210,28 @@ optional<CompletionRequest> decode_completion_request(const MinecraftPacket& pac
     if (!is_play_packet(packet.identifier, "tab_complete", context) || packet.payload.size() > COMPLETION_REQUEST_BYTES) {
         return nullopt;
     }
-    PacketReader reader(packet.payload);
-    const auto transaction = reader.read_varint();
-    const auto input = reader.read_string(COMPLETION_REQUEST_BYTES);
-    if (!transaction || !input || reader.has_remaining_data() || !utf16_offsets(*input)) {
+    const auto layout = decode_packet_structure(packet, context, COMPLETION_PACKET_LIMITS);
+    if (layout.status != StructuredDecodeStatus::Complete) {
         return nullopt;
     }
-    return CompletionRequest{*transaction, *input};
+    const auto text = std::ranges::find(layout.fields, "text", &PacketField::name);
+    if (text == layout.fields.end() || text->offset > packet.payload.size() || text->length > packet.payload.size() - text->offset) {
+        return nullopt;
+    }
+    PacketReader reader(span<const byte>(packet.payload).subspan(text->offset, text->length));
+    const auto input = reader.read_string(COMPLETION_REQUEST_BYTES);
+    if (!input || reader.has_remaining_data() || !utf16_offsets(*input)) {
+        return nullopt;
+    }
+    const auto field = std::ranges::find(layout.fields, "transactionId", &PacketField::name);
+    optional<int32_t> transaction;
+    if (field != layout.fields.end()) {
+        if (!field->integer) {
+            return nullopt;
+        }
+        transaction = static_cast<int32_t>(*field->integer);
+    }
+    return CompletionRequest{transaction, *input};
 }
 
 optional<CompletionContext> match_completion(const FingerprintRequest& request, const FingerprintSource& response, const CommandEvidence& commands) {
@@ -175,7 +239,7 @@ optional<CompletionContext> match_completion(const FingerprintRequest& request, 
         return nullopt;
     }
     const auto decoded = decode_completion_request(request.sample, request.source.context);
-    if (!decoded || commands.status != CommandEvidenceStatus::Complete || decoded->transaction != commands.transaction_id) {
+    if (!decoded || !decoded->transaction || !commands.transaction_id || commands.status != CommandEvidenceStatus::Complete || decoded->transaction != commands.transaction_id) {
         return nullopt;
     }
     if (commands.start < 0 || commands.length < 0) {
@@ -243,7 +307,8 @@ expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const Minecr
     if ((signal != FingerprintSignal::SystemMessage && signal != FingerprintSignal::MenuTitle) || !supports_play_context(context)) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
-    const string_view name = signal == FingerprintSignal::SystemMessage ? "system_chat" : "open_window";
+    const bool legacy_chat = signal == FingerprintSignal::SystemMessage && is_play_packet(packet.identifier, "chat", context);
+    const string_view name = signal == FingerprintSignal::MenuTitle ? "open_window" : legacy_chat ? "chat" : "system_chat";
     if (context.direction != PacketDirection::ServerToClient || !is_play_packet(packet.identifier, name, context)) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
@@ -251,14 +316,29 @@ expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const Minecr
     if (layout.status != StructuredDecodeStatus::Complete) {
         return unexpected(layout.status);
     }
-    const string_view field = signal == FingerprintSignal::SystemMessage ? "content" : "windowTitle";
+    if (legacy_chat) {
+        const auto position = std::ranges::find(layout.fields, "position", &PacketField::name);
+        if (position == layout.fields.end() || position->integer != 1) {
+            return unexpected(StructuredDecodeStatus::Unknown);
+        }
+    }
+    const string_view field = signal == FingerprintSignal::MenuTitle ? "windowTitle" : legacy_chat ? "message" : "content";
     const auto document = read_packet_document(packet, context, field);
     if (!document) {
         return unexpected(StructuredDecodeStatus::Malformed);
     }
-    const auto tag = json::parse(document->text, nullptr, false);
+    auto component = json::parse(document->text, nullptr, false);
+    if (document->format == PacketDocumentFormat::String && component.is_string()) {
+        auto decoded = json::parse(component.get_ref<const string&>(), nullptr, false);
+        const auto provided_title = std::ranges::find(layout.fields, "useProvidedTitle", &PacketField::name);
+        if (!decoded.is_discarded() || provided_title == layout.fields.end()) {
+            component = move(decoded);
+        }
+    }
     string result;
-    if (tag.is_discarded() || !component_text(tag, result, maximum) || result.empty()) {
+    const bool extracted = document->format == PacketDocumentFormat::Nbt
+        ? component_text(component, result, maximum) : json_component_text(component, result, maximum);
+    if (component.is_discarded() || !extracted || result.empty()) {
         return unexpected(StructuredDecodeStatus::Partial);
     }
     return result;

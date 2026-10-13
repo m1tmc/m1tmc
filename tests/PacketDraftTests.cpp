@@ -145,6 +145,21 @@ void test_inspection_and_comparison() {
     require(large.find("100 differing byte positions") != string::npos && large.find("offset 32:") == string::npos, "Diff output must be bounded while counting all differences.");
 }
 
+void test_versioned_drafts() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        auto entry = slot(41);
+        entry.context.protocol_version = definition.version;
+        entry.packet.identifier = m1tmc::test::play_packet_identifier(definition.version, entry.context.direction, "held_item_slot");
+        PacketDraftStore drafts;
+        const auto created = drafts.create(entry);
+        require(created && drafts.edit_field(*created, "slotId=5"), "Every registered protocol must support a typed draft through its selected field layout.");
+        const auto edited = drafts.find(*created);
+        require(edited && edited->context.protocol_version == definition.version && edited->context.direction == entry.context.direction && edited->context.state == ProtocolState::Play, "Typed edits must retain the draft's complete protocol context.");
+        require(edited->packet.identifier == entry.packet.identifier && edited->original_payload == entry.packet.payload && edited->packet.payload == vector<byte>{byte{0}, byte{5}}, "A versioned draft must retain its identity and original bytes independently of edits.");
+        require(drafts.reset(*created) && drafts.find(*created)->packet.payload == entry.packet.payload, "Reset must restore the versioned original payload.");
+    }
+}
+
 }
 
 int main() {
@@ -153,4 +168,5 @@ int main() {
     test_limits_and_validation();
     test_inspection_and_comparison();
     test_typed_edit_storage();
+    test_versioned_drafts();
 }
