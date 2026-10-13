@@ -5,6 +5,7 @@
 #include "control/PacketMutationInspection.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace m1tmc {
@@ -26,7 +27,9 @@ constexpr size_t MUTATION_DISPLAY_ID_CHARACTERS = 12;
 
 }
 
-TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(move(access)), script_directory(move(script_directory)) {}
+TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(move(access)), script_directory(move(script_directory)) {
+    campaign_directory = this->script_directory.empty() ? std::filesystem::path("m1tmc-campaigns") : this->script_directory.parent_path() / "campaigns";
+}
 
 void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
     close();
@@ -34,6 +37,9 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
     source = draft;
     visible = true;
     recipe_text = "bytes 16 772";
+    run_options = PacketCampaignOptions{};
+    run_options.response_ms = DEFAULT_CAMPAIGN_RESPONSE_MS;
+    configured_options = false;
     message = "g opens the recipe editor. Generating, saving and copying cases sends nothing.";
     detail =
         "field <path> <value,value,...>\n"
@@ -61,7 +67,11 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
         "\n"
         "Response windows start after confirmed writes and do not overlap. The next case waits for both its delay and the response window. "
         "0 disables response observation. v shows retained original server packets; u opens a complete response in the read-only byte inspector. "
-        "E saves the current run's evidence. Packet timing and packet-type summaries do not establish causation or acceptance.";
+        "E saves the current run's evidence. Packet timing and packet-type summaries do not establish causation or acceptance.\n"
+        "\n"
+        "t edits timing without sending. p saves recipe and timing settings; l loads them onto this draft. "
+        "Loading settings clears the old preview. Generate again with g and review the cases before r starts a campaign. "
+        "F9 opens saved results and settings; b pins a baseline and c compares two saved runs.";
 }
 
 void TuiMutations::close() {
@@ -108,6 +118,8 @@ void TuiMutations::apply_input() {
         run_campaign();
     } else if (editing == Input::EvidencePath) {
         save_evidence();
+    } else if (editing == Input::Timing || editing == Input::SettingsSave || editing == Input::SettingsLoad) {
+        apply_settings();
     } else if (batch) {
         save_batch();
     }
@@ -146,7 +158,7 @@ void TuiMutations::generate_cases() {
 }
 
 void TuiMutations::run_campaign() {
-    const auto options = parse_packet_campaign_options(input);
+    auto options = parse_packet_campaign_options(input);
     if (!options) {
         message = options.error();
         return;
@@ -155,11 +167,14 @@ void TuiMutations::run_campaign() {
         message = "Campaign workspace is unavailable for this session.";
         return;
     }
+    options->write_timeout_ms = run_options.write_timeout_ms;
     const auto started = access.run(*session, batch->id, *options);
     if (!started) {
         message = started.error();
         return;
     }
+    run_options = *options;
+    configured_options = true;
     refresh_campaign();
     message = "Campaign started. x stops future cases; a queued packet may still be written.";
 }
@@ -206,8 +221,72 @@ void TuiMutations::save_evidence() {
         message = "The campaign changed. Reopen the evidence save dialog.";
         return;
     }
+    if (!prepare_save_directory(input)) {
+        return;
+    }
     const auto saved = save_packet_campaign_evidence(input, *campaign);
     message = saved ? "Saved campaign evidence. Observations do not prove Minecraft acceptance." : saved.error();
+}
+
+bool TuiMutations::prepare_save_directory(const std::filesystem::path& file) {
+    if (file.parent_path() == campaign_directory) {
+        std::error_code error;
+        std::filesystem::create_directories(campaign_directory, error);
+        if (error) {
+            message = "Could not create the campaign directory: " + error.message();
+            return false;
+        }
+    }
+    return true;
+}
+
+void TuiMutations::apply_settings() {
+    if (editing == Input::SettingsSave) {
+        const auto recipe = parse_packet_mutation_recipe(recipe_text);
+        if (!recipe) {
+            message = recipe.error();
+            return;
+        }
+        if (!prepare_save_directory(input)) {
+            return;
+        }
+        const auto saved = save_packet_campaign_settings(input, {*recipe, run_options});
+        message = saved ? "Saved recipe and timing settings. F9 opens saved files." : saved.error();
+        return;
+    }
+    refresh_campaign();
+    if (campaign && (campaign->status == PacketCampaignStatus::Running || campaign->status == PacketCampaignStatus::Stopping)) {
+        message = "Stop the current campaign before changing settings.";
+        return;
+    }
+    if (editing == Input::Timing) {
+        auto options = parse_packet_campaign_options(input);
+        if (!options) {
+            message = options.error();
+            return;
+        }
+        options->write_timeout_ms = run_options.write_timeout_ms;
+        run_options = *options;
+        configured_options = true;
+        message = "Timing settings updated. Nothing sent; r opens the explicit run dialog.";
+        return;
+    }
+    const auto loaded = load_packet_campaign_settings(input);
+    if (!loaded) {
+        message = loaded.error();
+        return;
+    }
+    recipe_text = packet_mutation_recipe_text(loaded->recipe);
+    run_options = loaded->options;
+    configured_options = true;
+    batch.reset();
+    campaign.reset();
+    viewing_responses = false;
+    selected = 0;
+    selected_response = 0;
+    detail_offset = 0;
+    detail = "Loaded settings onto the current source draft. Generate a fresh preview with g, inspect the cases, then use r to run. Nothing sent.";
+    message = "Loaded recipe and timing settings. The previous preview was cleared.";
 }
 
 void TuiMutations::save_batch() {
@@ -240,7 +319,7 @@ void TuiMutations::paste(unsigned char value) {
     size_t limit = MAXIMUM_MUTATION_PATH_CHARACTERS;
     if (editing == Input::Recipe) {
         limit = MAXIMUM_MUTATION_RECIPE_CHARACTERS;
-    } else if (editing == Input::Campaign) {
+    } else if (editing == Input::Campaign || editing == Input::Timing) {
         limit = MAXIMUM_CAMPAIGN_INPUT_CHARACTERS;
     }
     if (editing != Input::None && value >= ' ' && value < 127 && input.size() < limit) {
@@ -327,6 +406,16 @@ void TuiMutations::key(unsigned char value) {
         editing = Input::Recipe;
         return;
     }
+    if (value == 't' || value == 'p' || value == 'l') {
+        if (value == 't') {
+            input = to_string(run_options.first_case) + " " + to_string(run_options.last_case) + " " + to_string(run_options.delay_ms) + " " + to_string(run_options.response_ms);
+            editing = Input::Timing;
+        } else {
+            input = value == 'p' ? (campaign_directory / "campaign-settings.json").string() : "";
+            editing = value == 'p' ? Input::SettingsSave : Input::SettingsLoad;
+        }
+        return;
+    }
     if (value == 'j') {
         navigate(1);
         return;
@@ -354,7 +443,8 @@ void TuiMutations::key(unsigned char value) {
             return;
         }
         saving_run = campaign->run_id;
-        input = "campaign-" + to_string(saving_run) + "-evidence.json";
+        const auto saved_at = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        input = (campaign_directory / ("campaign-" + to_string(saving_run) + "-" + to_string(saved_at) + "-evidence.json")).string();
         editing = Input::EvidencePath;
         return;
     }
@@ -391,7 +481,9 @@ void TuiMutations::key(unsigned char value) {
         return;
     }
     if (value == 'r') {
-        input = to_string(item.index) + " " + to_string(item.index) + " " + to_string(DEFAULT_CAMPAIGN_DELAY_MS) + " " + to_string(DEFAULT_CAMPAIGN_RESPONSE_MS);
+        const auto first = configured_options ? run_options.first_case : item.index;
+        const auto last = configured_options ? run_options.last_case : item.index;
+        input = to_string(first) + " " + to_string(last) + " " + to_string(run_options.delay_ms) + " " + to_string(run_options.response_ms);
         editing = Input::Campaign;
     } else if (value == 'd') {
         if (!session || !access.stage) {
@@ -431,6 +523,8 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
         screen[row].clear();
     }
     screen[0] = "MUTATION PREVIEW | Nothing sent";
+    screen[1] = "Range: " + (configured_options ? to_string(run_options.first_case) + ".." + to_string(run_options.last_case) : "selected case")
+        + " | delay " + to_string(run_options.delay_ms) + " ms | response " + to_string(run_options.response_ms) + " ms";
     if (campaign) {
         size_t written = 0;
         size_t queued = 0;
@@ -500,8 +594,8 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
         screen[6 + row] = left + " | " + (start + row < details.size() ? details[start + row] : "");
     }
     screen[screen.size() - 3] = message;
-    screen[screen.size() - 2] = "g recipe | d draft | u bytes | r run | x stop | v replies | j/k";
-    screen.back() = "[ ] details | w JSON | S script | E evidence | F2 drafts | Esc packets (stops)";
+    screen[screen.size() - 2] = "g recipe | t timing | p/l settings | r run | x stop | v replies | d draft | j/k";
+    screen.back() = "[ ] details | u bytes | w JSON | S script | E evidence | Esc packets (stops)";
     if (editing != Input::None) {
         string prefix = "JSON path: ";
         if (editing == Input::Recipe) {
@@ -512,6 +606,12 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
             prefix = "Run first last delay response-ms: ";
         } else if (editing == Input::EvidencePath) {
             prefix = "Evidence path: ";
+        } else if (editing == Input::Timing) {
+            prefix = "Settings first last delay response-ms: ";
+        } else if (editing == Input::SettingsSave) {
+            prefix = "Save settings path: ";
+        } else if (editing == Input::SettingsLoad) {
+            prefix = "Load settings path: ";
         }
         const auto available = width - prefix.size();
         screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);

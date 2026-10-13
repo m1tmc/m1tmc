@@ -57,6 +57,7 @@ struct PacketCampaignSnapshot {
 };
 
 std::expected<PacketCampaignOptions, std::string> parse_packet_campaign_options(std::string_view text);
+std::expected<void, std::string> validate_packet_campaign_options(const PacketCampaignOptions& options);
 std::string_view packet_campaign_status_name(PacketCampaignStatus status);
 std::string_view packet_campaign_case_status_name(PacketCampaignCaseStatus status);
 

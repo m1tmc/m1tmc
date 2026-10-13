@@ -193,6 +193,7 @@ string_view proxy_usage() {
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
            "<listen-address> <listen-port> <target-address> <target-port>\n"
            "Mutation inspection: m1tmc inspect-mutations <path> [case-index]\nScript validation: m1tmc script-check <path>\n"
+           "Saved campaigns: m1tmc inspect-campaign --help | m1tmc compare-campaigns --help | m1tmc inspect-campaign-settings --help\n"
            "Schema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\n"
            "Packet comparison: m1tmc compare-packets --help\nSaved fingerprints: m1tmc inspect-fingerprint --help | m1tmc compare-fingerprints --help";
 }

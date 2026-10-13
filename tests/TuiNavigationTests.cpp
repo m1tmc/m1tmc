@@ -42,8 +42,8 @@ using std::uint64_t;
 using std::unexpected;
 using std::vector;
 
-constexpr array<string_view, 8> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~"};
-constexpr array<string_view, 8> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status"};
+constexpr array<string_view, 9> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
+constexpr array<string_view, 9> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
 
 bool contains(const vector<string>& screen, string_view text) {
     return std::ranges::any_of(screen, [text](const auto& line) { return line.contains(text); });

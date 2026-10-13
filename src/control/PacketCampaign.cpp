@@ -40,7 +40,9 @@ constexpr size_t MAXIMUM_CAMPAIGN_ERROR_CHARACTERS = 512;
 constexpr size_t MAXIMUM_CAPTURE_SESSION_CHARACTERS = 256;
 constexpr uint64_t MICROSECONDS_PER_MILLISECOND = 1'000;
 
-expected<void, string> validate_options(const PacketCampaignOptions& options) {
+}
+
+expected<void, string> validate_packet_campaign_options(const PacketCampaignOptions& options) {
     if (options.first_case == 0 || options.last_case < options.first_case || options.last_case > MAXIMUM_MUTATION_CASES) {
         return unexpected("Choose a case range within 1..64, with the first case no greater than the last.");
     }
@@ -58,8 +60,6 @@ expected<void, string> validate_options(const PacketCampaignOptions& options) {
         return unexpected("Write confirmation timeout must be within 1..30000 ms.");
     }
     return {};
-}
-
 }
 
 expected<PacketCampaignOptions, string> parse_packet_campaign_options(string_view text) {
@@ -88,7 +88,7 @@ expected<PacketCampaignOptions, string> parse_packet_campaign_options(string_vie
         || (!response.empty() && !read_unsigned(response, options.response_ms))) {
         return unexpected("Campaign settings must be unsigned decimal integers.");
     }
-    const auto valid = validate_options(options);
+    const auto valid = validate_packet_campaign_options(options);
     if (!valid) {
         return unexpected(valid.error());
     }
@@ -408,7 +408,7 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
     if (!state->send || !state->sessions) {
         return unexpected("Campaign workspace is unavailable.");
     }
-    const auto valid = validate_options(options);
+    const auto valid = validate_packet_campaign_options(options);
     if (!valid) {
         return valid;
     }

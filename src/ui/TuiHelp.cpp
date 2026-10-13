@@ -23,6 +23,9 @@ vector<string> TuiWorkspace::help_lines() const {
             "One queued case at a time. Written means socket write, not acceptance.",
             "v: server observations. j/k: response packet. u: read-only bytes.",
             "E: save current run evidence; existing files are never overwritten.",
+            "t: edit timing without sending. p/l: save/load recipe and timing.",
+            "Loading settings clears the preview. g generates again; r starts.",
+            "F9: saved settings, runs and comparisons; independent of live sessions.",
             "Response windows follow writes; timing does not prove causation.",
             "Rejected cases are skipped; validators do not prove acceptance."
         });
@@ -118,6 +121,18 @@ vector<string> TuiWorkspace::help_lines() const {
                     "No probes are sent. Evidence stays scoped to its source session.",
                     "Confidence measures inference; a channel alone does not prove a plugin.",
                     "Not observed in a sample does not prove absence or removal."
+                });
+                break;
+            case Page::Campaigns:
+                lines.insert(lines.end(), {
+                    "Saved campaigns",
+                    "Enter: open file. o: open path. D: directory. l/r: list files.",
+                    "b: pin the opened run as baseline; open another, then c compares.",
+                    "c again: return to cases. v: responses. u: read-only bytes.",
+                    "j/k: select or scroll. [ ]: details. Settings are inspectable here.",
+                    "Pending, queued and unconfirmed cases keep their saved status.",
+                    "Different candidates or timing are flagged; causation is unverified.",
+                    "Opening or comparing saved files cannot send packets."
                 });
                 break;
             case Page::Logs:

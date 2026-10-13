@@ -5,6 +5,7 @@
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
 #include "control/PacketCampaign.hpp"
+#include "control/PacketCampaignWorkspace.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
@@ -62,6 +63,8 @@ using m1tmc::encode_minecraft_packet;
 using m1tmc::encode_varint;
 using m1tmc::fingerprint_agent_secret;
 using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::parse_packet_campaign_evidence;
+using m1tmc::serialize_packet_campaign_evidence;
 using m1tmc::v772::find_play_packet_identifier;
 using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using std::byte;
@@ -286,6 +289,10 @@ void test_encrypted_campaign() {
     const auto result = runner.snapshot();
     require(result.cases[0].responses.inventory_updates == 1 && result.cases[2].responses.player_corrections == 1, "Encrypted replies must remain associated with separate confirmed-write observation windows.");
     require(result.cases[0].responses.packets[0].packet.payload == inventory.payload && result.cases[2].responses.packets[0].packet.payload == position.payload, "Response analysis must preserve original decoded wire bytes without changing forwarding.");
+    const auto evidence = serialize_packet_campaign_evidence(result);
+    require(evidence.has_value(), "Actual encrypted campaign evidence must be serializable.");
+    const auto reopened = parse_packet_campaign_evidence(*evidence);
+    require(reopened && serialize_packet_campaign_evidence(*reopened) == evidence, "Actual encrypted campaign evidence, including a skipped case, must reopen with exact candidate and response bytes.");
     size_t injections = 0;
     size_t deliveries = 0;
     for (const auto& event : events) {

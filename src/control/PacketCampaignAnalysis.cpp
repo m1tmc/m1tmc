@@ -177,6 +177,10 @@ string describe_campaign_response(const PacketCampaignResponse& response) {
 }
 
 expected<string, string> serialize_packet_campaign_evidence(const PacketCampaignSnapshot& campaign) {
+    const auto timing = validate_packet_campaign_options(campaign.options);
+    if (!timing) {
+        return unexpected(timing.error());
+    }
     if (!campaign.run_id || !campaign.session || campaign.batch_id.empty() || campaign.batch_id.size() > MAXIMUM_BATCH_ID_CHARACTERS
         || campaign.cases.empty() || campaign.cases.size() > MAXIMUM_MUTATION_CASES || campaign.message.size() > MAXIMUM_EVIDENCE_ERROR_CHARACTERS
         || campaign.capture_session_id.size() > MAXIMUM_CAPTURE_SESSION_CHARACTERS

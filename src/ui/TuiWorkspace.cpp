@@ -34,6 +34,7 @@ void TuiWorkspace::set_fingerprint(FingerprintWorkspaceAccess access) {
 }
 
 void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem::path directory) {
+    campaigns = TuiCampaigns(directory.empty() ? std::filesystem::path("m1tmc-campaigns") : directory.parent_path() / "campaigns");
     mutations = TuiMutations(move(access), move(directory));
 }
 
@@ -64,6 +65,8 @@ bool TuiWorkspace::input_active() const {
             return entities.input_active();
         case Page::Server:
             return fingerprint.input_active();
+        case Page::Campaigns:
+            return campaigns.input_active();
         default:
             return false;
     }
@@ -93,6 +96,9 @@ void TuiWorkspace::select_page(Page next) {
     if (next == Page::Server && page != next) {
         fingerprint.open();
     }
+    if (next == Page::Campaigns && page != next) {
+        campaigns.open();
+    }
     inspector.close();
     mutations.close();
     repeater.visible = next == Page::Repeater;
@@ -107,6 +113,9 @@ void TuiWorkspace::select_page(Page next) {
     }
     if (next != Page::Server) {
         fingerprint.close();
+    }
+    if (next != Page::Campaigns) {
+        campaigns.close();
     }
     if (next == Page::Logs && page != next) {
         log_view.reset();
@@ -161,6 +170,10 @@ void TuiWorkspace::back() {
         fingerprint.cancel_input();
         return;
     }
+    if (page == Page::Campaigns && campaigns.input_active()) {
+        campaigns.cancel_input();
+        return;
+    }
     select_page(Page::Packets);
     model.message.clear();
 }
@@ -200,6 +213,9 @@ void TuiWorkspace::navigate(int offset) {
         case Page::Server:
             fingerprint.navigate(offset);
             break;
+        case Page::Campaigns:
+            campaigns.navigate(offset);
+            break;
         case Page::Logs:
             log_view.navigate(offset, logs);
             break;
@@ -209,7 +225,7 @@ void TuiWorkspace::navigate(int offset) {
 }
 
 void TuiWorkspace::escape(string_view sequence) {
-    constexpr array<string_view, 8> function_keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~"};
+    constexpr array<string_view, 9> function_keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
     constexpr array<string_view, 4> alternate_keys{"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"};
     for (size_t index = 0; index < function_keys.size(); ++index) {
         if (sequence == function_keys[index] || (index < alternate_keys.size() && sequence == alternate_keys[index])) {
@@ -246,6 +262,9 @@ void TuiWorkspace::escape(string_view sequence) {
             return;
         case Page::Server:
             fingerprint.escape(sequence);
+            return;
+        case Page::Campaigns:
+            campaigns.escape(sequence);
             return;
         case Page::Repeater:
             if (repeater.input_active()) {
@@ -297,6 +316,9 @@ void TuiWorkspace::paste(unsigned char value) {
             break;
         case Page::Server:
             fingerprint.paste_character(value);
+            break;
+        case Page::Campaigns:
+            campaigns.paste(value);
             break;
         default:
             break;
@@ -413,6 +435,9 @@ void TuiWorkspace::edit_active_input(unsigned char value) {
                 break;
             case Page::Server:
                 fingerprint.key(value);
+                break;
+            case Page::Campaigns:
+                campaigns.key(value);
                 break;
             default:
                 break;
@@ -560,7 +585,7 @@ bool TuiWorkspace::key(unsigned char value) {
         info_offset = 0;
         return false;
     }
-    if (value == '\t' && page != Page::Server) {
+    if (value == '\t' && page != Page::Server && page != Page::Campaigns) {
         model.next_session();
         inspector.close();
         mutations.close();
@@ -599,6 +624,10 @@ bool TuiWorkspace::key(unsigned char value) {
     }
     if (page == Page::Server) {
         fingerprint.key(value);
+        return false;
+    }
+    if (page == Page::Campaigns) {
+        campaigns.key(value);
         return false;
     }
     if (page == Page::Entities) {
@@ -676,6 +705,9 @@ vector<string> TuiWorkspace::render(size_t columns, size_t rows) {
             case Page::Server:
                 screen = fingerprint.render(move(screen), columns);
                 break;
+            case Page::Campaigns:
+                screen = campaigns.render(move(screen), columns);
+                break;
             case Page::Logs:
                 screen = log_view.render(move(screen), logs);
                 break;
@@ -704,11 +736,11 @@ vector<string> TuiWorkspace::render(size_t columns, size_t rows) {
     if (page != Page::Intercept && !interception_status.empty()) {
         screen[0] = interception_status + " | " + screen[0];
     }
-    constexpr array<string_view, 8> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status"};
+    constexpr array<string_view, 9> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
     vector<string> result{"m1tmc  ", ""};
     for (size_t index = 0; index < labels.size(); ++index) {
-        auto& line = result[index / 4];
-        if (index % 4) {
+        auto& line = result[index < 4 ? 0 : 1];
+        if (index != 0 && index != 4) {
             line += "  ";
         }
         if (static_cast<size_t>(page) == index) {
@@ -717,7 +749,7 @@ vector<string> TuiWorkspace::render(size_t columns, size_t rows) {
             line += labels[index];
         }
     }
-    result[1] += input_active() ? "  |  Esc cancel  Ctrl+D Quit" : "  |  ? Help  q Quit";
+    result[1] += input_active() ? " | Esc cancel Ctrl+D Quit" : " | ? Help q Quit";
     result.insert(result.end(), screen.begin(), screen.end());
     for (auto& line : result) {
         line = terminal_text(line, columns - 1);

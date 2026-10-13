@@ -1,5 +1,6 @@
 #include "TestSupport.hpp"
 #include "control/PacketCampaign.hpp"
+#include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 #include "ui/TuiMutations.hpp"
@@ -32,6 +33,7 @@ using m1tmc::SessionSnapshot;
 using m1tmc::TuiMutations;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::generate_packet_mutations;
+using m1tmc::load_packet_campaign_evidence;
 using m1tmc::parse_packet_campaign_options;
 using m1tmc::parse_packet_mutation_recipe;
 using m1tmc::save_packet_campaign_evidence;
@@ -244,6 +246,8 @@ void test_export(const path& directory) {
         && document["cases"][0]["responses"]["packets"][0]["retained_payload_hex"] == "0001000500", "Export must retain replayable candidate bytes, actual response bytes and capture sequence references.");
     const auto file = directory / "evidence.json";
     require(save_packet_campaign_evidence(file, snapshot).has_value() && !save_packet_campaign_evidence(file, snapshot), "Evidence export must create a file without overwriting an existing one.");
+    const auto reopened = load_packet_campaign_evidence(file);
+    require(reopened && serialize_packet_campaign_evidence(*reopened) == saved, "Evidence from an interrupted live runner must reopen without losing observation timing or write status.");
     ifstream input(file);
     json read;
     input >> read;

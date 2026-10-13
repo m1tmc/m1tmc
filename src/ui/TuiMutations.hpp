@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/MutationWorkspace.hpp"
+#include "control/PacketCampaignWorkspace.hpp"
 #include "ui/TuiByteInspector.hpp"
 
 #include <filesystem>
@@ -22,18 +23,21 @@ public:
     bool visible = false;
 
 private:
-    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign, EvidencePath };
+    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign, EvidencePath, Timing, SettingsSave, SettingsLoad };
     void apply_input();
     void generate_cases();
     void save_batch();
     void run_campaign();
     void refresh_campaign();
     void save_evidence();
+    void apply_settings();
+    bool prepare_save_directory(const std::filesystem::path& file);
     const PacketCampaignCase* selected_campaign_case() const;
     const PacketCampaignResponse* selected_campaign_response() const;
     void describe_selection();
     MutationWorkspaceAccess access;
     std::filesystem::path script_directory;
+    std::filesystem::path campaign_directory;
     TuiByteInspector inspector;
     std::optional<std::uint64_t> session;
     std::optional<PacketDraft> source;
@@ -44,6 +48,8 @@ private:
     std::size_t selected_response = 0;
     std::uint64_t saving_run = 0;
     bool viewing_responses = false;
+    bool configured_options = false;
+    PacketCampaignOptions run_options;
     Input editing = Input::None;
     std::string recipe_text = "bytes 16 772";
     std::string input;

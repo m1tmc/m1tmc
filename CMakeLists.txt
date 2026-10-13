@@ -66,6 +66,7 @@ add_library(m1tmc_core STATIC
     src/control/MutationWorkspace.cpp
     src/control/PacketCampaign.cpp
     src/control/PacketCampaignAnalysis.cpp
+    src/control/PacketCampaignWorkspace.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHex.cpp
     src/control/PacketHistory.cpp
@@ -144,6 +145,7 @@ add_library(m1tmc_ui STATIC
     src/ui/TerminalLog.cpp
     src/ui/TerminalUi.cpp
     src/ui/TuiByteInspector.cpp
+    src/ui/TuiCampaigns.cpp
     src/ui/TuiDocumentEditor.cpp
     src/ui/TuiEntities.cpp
     src/ui/TuiFingerprint.cpp
@@ -176,6 +178,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(packet_mutation_tests tests/PacketMutationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_campaign_tests tests/PacketCampaignTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_campaign_analysis_tests tests/PacketCampaignAnalysisTests.cpp m1tmc_ui)
+    m1tmc_add_test(packet_campaign_workspace_tests tests/PacketCampaignWorkspaceTests.cpp m1tmc_ui)
     m1tmc_add_test(fingerprint_context_tests tests/FingerprintContextTests.cpp m1tmc_core)
     m1tmc_add_test(fingerprint_signature_tests tests/FingerprintSignatureTests.cpp m1tmc_core)
     m1tmc_add_test(command_fingerprint_tests tests/CommandFingerprintTests.cpp m1tmc_core)

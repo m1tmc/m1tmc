@@ -4,6 +4,7 @@
 #include "control/FingerprintFiles.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
+#include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "ui/CaptureBrowser.hpp"
 
@@ -22,6 +23,11 @@ namespace {
 using m1tmc::ProxyApplication;
 using m1tmc::describe_packet_mutation_case;
 using m1tmc::describe_packet_mutations;
+using m1tmc::describe_packet_campaign;
+using m1tmc::describe_packet_campaign_comparison;
+using m1tmc::load_packet_campaign_evidence;
+using m1tmc::load_packet_campaign_settings;
+using m1tmc::serialize_packet_campaign_settings;
 using m1tmc::load_experiment_script;
 using m1tmc::load_packet_mutations;
 using m1tmc::parse_capture_inspection_options;
@@ -99,12 +105,71 @@ int inspect_capture(span<const string_view> arguments) {
     return run_capture_inspection(arguments, cout, cerr);
 }
 
+int campaign_files(string_view command, span<const string_view> arguments) {
+    const string_view usage = command == "compare-campaigns" ? "Usage: m1tmc compare-campaigns <before.json> <after.json>\n"
+        : command == "inspect-campaign-settings" ? "Usage: m1tmc inspect-campaign-settings <settings.json>\n"
+        : "Usage: m1tmc inspect-campaign <evidence.json> [case-index]\n";
+    if (arguments.size() == 1 && arguments[0] == "--help") {
+        cout << usage << "Saved files are read-only. Observations do not prove causation or Minecraft acceptance.\n";
+        return 0;
+    }
+    if (arguments.empty() || arguments.size() > 2 || (command == "compare-campaigns" && arguments.size() != 2)
+        || (command == "inspect-campaign-settings" && arguments.size() != 1)) {
+        cerr << usage;
+        return 1;
+    }
+    if (command == "inspect-campaign-settings") {
+        const auto settings = load_packet_campaign_settings(arguments[0]);
+        if (!settings) {
+            cerr << settings.error() << '\n';
+            return 1;
+        }
+        const auto text = serialize_packet_campaign_settings(*settings);
+        if (!text) {
+            cerr << text.error() << '\n';
+            return 1;
+        }
+        cout << *text;
+        return 0;
+    }
+    const auto before = load_packet_campaign_evidence(arguments[0]);
+    if (!before) {
+        cerr << before.error() << '\n';
+        return 1;
+    }
+    if (command == "compare-campaigns") {
+        const auto after = load_packet_campaign_evidence(arguments[1]);
+        if (!after) {
+            cerr << after.error() << '\n';
+            return 1;
+        }
+        cout << describe_packet_campaign_comparison(*before, *after);
+        return 0;
+    }
+    optional<size_t> index;
+    if (arguments.size() == 2) {
+        size_t number = 0;
+        const auto value = arguments[1];
+        const auto parsed = from_chars(value.data(), value.data() + value.size(), number);
+        if (parsed.ec != errc{} || parsed.ptr != value.data() + value.size() || number < before->options.first_case || number > before->options.last_case) {
+            cerr << "Select a case index in the saved run's range.\n";
+            return 1;
+        }
+        index = number;
+    }
+    cout << describe_packet_campaign(*before, index);
+    return 0;
+}
+
 optional<int> run_command(span<const string_view> arguments) {
     if (arguments.empty()) {
         return nullopt;
     }
     const auto command = arguments[0];
     const auto parameters = arguments.subspan(1);
+    if (command == "inspect-campaign" || command == "compare-campaigns" || command == "inspect-campaign-settings") {
+        return campaign_files(command, parameters);
+    }
     if (command == "inspect-fingerprint") {
         return run_fingerprint_inspection(parameters, cout, cerr);
     }

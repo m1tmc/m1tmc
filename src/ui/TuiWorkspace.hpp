@@ -8,6 +8,7 @@
 #include "ui/TuiEntities.hpp"
 #include "ui/TuiFingerprint.hpp"
 #include "ui/TuiMutations.hpp"
+#include "ui/TuiCampaigns.hpp"
 
 namespace m1tmc {
 
@@ -36,7 +37,8 @@ private:
         Entities,
         Server,
         Logs,
-        Status
+        Status,
+        Campaigns
     };
     bool input_active() const;
     void select_page(Page next);
@@ -61,6 +63,7 @@ private:
     TuiEntities entities;
     TuiFingerprint fingerprint;
     TuiMutations mutations;
+    TuiCampaigns campaigns;
     TuiByteInspector inspector;
     TerminalLogView log_view;
     Page page = Page::Packets;
