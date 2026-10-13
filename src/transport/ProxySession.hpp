@@ -68,6 +68,7 @@ public:
     std::expected<std::uint64_t, std::string> send_draft(std::uint64_t id);
     std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t draft, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage_mutation(std::string_view batch_id, std::size_t index);
+    std::expected<PacketMutationBatch, std::string> mutation_snapshot(std::string_view batch_id) const;
 
     InterceptionSnapshot interception_snapshot();
     std::string interception_command(const InterceptionCommand& command);

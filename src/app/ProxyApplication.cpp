@@ -12,16 +12,19 @@ namespace m1tmc {
 using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::cout;
+using std::expected;
 using std::filesystem::path;
 using std::make_shared;
 using std::make_unique;
 using std::move;
 using std::osyncstream;
+using std::optional;
 using std::runtime_error;
 using std::string;
 using std::string_view;
 using std::to_string;
 using std::uint64_t;
+using std::unexpected;
 using std::vector;
 
 namespace {
@@ -141,7 +144,23 @@ void ProxyApplication::start_experiments() {
         server->cancel_script_replacement(session);
     };
     experiment = make_unique<ExperimentRunner>(context, send_packet, record_trace, replace_packet, cancel_replacement);
-    proxy->set_packet_observer(experiment->observer());
+    const auto send_case = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
+        return server->script_send(session, packet, direction, source_sequence);
+    };
+    const auto read_session = [server](uint64_t number) -> optional<SessionSnapshot> {
+        for (const auto& session : server->session_snapshots()) {
+            if (session.number == number) {
+                return session;
+            }
+        }
+        return {};
+    };
+    campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
+    proxy->set_packet_observer([script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+        script(number, event);
+        cases(number, event);
+    });
+    proxy->set_session_closed_observer(campaign->closed_observer());
 }
 
 ScriptWorkspaceAccess ProxyApplication::script_workspace() {
@@ -211,6 +230,21 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
     mutations.stage = [server](uint64_t number, string_view batch, std::size_t index) {
         return server->stage_mutation(number, batch, index);
     };
+    PacketCampaignRunner* runner = campaign.get();
+    mutations.run = [server, runner](uint64_t number, string_view batch_id, const PacketCampaignOptions& options) -> expected<void, string> {
+        const auto batch = server->mutation_snapshot(number, batch_id);
+        if (!batch) {
+            return unexpected(batch.error());
+        }
+        return runner->start(number, *batch, options);
+    };
+    mutations.stop = [runner](uint64_t number) {
+        if (runner->snapshot().session != number) {
+            return string("No campaign is running for this session.");
+        }
+        return runner->stop();
+    };
+    mutations.campaign = [runner] { return runner->snapshot(); };
     tui->set_mutation_workspace(move(mutations), script_directory);
 }
 
@@ -274,6 +308,17 @@ vector<string> ProxyApplication::status_lines() const {
     }
     lines.push_back("Output events dropped: " + to_string(events->dropped_events()) + " | sink failures: " + to_string(events->sink_failures()));
     lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
+    if (campaign) {
+        const auto current = campaign->snapshot();
+        if (current.run_id) {
+            lines.push_back("Campaign: " + string(packet_campaign_status_name(current.status)) + " | session " + to_string(current.session));
+        } else {
+            lines.push_back("Campaign: idle");
+        }
+        if (!current.message.empty()) {
+            lines.push_back(current.message);
+        }
+    }
     return lines;
 }
 
@@ -285,6 +330,9 @@ void ProxyApplication::shutdown() {
     context.stop();
     if (experiment) {
         experiment->stop();
+    }
+    if (campaign) {
+        campaign->stop();
     }
     if (proxy) {
         proxy->stop();

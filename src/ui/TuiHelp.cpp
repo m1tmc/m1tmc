@@ -18,7 +18,10 @@ vector<string> TuiWorkspace::help_lines() const {
             "j/k: cases. [ ]: details. u: read-only candidate bytes.",
             "d: copy a valid case to an unsent draft. F2 opens drafts.",
             "w: save JSON. S: save script. These actions send nothing.",
-            "Rejected cases stay inspectable; validators do not prove acceptance."
+            "r: run <first case> <last case> <delay ms>; Enter starts sending.",
+            "x: stop future cases. Leaving this view also stops future cases.",
+            "One queued case at a time. Written means socket write, not acceptance.",
+            "Rejected cases are skipped; validators do not prove acceptance."
         });
     } else if (inspector.visible) {
         lines.insert(lines.end(), {

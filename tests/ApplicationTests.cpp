@@ -13,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -40,6 +41,8 @@ using std::make_shared;
 using std::move;
 using std::size_t;
 using std::weak_ptr;
+using std::uint64_t;
+using std::vector;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
@@ -99,12 +102,21 @@ void test_session_ownership() {
     client.connect(server.listen_endpoint());
     wait_until(context, [&] { return connected && server.session_snapshots().size() == 1; });
     const auto number = server.session_snapshots().front().number;
+    vector<uint64_t> closed_sessions;
+    server.set_session_closed_observer([&](uint64_t closed) {
+        for (const auto& session : server.session_snapshots()) {
+            require(session.number != closed, "Closure notifications must follow removal from the active registry.");
+        }
+        closed_sessions.push_back(closed);
+    });
     require(number == 1, "The first live connection must retain its session number.");
     const auto send = server.script_send(number, {0x34, {std::byte{0}, std::byte{0}}}, PacketDirection::ClientToServer);
     require(!send && send.error().contains("active encrypted"), "A live relay session must reject injection without writing traffic.");
     client.close();
     wait_until(context, [&] { return server.session_snapshots().empty(); });
     require(!server.packet_snapshot(number, 1), "Closed sessions must no longer supply packet bytes.");
+    require(closed_sessions == vector<uint64_t>{number}, "An observer installed after accept must receive session closure exactly once.");
+    require(!server.mutation_snapshot(number, "batch"), "Closed sessions must not supply executable mutation batches.");
     const auto draft_send = server.send_draft(number, 1);
     require(!draft_send && draft_send.error().contains("no longer active"), "Closed sessions must reject draft sends.");
     const auto draft_change = server.change_draft(number, {DraftAction::Reset, 1, {}, {}});
@@ -120,7 +132,9 @@ void test_session_ownership() {
     require(sessions[0].number == 2 && sessions[1].number == 3, "Reconnection and concurrent sessions must have distinct monotonic IDs.");
     server.stop();
     require(server.session_snapshots().empty(), "Shutdown must remove all owned sessions immediately.");
+    require(closed_sessions == vector<uint64_t>{1, 2, 3}, "Shutdown must notify each remaining session exactly once.");
     server.stop();
+    require(closed_sessions.size() == 3, "Repeated shutdown must not repeat session closure notifications.");
     context.restart();
     context.run();
     require(server.session_snapshots().empty(), "Cancelled accept/read callbacks must not resurrect stopped sessions.");

@@ -464,6 +464,28 @@ expected<PacketMutationBatch, string> generate_packet_mutations(const PacketMuta
     return batch;
 }
 
+expected<void, string> validate_packet_mutations(const PacketMutationBatch& batch) {
+    const auto generated = generate_packet_mutations(batch.source, batch.recipe);
+    if (!generated) {
+        return unexpected(generated.error());
+    }
+    if (batch.id != generated->id || batch.cases.size() != generated->cases.size()) {
+        return unexpected("Mutation batch no longer matches its source and recipe.");
+    }
+    for (size_t index = 0; index < batch.cases.size(); ++index) {
+        const auto& actual = batch.cases[index];
+        const auto& canonical = generated->cases[index];
+        if (actual.index != canonical.index || actual.status != canonical.status || actual.change != canonical.change
+            || actual.reason != canonical.reason || actual.packet.has_value() != canonical.packet.has_value()) {
+            return unexpected("Mutation batch no longer matches its source and recipe.");
+        }
+        if (actual.packet && (actual.packet->identifier != canonical.packet->identifier || actual.packet->payload != canonical.packet->payload)) {
+            return unexpected("Mutation batch no longer matches its source and recipe.");
+        }
+    }
+    return {};
+}
+
 string_view packet_mutation_status_name(PacketMutationStatus status) {
     switch (status) {
         case PacketMutationStatus::Validated:

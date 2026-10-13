@@ -22,10 +22,12 @@ public:
     bool visible = false;
 
 private:
-    enum class Input { None, Recipe, JsonPath, ScriptPath };
+    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign };
     void apply_input();
     void generate_cases();
     void save_batch();
+    void run_campaign();
+    void refresh_campaign();
     void describe_selection();
     MutationWorkspaceAccess access;
     std::filesystem::path script_directory;
@@ -33,6 +35,7 @@ private:
     std::optional<std::uint64_t> session;
     std::optional<PacketDraft> source;
     std::optional<PacketMutationBatch> batch;
+    std::optional<PacketCampaignSnapshot> campaign;
     std::size_t selected = 0;
     std::size_t detail_offset = 0;
     Input editing = Input::None;

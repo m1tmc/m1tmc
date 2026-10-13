@@ -52,16 +52,25 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
         "Limits: 64 cases, 4 KiB source/candidate payload. Rejected cases remain inspectable and cannot be copied to drafts or scripts. "
         "Validated means current validators passed; server acceptance is unverified. Opaque means layout is partial or unknown.\n"
         "\n"
-        "Copy a case to a draft before using the existing send controls. Script export writes send statements but does not run them.";
+        "Copy a case to a draft before using the existing send controls. Script export writes send statements but does not run them.\n"
+        "\n"
+        "r runs an explicit case range: <first case> <last case> <delay ms>. Example: 1 4 250. "
+        "Rejected cases are skipped. One case is queued at a time; pacing begins after its write confirmation. "
+        "x or leaving this view cancels future cases. An already queued packet may still be written. "
+        "Written confirms the socket write, not Minecraft acceptance.";
 }
 
 void TuiMutations::close() {
+    if (visible && session && access.stop) {
+        access.stop(*session);
+    }
     visible = false;
     cancel_input();
     inspector.close();
     session.reset();
     source.reset();
     batch.reset();
+    campaign.reset();
     selected = 0;
     detail_offset = 0;
     message.clear();
@@ -88,6 +97,8 @@ void TuiMutations::describe_selection() {
 void TuiMutations::apply_input() {
     if (editing == Input::Recipe) {
         generate_cases();
+    } else if (editing == Input::Campaign) {
+        run_campaign();
     } else if (batch) {
         save_batch();
     }
@@ -95,6 +106,11 @@ void TuiMutations::apply_input() {
 }
 
 void TuiMutations::generate_cases() {
+    refresh_campaign();
+    if (campaign && (campaign->status == PacketCampaignStatus::Running || campaign->status == PacketCampaignStatus::Stopping)) {
+        message = "Stop the current campaign before generating another batch.";
+        return;
+    }
     const auto recipe = parse_packet_mutation_recipe(input);
     if (!recipe) {
         message = recipe.error();
@@ -111,10 +127,46 @@ void TuiMutations::generate_cases() {
         return;
     }
     batch = move(*generated);
+    campaign.reset();
     recipe_text = packet_mutation_recipe_text(batch->recipe);
     selected = 0;
     describe_selection();
     message = "Generated " + to_string(batch->cases.size()) + " cases. Source draft unchanged; nothing sent.";
+}
+
+void TuiMutations::run_campaign() {
+    const auto options = parse_packet_campaign_options(input);
+    if (!options) {
+        message = options.error();
+        return;
+    }
+    if (!session || !batch || !access.run) {
+        message = "Campaign workspace is unavailable for this session.";
+        return;
+    }
+    const auto started = access.run(*session, batch->id, *options);
+    if (!started) {
+        message = started.error();
+        return;
+    }
+    refresh_campaign();
+    message = "Campaign started. x stops future cases; a queued packet may still be written.";
+}
+
+void TuiMutations::refresh_campaign() {
+    if (!session || !batch || !access.campaign) {
+        campaign.reset();
+        return;
+    }
+    auto current = access.campaign();
+    if (!current.run_id || current.session != *session || current.batch_id != batch->id) {
+        campaign.reset();
+        return;
+    }
+    if (!campaign || campaign->run_id != current.run_id || campaign->status != current.status || campaign->message != current.message) {
+        message = current.message;
+    }
+    campaign = move(current);
 }
 
 void TuiMutations::save_batch() {
@@ -144,7 +196,13 @@ void TuiMutations::save_batch() {
 }
 
 void TuiMutations::paste(unsigned char value) {
-    if (editing != Input::None && value >= ' ' && value < 127 && input.size() < (editing == Input::Recipe ? MAXIMUM_MUTATION_RECIPE_CHARACTERS : MAXIMUM_MUTATION_PATH_CHARACTERS)) {
+    size_t limit = MAXIMUM_MUTATION_PATH_CHARACTERS;
+    if (editing == Input::Recipe) {
+        limit = MAXIMUM_MUTATION_RECIPE_CHARACTERS;
+    } else if (editing == Input::Campaign) {
+        limit = MAXIMUM_CAMPAIGN_INPUT_CHARACTERS;
+    }
+    if (editing != Input::None && value >= ' ' && value < 127 && input.size() < limit) {
         input.push_back(static_cast<char>(value));
     }
 }
@@ -235,12 +293,19 @@ void TuiMutations::key(unsigned char value) {
         detail_offset = min(detail_offset + 5, MAXIMUM_MUTATION_DETAIL_LINES);
         return;
     }
+    if (value == 'x') {
+        message = session && access.stop ? access.stop(*session) : "No active campaign workspace.";
+        return;
+    }
     if (!batch || selected >= batch->cases.size()) {
         message = "Generate a mutation preview first. Nothing sent.";
         return;
     }
     const auto& item = batch->cases[selected];
-    if (value == 'd') {
+    if (value == 'r') {
+        input = to_string(item.index) + " " + to_string(item.index) + " " + to_string(DEFAULT_CAMPAIGN_DELAY_MS);
+        editing = Input::Campaign;
+    } else if (value == 'd') {
         if (!session || !access.stage) {
             message = "No active draft workspace.";
         } else {
@@ -263,6 +328,7 @@ void TuiMutations::key(unsigned char value) {
 }
 
 vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
+    refresh_campaign();
     if (inspector.visible) {
         return inspector.render(move(screen), columns);
     }
@@ -277,37 +343,82 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
         screen[row].clear();
     }
     screen[0] = "MUTATION PREVIEW | Nothing sent";
+    if (campaign) {
+        size_t written = 0;
+        size_t queued = 0;
+        size_t skipped = 0;
+        for (const auto& item : campaign->cases) {
+            if (item.status == PacketCampaignCaseStatus::Written) {
+                ++written;
+            }
+            if (item.status == PacketCampaignCaseStatus::Queued || item.status == PacketCampaignCaseStatus::Unconfirmed) {
+                ++queued;
+            }
+            if (item.status == PacketCampaignCaseStatus::Skipped) {
+                ++skipped;
+            }
+        }
+        screen[0] = "MUTATIONS | Campaign " + to_string(campaign->run_id) + " " + string(packet_campaign_status_name(campaign->status));
+        screen[1] = "Written " + to_string(written) + "/" + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued)
+            + " | skipped " + to_string(skipped) + " | delay " + to_string(campaign->options.delay_ms) + " ms";
+    }
     if (source) {
         screen[2] = "Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch";
     }
     screen[3] = "Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text);
     screen[4] = batch ? "Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified" : "CASES | generate to preview field values or one-byte xor variations";
-    const auto details = wrap_terminal_lines(detail, right_width);
+    string description = detail;
+    if (campaign && batch && selected < batch->cases.size()) {
+        for (const auto& item : campaign->cases) {
+            if (item.index != batch->cases[selected].index) {
+                continue;
+            }
+            description = "Campaign: " + string(packet_campaign_case_status_name(item.status)) + "\n"
+                + (item.send_sequence ? "Send sequence: " + to_string(*item.send_sequence) + "\n" : "")
+                + (item.error.empty() ? "" : item.error + "\n") + "\n" + description;
+            break;
+        }
+    }
+    const auto details = wrap_terminal_lines(description, right_width);
     const size_t start = details.size() > rows ? min(detail_offset, details.size() - rows) : 0;
     const size_t first = selected >= rows ? selected - rows + 1 : 0;
     for (size_t row = 0; row < rows; ++row) {
         string left;
         if (batch && first + row < batch->cases.size()) {
             const auto& item = batch->cases[first + row];
-            left = string(selected == first + row ? "> " : "  ") + to_string(item.index) + " " + string(packet_mutation_status_name(item.status)) + " " + item.change;
+            left = string(selected == first + row ? "> " : "  ") + to_string(item.index) + " " + string(packet_mutation_status_name(item.status));
+            if (campaign) {
+                for (const auto& sent : campaign->cases) {
+                    if (sent.index == item.index) {
+                        left += " | " + string(packet_campaign_case_status_name(sent.status));
+                        break;
+                    }
+                }
+            }
+            left += " " + item.change;
         }
         left = terminal_text(left, left_width);
         left.resize(left_width, ' ');
         screen[6 + row] = left + " | " + (start + row < details.size() ? details[start + row] : "");
     }
     screen[screen.size() - 3] = message;
-    screen[screen.size() - 2] = "g recipe | d draft | u bytes | j/k cases | [ ] details";
-    screen.back() = "w JSON | S script | F2 drafts | Esc packets";
+    screen[screen.size() - 2] = "g recipe | d draft | u bytes | r run | x stop | j/k cases | [ ] details";
+    screen.back() = "w JSON | S script | F2 drafts | Esc packets (stops future cases)";
     if (editing != Input::None) {
         string prefix = "JSON path: ";
         if (editing == Input::Recipe) {
             prefix = "Recipe: ";
         } else if (editing == Input::ScriptPath) {
             prefix = "Script path: ";
+        } else if (editing == Input::Campaign) {
+            prefix = "Run first last delay-ms: ";
         }
         const auto available = width - prefix.size();
         screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
         screen.back() = "Enter applies locally | Ctrl+U clears | Esc cancels | Nothing sent; existing files are never overwritten";
+        if (editing == Input::Campaign) {
+            screen.back() = "Enter starts sending selected cases | Ctrl+U clears | Esc cancels";
+        }
     }
     for (auto& line : screen) {
         line = terminal_text(line, width);

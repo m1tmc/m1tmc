@@ -1,6 +1,6 @@
 #pragma once
 
-#include "control/PacketMutation.hpp"
+#include "control/PacketCampaign.hpp"
 #include "control/PacketDraftStore.hpp"
 
 #include <functional>
@@ -21,6 +21,9 @@ private:
 struct MutationWorkspaceAccess {
     std::function<std::expected<PacketMutationBatch, std::string>(std::uint64_t, std::uint64_t, const PacketMutationRecipe&)> generate;
     std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, std::string_view, std::size_t)> stage;
+    std::function<std::expected<void, std::string>(std::uint64_t, std::string_view, const PacketCampaignOptions&)> run = {};
+    std::function<std::string(std::uint64_t)> stop = {};
+    std::function<PacketCampaignSnapshot()> campaign = {};
 };
 
 }

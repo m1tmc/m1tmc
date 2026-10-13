@@ -75,18 +75,26 @@ expected<PacketMutationBatch, string> ProxySession::generate_mutations(uint64_t 
     return mutation_workspace.generate(packet_drafts, id, recipe);
 }
 
-expected<uint64_t, string> ProxySession::stage_mutation(string_view batch_id, size_t index) {
+expected<PacketMutationBatch, string> ProxySession::mutation_snapshot(string_view batch_id) const {
     if (connection_closed) {
         return unexpected("Session is no longer active.");
     }
 
     const optional<PacketMutationBatch>& batch = mutation_workspace.snapshot();
-    if (!batch) {
-        return unexpected("Mutation context no longer matches the active session.");
+    if (!batch || batch->id != batch_id) {
+        return unexpected("Mutation batch no longer matches the active session.");
     }
     const PacketContext& context = batch->source.context;
     if (context.protocol_version != client_protocol_version || context.state != protocol_state) {
         return unexpected("Mutation context no longer matches the active session.");
+    }
+    return *batch;
+}
+
+expected<uint64_t, string> ProxySession::stage_mutation(string_view batch_id, size_t index) {
+    const auto batch = mutation_snapshot(batch_id);
+    if (!batch) {
+        return unexpected(batch.error());
     }
     return mutation_workspace.stage(packet_drafts, batch_id, index);
 }

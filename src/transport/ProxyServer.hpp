@@ -23,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,7 @@ class ProxySession;
 class ProxyServer {
 public:
     using PacketObserver = std::function<void(std::uint64_t, const PlayPacketEvent&)>;
+    using SessionClosedObserver = std::function<void(std::uint64_t)>;
 
     ProxyServer(boost::asio::io_context& context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, PlayPacketTransformConfig transforms, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
     ~ProxyServer();
@@ -45,6 +47,7 @@ public:
     boost::asio::ip::tcp::endpoint listen_endpoint() const;
     void enable_history();
     void set_packet_observer(PacketObserver observer);
+    void set_session_closed_observer(SessionClosedObserver observer);
     std::vector<SessionSnapshot> session_snapshots() const;
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter) const;
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence) const;
@@ -58,9 +61,10 @@ public:
     std::expected<std::uint64_t, std::string> send_draft(std::uint64_t number, std::uint64_t id);
     std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t number, std::uint64_t draft, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage_mutation(std::uint64_t number, std::string_view batch_id, std::size_t index);
+    std::expected<PacketMutationBatch, std::string> mutation_snapshot(std::uint64_t number, std::string_view batch_id) const;
     InterceptionSnapshot interception_snapshot(std::uint64_t number);
     std::string interception_command(std::uint64_t number, const InterceptionCommand& command);
-    std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction);
+    std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = {});
     std::expected<void, std::string> script_replace(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion);
     void cancel_script_replacement(std::uint64_t number);
 
@@ -80,6 +84,7 @@ private:
     std::shared_ptr<AgentKeyStore> keys;
     std::shared_ptr<SessionMap> sessions = std::make_shared<SessionMap>();
     std::shared_ptr<PacketObserver> packet_observer = std::make_shared<PacketObserver>();
+    std::shared_ptr<SessionClosedObserver> session_closed_observer = std::make_shared<SessionClosedObserver>();
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::uint64_t next_session = 1;
     bool history_enabled = false;

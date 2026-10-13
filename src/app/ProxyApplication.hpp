@@ -4,6 +4,7 @@
 #include "agent/AgentKeyReceiver.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "control/ExperimentRunner.hpp"
+#include "control/PacketCampaign.hpp"
 #include "transport/ProxyServer.hpp"
 #include "ui/TerminalUi.hpp"
 
@@ -42,6 +43,7 @@ private:
     std::unique_ptr<ProxyServer> proxy;
     std::vector<std::string> script_trace;
     std::unique_ptr<ExperimentRunner> experiment;
+    std::unique_ptr<PacketCampaignRunner> campaign;
     std::unique_ptr<TerminalUi> tui;
     boost::asio::signal_set signals;
     bool stopped = false;

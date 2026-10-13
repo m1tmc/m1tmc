@@ -15,6 +15,7 @@ using std::expected;
 using std::int32_t;
 using std::make_shared;
 using std::move;
+using std::optional;
 using std::osyncstream;
 using std::shared_ptr;
 using std::size_t;
@@ -138,6 +139,14 @@ expected<uint64_t, string> ProxyServer::stage_mutation(uint64_t number, string_v
     return session->stage_mutation(batch_id, index);
 }
 
+expected<PacketMutationBatch, string> ProxyServer::mutation_snapshot(uint64_t number, string_view batch_id) const {
+    const auto session = active_session(number);
+    if (!session) {
+        return unexpected("Session is no longer active.");
+    }
+    return session->mutation_snapshot(batch_id);
+}
+
 InterceptionSnapshot ProxyServer::interception_snapshot(uint64_t number) {
     const auto session = active_session(number);
     if (!session) {
@@ -154,12 +163,12 @@ string ProxyServer::interception_command(uint64_t number, const InterceptionComm
     return session->interception_command(command);
 }
 
-expected<uint64_t, string> ProxyServer::script_send(uint64_t number, const MinecraftPacket& packet, PacketDirection direction) {
+expected<uint64_t, string> ProxyServer::script_send(uint64_t number, const MinecraftPacket& packet, PacketDirection direction, optional<uint64_t> replay_of) {
     const auto session = active_session(number);
     if (!session) {
         return unexpected("Session is no longer active or does not exist.");
     }
-    return session->queue_injected_packet(packet, direction);
+    return session->queue_injected_packet(packet, direction, replay_of);
 }
 
 expected<void, string> ProxyServer::script_replace(uint64_t number, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion) {
@@ -194,6 +203,10 @@ void ProxyServer::set_packet_observer(PacketObserver observer) {
     for (const auto& [number, session] : *sessions) {
         observe_session(number, session);
     }
+}
+
+void ProxyServer::set_session_closed_observer(SessionClosedObserver observer) {
+    *session_closed_observer = move(observer);
 }
 
 void ProxyServer::observe_session(uint64_t number, const shared_ptr<ProxySession>& session) {
@@ -271,10 +284,15 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     sessions->emplace(number, session);
 
     const weak_ptr<SessionMap> registry = sessions;
-    session->set_closed_callback([registry, number] {
+    const weak_ptr<SessionClosedObserver> closed_observer = session_closed_observer;
+    session->set_closed_callback([registry, closed_observer, number] {
         const auto active_sessions = registry.lock();
         if (active_sessions) {
             active_sessions->erase(number);
+        }
+        const auto observer = closed_observer.lock();
+        if (observer && *observer) {
+            (*observer)(number);
         }
     });
     observe_session(number, session);

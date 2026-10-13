@@ -181,25 +181,11 @@ expected<void, string> save_text(const path& file, string_view text) {
 }
 
 expected<string, string> serialize_packet_mutations(const PacketMutationBatch& batch) {
-    const auto generated = generate_packet_mutations(batch.source, batch.recipe);
-    if (!generated) {
-        return unexpected(generated.error());
+    const auto verified = validate_packet_mutations(batch);
+    if (!verified) {
+        return unexpected(verified.error());
     }
-    if (batch.cases.size() != generated->cases.size()) {
-        return unexpected("Mutation batch no longer matches its source and recipe.");
-    }
-    for (size_t index = 0; index < batch.cases.size(); ++index) {
-        const auto& item = batch.cases[index];
-        if (item.status != generated->cases[index].status
-            || (item.packet && item.packet->identifier != batch.source.packet.identifier)) {
-            return unexpected("Mutation batch no longer matches its source and recipe.");
-        }
-    }
-    const json saved = batch_json(batch);
-    if (batch_json(*generated) != saved) {
-        return unexpected("Mutation batch no longer matches its source and recipe.");
-    }
-    string text = saved.dump(2) + '\n';
+    string text = batch_json(batch).dump(2) + '\n';
     if (text.size() > maximum_archive_bytes) {
         return unexpected("Mutation archive exceeds 1 MiB.");
     }

@@ -4,6 +4,7 @@
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
+#include "control/PacketCampaign.hpp"
 #include "crypto/AesCfb8Cipher.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
@@ -43,6 +44,8 @@ using m1tmc::HandshakeIntent;
 using m1tmc::InterceptionAction;
 using m1tmc::MinecraftPacket;
 using m1tmc::MinecraftSharedSecret;
+using m1tmc::PacketCampaignRunner;
+using m1tmc::PacketCampaignStatus;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketEventDispatcher;
@@ -55,6 +58,7 @@ using m1tmc::encode_minecraft_frame;
 using m1tmc::encode_minecraft_packet;
 using m1tmc::encode_varint;
 using m1tmc::fingerprint_agent_secret;
+using m1tmc::parse_packet_mutation_recipe;
 using std::byte;
 using std::expected;
 using std::chrono::milliseconds;
@@ -218,6 +222,82 @@ struct Fixture {
         require(snapshot.state == ProtocolState::Play && snapshot.ready && snapshot.compression_threshold == COMPRESSION, "Encryption, compression and state transitions must reach an injectable Play session.");
     }
 };
+
+void test_encrypted_campaign() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto history = fixture.server.history_snapshot(1, {});
+    require(!history.entries.empty(), "The campaign fixture must retain a source packet.");
+    const auto source = history.entries.back();
+    const auto draft = fixture.server.create_draft(1, source);
+    require(draft.has_value(), "Campaign source must become a draft.");
+    const auto recipe = parse_packet_mutation_recipe("field slotId 0,9,1");
+    const auto generated = fixture.server.generate_mutations(1, *draft, *recipe);
+    require(generated.has_value(), "The active session must generate campaign cases.");
+    require(!fixture.server.mutation_snapshot(1, "stale"), "Stale batch identities must not select the current batch.");
+    const auto batch = fixture.server.mutation_snapshot(1, generated->id);
+    require(batch.has_value(), "Campaign execution must use the session's authoritative batch.");
+    vector<PlayPacketEvent> events;
+    PacketCampaignRunner runner(fixture.context, [&](uint64_t number, const MinecraftPacket& packet, PacketDirection direction, uint64_t replay_of) {
+        return fixture.server.script_send(number, packet, direction, replay_of);
+    }, [&](uint64_t number) -> optional<m1tmc::SessionSnapshot> {
+        for (const auto& session : fixture.server.session_snapshots()) {
+            if (session.number == number) {
+                return session;
+            }
+        }
+        return {};
+    });
+    fixture.server.set_packet_observer([observer = runner.observer(), &events](uint64_t number, const PlayPacketEvent& event) {
+        events.push_back(event);
+        observer(number, event);
+    });
+    fixture.server.set_session_closed_observer(runner.closed_observer());
+    const auto zero = framed({0x34, {byte{0}, byte{0}}}, COMPRESSION);
+    const auto one = framed({0x34, {byte{0}, byte{1}}}, COMPRESSION);
+    require(runner.start(1, *batch, {1, 3, 5}).has_value(), "The encrypted campaign must start.");
+    fixture.expect_upstream(joined(zero, one));
+    fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Completed; });
+    size_t injections = 0;
+    size_t deliveries = 0;
+    for (const auto& event : events) {
+        if (event.injected) {
+            ++injections;
+            require(event.replay_of == source.sequence && !event.draft_id, "Campaign captures must retain local source provenance without creating drafts.");
+        }
+        if (event.delivery) {
+            ++deliveries;
+            require(event.delivery->written, "Completed campaign cases must have real socket write receipts.");
+        }
+    }
+    require(injections == 2 && deliveries == 2, "Rejected cases must not appear on the encrypted wire or as successful sends.");
+    require(runner.start(1, *batch, {1, 3, 5000}).has_value(), "The same batch must support a subsequent explicit run.");
+    fixture.expect_upstream(zero);
+    runner.stop();
+    fixture.context.restart();
+    fixture.context.run_for(milliseconds(10));
+    require(runner.snapshot().status == PacketCampaignStatus::Stopped && fixture.peer.available() == 0, "Cancellation during pacing must leave no extra encrypted traffic.");
+    const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
+    const auto transformed = framed({0x34, {byte{0}, byte{2}}}, COMPRESSION);
+    fixture.client_packet(original);
+    fixture.expect_upstream(transformed);
+    fixture.server.interception_command(1, {InterceptionAction::Arm, C2S, 0x34});
+    fixture.client_packet(original);
+    fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
+    require(runner.start(1, *batch, {1, 1, 0}).has_value(), "A campaign must use the ordinary injection validation path.");
+    fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Failed; });
+    require(fixture.peer.available() == 0, "A held packet must block campaign injection without adding encrypted bytes.");
+    const auto held = fixture.server.interception_snapshot(1).held->sequence;
+    fixture.server.interception_command(1, {InterceptionAction::Forward, C2S, 0, held});
+    fixture.expect_upstream(transformed);
+    require(runner.start(1, *batch, {1, 3, 5000}).has_value(), "The campaign must remain usable after cancellation and normal forwarding.");
+    fixture.expect_upstream(zero);
+    fixture.peer.close();
+    fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Failed; });
+    require(fixture.server.session_snapshots().empty(), "A disconnected campaign must not retain or migrate its original session.");
+    fixture.server.set_packet_observer({});
+    fixture.server.set_session_closed_observer({});
+}
 
 void test_raw_relay_bidirectional() {
     Fixture fixture(ProxyMode::Relay);
@@ -576,6 +656,7 @@ void test_observer_stop_during_release() {
 }
 
 int main() {
+    test_encrypted_campaign();
     test_raw_relay_bidirectional();
     test_encrypted_stream_and_interception();
     test_duplicate_compression_closes_session();

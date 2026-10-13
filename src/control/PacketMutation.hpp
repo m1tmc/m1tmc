@@ -65,6 +65,7 @@ struct PacketMutationBatch {
 
 std::expected<PacketMutationRecipe, std::string> parse_packet_mutation_recipe(std::string_view text);
 std::expected<PacketMutationBatch, std::string> generate_packet_mutations(const PacketMutationSource& source, const PacketMutationRecipe& recipe);
+std::expected<void, std::string> validate_packet_mutations(const PacketMutationBatch& batch);
 std::string_view packet_mutation_status_name(PacketMutationStatus status);
 std::string packet_mutation_recipe_text(const PacketMutationRecipe& recipe);
 bool packet_mutation_can_stage(const PacketMutationCase& item);
