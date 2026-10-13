@@ -191,7 +191,7 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
         for (const auto value : *encrypted) {
             const auto decoded = decryptor->process(array<byte, 1>{value});
             require(decoded.has_value(), "Continuous stream must decrypt through arbitrary fragmentation.");
-            decoder.append(*decoded);
+            require(decoder.append(*decoded).has_value(), "Released stream bytes must fit in the frame buffer.");
         }
     };
     const auto frame = [&](const MinecraftPacket& packet) {

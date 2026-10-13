@@ -3,7 +3,8 @@
 namespace m1tmc {
 
 enum class MinecraftFrameEncodeError {
-    PacketTooLarge
+    PacketTooLarge,
+    InvalidPacketLength
 };
 
 }

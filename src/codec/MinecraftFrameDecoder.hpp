@@ -13,14 +13,14 @@ namespace m1tmc {
 
 class MinecraftFrameDecoder {
 public:
-    void append(std::span<const std::byte> received_data);
+    [[nodiscard]] std::expected<void, MinecraftFrameDecodeError> append(std::span<const std::byte> received_data);
     std::expected<std::optional<MinecraftFrame>, MinecraftFrameDecodeError> next_frame();
     std::vector<std::byte> take_buffered_data();
+    void clear();
 
 private:
-    static constexpr std::size_t MAXIMUM_INSPECTED_FRAME_SIZE = 8 * 1024 * 1024;
-
     std::vector<std::byte> buffered_data;
+    std::size_t read_offset = 0;
 };
 
 }

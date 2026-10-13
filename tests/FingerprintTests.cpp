@@ -281,7 +281,7 @@ void test_frames_compression_and_encryption() {
             const vector<byte> part{character};
             const auto plain = decryptor->process(part);
             require(plain.has_value(), "Fragmented encryption must decode.");
-            decoder.append(*plain);
+            require(decoder.append(*plain).has_value(), "Decrypted fixture bytes must fit in the frame buffer.");
             const auto decoded = decoder.next_frame();
             require(decoded.has_value(), "Fragmented framing must decode.");
             if (!decoded->has_value()) {

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <future>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,6 +67,29 @@ void test_interception_write_receipts() {
     require(!receipts[1].delivery->written && !receipts[2].delivery->written && !receipts[1].delivery->error.empty(), "Cancelled releases must report failure rather than delivery.");
     require(receipts[1].delivery->send_sequence == second.sequence && receipts[2].delivery->send_sequence == third.sequence, "Cancellation receipts must retain their own release identities.");
     require(cancelled_active->data.size() == 2 && !queue.begin_write(), "Cancellation must preserve the active buffer lifetime and empty the queue.");
+}
+
+void test_write_queue_resource_limits() {
+    m1tmc::PacketWriteQueue queue;
+    for (std::size_t index = 0; index < 128; ++index) {
+        auto write = std::make_shared<m1tmc::PendingPacketWrite>();
+        write->data = {static_cast<byte>(index)};
+        require(queue.push(write), "Writes up to the count budget must be accepted.");
+    }
+    auto extra = std::make_shared<m1tmc::PendingPacketWrite>();
+    extra->data = {byte{0xff}};
+    require(!queue.push(extra) && !queue.can_push(0), "A full queue must reject new entries even when they have no payload bytes.");
+    const auto first = queue.begin_write();
+    require(first && first->data == vector<byte>{byte{0}}, "Rejection must preserve the oldest queued write.");
+    queue.complete_write();
+    require(queue.push(extra), "Completing a write must restore one queue slot.");
+    queue.clear();
+    auto large = std::make_shared<m1tmc::PendingPacketWrite>();
+    large->data.resize(64 * 1024 * 1024);
+    require(queue.push(large) && !queue.can_push(1) && !queue.push(extra), "The exact byte budget must be accepted and prevent further payload growth.");
+    require(!queue.can_push(std::numeric_limits<std::size_t>::max()), "Byte-limit checks must not overflow for an oversized request.");
+    queue.cancel(boost::asio::error::operation_aborted);
+    require(queue.push(extra), "Cancellation must reset both byte and count accounting.");
 }
 
 void test_source_identity_order_and_outcomes() {
@@ -160,6 +184,7 @@ void test_byte_limit_and_sink_failure_isolation() {
 
 int main() {
     test_interception_write_receipts();
+    test_write_queue_resource_limits();
     test_source_identity_order_and_outcomes();
     test_dispatcher_order_ownership_and_drain();
     test_slow_sink_does_not_block_publication_and_reports_loss();

@@ -596,6 +596,58 @@ void test_relay_inspection_failure_preserves_traffic() {
         "Traffic must continue in both directions after relay inspection stops.");
 }
 
+void test_oversized_lengths_follow_failure_policy() {
+    for (const auto mode : {ProxyMode::Relay, ProxyMode::AgentIntercept}) {
+        Fixture fixture(mode);
+        if (mode == ProxyMode::Relay) {
+            fixture.begin_login();
+        } else {
+            fixture.enter_play();
+        }
+        auto malformed = encode_varint(8 * 1024 * 1024 + 1);
+        malformed.insert(malformed.end(), {byte{0xab}, byte{0}, byte{0xff}});
+        if (mode == ProxyMode::Relay) {
+            write(fixture.client, buffer(malformed));
+            require(fixture.receive(fixture.peer, malformed.size()) == malformed, "Relay inspection must forward the oversized length prefix and every original trailing byte.");
+            require(!fixture.server.session_snapshots().front().inspecting, "Oversized relay frames must stop inspection without retaining their frame buffer.");
+            const vector<byte> following{byte{0}, byte{0xff}, byte{0x80}, byte{1}};
+            write(fixture.client, buffer(following));
+            require(fixture.receive(fixture.peer, following.size()) == following, "Relay traffic must continue unchanged after a resource-policy failure.");
+        } else {
+            fixture.client_packet(malformed);
+            fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+            require(fixture.peer.available() == 0, "Encrypted interception must close before forwarding oversized or malformed packet bytes.");
+        }
+    }
+}
+
+void test_active_session_limit_and_recovery() {
+    Fixture fixture(ProxyMode::Relay);
+    vector<tcp::socket> clients;
+    clients.reserve(64);
+    for (size_t index = 0; index < 63; ++index) {
+        clients.emplace_back(fixture.context);
+        clients.back().connect(fixture.server.listen_endpoint());
+        fixture.until([&] { return fixture.server.session_snapshots().size() == index + 2; });
+    }
+    tcp::socket rejected(fixture.context);
+    rejected.connect(fixture.server.listen_endpoint());
+    rejected.non_blocking(true);
+    error_code error;
+    std::array<byte, 1> bytes{};
+    fixture.until([&] {
+        rejected.read_some(buffer(bytes), error);
+        return error == boost::asio::error::eof || error == boost::asio::error::connection_reset;
+    });
+    require(fixture.server.session_snapshots().size() == 64, "An extra connection must not create another session or evict existing ones.");
+    clients.front().close(error);
+    fixture.until([&] { return fixture.server.session_snapshots().size() == 63; });
+    tcp::socket replacement(fixture.context);
+    replacement.connect(fixture.server.listen_endpoint());
+    fixture.until([&] { return fixture.server.session_snapshots().size() == 64; });
+    require(fixture.server.session_snapshots().back().number == 65, "Closing a session must restore capacity without reusing session IDs.");
+}
+
 void test_shutdown_with_pending_writes() {
     vector<PlayPacketEvent> receipts;
     Fixture fixture;
@@ -841,6 +893,8 @@ int main() {
     test_finish_configuration_before_request_closes_session();
     test_negative_compression_threshold_preserves_unwrapped_packets();
     test_relay_inspection_failure_preserves_traffic();
+    test_oversized_lengths_follow_failure_policy();
+    test_active_session_limit_and_recovery();
     test_shutdown_with_pending_writes();
     test_script_replacement_callback_binding();
     test_observer_stop_during_hold(false);

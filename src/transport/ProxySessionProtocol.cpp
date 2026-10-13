@@ -150,6 +150,8 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
 void ProxySession::disable_frame_inspection() {
     client_frame_inspection_enabled = false;
     server_frame_inspection_enabled = false;
+    client_frame_decoder.clear();
+    server_frame_decoder.clear();
     osyncstream(cout) << "Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
 }
 
@@ -163,7 +165,11 @@ void ProxySession::inspect_received_data(span<const byte> received_data, PacketD
 
     const bool encryption_was_enabled = agent_encryption_enabled;
     const auto direction_name = get_packet_direction_name(direction);
-    decoder.append(received_data);
+    if (!decoder.append(received_data)) {
+        osyncstream(cout) << direction_name << " Minecraft frame buffer limit reached.\n";
+        handle_inspection_failure();
+        return;
+    }
 
     while (inspection_enabled) {
         const auto decoded_frame = decoder.next_frame();
@@ -489,7 +495,11 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
     auto& decoder = from_client ? client_frame_decoder : server_frame_decoder;
     const auto& inspection_enabled = from_client ? client_frame_inspection_enabled : server_frame_inspection_enabled;
     const auto direction_name = get_packet_direction_name(direction);
-    decoder.append(plaintext_data);
+    if (!decoder.append(plaintext_data)) {
+        osyncstream(cout) << direction_name << " Minecraft frame buffer limit reached.\n";
+        handle_inspection_failure();
+        return nullopt;
+    }
     vector<byte> output;
 
     while (true) {

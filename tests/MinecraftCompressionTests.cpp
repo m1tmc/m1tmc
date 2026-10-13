@@ -1,9 +1,11 @@
 #include "TestSupport.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/VarInt.hpp"
+#include "codec/MinecraftFrame.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -14,7 +16,11 @@ using m1tmc::test::require;
 using m1tmc::decode_compressed_packet;
 using m1tmc::decode_varint;
 using m1tmc::encode_compressed_packet;
+using m1tmc::encode_varint;
 using m1tmc::MinecraftCompressionError;
+using m1tmc::MAXIMUM_MINECRAFT_PACKET_BYTES;
+using std::int32_t;
+using std::numeric_limits;
 using std::byte;
 using std::string;
 using std::vector;
@@ -147,6 +153,42 @@ void test_reject_inexact_zlib_streams() {
         "A truncated zlib stream must fail even when it produces all expected payload bytes.");
 }
 
+void test_compression_resource_limits() {
+    const int32_t high_threshold = numeric_limits<int32_t>::max();
+    const vector<byte> oversized(MAXIMUM_MINECRAFT_PACKET_BYTES + 1, byte{0});
+    const auto raw = decode_compressed_packet(oversized, high_threshold);
+    require(!raw && raw.error() == MinecraftCompressionError::PacketTooLarge, "A zero Data Length must not bypass the compression-envelope size limit.");
+    const auto declared = encode_varint(static_cast<int32_t>(MAXIMUM_MINECRAFT_PACKET_BYTES + 1));
+    const auto inflated = decode_compressed_packet(declared, 1);
+    require(!inflated && inflated.error() == MinecraftCompressionError::PacketTooLarge, "Oversized declared decompression must fail before allocating its output.");
+    for (const int32_t threshold : {0, 1, high_threshold}) {
+        const auto empty = encode_compressed_packet({}, threshold);
+        require(!empty && empty.error() == MinecraftCompressionError::InvalidDataLength, "Empty packets must not produce unusable compression envelopes.");
+    }
+    const auto missing = decode_compressed_packet(vector<byte>{byte{0}}, high_threshold);
+    require(!missing && missing.error() == MinecraftCompressionError::InvalidDataLength, "An uncompressed envelope must contain packet bytes.");
+    const vector<byte> maximum(MAXIMUM_MINECRAFT_PACKET_BYTES, byte{0x42});
+    const auto oversized_envelope = encode_compressed_packet(maximum, high_threshold);
+    require(!oversized_envelope && oversized_envelope.error() == MinecraftCompressionError::PacketTooLarge, "An uncompressed encoding must account for its Data Length byte.");
+    const auto compressed = encode_compressed_packet(maximum, 1);
+    require(compressed.has_value(), "A compressible packet at the decoded-size limit must remain valid.");
+    const auto restored = decode_compressed_packet(*compressed, 1);
+    require(restored && *restored == maximum, "The exact decompression limit must retain every payload byte.");
+    vector<byte> boundary(MAXIMUM_MINECRAFT_PACKET_BYTES - 1, byte{0x42});
+    const auto uncompressed = encode_compressed_packet(boundary, high_threshold);
+    require(uncompressed && uncompressed->size() == MAXIMUM_MINECRAFT_PACKET_BYTES, "A raw envelope at the wire-size limit must be accepted.");
+    require(decode_compressed_packet(*uncompressed, high_threshold) == boundary, "A boundary-sized raw packet must round-trip exactly.");
+    std::uint32_t random = 123456;
+    for (auto& value : boundary) {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        value = static_cast<byte>(random & 255);
+    }
+    const auto expanded = encode_compressed_packet(boundary, 1);
+    require(!expanded && expanded.error() == MinecraftCompressionError::PacketTooLarge, "Zlib expansion must not emit an envelope larger than the frame-size policy.");
+}
+
 }
 
 int main() {
@@ -158,5 +200,6 @@ int main() {
     test_reject_invalid_compressed_data();
     test_reject_negative_threshold();
     test_reject_inexact_zlib_streams();
+    test_compression_resource_limits();
     return 0;
 }

@@ -71,6 +71,8 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    client_frame_decoder.clear();
+    server_frame_decoder.clear();
     mutation_workspace.clear();
     if (fingerprint_collector) {
         fingerprint_collector->close_session(fingerprint_session);

@@ -141,7 +141,7 @@ private:
     std::shared_ptr<PacketObserver> packet_observer;
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::uint64_t fingerprint_session = 0;
-    static constexpr std::size_t RELAY_BUFFER_SIZE = 65'536;
+    static constexpr std::size_t RELAY_BUFFER_SIZE = MINECRAFT_READ_BUFFER_BYTES;
     static constexpr std::size_t MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE = 2 * 1024;
     PacketInterception interception;
     std::optional<PlayPacketInterception> last_interception_decision;

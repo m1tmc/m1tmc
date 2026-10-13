@@ -64,7 +64,7 @@ void test_encoding() {
             require(wire.has_value(), "Valid packet must encode with and without compression.");
             MinecraftFrameDecoder decoder;
             for (const auto value : *wire) {
-                decoder.append(array<byte, 1>{value});
+                require(decoder.append(array<byte, 1>{value}).has_value(), "Injected wire bytes must fit in the frame buffer.");
             }
             const auto frame = decoder.next_frame();
             require(frame && frame->has_value(), "Injected packet must have a valid frame.");

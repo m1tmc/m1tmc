@@ -273,6 +273,14 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         return;
     }
 
+    if (sessions->size() >= MAXIMUM_ACTIVE_SESSIONS) {
+        error_code ignored_error;
+        client.close(ignored_error);
+        osyncstream(cout) << "Active session limit reached; new connection rejected.\n";
+        accept_client();
+        return;
+    }
+
     error_code endpoint_error;
     const tcp::endpoint endpoint = client.remote_endpoint(endpoint_error);
     if (!endpoint_error) {

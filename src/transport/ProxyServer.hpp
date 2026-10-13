@@ -68,6 +68,7 @@ public:
     void cancel_script_replacement(std::uint64_t number);
 
 private:
+    static constexpr std::size_t MAXIMUM_ACTIVE_SESSIONS = 64;
     using SessionMap = std::map<std::uint64_t, std::shared_ptr<ProxySession>>;
     std::shared_ptr<ProxySession> active_session(std::uint64_t number) const;
     void accept_client();
