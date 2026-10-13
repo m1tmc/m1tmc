@@ -160,7 +160,7 @@ void test_limits_and_parser() {
     require(!parse_packet_mutation_recipe(too_many), "Explicit values must share the 64-case limit.");
     require(!generate_packet_mutations(opaque(4097), recipe("bytes 1 0")), "Oversized sources must fail without truncation.");
     auto source = slot();
-    source.context.protocol_version = 773;
+    source.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     require(!generate_packet_mutations(source, recipe("bytes 1 0")), "Unsupported contexts must not silently use protocol-772 definitions.");
     source = slot();
     source.packet.payload = {byte{0}, byte{9}};
@@ -232,7 +232,7 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
             document["recipe"]["count"] = 999999999;
         }
         if (change == 5) {
-            document["source"]["protocol"] = 773;
+            document["source"]["protocol"] = m1tmc::test::UNREGISTERED_PROTOCOL;
         }
         if (change == 6) {
             document["source"]["direction"] = "wrong";

@@ -224,7 +224,7 @@ void ProxySession::publish_event(PlayPacketEvent event) {
 }
 
 bool ProxySession::can_inject() const {
-    if (connection_closed || proxy_mode != ProxyMode::AgentIntercept || !agent_encryption_enabled) {
+    if (connection_closed || proxy_mode != ProxyMode::AgentIntercept || !agent_encryption_enabled || configuration_restart_requested) {
         return false;
     }
     return protocol_state == ProtocolState::Play && is_supported_interception_protocol(client_protocol_version.value_or(-1));

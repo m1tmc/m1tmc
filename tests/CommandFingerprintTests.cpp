@@ -256,7 +256,7 @@ void test_suggestions_and_untrusted_contexts() {
     event.injected = true;
     ignored.record_play(event, 1);
     event.injected = false;
-    event.original.context.protocol_version = 773;
+    event.original.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     ignored.record_play(event, 1);
     event.original.context = CONTEXT;
     event.original.context.state = ProtocolState::Configuration;

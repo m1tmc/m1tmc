@@ -8,6 +8,8 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "control/ExperimentScript.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "research/CommandEvidence.hpp"
@@ -69,9 +71,9 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 
 void test_registered_version() {
     const auto versions = supported_protocols();
-    require(versions.size() == 1 && versions[0].version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "M20.1 must register only the already validated protocol.");
-    const auto selected = get_protocol_definition(versions[0].version);
-    require(selected == &versions[0] && is_supported_interception_protocol(selected->version), "Metadata and the interception support gate must resolve the same definition.");
+    require(versions.size() == 47 && versions.front().version == 5 && versions.back().version == 775, "M20.2 must retain the pinned stable protocol catalog and its boundaries.");
+    const auto selected = get_protocol_definition(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8);
+    require(selected && is_supported_interception_protocol(selected->version), "Metadata and the interception support gate must resolve the same definition.");
     const auto schema = get_play_packet_schema(selected->version);
     require(schema && *schema == json::parse(selected->play_schema_json) && schema == get_play_packet_schema(selected->version), "Schema selection must preserve the bundled document and stable immutable storage.");
     require(audit_play_schema(selected->version).size() == selected->clientbound_play_names.size() + selected->serverbound_play_names.size(), "Coverage must audit the selected protocol's complete packet tables.");
@@ -101,7 +103,7 @@ void test_all_packet_names() {
 
 void test_unsupported_versions() {
     const MinecraftPacket packet{m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}};
-    for (int32_t version : {-1, 0, 771, 773, numeric_limits<int32_t>::max()}) {
+    for (int32_t version : {-1, 0, 4, 108, m1tmc::test::UNREGISTERED_PROTOCOL, numeric_limits<int32_t>::max()}) {
         auto context = SERVERBOUND;
         context.protocol_version = version;
         require(!get_protocol_definition(version) && !is_supported_interception_protocol(version) && !get_play_packet_schema(version)
@@ -142,7 +144,7 @@ void test_configuration_selection() {
         PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, direction};
         require(get_finish_configuration_identifier(context) == 3 && decode_finish_configuration_packet(vector<byte>{byte{3}}, context).has_value(), "Both Configuration directions must select and validate Finish Configuration.");
         require(get_configuration_custom_payload_identifier(context).has_value() == (direction == PacketDirection::ServerToClient), "The retained Configuration custom-payload mapping must remain scoped to server-to-client traffic.");
-        context.protocol_version = 773;
+        context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
         const auto result = decode_finish_configuration_packet(vector<byte>{byte{3}}, context);
         require(!get_finish_configuration_identifier(context) && !get_configuration_custom_payload_identifier(context)
             && !result && result.error() == ConfigurationPacketDecodeError::UnsupportedPacketContext, "Configuration lookup must never borrow a known ID for an unsupported version.");
@@ -157,7 +159,7 @@ void test_coverage_cli() {
     output.str("");
     require(run_protocol_coverage(vector<string_view>{"--protocol", "772", "--direction", "c2s", "--name", "held_item_slot"}, output, errors) == 0
         && output.str().contains("c2s 0x34 held_item_slot"), "Explicit selection must audit the chosen schema and preserve its IDs.");
-    for (string_view value : {"773", "-1", "772x", "999999999999999999999", ""}) {
+    for (string_view value : {"999999", "-1", "772x", "999999999999999999999", ""}) {
         output.str("");
         errors.str("");
         require(run_protocol_coverage(vector<string_view>{"--protocol", value}, output, errors) == 1 && output.str().empty()
@@ -165,9 +167,83 @@ void test_coverage_cli() {
     }
 }
 
+
+void test_bulk_catalog_and_workbench() {
+    int32_t previous = 0;
+    for (const auto& definition : supported_protocols()) {
+        require(definition.version > previous && get_protocol_definition(definition.version) == &definition, "Protocols must be unique, ordered and stable in the registry.");
+        previous = definition.version;
+        for (auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+            const PacketContext context{definition.version, ProtocolState::Play, direction};
+            const auto names = get_play_packet_names(context);
+            for (size_t index = 0; index < names.size(); ++index) {
+                if (names[index].empty()) {
+                    require(!get_play_packet_name(static_cast<int32_t>(index), context), "Sparse table gaps must remain unknown packet IDs.");
+                } else {
+                    require(get_play_packet_name(static_cast<int32_t>(index), context) == names[index], "Every name must resolve within its own version and direction.");
+                }
+            }
+        }
+        const PacketContext context{definition.version, ProtocolState::Play, PacketDirection::ClientToServer};
+        const auto identifier = m1tmc::test::play_packet_identifier(definition.version, context.direction, "held_item_slot");
+        const MinecraftPacket packet{identifier, {byte{0}, byte{5}}};
+        const auto decoded = decode_packet_structure(packet, context);
+        require(decoded.status == StructuredDecodeStatus::Complete && decoded.fields.size() == 1 && decoded.fields[0].integer == 5, "Every bundled family must decode a shared packet through its selected schema.");
+        auto edited = m1tmc::edit_packet_field(packet, context, "slotId=4");
+        require(edited && *edited == vector<byte>{byte{0}, byte{4}} && encode_injected_packet({identifier, *edited}, context, {}).has_value(), "Field editing and injection must use the selected version's ID and bounds.");
+        require(!encode_injected_packet({identifier, {byte{0}, byte{9}}}, context, {}), "Shared semantic bounds must reject invalid values across all bundled versions.");
+        const auto source = "protocol " + std::to_string(definition.version) + "\nsend c2s " + std::to_string(identifier) + " 0004\n";
+        const auto script = m1tmc::parse_experiment_script(source);
+        require(script && script->protocol_version == definition.version, "Scripts must bind explicitly to every registered version.");
+        require(get_play_packet_schema(definition.version) == get_play_packet_schema(definition.schema_version), "Declared schema aliases must share immutable parsed storage.");
+    }
+    require(m1tmc::test::play_packet_identifier(47, PacketDirection::ClientToServer, "held_item_slot") == 9, "Protocol 47 must retain its independently known slot ID.");
+    require(m1tmc::test::play_packet_identifier(340, PacketDirection::ClientToServer, "held_item_slot") == 0x1A, "Protocol 340 must not borrow protocol 772's IDs.");
+    require(get_protocol_definition(5)->login.set_compression == std::nullopt && get_protocol_definition(5)->login_layout.short_byte_arrays, "Protocol 5 must preserve its legacy length and compression capabilities.");
+    require(!get_protocol_definition(763)->finish_configuration && get_protocol_definition(764)->finish_configuration == 2 && get_protocol_definition(766)->finish_configuration == 3, "Configuration support and IDs must come from each protocol definition.");
+}
+
+void test_named_nbt_and_channels() {
+    for (int32_t version : {47, 340, 758, 763}) {
+        const PacketContext context{version, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto identifier = m1tmc::test::play_packet_identifier(version, context.direction, "tile_entity_data");
+        vector<byte> payload(9, byte{0});
+        const vector<byte> nbt{byte{10}, byte{0}, byte{4}, byte{'R'}, byte{'o'}, byte{'o'}, byte{'t'}, byte{0}};
+        payload.insert(payload.end(), nbt.begin(), nbt.end());
+        require(decode_packet_structure({identifier, payload}, context).status == StructuredDecodeStatus::Complete, "Older named NBT roots must consume their root name and compound content.");
+        payload.pop_back();
+        require(decode_packet_structure({identifier, payload}, context).status == StructuredDecodeStatus::Malformed, "A truncated named NBT root must not appear complete.");
+    }
+    for (int32_t version : {5, 47, 340, 393, 772, 775}) {
+        const PacketContext context{version, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto definition = get_protocol_definition(version);
+        auto payload = m1tmc::test::encode_minecraft_string(definition->brand_channel);
+        const auto brand = m1tmc::test::encode_minecraft_string("vanilla");
+        if (version == 5) {
+            m1tmc::test::append_big_endian(payload, brand.size(), 2);
+        }
+        payload.insert(payload.end(), brand.begin(), brand.end());
+        const auto identifier = m1tmc::test::play_packet_identifier(version, context.direction, "custom_payload");
+        const auto decoded = decode_packet_structure({identifier, payload}, context);
+        require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == payload.size(), "Legacy and namespaced brand channels must retain their own wire lengths.");
+        PlayPacketEventSource events;
+        FingerprintCollector collector;
+        collector.record_play(events.make_event({identifier, payload}, context), 1);
+        const auto snapshot = collector.snapshot();
+        require(snapshot.entries.size() == 2, "Passive evidence must read legacy brand channels through the same selected protocol.");
+        if (version == 5) {
+            auto malformed = payload;
+            malformed[m1tmc::test::encode_minecraft_string(definition->brand_channel).size() + 1] = byte{0};
+            require(decode_packet_structure({identifier, malformed}, context).status == StructuredDecodeStatus::Malformed, "A mismatched legacy channel length must be rejected.");
+        }
+    }
+}
+
 }
 
 int main() {
+    test_bulk_catalog_and_workbench();
+    test_named_nbt_and_channels();
     test_registered_version();
     test_all_packet_names();
     test_unsupported_versions();

@@ -140,7 +140,7 @@ void test_originals_and_exclusions() {
     received.original.context.direction = PacketDirection::ClientToServer;
     collector.record_play(received, 3);
     received.original.context.direction = PacketDirection::ServerToClient;
-    received.original.context.protocol_version = 773;
+    received.original.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     collector.record_play(received, 3);
     received.original.context.protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     received.original.identifier = CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER + 1;

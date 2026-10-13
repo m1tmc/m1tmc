@@ -1,20 +1,12 @@
 #pragma once
 
 
-#include "protocol/ProtocolVersion.hpp"
-
 #include <array>
-#include <cstddef>
-#include <cstdint>
-#include <span>
 #include <string_view>
 
 namespace m1tmc::v772 {
 
 using std::array;
-using std::int32_t;
-using std::size_t;
-using std::span;
 using std::string_view;
 
 inline constexpr array<string_view, 0x86> CLIENTBOUND_PLAY_PACKET_NAMES{
@@ -221,18 +213,6 @@ inline constexpr array<string_view, 0x42> SERVERBOUND_PLAY_PACKET_NAMES{
     "block_place",
     "use_item",
     "custom_click_action"
-};
-
-inline constexpr std::int32_t CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER = 0x01;
-inline constexpr std::int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
-
-inline constexpr LoginPacketIdentifiers LOGIN_PACKET_IDENTIFIERS{
-    .start = 0x00,
-    .encryption_response = 0x01,
-    .encryption_request = 0x01,
-    .success = 0x02,
-    .acknowledged = 0x03,
-    .set_compression = 0x03
 };
 
 }

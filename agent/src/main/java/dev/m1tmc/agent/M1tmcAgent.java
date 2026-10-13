@@ -9,7 +9,7 @@ import java.lang.instrument.Instrumentation;
 import java.security.Key;
 
 import static net.bytebuddy.matcher.ElementMatchers.isStatic;
-import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
@@ -25,11 +25,8 @@ public final class M1tmcAgent {
     }
 
     static ElementMatcher.Junction<MethodDescription> secretEncryptionMethods() {
-        ElementMatcher.Junction<MethodDescription> methods = named("encrypt");
-        methods = methods.or(named("encryptUsingKey"));
-        methods = methods.or(named("method_15238"));
-        methods = methods.or(named("a"));
-        return methods.and(isStatic()).and(takesArguments(Key.class, byte[].class)).and(returns(byte[].class));
+        ElementMatcher.Junction<MethodDescription> methods = isStatic();
+        return methods.and(takesArguments(Key.class, byte[].class)).and(returns(byte[].class));
     }
 
     private static void install(Instrumentation instrumentation) {
@@ -37,7 +34,7 @@ public final class M1tmcAgent {
 
         new AgentBuilder.Default()
             .disableClassFormatChanges()
-            .type(named("net.minecraft.network.encryption.NetworkEncryptionUtils").or(named("net.minecraft.class_3515")).or(named("bax")))
+            .type(declaresMethod(encryptSecretKey))
             .transform((builder, typeDescription, classLoader, module, protectionDomain) -> {
                 return builder.visit(Advice.to(SecretKeyAdvice.class).on(encryptSecretKey));
             })

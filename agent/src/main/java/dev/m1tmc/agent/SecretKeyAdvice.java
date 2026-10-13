@@ -32,7 +32,7 @@ public final class SecretKeyAdvice {
         if (!(key instanceof PublicKey) || !"RSA".equalsIgnoreCase(key.getAlgorithm())) {
             return;
         }
-        if (plaintext == null || plaintext.length != SHARED_SECRET_BYTES || ciphertext == null || ciphertext.length == 0) {
+        if (plaintext == null || plaintext.length != SHARED_SECRET_BYTES || ciphertext == null || ciphertext.length <= SHARED_SECRET_BYTES) {
             return;
         }
         try {

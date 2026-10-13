@@ -1,17 +1,17 @@
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/versions/v772/PacketDefinitions.hpp"
-#include "v772/PlayPacketSchemaData.hpp"
+#include "ProtocolCatalogData.hpp"
 
 #include <nlohmann/json.hpp>
-#include <array>
 #include <map>
+#include <mutex>
 
 namespace m1tmc {
 
 using nlohmann::json;
-using std::array;
 using std::int32_t;
+using std::lock_guard;
 using std::map;
+using std::mutex;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -20,19 +20,7 @@ using std::string_view;
 
 namespace {
 
-constexpr array DEFINITIONS{
-    ProtocolDefinition{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "1.21.7 to 1.21.8", v772::SERVERBOUND_PLAY_PACKET_NAMES,
-        v772::CLIENTBOUND_PLAY_PACKET_NAMES, v772::PLAY_PACKET_SCHEMA, v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER,
-        v772::FINISH_CONFIGURATION_PACKET_IDENTIFIER, v772::LOGIN_PACKET_IDENTIFIERS}
-};
-
-map<int32_t, json> load_schemas() {
-    map<int32_t, json> schemas;
-    for (const auto& definition : DEFINITIONS) {
-        schemas.emplace(definition.version, json::parse(definition.play_schema_json));
-    }
-    return schemas;
-}
+using protocol_data::DEFINITIONS;
 
 bool valid_direction(PacketDirection direction) {
     return direction == PacketDirection::ClientToServer || direction == PacketDirection::ServerToClient;
@@ -80,15 +68,29 @@ span<const string_view> get_play_packet_names(const PacketContext& context) {
 
 bool is_play_packet(int32_t identifier, string_view name, const PacketContext& context) {
     const auto names = get_play_packet_names(context);
-    return identifier >= 0 && static_cast<size_t>(identifier) < names.size() && names[identifier] == name;
+    return identifier >= 0 && static_cast<size_t>(identifier) < names.size() && !name.empty() && names[identifier] == name;
+}
+
+bool is_play_state_transition_packet(int32_t identifier, const PacketContext& context) {
+    if (context.direction == PacketDirection::ServerToClient) {
+        return is_play_packet(identifier, "start_configuration", context);
+    }
+    return is_play_packet(identifier, "configuration_acknowledged", context);
 }
 
 const json* get_play_packet_schema(int32_t protocol_version) {
-    if (!get_protocol_definition(protocol_version)) {
+    const auto definition = get_protocol_definition(protocol_version);
+    if (!definition) {
         return nullptr;
     }
-    static const auto schemas = load_schemas();
-    return &schemas.at(protocol_version);
+    static mutex schema_mutex;
+    static map<int32_t, json> schemas;
+    const lock_guard lock(schema_mutex);
+    auto found = schemas.find(definition->schema_version);
+    if (found == schemas.end()) {
+        found = schemas.emplace(definition->schema_version, json::parse(definition->play_schema_json)).first;
+    }
+    return &found->second;
 }
 
 optional<int32_t> get_configuration_custom_payload_identifier(const PacketContext& context) {

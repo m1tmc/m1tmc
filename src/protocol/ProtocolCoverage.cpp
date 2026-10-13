@@ -121,7 +121,7 @@ public:
         static const set<string> primitive_types{
             "varint", "varlong", "bool", "UUID", "void",
             "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64",
-            "anonymousNbt", "anonOptionalNbt"
+            "anonymousNbt", "anonOptionalNbt", "nbt", "optionalNbt"
         };
         if (!primitive_types.contains(kind)) {
             gaps.insert("unsupported type: " + kind);
@@ -211,6 +211,9 @@ vector<PacketSchemaCoverage> audit_play_schema(int32_t protocol_version) {
         const auto& packets = schema->at("packets").at(direction_key);
 
         for (size_t identifier = 0; identifier < names.size(); ++identifier) {
+            if (names[identifier].empty()) {
+                continue;
+            }
             PacketSchemaCoverage item;
             item.direction = direction;
             item.identifier = static_cast<int32_t>(identifier);

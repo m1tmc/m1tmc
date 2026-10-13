@@ -30,15 +30,14 @@ if(M1TMC_ENABLE_SANITIZERS)
     target_link_options(m1tmc_build_options INTERFACE -fsanitize=address,undefined)
 endif()
 
-function(m1tmc_embed_play_schema protocol)
-    set(M1TMC_VERSION_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v${protocol}")
-    set(M1TMC_SCHEMA_PATH "${M1TMC_VERSION_DIRECTORY}/PlayPacketSchema.json")
-    file(READ "${M1TMC_SCHEMA_PATH}" M1TMC_PLAY_PACKET_SCHEMA)
+set(M1TMC_VERSION_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions")
+file(GLOB M1TMC_PLAY_SCHEMAS CONFIGURE_DEPENDS "${M1TMC_VERSION_DIRECTORY}/v*/PlayPacketSchema.json")
+foreach(M1TMC_SCHEMA_PATH IN LISTS M1TMC_PLAY_SCHEMAS)
+    string(REGEX MATCH "/v([0-9]+)/PlayPacketSchema.json$" M1TMC_SCHEMA_MATCH "${M1TMC_SCHEMA_PATH}")
+    file(READ "${M1TMC_SCHEMA_PATH}" M1TMC_SCHEMA_${CMAKE_MATCH_1})
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${M1TMC_SCHEMA_PATH}")
-    configure_file("${M1TMC_VERSION_DIRECTORY}/PlayPacketSchemaData.hpp.in" "generated/v${protocol}/PlayPacketSchemaData.hpp" @ONLY)
-endfunction()
-
-m1tmc_embed_play_schema(772)
+endforeach()
+configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/ProtocolCatalogData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
     src/codec/Hex.cpp
@@ -72,7 +71,7 @@ target_include_directories(m1tmc_core
 )
 target_link_libraries(m1tmc_core
     PUBLIC m1tmc_build_options nlohmann_json::nlohmann_json
-    PRIVATE OpenSSL::Crypto ZLIB::ZLIB
+    PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads
 )
 
 add_library(m1tmc_agent STATIC

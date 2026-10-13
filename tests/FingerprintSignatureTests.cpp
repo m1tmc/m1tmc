@@ -165,8 +165,8 @@ void test_channels_and_original_validation() {
     custom(collector, "minecraft:register", packet_bytes("bungeecord:main"), ProtocolState::Configuration);
     auto unsupported = collector.snapshot();
     for (auto& entry : unsupported.entries) {
-        entry.first.context.protocol_version = 773;
-        entry.last.context.protocol_version = 773;
+        entry.first.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
+        entry.last.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     }
     require(analyze_fingerprint(unsupported).findings.empty(), "Saved evidence with an unsupported protocol must not borrow known Configuration IDs to infer server findings.");
     auto report = analyze_fingerprint(collector.snapshot());
@@ -197,7 +197,7 @@ void test_excluded_traffic_and_bounds() {
     provenance.context.direction = PacketDirection::ClientToServer;
     ignored.record(packet.payload, provenance);
     provenance = source(7, packet.identifier);
-    provenance.context.protocol_version = 773;
+    provenance.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     ignored.record(packet.payload, provenance);
     PlayPacketEvent event;
     event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};

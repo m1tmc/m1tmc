@@ -93,6 +93,9 @@ expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacke
     }
 
     const PacketContext context{*client_protocol_version, protocol_state, direction};
+    if (is_play_state_transition_packet(packet.identifier, context)) {
+        return unexpected("Protocol state-transition packets cannot be replaced by scripts.");
+    }
     const auto armed = script_replacement.arm(packet, context, timeout_ms, PacketReplacement::Clock::now());
     if (!armed) {
         return armed;
@@ -213,6 +216,10 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
         return false;
     }
 
+    const bool state_change = inspect_play_state_change(*packet, context);
+    if (connection_closed || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
+        return false;
+    }
     auto event = play_event_source.make_event(move(*packet), context);
     if (event.decode_error) {
         publish_event(move(event));
@@ -224,7 +231,14 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
         close_connection();
         return false;
     }
-    stage_interception(move(event), move(*frame), output);
+    if (state_change) {
+        publish_event(move(event));
+        if (!connection_closed) {
+            output.insert(output.end(), frame->begin(), frame->end());
+        }
+    } else {
+        stage_interception(move(event), move(*frame), output);
+    }
     return !connection_closed;
 }
 
@@ -393,6 +407,10 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
     expected<void, string> result;
     switch (command.action) {
         case InterceptionAction::Arm: {
+            const PacketContext context{*client_protocol_version, protocol_state, command.direction};
+            if (is_play_state_transition_packet(command.identifier, context)) {
+                return "Protocol state-transition packets cannot be held or edited.";
+            }
             const auto armed = interception.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
             if (!armed) {
                 return armed.error();

@@ -82,7 +82,7 @@ void test_encoding() {
     require(encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{8}}}, SERVERBOUND, nullopt).has_value(), "Valid held slot should encode.");
     require(!encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}}, SERVERBOUND, nullopt), "Invalid held slot must be rejected.");
     require(!encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{4}, byte{0}}}, CLIENTBOUND, nullopt), "Invalid difficulty must be rejected.");
-    require(!encode_injected_packet(difficulty, {773, ProtocolState::Play, PacketDirection::ServerToClient}, nullopt), "Unsupported versions must be rejected.");
+    require(!encode_injected_packet(difficulty, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ServerToClient}, nullopt), "Unsupported versions must be rejected.");
     require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Login, PacketDirection::ServerToClient}, nullopt), "Login injection must be rejected.");
     require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}, nullopt), "Invalid directions must be rejected.");
     require(!encode_injected_packet({-1, {}}, CLIENTBOUND, nullopt), "Negative IDs must be rejected.");

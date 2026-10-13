@@ -363,12 +363,40 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
     }
 
     const PacketContext context{client_protocol_version.value_or(-1), protocol_state, direction};
+    inspect_play_state_change(*packet, context);
+    if (connection_closed || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
+        return;
+    }
     auto event = play_event_source.make_event(move(*packet), context);
     const bool decoding_failed = event.decode_error.has_value();
     publish_event(move(event));
     if (decoding_failed) {
         handle_inspection_failure();
     }
+}
+
+bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, const PacketContext& context) {
+    if (!is_play_state_transition_packet(packet.identifier, context)) {
+        return false;
+    }
+    const bool from_server = context.direction == PacketDirection::ServerToClient;
+    const bool unexpected_transition = from_server ? configuration_restart_requested : !configuration_restart_requested;
+    if (!packet.payload.empty() || unexpected_transition || interception.head() || script_replacement.active()) {
+        osyncstream(cout) << "Play Configuration transition was malformed, out of order, or blocked by an active held packet.\n";
+        handle_inspection_failure();
+        return true;
+    }
+    interception.clear();
+    cancel_interception_timeout();
+    configuration_restart_requested = from_server;
+    if (from_server) {
+        osyncstream(cout) << "Server requested Configuration; awaiting the client's acknowledgement.\n";
+    } else {
+        finish_configuration_received = false;
+        protocol_state = ProtocolState::Configuration;
+        osyncstream(cout) << "Protocol state: Play -> Configuration\n";
+    }
+    return true;
 }
 
 void ProxySession::handle_inspection_failure() {

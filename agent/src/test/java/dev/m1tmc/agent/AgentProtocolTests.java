@@ -57,6 +57,9 @@ public final class AgentProtocolTests {
         public static byte[] decrypt(Key key, byte[] plaintext) {
             return plaintext;
         }
+        public static byte[] anotherMappedName(Key key, byte[] plaintext) {
+            return plaintext;
+        }
         public static byte[] encrypt(byte[] plaintext) {
             return plaintext;
         }
@@ -87,7 +90,7 @@ public final class AgentProtocolTests {
 
     private static void testMatcher() {
         for (Method method : EncryptionFixture.class.getDeclaredMethods()) {
-            boolean expected = method.getParameterCount() == 2 && !method.getName().equals("decrypt");
+            boolean expected = method.getParameterCount() == 2;
             require(M1tmcAgent.secretEncryptionMethods().matches(new MethodDescription.ForLoadedMethod(method)) == expected, "Encryption matcher selected the wrong method: " + method);
         }
     }

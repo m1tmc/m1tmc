@@ -250,7 +250,7 @@ void test_context_and_limits() {
             packet.context.state = ProtocolState::Login;
         }
         if (kind == 4) {
-            packet.context.protocol_version = 773;
+            packet.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
         }
         if (kind == 5) {
             ++packet.packet.identifier;

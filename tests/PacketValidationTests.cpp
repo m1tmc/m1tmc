@@ -51,7 +51,7 @@ void test_editing_and_context() {
     const MinecraftPacket opaque{0x7fff, {byte{255}, byte{0}}};
     require(validate_play_packet(opaque, C2S).has_value(), "Unknown packet layouts must remain opaque.");
     auto unsupported = C2S;
-    unsupported.protocol_version = 773;
+    unsupported.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     require(validate_play_packet({0x34, {}}, unsupported).has_value() && !m1tmc::encode_injected_packet(opaque, unsupported, {}), "Unknown protocols must permit observation and prohibit injection.");
     require(validate_play_packet({0x34, {}}, S2C).has_value(), "A colliding ID must not borrow another direction's validation.");
 }

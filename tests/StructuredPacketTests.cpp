@@ -155,7 +155,7 @@ void test_custom_payload_and_unknown() {
     const auto unknown = decode_packet_structure({0x7fff, bytes}, C2S);
     require(unknown.status == StructuredDecodeStatus::Unknown && unknown.consumed == 0, "Unknown IDs must remain opaque.");
     auto context = C2S;
-    context.protocol_version = 773;
+    context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     require(decode_packet_structure({0x15, bytes}, context).status == StructuredDecodeStatus::Unknown, "Schemas must never bleed into another protocol version.");
     context = C2S;
     context.state = ProtocolState::Login;

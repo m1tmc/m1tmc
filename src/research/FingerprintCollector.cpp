@@ -110,35 +110,6 @@ bool same_request(const FingerprintEvidence& entry, span<const byte> payload, co
         *previous_start == *current_start && *previous_length == *current_length;
 }
 
-bool valid_channel_name(string_view value) {
-    if (value.empty()) {
-        return false;
-    }
-    const auto colon = value.find(':');
-    if (colon == 0 || colon == value.size() - 1) {
-        return false;
-    }
-    for (size_t index = 0; index < value.size(); ++index) {
-        const char character = value[index];
-        if (character == ':' && index == colon) {
-            continue;
-        }
-        if (character >= 'a' && character <= 'z') {
-            continue;
-        }
-        if (character >= '0' && character <= '9') {
-            continue;
-        }
-        if (character == '_' || character == '-' || character == '.') {
-            continue;
-        }
-        if (character == '/' && (colon == string_view::npos || index > colon)) {
-            continue;
-        }
-        return false;
-    }
-    return true;
-}
 
 bool bounded_json(string_view text, size_t maximum_depth) {
     size_t depth = 0;
@@ -174,6 +145,40 @@ bool valid_utf8(string_view value) {
     } catch (const json::exception&) {
         return false;
     }
+}
+
+
+bool valid_channel_name(string_view value, bool legacy = false) {
+    if (value.empty()) {
+        return false;
+    }
+    if (legacy) {
+        return valid_utf8(value);
+    }
+    const auto colon = value.find(':');
+    if (colon == 0 || colon == value.size() - 1) {
+        return false;
+    }
+    for (size_t index = 0; index < value.size(); ++index) {
+        const char character = value[index];
+        if (character == ':' && index == colon) {
+            continue;
+        }
+        if (character >= 'a' && character <= 'z') {
+            continue;
+        }
+        if (character >= '0' && character <= '9') {
+            continue;
+        }
+        if (character == '_' || character == '-' || character == '.') {
+            continue;
+        }
+        if (character == '/' && (colon == string_view::npos || index > colon)) {
+            continue;
+        }
+        return false;
+    }
+    return true;
 }
 
 bool valid_protocol_number(const json& value) {
@@ -391,6 +396,8 @@ void FingerprintCollector::record_status(span<const byte> payload, const Fingerp
 }
 
 void FingerprintCollector::record_registered_channels(span<const byte> data, span<const byte> payload, const FingerprintSource& source) {
+    const auto definition = get_protocol_definition(source.context.protocol_version);
+    const bool legacy = definition && definition->brand_channel == "MC|Brand";
     vector<string> channels;
     string current;
     for (size_t index = 0; index <= data.size(); ++index) {
@@ -405,7 +412,7 @@ void FingerprintCollector::record_registered_channels(span<const byte> data, spa
         if (index == data.size() && current.empty()) {
             break;
         }
-        if (!valid_channel_name(current)) {
+        if (!valid_channel_name(current, legacy)) {
             ++counters.malformed_packets;
             return;
         }
@@ -425,23 +432,36 @@ void FingerprintCollector::record_registered_channels(span<const byte> data, spa
 }
 
 void FingerprintCollector::record_custom_payload(span<const byte> payload, const FingerprintSource& source) {
+    const auto definition = get_protocol_definition(source.context.protocol_version);
+    if (!definition) {
+        return;
+    }
+    const bool legacy = definition->brand_channel == "MC|Brand";
     PacketReader reader(payload);
     const auto channel = reader.read_string(limits.value_bytes);
-    if (!channel || !valid_channel_name(*channel)) {
+    if (!channel || !valid_channel_name(*channel, legacy)) {
         ++counters.malformed_packets;
         return;
     }
+    const auto prefix = decode_varint(payload);
+    size_t offset = (**prefix).encoded_byte_count + channel->size();
+    if (definition->short_custom_payload) {
+        const auto length = reader.read_unsigned_short();
+        if (!length || *length > std::numeric_limits<std::int16_t>::max() || payload.size() - offset < 2 || *length != payload.size() - offset - 2) {
+            ++counters.malformed_packets;
+            return;
+        }
+        offset += 2;
+    }
     append(FingerprintSignal::PayloadChannel, *channel, payload, source);
-    if (*channel == "minecraft:brand") {
+    if (*channel == definition->brand_channel) {
         const auto brand = reader.read_string(limits.value_bytes);
         if (!brand || reader.has_remaining_data() || !valid_utf8(*brand)) {
             ++counters.malformed_packets;
             return;
         }
         append(FingerprintSignal::ServerBrand, *brand, payload, source);
-    } else if (*channel == "minecraft:register") {
-        const auto prefix = decode_varint(payload);
-        const auto offset = (**prefix).encoded_byte_count + channel->size();
+    } else if (*channel == definition->registration_channel) {
         record_registered_channels(payload.subspan(offset), payload, source);
     }
 }

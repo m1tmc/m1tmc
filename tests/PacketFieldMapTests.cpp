@@ -104,7 +104,7 @@ void test_flags_and_structures() {
 
 void test_unknown_and_invalid_layouts() {
     require(make_packet_field_map({32767, {byte{0}, byte{1}}}, C2S).fields.empty(), "Unknown packet bytes must not acquire invented semantic fields.");
-    require(make_packet_field_map(digging(), {773, ProtocolState::Play, PacketDirection::ClientToServer}).fields.empty(), "Unsupported versions must not borrow protocol 772 field maps.");
+    require(make_packet_field_map(digging(), {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}).fields.empty(), "Unsupported versions must not borrow protocol 772 field maps.");
     const auto broken = make_packet_field_map({identifier("block_dig"), {byte{0}, byte{1}}}, C2S);
     require(broken.status == StructuredDecodeStatus::Malformed && broken.fields.size() == 1 && broken.fields[0].path == "status" && overlapping(broken, 1).empty(), "Malformed packets may expose a decoded prefix but must not map missing fields.");
     const auto trailing = make_packet_field_map({identifier("flying"), {byte{1}, byte{2}}}, C2S);

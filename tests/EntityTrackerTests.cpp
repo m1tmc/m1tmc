@@ -276,7 +276,7 @@ void test_source_policy_and_validation() {
     decision.interception = m1tmc::PlayPacketInterception{3, "held", 1, 1};
     tracker.record(decision);
     auto version = spawn(4, 4, 4);
-    version.original.context.protocol_version = 773;
+    version.original.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     tracker.record(version);
     version.original.context.protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     version.original.context.state = ProtocolState::Configuration;

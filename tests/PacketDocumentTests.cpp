@@ -282,7 +282,7 @@ void test_packet_json_coordinates() {
     require(!m1tmc::edit_packet_json(packet, C2S, R"({"status":0,"location":{"x":915,"x":916,"y":114,"z":419},"face":1,"sequence":1})"), "Repeated packet JSON keys must be rejected rather than silently collapsed.");
     require(!m1tmc::edit_packet_json(packet, C2S, "{invalid") && !m1tmc::edit_packet_json(packet, C2S, string(4194305, ' ')), "Malformed and oversized packet JSON input must be rejected.");
     require(!m1tmc::edit_packet_json(packet, C2S, string(300, '[') + "0" + string(300, ']')), "Packet JSON parsing must enforce its nesting limit.");
-    require(!m1tmc::read_packet_json({32767, {}}, C2S) && !m1tmc::read_packet_json({packet.identifier, {byte{0}}}, C2S) && !m1tmc::read_packet_json(packet, {773, ProtocolState::Play, PacketDirection::ClientToServer}), "Unknown, malformed and unsupported packet layouts must remain unavailable for JSON editing.");
+    require(!m1tmc::read_packet_json({32767, {}}, C2S) && !m1tmc::read_packet_json({packet.identifier, {byte{0}}}, C2S) && !m1tmc::read_packet_json(packet, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}), "Unknown, malformed and unsupported packet layouts must remain unavailable for JSON editing.");
 }
 
 void test_packet_json_flags_and_numbers() {

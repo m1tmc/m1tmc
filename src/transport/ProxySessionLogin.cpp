@@ -51,14 +51,14 @@ void ProxySession::inspect_login_start(const MinecraftFrame& frame) {
         return;
     }
 
-    if (entity_tracker) {
-        entity_tracker->set_local_profile(login_start->username, login_start->player_uuid);
+    if (entity_tracker && login_start->player_uuid) {
+        entity_tracker->set_local_profile(login_start->username, *login_start->player_uuid);
     }
 
     osyncstream(cout)
         << "Client -> server LOGIN START\n"
         << "  Username: " << login_start->username << '\n'
-        << "  UUID:     16 bytes\n";
+        << "  UUID:     " << (login_start->player_uuid ? "16 bytes" : "absent") << '\n';
 }
 
 void ProxySession::inspect_encryption_response(const MinecraftFrame& frame) {
@@ -179,8 +179,21 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
         return;
     }
     if (*packet_identifier == identifiers->success) {
+        const auto success = decode_login_success_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
+        if (!success || login_success_received) {
+            osyncstream(cout) << "Server -> client Login Success was malformed or repeated.\n";
+            handle_inspection_failure();
+            return;
+        }
+        if (entity_tracker) {
+            entity_tracker->set_local_profile(success->username, success->player_uuid);
+        }
         login_success_received = true;
         osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
+        if (!identifiers->acknowledged) {
+            protocol_state = ProtocolState::Play;
+            osyncstream(cout) << "Protocol state: Login -> Play\n";
+        }
         return;
     }
 }

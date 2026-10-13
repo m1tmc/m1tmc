@@ -95,7 +95,7 @@ void test_opaque_and_contexts() {
     require(decode_packet_structure(empty, context).status == StructuredDecodeStatus::Partial, "Unknown empty channel data is still opaque.");
     const auto brand = packet(context.direction, "minecraft:brand", "");
     require(decode_packet_structure(brand, context).status == StructuredDecodeStatus::Complete, "Empty brand strings must remain distinct from missing data.");
-    for (auto other : {PacketContext{773, ProtocolState::Play, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
+    for (auto other : {PacketContext{m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
         require(!find_custom_payload_schema(other, "minecraft:brand"), "Channel schemas must not leak to unsupported contexts.");
         require(decode_packet_structure(brand, other).status == StructuredDecodeStatus::Unknown, "Unsupported contexts must remain opaque.");
     }

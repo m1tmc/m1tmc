@@ -154,7 +154,7 @@ void test_token_boundaries_and_unknowns() {
         finding(analyze_fingerprint(collector.snapshot()), 1, FingerprintFindingKind::Inferred, "software.family", family);
     }
     FingerprintCollector collector;
-    status(collector, 1, {{"version", {{"name", "Custom"}, {"protocol", 773}}}});
+    status(collector, 1, {{"version", {{"name", "Custom"}, {"protocol", m1tmc::test::UNREGISTERED_PROTOCOL}}}});
     const auto report = analyze_fingerprint(collector.snapshot());
     require(count(report, FingerprintFindingKind::Inferred) == 0, "Unknown advertised protocols and handshake 772 must not imply a backend release.");
 }

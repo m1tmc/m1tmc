@@ -88,7 +88,7 @@ void test_cli() {
         "Static audit must disclose runtime limits.");
 
     const vector<vector<string_view>> invalid_arguments{
-        {"--protocol", "773"},
+        {"--protocol", "999999"},
         {"--direction", "bad"},
         {"--status", "complete"},
         {"--name"}

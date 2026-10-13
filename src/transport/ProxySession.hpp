@@ -114,6 +114,7 @@ private:
     void inspect_login_acknowledged(const MinecraftFrame& frame);
     void inspect_client_configuration_frame(const MinecraftFrame& frame);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
+    bool inspect_play_state_change(const MinecraftPacket& packet, const PacketContext& context);
     void inspect_server_status_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
     void inspect_encryption_request(const MinecraftFrame& frame);
@@ -166,6 +167,7 @@ private:
     bool encryption_request_received = false;
     bool login_success_received = false;
     bool finish_configuration_received = false;
+    bool configuration_restart_requested = false;
     std::uint64_t client_to_server_byte_count = 0;
     std::uint64_t server_to_client_byte_count = 0;
     bool client_frame_inspection_enabled = true;

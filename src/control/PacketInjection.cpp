@@ -57,6 +57,9 @@ expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& pac
     if (packet.identifier < 0 || packet.payload.size() > MAXIMUM_INJECTED_PAYLOAD_BYTES) {
         return unexpected("Invalid packet ID or payload larger than 1 MiB.");
     }
+    if (is_play_state_transition_packet(packet.identifier, context)) {
+        return unexpected("Protocol state-transition packets must come from the live connection.");
+    }
     if (!validate_play_packet(packet, context)) {
         return unexpected("Known packet payload failed validation.");
     }

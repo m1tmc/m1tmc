@@ -2,6 +2,7 @@
 
 #include "codec/VarInt.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <cstddef>
@@ -22,6 +23,18 @@ using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::vector;
+
+inline constexpr int32_t UNREGISTERED_PROTOCOL = 999999;
+
+inline int32_t play_packet_identifier(int32_t protocol_version, PacketDirection direction, string_view name) {
+    const auto names = get_play_packet_names({protocol_version, ProtocolState::Play, direction});
+    for (size_t index = 0; index < names.size(); ++index) {
+        if (names[index] == name) {
+            return static_cast<int32_t>(index);
+        }
+    }
+    throw runtime_error("Fixture packet name is absent from the selected protocol.");
+}
 
 inline void require(bool condition, string_view message) {
     if (!condition) {
@@ -69,7 +82,7 @@ namespace m1tmc::test::v772 {
 
 using m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES;
-using m1tmc::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+inline constexpr int32_t CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER = 0x01;
 using std::int32_t;
 using std::size_t;
 using std::span;

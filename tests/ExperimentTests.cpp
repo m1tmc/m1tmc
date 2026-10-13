@@ -744,13 +744,13 @@ void test_protocol_binding() {
     const auto legacy = parse_experiment_script("send c2s 52 0000");
     const auto explicit_version = parse_experiment_script("protocol   772\nsend c2s 52 0000");
     require(legacy && explicit_version && legacy->protocol_version == 772 && explicit_version->protocol_version == 772, "Legacy and explicit scripts must retain a concrete validated protocol.");
-    for (const auto source : {"protocol 773\nsend c2s 52 0000", "protocol -1\nsend c2s 52 0000", "protocol 772 extra\nsend c2s 52 0000", "protocol 772\nprotocol 772\nsend c2s 52 0000", "send c2s 52 0000\nprotocol 772"}) {
+    for (const auto source : {"protocol 999999\nsend c2s 52 0000", "protocol -1\nsend c2s 52 0000", "protocol 772 extra\nsend c2s 52 0000", "protocol 772\nprotocol 772\nsend c2s 52 0000", "send c2s 52 0000\nprotocol 772"}) {
         require(!parse_experiment_script(source), "Unsupported, ambiguous, duplicate and late protocol declarations must fail before execution.");
     }
     boost::asio::io_context context;
     std::size_t sends = 0;
     ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](const string&) {});
-    require(runner.run(1, 773, "protocol 772\nsend c2s 52 0000").contains("supported protocol"), "An unsupported actual session must be rejected before scheduling any steps.");
+    require(runner.run(1, m1tmc::test::UNREGISTERED_PROTOCOL, "protocol 772\nsend c2s 52 0000").contains("supported protocol"), "An unsupported actual session must be rejected before scheduling any steps.");
     context.run();
     require(sends == 0 && runner.status().contains("idle"), "A rejected protocol binding must leave the runner and wire untouched.");
     require(runner.run(1, 772, "protocol 772\nsend c2s 52 0000").contains("started"), "A matching protocol declaration must permit execution.");

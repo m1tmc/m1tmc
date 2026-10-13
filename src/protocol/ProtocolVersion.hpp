@@ -17,8 +17,25 @@ struct LoginPacketIdentifiers {
     std::int32_t encryption_response;
     std::int32_t encryption_request;
     std::int32_t success;
-    std::int32_t acknowledged;
-    std::int32_t set_compression;
+    std::optional<std::int32_t> acknowledged;
+    std::optional<std::int32_t> set_compression;
+};
+
+enum class LoginUuidMode {
+    Missing,
+    Optional,
+    Required
+};
+
+struct LoginPacketLayout {
+    LoginUuidMode uuid;
+    bool signature;
+    bool short_byte_arrays;
+    bool authentication_flag;
+    bool signed_encryption_response;
+    bool success_uuid_binary;
+    bool success_properties;
+    bool strict_error_handling;
 };
 
 struct ProtocolDefinition {
@@ -27,9 +44,14 @@ struct ProtocolDefinition {
     std::span<const std::string_view> serverbound_play_names;
     std::span<const std::string_view> clientbound_play_names;
     std::string_view play_schema_json;
-    std::int32_t configuration_custom_payload;
-    std::int32_t finish_configuration;
+    std::optional<std::int32_t> configuration_custom_payload;
+    std::optional<std::int32_t> finish_configuration;
     LoginPacketIdentifiers login;
+    LoginPacketLayout login_layout;
+    std::int32_t schema_version;
+    std::string_view brand_channel;
+    std::string_view registration_channel;
+    bool short_custom_payload;
 };
 
 std::span<const ProtocolDefinition> supported_protocols();
@@ -39,6 +61,7 @@ bool is_supported_interception_protocol(std::int32_t protocol_version);
 bool supports_play_context(const PacketContext& context);
 std::span<const std::string_view> get_play_packet_names(const PacketContext& context);
 bool is_play_packet(std::int32_t identifier, std::string_view name, const PacketContext& context);
+bool is_play_state_transition_packet(std::int32_t identifier, const PacketContext& context);
 const nlohmann::json* get_play_packet_schema(std::int32_t protocol_version);
 std::optional<std::int32_t> get_configuration_custom_payload_identifier(const PacketContext& context);
 std::optional<std::int32_t> get_finish_configuration_identifier(const PacketContext& context);

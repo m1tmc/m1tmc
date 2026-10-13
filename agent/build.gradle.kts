@@ -16,6 +16,10 @@ java {
     }
 }
 
+tasks.withType<JavaCompile>().configureEach {
+    options.release.set(17)
+}
+
 tasks.jar {
     archiveFileName.set("m1tmc-agent.jar")
 

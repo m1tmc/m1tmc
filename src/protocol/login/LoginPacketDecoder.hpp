@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -20,6 +21,11 @@ enum class LoginPacketDecodeError {
 };
 
 struct LoginStartPacket {
+    std::string username;
+    std::optional<std::array<std::byte, 16>> player_uuid;
+};
+
+struct LoginSuccessPacket {
     std::string username;
     std::array<std::byte, 16> player_uuid;
 };
@@ -45,6 +51,7 @@ std::expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packe
 std::expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_request_packet(std::span<const std::byte> packet_data, const PacketContext& context);
 std::expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_response_packet(std::span<const std::byte> packet_data, const PacketContext& context);
 std::expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_packet(std::span<const std::byte> packet_data, const PacketContext& context);
+std::expected<LoginSuccessPacket, LoginPacketDecodeError> decode_login_success_packet(std::span<const std::byte> packet_data, const PacketContext& context);
 std::expected<void, LoginPacketDecodeError> decode_login_acknowledged_packet(std::span<const std::byte> packet_data, const PacketContext& context);
 
 }

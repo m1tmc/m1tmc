@@ -194,9 +194,10 @@ public:
             read_bitflags(field, *parameters, symbols, depth);
         } else if (kind == "bitfield" && parameters) {
             read_bitfield(field, *parameters);
-        } else if (kind == "anonymousNbt" || kind == "anonOptionalNbt") {
-            field = read_nbt_tag(field.name, false, depth + 1);
-            if (!stopped && kind == "anonOptionalNbt" && field.integer == 0) {
+        } else if (kind == "anonymousNbt" || kind == "anonOptionalNbt" || kind == "nbt" || kind == "optionalNbt") {
+            const bool named = kind == "nbt" || kind == "optionalNbt";
+            field = read_nbt_tag(field.name, named, depth + 1);
+            if (!stopped && (kind == "anonOptionalNbt" || kind == "optionalNbt") && field.integer == 0) {
                 field.value = "absent";
             }
         } else if (kind == "varint" || kind == "varlong") {
@@ -221,7 +222,7 @@ public:
         return field;
     }
 
-    PacketField read_custom_payload(const PacketContext& context) {
+    PacketField read_custom_payload(const PacketContext& context, const json& packet_definition) {
         PacketField root;
         root.name = "packet";
         root.type = "container";
@@ -236,6 +237,22 @@ public:
         }
         channel.encoding.reset();
         root.children.push_back(move(channel));
+
+        const json* layout = packet_definition.is_string() ? find_alias(packet_definition.get<string>()) : &packet_definition;
+        if (!stopped && layout && layout->is_array() && (*layout)[0] == "container" && (*layout)[1].size() == 2) {
+            const auto& data = (*layout)[1][1].at("type");
+            if (data.is_array() && data[0] == "buffer") {
+                PacketField length;
+                length.name = "data_length";
+                length.offset = position;
+                const auto count = read_count(length, data[1], symbols, 1);
+                length.length = position - length.offset;
+                root.children.push_back(move(length));
+                if (!stopped && count && *count != bytes.size() - position) {
+                    fail(StructuredDecodeStatus::Malformed, "Custom Payload byte count does not match its data");
+                }
+            }
+        }
 
         if (!stopped) {
             if (definition) {
@@ -857,7 +874,7 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
     Symbols symbols;
     PacketField root;
     if (name == "custom_payload") {
-        root = decoder.read_custom_payload(context);
+        root = decoder.read_custom_payload(context, packets.at(name));
     } else {
         root = decoder.read(packets.at(name), "packet", symbols);
     }
