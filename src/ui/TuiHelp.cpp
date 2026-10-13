@@ -78,7 +78,7 @@ vector<string> TuiWorkspace::help_lines() const {
                 lines.insert(lines.end(), {
                     "One-shot interception",
                     "a: rule, e.g. c2s 0x34 30000. Timeout is ms (default 5000).",
-                    "Enter arms. Matching uses the outgoing packet after transforms.",
+                    "Enter arms. Matching uses the original outgoing packet.",
                     "f/d: forward/drop held head, then Enter to confirm.",
                     "e/E: hex/field edit. c: compare. r: reset. u: inspect bytes.",
                     "Saving an edit stays local; f then Enter forwards edited bytes.",
@@ -91,6 +91,7 @@ vector<string> TuiWorkspace::help_lines() const {
             case Page::Scripts:
                 lines.insert(lines.end(), {
                     "Saved scripts",
+                    "First line: protocol 772. Older scripts default to 772.",
                     "n: new. e: edit. f: files. Enter: load. t: execution trace.",
                     "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
                     "r: run the saved buffer on the selected session. x: stop.",

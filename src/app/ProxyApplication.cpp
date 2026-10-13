@@ -57,7 +57,7 @@ void ProxyApplication::run() {
     start_capture();
     start_agent();
     start_events();
-    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, options.transforms, events, keys);
+    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, events, keys);
     if (options.tui) {
         start_ui();
     }
@@ -174,7 +174,17 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         }
         return string("Syntax valid; runtime values checked during execution. Nothing sent.");
     };
-    scripts.run = [runner](uint64_t session, string_view source) { return runner->run(session, source); };
+    scripts.run = [this, runner](uint64_t number, string_view source) {
+        for (const auto& session : proxy->session_snapshots()) {
+            if (session.number == number) {
+                if (!session.ready || !session.protocol) {
+                    return string("Script execution requires a ready session with a supported protocol.");
+                }
+                return runner->run(number, *session.protocol, source);
+            }
+        }
+        return string("Session is no longer active.");
+    };
     scripts.stop = [runner] { return runner->stop(); };
     scripts.status = [runner] { return runner->status(); };
     scripts.trace = [this] { return script_trace; };

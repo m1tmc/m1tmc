@@ -172,7 +172,7 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
         response.packet = read_packet(packet.at("packet_id"), packet.at("retained_payload_hex"), MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD);
         response.payload_size = static_cast<size_t>(unsigned_number(packet.at("payload_size"), numeric_limits<size_t>::max()));
         response.payload_truncated = boolean_value(packet.at("payload_truncated"));
-        response.typed_decode_failed = boolean_value(packet.at("typed_decode_failed"));
+        response.validation_failed = boolean_value(packet.at("typed_decode_failed"));
         bool kind_found = false;
         for (auto kind : {PacketCampaignResponseKind::Other, PacketCampaignResponseKind::PlayerCorrection, PacketCampaignResponseKind::InventoryUpdate, PacketCampaignResponseKind::Disconnect}) {
             if (packet.at("kind") == packet_campaign_response_name(kind)) {

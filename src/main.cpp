@@ -91,7 +91,7 @@ int check_script(span<const string_view> arguments) {
         cerr << script.error() << '\n';
         return 1;
     }
-    cout << "Script syntax valid: " << script->steps.size() << " steps, " << script->sends << " send/replacement steps, "
+    cout << "Script syntax valid: protocol " << script->protocol_version << ", " << script->steps.size() << " steps, " << script->sends << " send/replacement steps, "
          << script->duration_ms << " ms maximum waits/timeouts including send spacing. "
          << "Runtime values are checked when executed. Nothing sent.\n";
     return 0;

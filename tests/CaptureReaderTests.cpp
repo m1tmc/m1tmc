@@ -20,7 +20,6 @@ using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEventSource;
-using m1tmc::PlayPacketTransformResult;
 using m1tmc::ProtocolState;
 using m1tmc::inspect_capture;
 using m1tmc::parse_capture_inspection_options;
@@ -40,31 +39,42 @@ constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::
 
 json fixture() {
     PlayPacketEventSource source;
-    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S, {}, false);
+    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S);
     event.session_id = "run-1";
     return json::parse(serialize_play_packet_event_json(event));
 }
 
+string legacy_modified_capture(const m1tmc::PlayPacketEvent& event, CapturePayloadMode mode = CapturePayloadMode::Full) {
+    auto record = json::parse(serialize_play_packet_event_json(event, mode));
+    record["transform"] = {{"action", "modify"}, {"rules", json::array({{{"rule", "legacy_fixture"}, {"action", "modify"}}})}};
+    record["result"] = {{"id", 52}, {"name", "held_item_slot"}, {"payload_size", 2}};
+    if (mode == CapturePayloadMode::Full) {
+        record["result"]["decoded"] = {{"slot", 8}};
+        record["result"]["payload_hex"] = "0008";
+    }
+    return record.dump();
+}
+
 void test_serializer_round_trip() {
     PlayPacketEventSource source;
-    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S, {}, false);
+    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S);
     for (const auto mode : {CapturePayloadMode::Full, CapturePayloadMode::Metadata}) {
-        auto record = parse_capture_record(serialize_play_packet_event_json(event, mode));
-        require(record.has_value() && record->result_is_original, "Pass must resolve its original reference.");
-        require(record->original->payload.has_value() == (mode == CapturePayloadMode::Full), "Missing metadata bytes must remain distinct from an empty payload.");
-        event.transform = PlayPacketTransformResult::modify({53, event.original.payload});
-        record = parse_capture_record(serialize_play_packet_event_json(event, mode));
-        require(record.has_value() && record->result && record->result->identifier == 53, "An ID-only modification must retain the result identifier.");
+        const auto record = parse_capture_record(serialize_play_packet_event_json(event, mode));
+        require(record && record->result_is_original && record->original->payload.has_value() == (mode == CapturePayloadMode::Full), "Pass must preserve bytes or explicitly declare metadata-only capture.");
+        auto legacy = json::parse(legacy_modified_capture(event, mode));
+        const auto modified = parse_capture_record(legacy.dump());
+        require(modified && modified->result->identifier == 52 && modified->result->payload_size == 2, "Previously saved modified captures must remain readable.");
+        legacy["result"]["id"] = 53;
         if (mode == CapturePayloadMode::Full) {
-            require(record->result->payload == record->original->payload, "payload_ref must resolve to exact original bytes.");
+            legacy["result"].erase("payload_hex");
+            legacy["result"]["payload_ref"] = "original.payload_hex";
         }
-        event.transform = PlayPacketTransformResult::modify({52, {byte{0}, byte{8}}});
-        record = parse_capture_record(serialize_play_packet_event_json(event, mode));
-        require(record.has_value() && record->result->payload_size == 2, "Changed result bytes must parse independently.");
-        event.transform = PlayPacketTransformResult::drop();
-        record = parse_capture_record(serialize_play_packet_event_json(event, mode));
-        require(record.has_value() && !record->result && !record->result_is_original, "Drop must not invent output bytes.");
-        event.transform = PlayPacketTransformResult::pass();
+        const auto referenced = parse_capture_record(legacy.dump());
+        require(referenced && referenced->result->identifier == 53 && referenced->result->payload == referenced->original->payload, "Historical payload references must resolve without the old transform engine.");
+        legacy["transform"]["action"] = "drop";
+        legacy["result"] = nullptr;
+        const auto dropped = parse_capture_record(legacy.dump());
+        require(dropped && !dropped->result && !dropped->result_is_original, "Historical drop captures must not invent bytes.");
     }
     event.injected = true;
     require(parse_capture_record(serialize_play_packet_event_json(event)).has_value(), "Injection queue records must parse.");
@@ -74,11 +84,11 @@ void test_serializer_round_trip() {
     held.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
     for (const auto mode : {CapturePayloadMode::Full, CapturePayloadMode::Metadata}) {
         const auto record = parse_capture_record(serialize_play_packet_event_json(held, mode));
-        require(record.has_value() && record->replacement && record->replacement->payload_size == 2, "Interception replacements must parse in both modes.");
+        require(record && record->replacement && record->replacement->payload_size == 2, "Actual interception replacements must remain readable in both capture modes.");
     }
     const auto receipt = source.make_delivery_event(held.sequence, C2S, 52, false, "cancelled", event.sequence);
     require(parse_capture_record(serialize_play_packet_event_json(receipt)).has_value(), "Release receipts must preserve both identities.");
-    const auto empty = source.make_event({0x7fff, {}}, C2S, {}, false);
+    const auto empty = source.make_event({0x7fff, {}}, C2S);
     const auto empty_record = parse_capture_record(serialize_play_packet_event_json(empty));
     require(empty_record && empty_record->original->payload && empty_record->original->payload->empty(), "Recorded empty bytes are present, not metadata-only.");
 }
@@ -130,38 +140,36 @@ void test_stream_recovery() {
 
 void test_result_filters_and_lifecycle() {
     PlayPacketEventSource source;
-    auto event = source.make_event({0x7fff, {byte{0xff}}}, C2S, {}, false);
-    event.transform = PlayPacketTransformResult::modify({52, {byte{0}, byte{8}}});
+    auto event = source.make_event({0x7fff, {byte{0xff}}}, C2S);
     event.dropped_events_before = 3;
     const auto receipt = source.make_delivery_event(17, C2S, 52, false, "cancelled", 12);
-    istringstream input(serialize_play_packet_event_json(event) + "\n" + serialize_play_packet_event_json(receipt));
+    istringstream input(legacy_modified_capture(event) + "\n" + serialize_play_packet_event_json(receipt));
     CaptureInspectionOptions options;
     options.identifier = 52;
     options.details = true;
     ostringstream output, errors;
     require(inspect_capture(input, options, output, errors) == 0, "Result ID filters and lifecycle records must be readable together.");
-    require(output.str().contains("2 matched") && output.str().contains("slot: 8") && output.str().contains("release_sequence=17") && output.str().contains("held_sequence=12"), "Result ID matching must retain original context and release correlation.");
+    require(output.str().contains("2 matched") && output.str().contains("slotId: 8") && output.str().contains("release_sequence=17") && output.str().contains("held_sequence=12"), "Result ID matching must retain original context and release correlation.");
     require(output.str().contains("Reported event loss: 3") && output.str().contains("not Minecraft acceptance"), "Analysis must preserve observed loss and socket-only delivery semantics.");
     auto unknown = fixture();
     unknown["protocol"] = 9999;
     istringstream unsupported(unknown.dump());
     output.str("");
-    require(inspect_capture(unsupported, options, output, errors) == 0 && output.str().contains("Hex: 0005") && !output.str().contains("slot: 5"), "Unsupported protocols must retain bytes without applying the protocol-772 codec.");
+    require(inspect_capture(unsupported, options, output, errors) == 0 && output.str().contains("Hex: 0005") && !output.str().contains("slotId: 5"), "Unsupported protocols must retain bytes without applying the protocol-772 codec.");
 }
 
 void test_byte_search_and_statistics() {
     PlayPacketEventSource source;
-    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S, {}, false);
-    event.transform = PlayPacketTransformResult::modify({52, {byte{0}, byte{8}}});
-    const auto modified = parse_capture_record(serialize_play_packet_event_json(event));
+    auto event = source.make_event({52, {byte{0}, byte{5}}}, C2S);
+    const auto modified = parse_capture_record(legacy_modified_capture(event));
     const auto pattern = m1tmc::parse_capture_byte_pattern("00 08");
     require(pattern.has_value(), "Spaced byte pairs must parse.");
     const auto found = m1tmc::search_capture_bytes(*modified, *pattern, m1tmc::CapturePayloadSelection::Any);
     require(found.searchable && found.match && found.match->source == m1tmc::CapturePayloadSelection::Result && found.match->offset == 0, "Search must find modified bytes in the result at a payload-relative offset.");
     require(!m1tmc::search_capture_bytes(*modified, *pattern, m1tmc::CapturePayloadSelection::Original).match, "Original-only search must not search changed output bytes.");
-    const auto metadata = parse_capture_record(serialize_play_packet_event_json(event, CapturePayloadMode::Metadata));
+    const auto metadata = parse_capture_record(legacy_modified_capture(event, CapturePayloadMode::Metadata));
     require(!m1tmc::search_capture_bytes(*metadata, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Metadata bytes must be reported unavailable, not as a searched nonmatch.");
-    auto opaque = source.make_event({0x7fff, {byte{0}, byte{0}, byte{0}, byte{1}}}, C2S, {}, false);
+    auto opaque = source.make_event({0x7fff, {byte{0}, byte{0}, byte{0}, byte{1}}}, C2S);
     const auto repeated = parse_capture_record(serialize_play_packet_event_json(opaque));
     const auto suffix = m1tmc::parse_capture_byte_pattern("000001");
     const auto suffix_match = m1tmc::search_capture_bytes(*repeated, *suffix, m1tmc::CapturePayloadSelection::Result);
@@ -177,14 +185,14 @@ void test_byte_search_and_statistics() {
     held.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
     const auto replacement = parse_capture_record(serialize_play_packet_event_json(held));
     require(m1tmc::search_capture_bytes(*replacement, *pattern, m1tmc::CapturePayloadSelection::Replacement).match.has_value(), "Edited interception replacements must be searchable independently.");
-    const auto empty = parse_capture_record(serialize_play_packet_event_json(source.make_event({0x7fff, {}}, C2S, {}, false)));
+    const auto empty = parse_capture_record(serialize_play_packet_event_json(source.make_event({0x7fff, {}}, C2S)));
     require(m1tmc::search_capture_bytes(*empty, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Recorded empty payloads are searchable nonmatches, not missing data.");
     m1tmc::CaptureAnalysis analysis;
     analysis.add(m1tmc::capture_observation(*modified));
     analysis.add(m1tmc::capture_observation(*metadata));
     analysis.add(m1tmc::capture_observation(*receipt));
     require(analysis.totals().received == 2 && analysis.totals().bytes == 4 && analysis.totals().metadata == 1 && analysis.totals().modified == 2, "Statistics must count original packets once, excluding result bytes and receipts.");
-    const auto capture = serialize_play_packet_event_json(event) + "\n" + serialize_play_packet_event_json(event, CapturePayloadMode::Metadata) + "\n" + serialize_play_packet_event_json(delivery);
+    const auto capture = legacy_modified_capture(event) + "\n" + legacy_modified_capture(event, CapturePayloadMode::Metadata) + "\n" + serialize_play_packet_event_json(delivery);
     const vector<string_view> args{"capture", "--stats", "--hex", "00 08", "--payload", "result"};
     const auto options = parse_capture_inspection_options(args);
     require(options.has_value(), "Stats and scoped search must combine.");
@@ -218,14 +226,14 @@ void test_offline_queries() {
     ostringstream output, errors;
     require(inspect_capture(input, *options, output, errors) == 0 && errors.str().empty(), "Valid offline inspection must succeed.");
     require(output.str().contains("line=3") && output.str().contains("2 matched, 1 shown") && output.str().contains("Payload not recorded"), "Pagination must apply after filtering and identify missing bytes.");
-    require(!output.str().contains("slot: 5"), "Metadata must not be presented as decoded bytes.");
+    require(!output.str().contains("slotId: 5"), "Metadata must not be presented as decoded bytes.");
     CaptureInspectionOptions detail;
     detail.session = "run-1";
     detail.sequence = 1;
     detail.details = true;
     istringstream full(capture);
     output.str("");
-    require(inspect_capture(full, detail, output, errors) == 0 && output.str().contains("slot: 5") && output.str().contains("Hex: 0005"), "Full offline payloads must use the existing typed/structural inspector.");
+    require(inspect_capture(full, detail, output, errors) == 0 && output.str().contains("slotId: 5") && output.str().contains("Hex: 0005"), "Full offline payloads must use the existing typed/structural inspector.");
     CaptureInspectionOptions sessions;
     sessions.sessions = true;
     istringstream list(capture);

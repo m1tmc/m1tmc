@@ -2,6 +2,7 @@
 #include "ui/TuiModel.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketHex.hpp"
+#include "codec/Hex.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -45,17 +46,7 @@ expected<vector<byte>, string> parse_draft_hex(string_view text) {
         return unexpected("Use complete hex byte pairs (max 64 KiB), or - for an empty payload.");
     }
 
-    vector<byte> result;
-    result.reserve(text.size() / 2);
-    for (size_t index = 0; index < text.size(); index += 2) {
-        unsigned int value = 0;
-        const auto parsed = from_chars(text.data() + index, text.data() + index + 2, value, 16);
-        if (parsed.ec != errc{} || parsed.ptr != text.data() + index + 2) {
-            return unexpected("Payload contains an invalid hexadecimal byte.");
-        }
-        result.push_back(static_cast<byte>(value));
-    }
-    return result;
+    return decode_hex(text, MAXIMUM_HEX_INPUT_CHARACTERS / 2);
 }
 
 TuiRepeater::TuiRepeater(DraftWorkspaceAccess access) : access(move(access)) {}

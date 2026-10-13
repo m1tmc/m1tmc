@@ -73,7 +73,7 @@ json responses_json(const PacketCampaignResponses& responses) {
             {"payload_size", response.payload_size},
             {"retained_payload_hex", encode_packet_hex(response.packet.payload)},
             {"payload_truncated", response.payload_truncated},
-            {"typed_decode_failed", response.typed_decode_failed}
+            {"typed_decode_failed", response.validation_failed}
         });
     }
     return {
@@ -170,8 +170,8 @@ string describe_campaign_response(const PacketCampaignResponse& response) {
     } else {
         text += describe_packet(response.packet, response.context);
     }
-    if (response.typed_decode_failed) {
-        text += "The original event reported a typed decode failure.\n";
+    if (response.validation_failed) {
+        text += "The original event reported a payload validation failure.\n";
     }
     return text;
 }

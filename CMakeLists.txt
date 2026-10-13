@@ -59,6 +59,7 @@ add_library(m1tmc_core STATIC
     src/codec/MinecraftFrameEncoder.cpp
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
+    src/codec/Hex.cpp
 
     src/control/DraftWorkspace.cpp
     src/control/ExperimentFlow.cpp
@@ -88,7 +89,6 @@ add_library(m1tmc_core STATIC
     src/events/PlayPacketEventDispatcher.cpp
     src/events/PlayPacketEventSource.cpp
 
-    src/interception/StatusPacketInterceptor.cpp
 
     src/protocol/CustomPayloadSchemas.cpp
     src/protocol/HandshakePacketDecoder.cpp
@@ -101,22 +101,16 @@ add_library(m1tmc_core STATIC
     src/protocol/PacketJsonEditor.cpp
     src/protocol/ProtocolCoverage.cpp
     src/protocol/ProtocolVersion.cpp
+    src/protocol/PacketValidation.cpp
     src/protocol/StructuredPacketDecoder.cpp
     src/protocol/configuration/ConfigurationPacketDecoder.cpp
     src/protocol/login/LoginPacketDecoder.cpp
     src/protocol/play/PlayPacketConsoleLogger.cpp
-    src/protocol/play/PlayPacketDecoder.cpp
-    src/protocol/play/PlayPacketEncoder.cpp
     src/protocol/play/PlayPacketLogging.cpp
     src/protocol/play/PlayPacketName.cpp
     src/protocol/play/PlayPacketObserver.cpp
-    src/protocol/play/PlayPacketTransformApplier.cpp
-    src/protocol/play/PlayPacketTransformPipeline.cpp
-    src/protocol/play/PlayPacketTransformer.cpp
     src/protocol/status/StatusPacketDecoder.cpp
     src/protocol/status/StatusPacketEncoder.cpp
-    src/protocol/status/StatusResponseModifier.cpp
-    src/protocol/versions/v772/PlayPacketCodecs.cpp
 
     src/research/CommandEvidence.cpp
     src/research/EntityTracker.cpp
@@ -196,18 +190,12 @@ if(BUILD_TESTING)
     m1tmc_add_test(codec_tests tests/CodecTests.cpp m1tmc_core)
     m1tmc_add_test(handshake_tests tests/HandshakePacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(status_tests tests/StatusPacketDecoderTests.cpp m1tmc_core)
-    m1tmc_add_test(status_modifier_tests tests/StatusResponseModifierTests.cpp m1tmc_core)
-    m1tmc_add_test(status_interceptor_tests tests/StatusPacketInterceptorTests.cpp m1tmc_core)
     m1tmc_add_test(login_tests tests/LoginPacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(crypto_tests tests/CryptoTests.cpp m1tmc_core)
     m1tmc_add_test(proxy_policy_tests tests/ProxyPolicyTests.cpp m1tmc_core)
     m1tmc_add_test(compression_tests tests/MinecraftCompressionTests.cpp m1tmc_core)
     m1tmc_add_test(configuration_tests tests/ConfigurationPacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(packet_tests tests/MinecraftPacketDecoderTests.cpp m1tmc_core)
-    m1tmc_add_test(play_tests tests/PlayPacketDecoderTests.cpp m1tmc_core)
-    m1tmc_add_test(play_packet_codec_tests tests/PlayPacketCodecTests.cpp m1tmc_core)
-    m1tmc_add_test(play_packet_transform_pipeline_tests tests/PlayPacketTransformPipelineTests.cpp m1tmc_core)
-    m1tmc_add_test(play_packet_transform_applier_tests tests/PlayPacketTransformApplierTests.cpp m1tmc_core)
     m1tmc_add_test(play_packet_name_tests tests/PlayPacketNameTests.cpp m1tmc_core)
     m1tmc_add_test(play_packet_logging_tests tests/PlayPacketLoggingTests.cpp m1tmc_core)
     m1tmc_add_test(play_packet_observer_tests tests/PlayPacketObserverTests.cpp m1tmc_core)
@@ -234,6 +222,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(fingerprint_browser_tests tests/TuiFingerprintTests.cpp m1tmc_ui)
     m1tmc_add_test(capture_comparison_tests tests/CaptureComparisonTests.cpp m1tmc_core)
     m1tmc_add_test(protocol_coverage_tests tests/ProtocolCoverageTests.cpp m1tmc_core)
+    m1tmc_add_test(packet_validation_tests tests/PacketValidationTests.cpp m1tmc_core)
     m1tmc_add_test(protocol_version_tests tests/ProtocolVersionTests.cpp m1tmc_core)
     m1tmc_add_test(nbt_inspection_tests tests/NbtInspectionTests.cpp m1tmc_core)
     m1tmc_add_test(packet_document_tests tests/PacketDocumentTests.cpp m1tmc_core)

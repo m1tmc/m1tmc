@@ -202,7 +202,7 @@ expected<PacketMutationBatch, string> parse_packet_mutations(string_view text) {
             check(depth <= MAXIMUM_ARCHIVE_JSON_DEPTH && ++nodes <= MAXIMUM_ARCHIVE_JSON_NODES, "Mutation archive exceeds its JSON depth or node limit.");
             return true;
         };
-        const json document = json::parse(text, within_parse_limits);
+        json document = json::parse(text, within_parse_limits);
         check(document.is_object() && unsigned_number(document.at("schema_version"), 1) == 1
             && document.at("generator") == PACKET_MUTATION_GENERATOR, "Unsupported mutation archive or generator version.");
         const auto source = read_source(document.at("source"));
@@ -210,6 +210,13 @@ expected<PacketMutationBatch, string> parse_packet_mutations(string_view text) {
         const auto generated = generate_packet_mutations(source, recipe);
         if (!generated) {
             throw runtime_error(generated.error());
+        }
+        for (auto& item : document.at("cases")) {
+            if (item.at("reason") == "Current typed and layout validators passed; Minecraft acceptance is unverified.") {
+                item["reason"] = "Current payload and layout validators passed; Minecraft acceptance is unverified.";
+            } else if (item.at("reason") == "Typed checks passed; layout is partial or unknown. Semantics are unverified.") {
+                item["reason"] = "Payload checks passed; layout is partial or unknown. Semantics are unverified.";
+            }
         }
         check(document == batch_json(*generated), "Saved cases, validation results or batch identity disagree with the source and recipe.");
         return *generated;
@@ -253,7 +260,8 @@ expected<string, string> packet_mutation_script(const PacketMutationBatch& batch
         return unexpected(verified.error());
     }
     const string direction = batch.source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
-    string text;
+    string text = "protocol " + to_string(batch.source.context.protocol_version) + '\n';
+    const auto header_size = text.size();
     for (const auto& item : batch.cases) {
         if (!packet_mutation_can_stage(item)) {
             continue;
@@ -267,7 +275,7 @@ expected<string, string> packet_mutation_script(const PacketMutationBatch& batch
             return unexpected("Cases exceed the script's 64 KiB limit. Generate fewer cases or choose a smaller packet.");
         }
     }
-    if (text.empty()) {
+    if (text.size() == header_size) {
         return unexpected("No non-rejected cases are available for a script.");
     }
     return text;

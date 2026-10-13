@@ -13,9 +13,7 @@
 #include "crypto/AesCfb8Cipher.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "events/PlayPacketEventSource.hpp"
-#include "protocol/PacketDirection.hpp"
-#include "protocol/ProtocolState.hpp"
-#include "protocol/play/PlayPacketTransformConfig.hpp"
+#include "protocol/PacketContext.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/FingerprintCollector.hpp"
 #include "transport/PacketWriteQueue.hpp"
@@ -48,7 +46,7 @@ public:
     using PacketObserver = std::function<void(const PlayPacketEvent&)>;
 
     ProxySession(boost::asio::ip::tcp::socket client, boost::asio::io_context& context, UpstreamTarget target, ProxyMode mode,
-        PlayPacketTransformConfig transforms, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
+        std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
     void connect_to_server();
     void stop();
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t sequence) const;
@@ -121,16 +119,13 @@ private:
     void inspect_encryption_request(const MinecraftFrame& frame);
     void inspect_set_compression(const MinecraftFrame& frame);
     void inspect_server_configuration_frame(const MinecraftFrame& frame);
-    void process_server_status_data(std::span<const std::byte> received_data);
-    std::optional<std::vector<std::byte>> process_server_status_frame(const MinecraftFrame& frame);
     std::optional<std::vector<std::byte>> process_intercepted_data(std::span<const std::byte> plaintext_data, PacketDirection direction);
     std::optional<std::vector<std::byte>> process_agent_encrypted_data(std::span<const std::byte> encrypted_data, PacketDirection direction);
 
     void observe_fingerprint(const MinecraftFrame& frame);
     void publish_event(PlayPacketEvent event);
     std::expected<void, std::string> queue_packet_write(PlayPacketEvent event, std::vector<std::byte> data);
-    bool transform_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context,
-        std::optional<std::int32_t> compression, std::vector<std::byte>& output);
+    bool process_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context, std::vector<std::byte>& output);
     void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing, std::vector<std::byte> frame, std::vector<std::byte>& output);
@@ -164,7 +159,6 @@ private:
     MinecraftFrameDecoder client_frame_decoder;
     MinecraftFrameDecoder server_frame_decoder;
     ProxyMode proxy_mode;
-    PlayPacketTransformConfig play_packet_transform_config;
     ProtocolState protocol_state = ProtocolState::Handshake;
     std::optional<std::int32_t> client_protocol_version;
     std::optional<std::int32_t> compression_threshold;

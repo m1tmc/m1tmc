@@ -133,7 +133,7 @@ void test_model() {
         require(line.size() <= 79 && line.find('\x1b') == string::npos, "Screen content must stay bounded and contain no escape sequences.");
         all += line + '\n';
     }
-    require(all.find("slot: 0") != string::npos && all.find("held_item_slot") != string::npos, "Inspection should include typed fields and packet names.");
+    require(all.find("slotId: 0") != string::npos && all.find("held_item_slot") != string::npos, "Inspection should include typed fields and packet names.");
     require(model.render(40, 10).front().find("80 columns") != string::npos, "Small terminals must get a resize message.");
 }
 

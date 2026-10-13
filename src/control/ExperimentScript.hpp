@@ -1,7 +1,8 @@
 #pragma once
 
 #include "protocol/MinecraftPacket.hpp"
-#include "protocol/PacketDirection.hpp"
+#include "protocol/PacketContext.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -50,6 +51,7 @@ struct ExperimentStep {
 };
 
 struct ExperimentScript {
+    std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     std::vector<ExperimentStep> steps;
     std::size_t sends = 0;
     std::uint64_t duration_ms = 0;

@@ -1,5 +1,6 @@
 #include "capture/CaptureAnalysis.hpp"
 #include "control/PacketInspection.hpp"
+#include "codec/Hex.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -30,19 +31,6 @@ constexpr unsigned int injected_event = 1;
 constexpr unsigned int interception_event = 2;
 constexpr unsigned int delivery_event = 3;
 constexpr unsigned int interception_delivery_event = 4;
-
-int hex_digit(char value) {
-    if (value >= '0' && value <= '9') {
-        return value - '0';
-    }
-    if (value >= 'a' && value <= 'f') {
-        return value - 'a' + 10;
-    }
-    if (value >= 'A' && value <= 'F') {
-        return value - 'A' + 10;
-    }
-    return -1;
-}
 
 unsigned int event_index(string_view event) {
     if (event == "play_packet_processed") {
@@ -100,7 +88,7 @@ expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text
         if (value == ' ' || value == '\t' || value == '\r' || value == '\n') {
             continue;
         }
-        const int digit = hex_digit(value);
+        const int digit = hexadecimal_digit(value);
         if (digit < 0) {
             return unexpected("Hex search requires hexadecimal byte pairs, without 0x prefixes");
         }

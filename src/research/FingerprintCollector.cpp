@@ -232,15 +232,11 @@ void FingerprintCollector::record_play(const PlayPacketEvent& event, uint64_t se
         close_session(session);
         return;
     }
-    const bool changed_request = event.transform && event.transform->packet &&
-        is_play_packet(event.transform->packet->identifier, "tab_complete", event.original.context);
-    const bool original_request = is_play_packet(event.original.identifier, "tab_complete", event.original.context);
-    if (event.original.context.direction == PacketDirection::ClientToServer && (event.interception || changed_request || original_request)) {
-        const bool transformed = event.transform && event.transform->action != PlayPacketTransformAction::Pass;
-        if (event.injected || event.interception || event.decode_error || event.transform_error || event.apply_error || transformed) {
-            close_session(session);
-            return;
-        }
+    const bool request = is_play_packet(event.original.identifier, "tab_complete", event.original.context);
+    if (event.original.context.direction == PacketDirection::ClientToServer && (event.interception || request)
+        && (event.injected || event.interception || event.decode_error)) {
+        close_session(session);
+        return;
     }
     if (event.injected || event.delivery || event.interception || event.original.context.state != ProtocolState::Play) {
         return;

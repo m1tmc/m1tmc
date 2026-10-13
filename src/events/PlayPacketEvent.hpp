@@ -1,11 +1,7 @@
 #pragma once
 
 #include "protocol/play/PlayPacketObservation.hpp"
-#include "protocol/play/TypedPlayPacket.hpp"
-#include "protocol/play/PlayPacketDecodeError.hpp"
-#include "protocol/play/PlayPacketTransformError.hpp"
-#include "protocol/play/PlayPacketTransformApplyError.hpp"
-#include "protocol/play/PlayPacketTransformResult.hpp"
+#include "protocol/PacketValidation.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -40,11 +36,7 @@ struct PlayPacketEvent {
     std::int64_t elapsed_us = 0;
     std::uint64_t dropped_events_before = 0;
     PlayPacketObservation original{};
-    std::optional<TypedPlayPacket> typed_packet;
-    std::optional<PlayPacketDecodeError> decode_error;
-    std::optional<PlayPacketTransformResult> transform;
-    std::optional<PlayPacketTransformError> transform_error;
-    std::optional<PlayPacketTransformApplyError> apply_error;
+    std::optional<PacketValidationError> decode_error;
 };
 
 }

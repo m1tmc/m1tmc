@@ -1,7 +1,6 @@
 #pragma once
 
 #include "events/PlayPacketEvent.hpp"
-#include "protocol/play/PlayPacketTransformConfig.hpp"
 
 #include <chrono>
 
@@ -12,7 +11,7 @@ public:
     PlayPacketEventSource();
     PlayPacketEventSource(const PlayPacketEventSource&) = delete;
     PlayPacketEventSource& operator=(const PlayPacketEventSource&) = delete;
-    PlayPacketEvent make_event(MinecraftPacket packet, const PacketContext& context, const PlayPacketTransformConfig& config, bool transform_enabled);
+    PlayPacketEvent make_event(MinecraftPacket packet, const PacketContext& context);
 
     PlayPacketEvent make_delivery_event(std::uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, std::string error, std::optional<std::uint64_t> held_sequence = std::nullopt);
 

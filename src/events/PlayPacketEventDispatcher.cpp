@@ -26,15 +26,6 @@ size_t event_storage_size(const PlayPacketEvent& event) {
             bytes += event.interception->replacement->payload.capacity();
         }
     }
-    if (event.transform) {
-        if (event.transform->packet) {
-            bytes += event.transform->packet->payload.capacity();
-        }
-        bytes += event.transform->applied_rules.capacity() * sizeof(PlayPacketTransformRecord);
-        for (const auto& rule : event.transform->applied_rules) {
-            bytes += rule.rule_name.capacity();
-        }
-    }
     return bytes;
 }
 

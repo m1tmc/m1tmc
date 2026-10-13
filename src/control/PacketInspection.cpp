@@ -1,6 +1,5 @@
 #include "control/PacketInspection.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
@@ -24,7 +23,6 @@ using std::uint32_t;
 using std::uint64_t;
 using std::vector;
 using std::dec;
-using std::get_if;
 using std::hex;
 using std::max;
 using std::min;
@@ -134,18 +132,6 @@ string packet_name(const MinecraftPacket& packet, const PacketContext& context) 
 string describe_packet(const MinecraftPacket& packet, const PacketContext& context) {
     ostringstream output;
     output << "Name: " << packet_name(packet, context) << '\n';
-    const auto decoded = decode_typed_play_packet(packet, context);
-    if (!decoded) {
-        output << "Fields: malformed typed payload\n";
-    } else if (!decoded->has_value()) {
-        output << "Fields: schema inspection below\n";
-    } else if (const auto* slot = get_if<HeldItemSlotPacket>(&**decoded)) {
-        output << "slot: " << slot->slot << '\n';
-    } else if (const auto* difficulty = get_if<DifficultyPacket>(&**decoded)) {
-        output << "difficulty: " << static_cast<int>(difficulty->difficulty) << ", locked: " << (difficulty->locked ? "true" : "false") << '\n';
-    } else if (const auto* keep_alive = get_if<KeepAlivePacket>(&**decoded)) {
-        output << "keep_alive_id: " << keep_alive->identifier << '\n';
-    }
     output << describe_packet_structure(decode_packet_structure(packet, context), packet.payload.size());
     output << "Hex: ";
     for (size_t index = 0; index < min(packet.payload.size(), MAXIMUM_HEX_PREVIEW_BYTES); ++index) {

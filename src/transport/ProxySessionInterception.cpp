@@ -2,7 +2,6 @@
 #include "control/PacketInjection.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
-#include "protocol/play/PlayPacketTransformApplier.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
@@ -118,13 +117,7 @@ void ProxySession::stage_interception(PlayPacketEvent event, vector<byte> frame,
         return;
     }
 
-    MinecraftPacket outgoing;
-    if (event.transform->packet) {
-        outgoing = *event.transform->packet;
-    } else {
-        outgoing.identifier = event.original.identifier;
-        outgoing.payload = event.original.payload;
-    }
+    const MinecraftPacket outgoing{event.original.identifier, event.original.payload};
     if (script_replacement.active()) {
         stage_script_replacement(move(event), outgoing, move(frame), output);
     } else {
@@ -210,37 +203,24 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
     }
 }
 
-bool ProxySession::transform_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame,
-    const PacketContext& context, optional<int32_t> compression, vector<byte>& output) {
+bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame,
+    const PacketContext& context, vector<byte>& output) {
     const string_view direction = context.direction == PacketDirection::ClientToServer ? "Client -> server" : "Server -> client";
     auto packet = decode_minecraft_packet(packet_frame.packet_data);
     if (!packet) {
-        osyncstream(cout) << direction << " Play packet could not be decoded for transformation.\n";
+        osyncstream(cout) << direction << " Play packet could not be decoded for inspection.\n";
         handle_inspection_failure();
         return false;
     }
 
-    auto event = play_event_source.make_event(move(*packet), context, play_packet_transform_config, true);
-    if (event.decode_error || event.transform_error) {
+    auto event = play_event_source.make_event(move(*packet), context);
+    if (event.decode_error) {
         publish_event(move(event));
         handle_inspection_failure();
         return false;
     }
-    auto transformed = apply_play_packet_transform(wire_frame.packet_data, *event.transform, compression);
-    if (!transformed) {
-        event.apply_error = transformed.error();
-        publish_event(move(event));
-        close_connection();
-        return false;
-    }
-    if (!transformed->has_value()) {
-        publish_event(move(event));
-        return !connection_closed;
-    }
-
-    auto frame = encode_minecraft_frame(**transformed);
+    auto frame = encode_minecraft_frame(wire_frame.packet_data);
     if (!frame) {
-        osyncstream(cout) << direction << " transformed Minecraft frame could not be encoded.\n";
         close_connection();
         return false;
     }
@@ -306,7 +286,7 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
         return unexpected("Injection encryption failed; session closed.");
     }
 
-    auto event = play_event_source.make_event(packet, context, play_packet_transform_config, false);
+    auto event = play_event_source.make_event(packet, context);
     event.injected = true;
     event.replay_of = replay_of;
     event.draft_id = draft_id;
@@ -417,7 +397,7 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
             if (!armed) {
                 return armed.error();
             }
-            return "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet after automatic transforms.";
+            return "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet before interception.";
         }
         case InterceptionAction::Disable:
             if (interception.head()) {

@@ -55,31 +55,6 @@ expected<PlayLogMode, string> parse_play_log_mode(string_view value) {
     return unexpected("Play log mode must be all, important or none.");
 }
 
-expected<Difficulty, string> parse_forced_difficulty(string_view value) {
-    if (value == "peaceful") {
-        return Difficulty::Peaceful;
-    }
-    if (value == "easy") {
-        return Difficulty::Easy;
-    }
-    if (value == "normal") {
-        return Difficulty::Normal;
-    }
-    if (value == "hard") {
-        return Difficulty::Hard;
-    }
-    return unexpected("Forced difficulty must be peaceful, easy, normal or hard.");
-}
-
-expected<uint16_t, string> parse_forced_held_slot(string_view value) {
-    unsigned slot = 0;
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), slot);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || slot > 8) {
-        return unexpected("Forced held item slot must be an integer between 0 and 8.");
-    }
-    return static_cast<uint16_t>(slot);
-}
-
 expected<void, string> apply_proxy_option(ProxyOptions& options, string_view option, string_view value) {
     if (option == "--play-log") {
         const auto mode = parse_play_log_mode(value);
@@ -98,18 +73,6 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
         return apply_capture_option(options.capture, option, value);
     } else if (option == "--agent-socket") {
         options.agent_socket = path(value);
-    } else if (option == "--force-difficulty") {
-        const auto difficulty = parse_forced_difficulty(value);
-        if (!difficulty) {
-            return unexpected(difficulty.error());
-        }
-        options.transforms.forced_difficulty = *difficulty;
-    } else if (option == "--force-held-slot") {
-        const auto slot = parse_forced_held_slot(value);
-        if (!slot) {
-            return unexpected(slot.error());
-        }
-        options.transforms.forced_held_item_slot = *slot;
     } else {
         return unexpected("Unknown option: " + string(option));
     }
@@ -188,8 +151,7 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
 
 string_view proxy_usage() {
     return "Usage: m1tmc --mode <relay|offline-intercept|agent-intercept> [--play-log <all|important|none>] "
-           "[--capture <path>] [--agent-socket <path>] [--force-difficulty <peaceful|easy|normal|hard>] "
-           "[--force-held-slot <0-8>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
+           "[--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
            "<listen-address> <listen-port> <target-address> <target-port>\n"
            "Mutation inspection: m1tmc inspect-mutations <path> [case-index]\nScript validation: m1tmc script-check <path>\n"

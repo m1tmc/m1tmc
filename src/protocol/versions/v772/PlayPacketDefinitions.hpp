@@ -1,7 +1,5 @@
 #pragma once
 
-#include "protocol/PacketContext.hpp"
-#include "protocol/ProtocolVersion.hpp"
 
 #include <array>
 #include <cstddef>
@@ -244,9 +242,6 @@ inline constexpr int32_t CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER = find_play_p
 inline constexpr int32_t CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER = find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "open_window");
 inline constexpr int32_t SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER = find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "keep_alive");
 
-constexpr bool supports_play_context(const PacketContext& context) {
-    return context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && context.state == ProtocolState::Play &&
-        (context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient);
-}
+
 
 }

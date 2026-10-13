@@ -1,4 +1,5 @@
 #include "capture/CaptureReader.hpp"
+#include "codec/Hex.hpp"
 
 #include <limits>
 #include <stdexcept>
@@ -45,19 +46,6 @@ string read_text(const json& object, string_view key, size_t limit = 1024) {
     return value.get<string>();
 }
 
-int hex_digit(char value) {
-    if (value >= '0' && value <= '9') {
-        return value - '0';
-    }
-    if (value >= 'a' && value <= 'f') {
-        return value - 'a' + 10;
-    }
-    if (value >= 'A' && value <= 'F') {
-        return value - 'A' + 10;
-    }
-    return -1;
-}
-
 std::vector<byte> read_payload_hex(const json& packet, uint64_t payload_size) {
     const string hex = read_text(packet, "payload_hex", CAPTURE_LINE_LIMIT);
     if (hex.size() % 2 || hex.size() / 2 != payload_size) {
@@ -66,8 +54,8 @@ std::vector<byte> read_payload_hex(const json& packet, uint64_t payload_size) {
     std::vector<byte> payload;
     payload.reserve(hex.size() / 2);
     for (size_t index = 0; index < hex.size(); index += 2) {
-        const int high = hex_digit(hex[index]);
-        const int low = hex_digit(hex[index + 1]);
+        const int high = hexadecimal_digit(hex[index]);
+        const int low = hexadecimal_digit(hex[index + 1]);
         if (high < 0 || low < 0) {
             throw runtime_error("payload_hex contains a non-hexadecimal character");
         }

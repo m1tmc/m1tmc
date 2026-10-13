@@ -1,4 +1,5 @@
 #include "research/FingerprintArchive.hpp"
+#include "codec/Hex.hpp"
 #include "research/CommandEvidence.hpp"
 #include "research/FingerprintContext.hpp"
 
@@ -123,28 +124,9 @@ FingerprintSource read_source(const json& value, bool request = false) {
 }
 
 string payload_hex(const vector<byte>& payload) {
-    constexpr string_view digits = "0123456789abcdef";
     string result;
-    result.reserve(payload.size() * 2);
-    for (const auto value : payload) {
-        const auto number = to_integer<unsigned char>(value);
-        result += digits[number >> 4];
-        result += digits[number & 15];
-    }
+    append_hex(result, payload);
     return result;
-}
-
-int hex_digit(char character) {
-    if (character >= '0' && character <= '9') {
-        return character - '0';
-    }
-    if (character >= 'a' && character <= 'f') {
-        return character - 'a' + 10;
-    }
-    if (character >= 'A' && character <= 'F') {
-        return character - 'A' + 10;
-    }
-    return -1;
 }
 
 vector<byte> read_payload(const json& value) {
@@ -153,8 +135,8 @@ vector<byte> read_payload(const json& value) {
     vector<byte> result;
     result.reserve(text.size() / 2);
     for (size_t index = 0; index < text.size(); index += 2) {
-        const int high = hex_digit(text[index]);
-        const int low = hex_digit(text[index + 1]);
+        const int high = hexadecimal_digit(text[index]);
+        const int low = hexadecimal_digit(text[index + 1]);
         check(high >= 0 && low >= 0, "Original payload contains an invalid hexadecimal byte.");
         result.push_back(static_cast<byte>((high << 4) | low));
     }

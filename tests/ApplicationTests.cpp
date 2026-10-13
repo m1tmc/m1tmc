@@ -27,7 +27,6 @@ using m1tmc::DraftAction;
 using m1tmc::InterceptionAction;
 using m1tmc::PacketDirection;
 using m1tmc::PlayLogMode;
-using m1tmc::PlayPacketTransformConfig;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
 using m1tmc::ProxySession;
@@ -53,10 +52,10 @@ auto options(std::initializer_list<string_view> arguments) {
 void test_options() {
     const auto basic = options({"--mode", "relay", "127.0.0.1", "25565", "server", "25565"});
     require(basic && basic->mode == ProxyMode::Relay && basic->listen.port() == 25565 && basic->target_host == "server", "Endpoint parsing must preserve the existing relay invocation.");
-    require(!basic->transforms.forced_difficulty && !basic->transforms.forced_held_item_slot && !basic->capture_path && !basic->tui, "Defaults must remain transparent, headless and without file capture.");
-    const auto agent = options({"--mode", "agent-intercept", "--agent-socket", "/tmp/key.sock", "--play-log", "all", "--tui", "on", "--force-difficulty", "hard", "--force-held-slot", "0", "::1", "1", "server", "65535"});
+    require(!basic->capture_path && !basic->tui, "Defaults must remain transparent, headless and without file capture.");
+    const auto agent = options({"--mode", "agent-intercept", "--agent-socket", "/tmp/key.sock", "--play-log", "all", "--tui", "on", "::1", "1", "server", "65535"});
     require(agent && agent->mode == ProxyMode::AgentIntercept && agent->play_log == PlayLogMode::None && agent->tui, "TUI startup must silence packet logs and retain agent mode.");
-    require(agent->listen.address().is_v6() && agent->listen.port() == 1 && agent->target_port == 65535 && agent->transforms.forced_held_item_slot == 0, "IPv6 endpoints, boundary ports and explicit slot zero must be preserved.");
+    require(agent->listen.address().is_v6() && agent->listen.port() == 1 && agent->target_port == 65535, "IPv6 endpoints, boundary ports must be preserved.");
     const auto capture = options({"--mode", "offline-intercept", "--capture", "file with spaces.jsonl", "--capture-payload", "full", "--capture-packets", "0x34,0x0a", "--capture-max-bytes", "0", "127.0.0.1", "25566", "localhost", "25565"});
     require(capture && capture->capture_path->string() == "file with spaces.jsonl" && capture->capture.maximum_bytes == 0 && capture->capture.packet_ids.size() == 2, "Capture options must retain full payloads, filters, paths and unlimited size.");
     for (const auto* mode : {"online-intercept", "invalid"}) {
@@ -73,8 +72,9 @@ void test_options() {
     require(!options({"--mode", "relay", "--console", "on", "127.0.0.1", "25565", "server", "25565"}), "Removed console mode must remain rejected.");
     require(!options({"--mode", "relay", "--play-log", "127.0.0.1", "25565", "server", "25565"}), "Options must not consume endpoint arguments as a missing value.");
     require(!options({"--mode", "relay", "localhost", "25565", "server", "25565"}), "Listen addresses must be numeric IP addresses.");
-    for (const auto* slot : {"9", "-1", "0x0", "0x", "4294967296"}) {
-        require(!options({"--mode", "relay", "--force-held-slot", slot, "127.0.0.1", "25565", "server", "25565"}), "Invalid forced slots must fail before startup.");
+    for (const auto* flag : {"--force-held-slot", "--force-difficulty"}) {
+        const auto removed = options({"--mode", "relay", flag, "0", "127.0.0.1", "25565", "server", "25565"});
+        require(!removed && removed.error().contains("Unknown option"), "Demo flags must be rejected explicitly rather than silently accepted.");
     }
 }
 
@@ -90,7 +90,7 @@ void wait_until(io_context& context, const std::function<bool()>& ready) {
 void test_session_ownership() {
     io_context context;
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
-    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
+    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {});
     server.start();
     tcp::socket client(context);
     tcp::socket peer(context);
@@ -144,7 +144,7 @@ void test_destroy_pending_accept() {
     io_context context;
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
     {
-        ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
+        ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {});
         server.start();
     }
     context.run();
@@ -160,7 +160,7 @@ void test_stopped_session_connect() {
 
     auto session = make_shared<ProxySession>(move(accepted), context,
         UpstreamTarget{"127.0.0.1", listener.local_endpoint().port(), listener.local_endpoint()}, ProxyMode::Relay,
-        PlayPacketTransformConfig{}, nullptr, nullptr);
+        nullptr, nullptr);
     const weak_ptr<ProxySession> lifetime = session;
     int closures = 0;
     session->set_closed_callback([&closures] { ++closures; });
@@ -179,7 +179,7 @@ void test_failed_upstream_connection() {
     tcp::acceptor refused(context, {address_v4::loopback(), 0});
     const auto target = refused.local_endpoint();
     refused.close();
-    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", target.port(), target}, ProxyMode::Relay, {}, {}, {});
+    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", target.port(), target}, ProxyMode::Relay, {}, {});
     server.start();
 
     tcp::socket client(context);
@@ -205,7 +205,7 @@ void test_destroy_connected_server() {
     tcp::socket client(context);
     tcp::socket peer(context);
     {
-        ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {}, {});
+        ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {});
         server.start();
         bool connected = false;
         upstream.async_accept(peer, [&connected](const error_code& error) {

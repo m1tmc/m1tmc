@@ -1,3 +1,4 @@
+protocol 772
 await c2s 0x11 10000
 capture-packet click
 send click

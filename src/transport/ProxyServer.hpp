@@ -7,7 +7,6 @@
 #include "control/PacketReplacement.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
-#include "protocol/play/PlayPacketTransformConfig.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/FingerprintCollector.hpp"
 #include "transport/ProxyMode.hpp"
@@ -37,7 +36,7 @@ public:
     using PacketObserver = std::function<void(std::uint64_t, const PlayPacketEvent&)>;
     using SessionClosedObserver = std::function<void(std::uint64_t)>;
 
-    ProxyServer(boost::asio::io_context& context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, PlayPacketTransformConfig transforms, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
+    ProxyServer(boost::asio::io_context& context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
     ~ProxyServer();
     ProxyServer(const ProxyServer&) = delete;
     ProxyServer& operator=(const ProxyServer&) = delete;
@@ -79,7 +78,6 @@ private:
     boost::asio::ip::tcp::acceptor acceptor;
     UpstreamTarget target;
     ProxyMode mode;
-    PlayPacketTransformConfig transforms;
     std::shared_ptr<PlayPacketEventDispatcher> events;
     std::shared_ptr<AgentKeyStore> keys;
     std::shared_ptr<SessionMap> sessions = std::make_shared<SessionMap>();

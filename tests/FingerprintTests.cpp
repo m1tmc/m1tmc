@@ -36,7 +36,6 @@ using m1tmc::PacketDirection;
 using m1tmc::PlayPacketDelivery;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketInterception;
-using m1tmc::PlayPacketTransformResult;
 using m1tmc::ProtocolState;
 using m1tmc::decode_compressed_packet;
 using m1tmc::encode_compressed_packet;
@@ -130,7 +129,6 @@ void test_brands_and_channels() {
 void test_originals_and_exclusions() {
     FingerprintCollector collector;
     auto received = event(custom("minecraft:brand", encode_minecraft_string("Original server")), 70);
-    received.transform = PlayPacketTransformResult::modify({CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER, custom("minecraft:brand", encode_minecraft_string("Edited server"))});
     collector.record_play(received, 3);
     received.injected = true;
     collector.record_play(received, 3);

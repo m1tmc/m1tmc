@@ -1,3 +1,4 @@
+protocol 772
 packet slot c2s 0x34 0000
 await s2c 0x26 10000
 replace-next slot 10000

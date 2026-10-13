@@ -29,7 +29,6 @@ using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketInterception;
-using m1tmc::PlayPacketTransformResult;
 using m1tmc::ProtocolState;
 using m1tmc::analyze_fingerprint;
 using m1tmc::completion_context;
@@ -214,16 +213,16 @@ void test_utf16_and_original_events() {
         if (kind == 0) {
             event.injected = true;
         } else if (kind == 1) {
-            event.transform = PlayPacketTransformResult::modify(query);
+            event.interception = PlayPacketInterception{2, "script_replaced", 0, 0, query};
         } else if (kind == 2) {
             event.interception = PlayPacketInterception{2, "held", 1, 5};
         } else {
             event.original.identifier = m1tmc::v772::SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
-            event.transform = PlayPacketTransformResult::modify(query);
+            event.interception = PlayPacketInterception{2, "script_replaced", 0, 0, query};
         }
         originals.record_play(event, 1);
         record(originals, response("vulcan"), 3);
-        require(!originals.snapshot().entries[0].request, "Injected, transformed or held client traffic must invalidate pending attribution.");
+        require(!originals.snapshot().entries[0].request, "Injected, replaced or held client traffic must invalidate pending attribution.");
     }
     FingerprintCollector events;
     const auto query = request("/vu");
@@ -236,7 +235,6 @@ void test_utf16_and_original_events() {
         event.original.payload = packet.payload;
         event.sequence = *provenance.play_sequence;
         event.timestamp_unix_us = provenance.timestamp_unix_us;
-        event.transform = PlayPacketTransformResult::pass();
         events.record_play(event, 1);
     }
     require(events.snapshot().entries[0].request.has_value(), "Normal original Play events must reach the passive correlator without any sends.");

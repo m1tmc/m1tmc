@@ -2,7 +2,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "control/PacketHex.hpp"
 #include "protocol/PacketFieldEditor.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/PacketValidation.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -233,7 +233,7 @@ void validate_case(PacketMutationCase& item, const PacketMutationSource& source)
         item.packet.reset();
         return;
     }
-    if (!decode_typed_play_packet(*item.packet, source.context)) {
+    if (!validate_play_packet(*item.packet, source.context)) {
         item.status = PacketMutationStatus::Rejected;
         item.reason = "Known packet payload failed validation.";
         return;
@@ -249,10 +249,10 @@ void validate_case(PacketMutationCase& item, const PacketMutationSource& source)
         item.reason = "Original payload; baseline control case.";
     } else if (layout.status == StructuredDecodeStatus::Complete) {
         item.status = PacketMutationStatus::Validated;
-        item.reason = "Current typed and layout validators passed; Minecraft acceptance is unverified.";
+        item.reason = "Current payload and layout validators passed; Minecraft acceptance is unverified.";
     } else {
         item.status = PacketMutationStatus::Opaque;
-        item.reason = "Typed checks passed; layout is partial or unknown. Semantics are unverified.";
+        item.reason = "Payload checks passed; layout is partial or unknown. Semantics are unverified.";
     }
 }
 
@@ -433,8 +433,8 @@ expected<PacketMutationBatch, string> generate_packet_mutations(const PacketMuta
     if (source.packet.payload.size() > MAXIMUM_MUTATION_PAYLOAD) {
         return unexpected("Mutation source exceeds 4 KiB. Choose a smaller draft.");
     }
-    if (!decode_typed_play_packet(source.packet, source.context)) {
-        return unexpected("Source packet failed its current typed validator.");
+    if (!validate_play_packet(source.packet, source.context)) {
+        return unexpected("Source packet failed its current payload validator.");
     }
     const auto layout = decode_packet_structure(source.packet, source.context);
     if (layout.status == StructuredDecodeStatus::Malformed) {

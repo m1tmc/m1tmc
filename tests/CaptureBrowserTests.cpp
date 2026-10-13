@@ -93,7 +93,7 @@ void test_lifecycle_index_entries() {
     Fixture file;
     const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
     m1tmc::PlayPacketEventSource source;
-    auto injected = source.make_event({52, {std::byte{0}, std::byte{5}}}, context, {}, false);
+    auto injected = source.make_event({52, {std::byte{0}, std::byte{5}}}, context);
     injected.injected = true;
     const auto delivered = source.make_delivery_event(injected.sequence, context, 52, true, "");
     auto released = source.make_interception_event(context, 52, injected.sequence, "forward_edited", 1, 4);
@@ -147,7 +147,7 @@ void test_browser_navigation() {
     require(contains(browser.render(120, 40), "offline result"), "Variant selection must inspect modified result bytes.");
     browser.back();
     browser.key('\n');
-    require(contains(browser.render(120, 40), "slot: 8"), "Expanded details must decode both original and changed result.");
+    require(contains(browser.render(120, 40), "slotId: 8"), "Expanded details must decode both original and changed result.");
     browser.back();
     browser.key('\t');
     require(browser.match_count() == 1, "Tab must select the first session.");

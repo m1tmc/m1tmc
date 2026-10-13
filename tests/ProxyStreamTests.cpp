@@ -40,7 +40,6 @@ using boost::asio::write;
 using boost::system::error_code;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::AgentKeyStore;
-using m1tmc::Difficulty;
 using m1tmc::DraftAction;
 using m1tmc::HandshakeIntent;
 using m1tmc::InterceptionAction;
@@ -125,7 +124,7 @@ struct Fixture {
     AesCfb8Cipher client_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
 
     Fixture(ProxyMode mode = ProxyMode::AgentIntercept, shared_ptr<PlayPacketEventDispatcher> events = {})
-        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, {Difficulty::Hard, 2}, move(events), keys) {
+        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, move(events), keys) {
         server.enable_history();
         server.start();
         bool connected = false;
@@ -223,9 +222,9 @@ struct Fixture {
         server_packet(finished);
         expect_client(finished);
         const auto original_slot = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
-        const auto modified_slot = framed({0x34, {byte{0}, byte{2}}}, COMPRESSION);
+        const auto forwarded_slot = original_slot;
         client_packet(joined(finished, original_slot));
-        expect_upstream(joined(finished, modified_slot));
+        expect_upstream(joined(finished, forwarded_slot));
         const auto snapshot = server.session_snapshots().front();
         require(snapshot.state == ProtocolState::Play && snapshot.ready && snapshot.compression_threshold == COMPRESSION, "Encryption, compression and state transitions must reach an injectable Play session.");
     }
@@ -313,9 +312,9 @@ void test_encrypted_campaign() {
     fixture.context.run_for(milliseconds(10));
     require(runner.snapshot().status == PacketCampaignStatus::Stopped && fixture.peer.available() == 0, "Cancellation during pacing must leave no extra encrypted traffic.");
     const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
-    const auto transformed = framed({0x34, {byte{0}, byte{2}}}, COMPRESSION);
+    const auto forwarded = original;
     fixture.client_packet(original);
-    fixture.expect_upstream(transformed);
+    fixture.expect_upstream(forwarded);
     fixture.server.interception_command(1, {InterceptionAction::Arm, C2S, 0x34});
     fixture.client_packet(original);
     fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
@@ -324,7 +323,7 @@ void test_encrypted_campaign() {
     require(fixture.peer.available() == 0, "A held packet must block campaign injection without adding encrypted bytes.");
     const auto held = fixture.server.interception_snapshot(1).held->sequence;
     fixture.server.interception_command(1, {InterceptionAction::Forward, C2S, 0, held});
-    fixture.expect_upstream(transformed);
+    fixture.expect_upstream(forwarded);
     require(runner.start(1, *batch, {1, 3, 5000}).has_value(), "The campaign must remain usable after cancellation and normal forwarding.");
     fixture.expect_upstream(zero);
     fixture.peer.close();
@@ -332,6 +331,31 @@ void test_encrypted_campaign() {
     require(fixture.server.session_snapshots().empty(), "A disconnected campaign must not retain or migrate its original session.");
     fixture.server.set_packet_observer({});
     fixture.server.set_session_closed_observer({});
+}
+
+void test_status_passthrough() {
+    Fixture fixture(ProxyMode::OfflineIntercept);
+    const auto handshake = encode_handshake_packet({772, "local.invalid", 25565, HandshakeIntent::Status}).value();
+    const auto rewritten = encode_handshake_packet({772, "127.0.0.1", fixture.upstream.local_endpoint().port(), HandshakeIntent::Status}).value();
+    write(fixture.client, buffer(encode_minecraft_frame(handshake).value()));
+    const auto expected_handshake = encode_minecraft_frame(rewritten).value();
+    require(fixture.receive(fixture.peer, expected_handshake.size()) == expected_handshake, "Status must retain the upstream handshake address rewrite.");
+    const auto request = framed({0, {}});
+    write(fixture.client, buffer(request));
+    require(fixture.receive(fixture.peer, request.size()) == request, "Status requests must remain unchanged.");
+    const string json = R"({ "version": {"name":"test", "protocol":772}, "players":{"max":20,"online":1}, "description":{"text":"Original server description"} })";
+    auto payload = encode_varint(static_cast<std::int32_t>(json.size()));
+    for (char character : json) {
+        payload.push_back(static_cast<byte>(character));
+    }
+    const auto response = framed({0, move(payload)});
+    const auto pong = framed({1, vector<byte>(8, byte{42})});
+    write(fixture.peer, buffer(response.data(), 3));
+    fixture.context.restart();
+    fixture.context.run_for(milliseconds(5));
+    write(fixture.peer, buffer(joined(span<const byte>(response).subspan(3), pong)));
+    const auto expected = joined(response, pong);
+    require(fixture.receive(fixture.client, expected.size()) == expected, "Offline interception must preserve original Status JSON, whitespace and Pong bytes without a demo MOTD.");
 }
 
 void test_raw_relay_bidirectional() {
@@ -366,9 +390,9 @@ void test_encrypted_stream_and_interception() {
     fixture.enter_play();
     const MinecraftPacket unknown{0x7fff, vector<byte>(100000, byte{91})};
     const auto original_difficulty = framed({0x0a, {byte{1}, byte{1}}}, COMPRESSION);
-    const auto modified_difficulty = framed({0x0a, {byte{3}, byte{1}}}, COMPRESSION);
+    const auto forwarded_difficulty = original_difficulty;
     fixture.server_packet(joined(original_difficulty, framed(unknown, COMPRESSION)));
-    fixture.expect_client(joined(modified_difficulty, framed(unknown, COMPRESSION)));
+    fixture.expect_client(joined(forwarded_difficulty, framed(unknown, COMPRESSION)));
 
     const auto opaque = framed(unknown, COMPRESSION);
     const auto client_data = encrypted(fixture.client_encryptor, opaque);
@@ -380,15 +404,15 @@ void test_encrypted_stream_and_interception() {
     const auto history = fixture.server.history_snapshot(1, {});
     const auto slot = std::find_if(history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x34 && entry.context.direction == C2S; });
     const auto difficulty = std::find_if(history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x0a && entry.context.direction == S2C; });
-    require(slot != history.entries.end() && slot->packet.payload == vector<byte>{byte{0}, byte{5}}, "History must retain original client bytes before transformations.");
-    require(difficulty != history.entries.end() && difficulty->packet.payload == vector<byte>{byte{1}, byte{1}}, "History must retain original server bytes before transformations.");
+    require(slot != history.entries.end() && slot->packet.payload == vector<byte>{byte{0}, byte{5}}, "History must retain original client bytes before interception.");
+    require(difficulty != history.entries.end() && difficulty->packet.payload == vector<byte>{byte{1}, byte{1}}, "History must retain original server bytes before interception.");
 
     const auto created = fixture.server.create_draft(1, *slot);
     require(created.has_value(), "An original captured packet must create an independent draft.");
     const auto rejected = fixture.server.change_draft(1, {DraftAction::Edit, *created, {byte{0}, byte{9}}, {}});
     require(!rejected, "Invalid draft edits must return an error without sending.");
     const auto edited = fixture.server.change_draft(1, {DraftAction::EditField, *created, {}, "slotId=8"});
-    require(edited.has_value(), "Typed draft edits must save locally.");
+    require(edited.has_value(), "Schema field edits must save locally.");
     require(fixture.server.draft_snapshot(1).sends.empty(), "Creating and editing a draft must not queue a send.");
     const auto sent = fixture.server.send_draft(1, *created);
     require(sent.has_value(), "The explicit send operation must return its queued sequence.");
@@ -402,7 +426,7 @@ void test_encrypted_stream_and_interception() {
     fixture.client_packet(joined(framed({0x34, {byte{0}, byte{7}}}, COMPRESSION), follower));
     fixture.until([&] { return fixture.server.interception_snapshot(1).frames == 2; });
     const auto held = fixture.server.interception_snapshot(1);
-    require(held.held && held.held->packet.payload == vector<byte>{byte{0}, byte{2}}, "Interception must select the outgoing transformed packet and retain its followers.");
+    require(held.held && held.held->packet.payload == vector<byte>{byte{0}, byte{7}}, "Interception must select the original outgoing packet and retain its followers.");
     require(!fixture.server.script_send(1, {0x34, {byte{0}, byte{8}}}, C2S), "Injection must stay blocked in a held direction.");
     require(!fixture.server.send_draft(1, *created), "Draft sends must also stay blocked in a held direction.");
     const auto injection = fixture.server.script_send(1, {0x0a, {byte{2}, byte{0}}}, S2C);
@@ -485,7 +509,7 @@ void test_negative_compression_threshold_preserves_unwrapped_packets() {
     fixture.server_packet(finished);
     fixture.expect_client(finished);
     fixture.client_packet(joined(finished, framed({0x34, {byte{0}, byte{5}}})));
-    fixture.expect_upstream(joined(finished, framed({0x34, {byte{0}, byte{2}}})));
+    fixture.expect_upstream(joined(finished, framed({0x34, {byte{0}, byte{5}}})));
     require(fixture.server.session_snapshots().front().ready, "Uncompressed encrypted traffic must still reach an injectable Play session.");
 }
 
@@ -693,6 +717,7 @@ void test_observer_stop_during_release() {
 int main() {
     test_encrypted_campaign();
     test_raw_relay_bidirectional();
+    test_status_passthrough();
     test_encrypted_stream_and_interception();
     test_duplicate_compression_closes_session();
     test_encryption_response_before_request_closes_session();

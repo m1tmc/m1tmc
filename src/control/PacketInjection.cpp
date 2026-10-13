@@ -3,7 +3,7 @@
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/PacketValidation.hpp"
 
 #include <charconv>
 #include <utility>
@@ -57,7 +57,7 @@ expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& pac
     if (packet.identifier < 0 || packet.payload.size() > MAXIMUM_INJECTED_PAYLOAD_BYTES) {
         return unexpected("Invalid packet ID or payload larger than 1 MiB.");
     }
-    if (!decode_typed_play_packet(packet, context)) {
+    if (!validate_play_packet(packet, context)) {
         return unexpected("Known packet payload failed validation.");
     }
     auto encoded = encode_minecraft_packet(packet);

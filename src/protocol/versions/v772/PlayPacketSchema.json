@@ -9268,5 +9268,25 @@
       "clear_dialog": "packet_common_clear_dialog",
       "show_dialog": "packet_show_dialog"
     }
+  },
+  "validation": {
+    "toServer": {
+      "keep_alive": {},
+      "held_item_slot": {
+        "slotId": [
+          0,
+          8
+        ]
+      }
+    },
+    "toClient": {
+      "keep_alive": {},
+      "difficulty": {
+        "difficulty": [
+          0,
+          3
+        ]
+      }
+    }
   }
 }

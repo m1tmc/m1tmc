@@ -1,6 +1,6 @@
 #pragma once
 
-#include "protocol/PacketDirection.hpp"
+#include "protocol/PacketContext.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <cstdint>

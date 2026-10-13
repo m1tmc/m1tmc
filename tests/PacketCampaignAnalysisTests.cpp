@@ -218,14 +218,14 @@ void test_disconnect_and_retention() {
     bounded.written();
     for (uint64_t index = 0; index < 40; ++index) {
         auto event = response("position", vector<byte>(6000, byte{0}), 201 + index);
-        event.decode_error = m1tmc::PlayPacketDecodeError{};
+        event.decode_error = m1tmc::PacketValidationError::InvalidPacketData;
         bounded.observe(event);
     }
     auto result = bounded.runner.snapshot();
     const auto& observed = result.cases[0].responses;
     require(observed.observed_packets == 40 && observed.player_corrections == 40 && observed.omitted_packets == 8 && observed.packets.size() == 32, "Retention limits must not silently lose observed packet counts or packet-type summaries.");
     require(observed.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES && observed.packets[0].packet.payload.size() == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD
-        && observed.packets[0].payload_truncated && observed.packets[0].typed_decode_failed && observed.packets.back().packet.payload.empty(), "Byte retention must be bounded and incomplete evidence clearly marked.");
+        && observed.packets[0].payload_truncated && observed.packets[0].validation_failed && observed.packets.back().packet.payload.empty(), "Byte retention must be bounded and incomplete evidence clearly marked.");
     bounded.observe(response("kick_disconnect", {byte{0}}, 300));
     require(bounded.runner.snapshot().status == PacketCampaignStatus::Failed && bounded.runner.snapshot().cases[0].responses.disconnect_packets == 1, "A disconnect must remain detectable after evidence retention fills up.");
 }

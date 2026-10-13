@@ -1,7 +1,6 @@
 #include "events/PlayPacketEventSource.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/PacketValidation.hpp"
 #include "protocol/play/PlayPacketObserver.hpp"
-#include "protocol/play/PlayPacketTransformer.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -34,25 +33,11 @@ const string RUN_ID = to_string(duration_cast<nanoseconds>(system_clock::now().t
 
 PlayPacketEventSource::PlayPacketEventSource() : session_id(RUN_ID + "-" + to_string(next_session_id.fetch_add(1))), started_at(steady_clock::now()) {}
 
-PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const PacketContext& context, const PlayPacketTransformConfig& config, bool transform_enabled) {
-    PlayPacketEvent event = make_base_event();
-    auto decoded = decode_typed_play_packet(packet, context);
-    if (!decoded) {
-        event.decode_error = decoded.error();
-        event.original = make_play_packet_observation(move(packet), context);
-        return event;
-    }
-
-    event.typed_packet = move(*decoded);
-    if (!transform_enabled) {
-        event.transform = PlayPacketTransformResult::pass();
-    } else {
-        auto transformed = transform_play_packet(packet, context, config);
-        if (transformed) {
-            event.transform = move(*transformed);
-        } else {
-            event.transform_error = transformed.error();
-        }
+PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const PacketContext& context) {
+    auto event = make_base_event();
+    const auto checked = validate_play_packet(packet, context);
+    if (!checked) {
+        event.decode_error = checked.error();
     }
     event.original = make_play_packet_observation(move(packet), context);
     return event;

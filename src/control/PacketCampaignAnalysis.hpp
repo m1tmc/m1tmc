@@ -24,7 +24,7 @@ struct PacketCampaignResponse {
     MinecraftPacket packet;
     std::size_t payload_size;
     bool payload_truncated;
-    bool typed_decode_failed;
+    bool validation_failed;
     PacketCampaignResponseKind kind;
 };
 

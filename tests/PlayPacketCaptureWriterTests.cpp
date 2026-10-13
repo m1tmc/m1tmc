@@ -49,8 +49,8 @@ void test_writer_writes_json_lines() {
     auto writer = create_play_packet_capture_writer(capture_path);
     require(writer.has_value(), "Capture writer should open a writable file.");
     PlayPacketEventSource source;
-    const auto first_observation = source.make_event(MinecraftPacket{0x2B, {byte{0x01}}}, CLIENTBOUND, {}, false);
-    const auto second_observation = source.make_event(MinecraftPacket{0x1F, {byte{0x02}, byte{0x03}}}, SERVERBOUND, {}, false);
+    const auto first_observation = source.make_event(MinecraftPacket{0x2B, {byte{0x01}}}, CLIENTBOUND);
+    const auto second_observation = source.make_event(MinecraftPacket{0x1F, {byte{0x02}, byte{0x03}}}, SERVERBOUND);
     require((*writer)->write(first_observation).has_value(), "First capture record should be written.");
     require((*writer)->write(second_observation).has_value(), "Second capture record should be written.");
 
@@ -80,7 +80,7 @@ void test_writer_writes_json_lines() {
 void test_writer_reports_stream_failures() {
     PlayPacketCaptureWriter writer(ofstream{});
     PlayPacketEventSource source;
-    const auto event = source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND, {}, false);
+    const auto event = source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND);
     const auto written = writer.write(event);
     require(!written && written.error() == PlayPacketCaptureError::WriteFailed, "Failed writes must be reported.");
     require(writer.status().state == m1tmc::CaptureState::Failed, "Capture status must retain stream failures.");
@@ -112,8 +112,8 @@ void test_capture_options() {
     require(!apply_capture_option(options, "--capture-direction", "up") && !apply_capture_option(options, "--capture-payload", "hex"), "Invalid capture modes must be rejected.");
     require(!apply_capture_option(options, "--capture-typo", "1"), "Unknown capture options must be rejected.");
     PlayPacketEventSource source;
-    const auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{2}}}, SERVERBOUND, {}, false);
-    const auto opposite = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND, {}, false);
+    const auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{2}}}, SERVERBOUND);
+    const auto opposite = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND);
     require(matches_capture_filter(selected, options) && !matches_capture_filter(opposite, options), "Direction and ID filters must combine with AND semantics.");
     const auto delivery = source.make_delivery_event(selected.sequence, SERVERBOUND, 0x34, true, "");
     require(matches_capture_filter(delivery, options), "Delivery events must follow the same filter as their injection.");
@@ -131,12 +131,12 @@ void test_filtering_and_metadata_output() {
     auto writer = create_play_packet_capture_writer(capture_path, options);
     require(writer.has_value(), "Filtered capture should open.");
     PlayPacketEventSource source;
-    auto excluded = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND, {}, false);
+    auto excluded = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND);
     excluded.dropped_events_before = 5;
     require((*writer)->write(excluded).has_value(), "Excluded events must not be write errors.");
-    const auto wrong_id = source.make_event(MinecraftPacket{0x7FFF, {}}, SERVERBOUND, {}, false);
+    const auto wrong_id = source.make_event(MinecraftPacket{0x7FFF, {}}, SERVERBOUND);
     require((*writer)->write(wrong_id).has_value(), "Nonmatching IDs should be skipped.");
-    auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{5}}}, SERVERBOUND, {}, false);
+    auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{5}}}, SERVERBOUND);
     selected.injected = true;
     selected.dropped_events_before = 2;
     require((*writer)->write(selected).has_value(), "Matching injection should be captured.");
@@ -162,7 +162,7 @@ void test_filtering_and_metadata_output() {
 void test_file_limit() {
     const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-limited-capture-test.jsonl";
     PlayPacketEventSource source;
-    const auto event = source.make_event(MinecraftPacket{0x7FFF, {byte{1}}}, CLIENTBOUND, {}, false);
+    const auto event = source.make_event(MinecraftPacket{0x7FFF, {byte{1}}}, CLIENTBOUND);
     const auto record = serialize_play_packet_event_json(event);
     PlayPacketCaptureOptions options;
     options.maximum_bytes = record.size() + 1;
@@ -194,7 +194,7 @@ void test_file_limit() {
 void test_concurrent_file_limit() {
     const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-concurrent-capture-test.jsonl";
     PlayPacketEventSource source;
-    const auto event = source.make_event({0x7fff, {byte{1}, byte{2}}}, CLIENTBOUND, {}, false);
+    const auto event = source.make_event({0x7fff, {byte{1}, byte{2}}}, CLIENTBOUND);
     const string record = serialize_play_packet_event_json(event);
     PlayPacketCaptureOptions options;
     options.maximum_bytes = 17 * (record.size() + 1);

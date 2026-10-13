@@ -28,9 +28,9 @@ using std::uint64_t;
 using std::unexpected;
 
 ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode,
-    PlayPacketTransformConfig transforms, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
+    shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
     : client_socket(move(client)), server_socket(context), interception_timer(context), upstream_target(move(target)),
-      proxy_mode(mode), play_packet_transform_config(move(transforms)), play_event_dispatcher(move(events)), agent_key_store(move(keys)) {}
+      proxy_mode(mode), play_event_dispatcher(move(events)), agent_key_store(move(keys)) {}
 
 void ProxySession::connect_to_server() {
     if (connection_closed) {

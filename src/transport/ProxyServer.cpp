@@ -26,8 +26,8 @@ using std::unexpected;
 using std::vector;
 using std::weak_ptr;
 
-ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, PlayPacketTransformConfig transforms, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
-    : context(context), acceptor(context, listen_endpoint), target(move(target)), mode(mode), transforms(move(transforms)), events(move(events)), keys(move(keys)) {}
+ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
+    : context(context), acceptor(context, listen_endpoint), target(move(target)), mode(mode), events(move(events)), keys(move(keys)) {}
 
 ProxyServer::~ProxyServer() {
     stop();
@@ -279,7 +279,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         osyncstream(cout) << "Client connected from " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
     }
 
-    const auto session = make_shared<ProxySession>(move(client), context, target, mode, transforms, events, keys);
+    const auto session = make_shared<ProxySession>(move(client), context, target, mode, events, keys);
     const uint64_t number = next_session++;
     sessions->emplace(number, session);
 

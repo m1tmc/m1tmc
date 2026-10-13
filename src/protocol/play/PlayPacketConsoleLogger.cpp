@@ -9,13 +9,11 @@
 #include <string>
 #include <string_view>
 #include <syncstream>
-#include <variant>
 
 namespace m1tmc {
 
 using std::byte;
 using std::cout;
-using std::get_if;
 using std::int32_t;
 using std::min;
 using std::osyncstream;
@@ -119,52 +117,10 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
         return;
     }
     if (event.decode_error) {
-        osyncstream(cout) << get_direction_name(direction) << " typed Play packet was malformed.\n";
+        osyncstream(cout) << get_direction_name(direction) << " Play packet failed validation.\n";
         return;
     }
-    if (event.typed_packet && should_log_play_packet(event.original.identifier, event.original.context, log_mode)) {
-        log_typed_play_packet(*event.typed_packet, direction);
-    } else {
-        log_play_packet_observation(event.original, log_mode);
-    }
-    if (event.transform_error) {
-        osyncstream(cout) << get_direction_name(direction) << " Play packet transformation failed.\n";
-    } else if (event.apply_error) {
-        osyncstream(cout) << get_direction_name(direction) << " Play packet transformation could not be applied.\n";
-    } else if (event.transform) {
-        log_play_packet_transform(*event.transform, direction);
-    }
-}
-
-void log_play_packet_transform(const PlayPacketTransformResult& result, PacketDirection direction) {
-    if (result.applied_rules.empty()) {
-        return;
-    }
-
-    osyncstream output(cout);
-    for (const auto& record : result.applied_rules) {
-        const string_view action = record.action == PlayPacketTransformAction::Drop ? "dropped" : "transformed";
-        output << get_direction_name(direction) << " Play packet " << action << " by " << record.rule_name << ".\n";
-    }
-}
-
-void log_typed_play_packet(const TypedPlayPacket& packet, PacketDirection direction) {
-    osyncstream output(cout);
-    if (const KeepAlivePacket* keep_alive = get_if<KeepAlivePacket>(&packet)) {
-        output << get_direction_name(direction) << " KEEP ALIVE\n"
-               << "  ID: " << keep_alive->identifier << '\n';
-        return;
-    }
-    if (const DifficultyPacket* difficulty = get_if<DifficultyPacket>(&packet)) {
-        output << get_direction_name(direction) << " DIFFICULTY\n"
-               << "  Difficulty: " << static_cast<int32_t>(difficulty->difficulty) << '\n'
-               << "  Locked:     " << (difficulty->locked ? "yes" : "no") << '\n';
-        return;
-    }
-    if (const HeldItemSlotPacket* held_item = get_if<HeldItemSlotPacket>(&packet)) {
-        output << get_direction_name(direction) << " HELD ITEM SLOT\n"
-               << "  Slot: " << held_item->slot << '\n';
-    }
+    log_play_packet_observation(event.original, log_mode);
 }
 
 }

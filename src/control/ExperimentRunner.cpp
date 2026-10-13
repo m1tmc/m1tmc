@@ -3,7 +3,7 @@
 #include "control/ExperimentFlow.hpp"
 #include "control/ExperimentValue.hpp"
 #include "protocol/PacketFieldEditor.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/PacketValidation.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 #include <chrono>
@@ -78,7 +78,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
         if (phase != Phase::AwaitingPacket || number != session || event.injected || event.delivery
-            || event.interception || event.decode_error || event.transform_error || event.apply_error) {
+            || event.interception || event.decode_error) {
             return;
         }
         if (std::chrono::steady_clock::now() >= deadline) {
@@ -88,7 +88,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         const auto& step = script.steps[next_step - 1];
         const auto& original = event.original;
-        if (original.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || original.context.state != ProtocolState::Play
+        if (original.context.protocol_version != script.protocol_version || original.context.state != ProtocolState::Play
             || original.context.direction != step.direction || original.identifier != step.packet.identifier) {
             return;
         }
@@ -183,7 +183,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 self->replacement_timeout(armed_generation, armed_step);
             }
         });
-        output("Script " + status + ". Matching uses outgoing packets after automatic transforms.");
+        output("Script " + status + ". Matching uses the outgoing packet before interception.");
     }
 
     void choose_branch(const ExperimentStep& step) {
@@ -264,7 +264,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
             expression = step.field + "=" + format_experiment_value(*value);
         }
-        const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, target.direction};
+        const PacketContext context{script.protocol_version, ProtocolState::Play, target.direction};
         const auto edited = edit_packet_field(target.packet, context, expression);
         if (!edited) {
             fail(step, edited.error());
@@ -275,7 +275,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, "Template payload budget exceeded.");
             return;
         }
-        if (!decode_typed_play_packet({target.packet.identifier, *edited}, context)) {
+        if (!validate_play_packet({target.packet.identifier, *edited}, context)) {
             fail(step, "Known packet payload failed validation.");
             return;
         }
@@ -413,16 +413,22 @@ std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer
     };
 }
 
-string ExperimentRunner::run(uint64_t session, string_view source) {
+string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source) {
     if (!session) {
         return "A positive session number is required.";
     }
     if (state->active()) {
         return "A script is already running. Stop it before starting another.";
     }
+    if (!is_supported_interception_protocol(protocol_version)) {
+        return "The selected session has no supported protocol.";
+    }
     const auto script = parse_experiment_script(source);
     if (!script) {
         return script.error();
+    }
+    if (script->protocol_version != protocol_version) {
+        return "Script protocol " + to_string(script->protocol_version) + " does not match session protocol " + to_string(protocol_version) + ".";
     }
     state->start(session, *script);
     return "Script started for session " + to_string(session) + ". Stop cancels future steps.";

@@ -7,8 +7,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
-#include "protocol/play/PlayPacketEncoder.hpp"
+#include "protocol/PacketValidation.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 #include "protocol/versions/v772/PlayPacketDefinitions.hpp"
 #include "research/CommandEvidence.hpp"
@@ -26,30 +25,19 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::ConfigurationPacketDecodeError;
 using m1tmc::CommandEvidenceStatus;
-using m1tmc::Difficulty;
 using m1tmc::FingerprintCollector;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketMutationSource;
-using m1tmc::PlayPacketDecodeError;
-using m1tmc::PlayPacketEncodeError;
 using m1tmc::PlayPacketEventSource;
-using m1tmc::PlayPacketTransformAction;
-using m1tmc::PlayPacketTransformConfig;
 using m1tmc::ProtocolState;
 using m1tmc::ProxyMode;
 using m1tmc::StructuredDecodeStatus;
 using m1tmc::audit_play_schema;
 using m1tmc::decode_command_evidence;
-using m1tmc::decode_difficulty_packet;
 using m1tmc::decode_finish_configuration_packet;
-using m1tmc::decode_held_item_slot_packet;
-using m1tmc::decode_keep_alive_packet;
 using m1tmc::decode_packet_structure;
-using m1tmc::decode_typed_play_packet;
-using m1tmc::encode_difficulty_packet;
-using m1tmc::encode_held_item_slot_packet;
 using m1tmc::encode_injected_packet;
 using m1tmc::find_custom_payload_schema;
 using m1tmc::generate_packet_mutations;
@@ -83,10 +71,8 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 void test_registered_version() {
     const auto versions = supported_protocols();
     require(versions.size() == 1 && versions[0].version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "M20.1 must register only the already validated protocol.");
-
     const auto selected = get_protocol_definition(versions[0].version);
     require(selected == &versions[0] && is_supported_interception_protocol(selected->version), "Metadata and the interception support gate must resolve the same definition.");
-
     const auto schema = get_play_packet_schema(selected->version);
     require(schema && *schema == json::parse(selected->play_schema_json) && schema == get_play_packet_schema(selected->version), "Schema selection must preserve the bundled document and stable immutable storage.");
     require(audit_play_schema(selected->version).size() == selected->clientbound_play_names.size() + selected->serverbound_play_names.size(), "Coverage must audit the selected protocol's complete packet tables.");
@@ -98,41 +84,16 @@ void test_all_packet_names() {
         const auto original = context.direction == PacketDirection::ServerToClient
             ? std::span<const string_view>(m1tmc::v772::CLIENTBOUND_PLAY_PACKET_NAMES)
             : std::span<const string_view>(m1tmc::v772::SERVERBOUND_PLAY_PACKET_NAMES);
-
         require(names.size() == original.size(), "Version selection must preserve both complete directional tables.");
         for (size_t index = 0; index < names.size(); ++index) {
             const auto identifier = static_cast<int32_t>(index);
-            require(names[index] == original[index]
-                && get_play_packet_name(identifier, context) == original[index]
-                && get_play_packet_identifier(original[index], context) == identifier
-                && is_play_packet(identifier, original[index], context), "Every protocol-772 name and identifier must retain its original directional identity.");
+            require(names[index] == original[index] && get_play_packet_name(identifier, context) == original[index]
+                && get_play_packet_identifier(original[index], context) == identifier && is_play_packet(identifier, original[index], context), "Every protocol-772 name and identifier must retain its original directional identity.");
         }
-
-        require(!get_play_packet_name(-1, context)
-            && !get_play_packet_name(static_cast<int32_t>(names.size()), context)
-            && !get_play_packet_identifier("not_a_packet", context)
-            && !is_play_packet(-1, "keep_alive", context), "Unknown and negative packet identities must never resolve to another table entry.");
+        require(!get_play_packet_name(-1, context) && !get_play_packet_name(static_cast<int32_t>(names.size()), context)
+            && !get_play_packet_identifier("not_a_packet", context) && !is_play_packet(-1, "keep_alive", context), "Unknown and negative packet identities must never resolve to another table entry.");
     }
     require(get_play_packet_name(0x1F, CLIENTBOUND) != get_play_packet_name(0x1F, SERVERBOUND), "A colliding identifier must remain scoped to direction.");
-}
-
-void test_typed_codecs() {
-    const auto slot = encode_held_item_slot_packet({8}, SERVERBOUND);
-    const auto difficulty = encode_difficulty_packet({Difficulty::Hard, true}, CLIENTBOUND);
-    require(slot && slot->identifier == m1tmc::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER && slot->payload == vector<byte>{byte{0}, byte{8}}, "Slot dispatch must preserve the exact protocol-772 bytes.");
-    require(difficulty && difficulty->identifier == m1tmc::v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER && difficulty->payload == vector<byte>{byte{3}, byte{1}}, "Difficulty dispatch must preserve the exact protocol-772 bytes.");
-
-    const auto decoded_slot = decode_held_item_slot_packet(*slot, SERVERBOUND);
-    const auto decoded_difficulty = decode_difficulty_packet(*difficulty, CLIENTBOUND);
-    require(decoded_slot && decoded_slot->slot == 8 && decoded_difficulty && decoded_difficulty->difficulty == Difficulty::Hard && decoded_difficulty->locked, "Both directions must dispatch their typed decoders correctly.");
-
-    for (const auto context : {CLIENTBOUND, SERVERBOUND}) {
-        const auto identifier = get_play_packet_identifier("keep_alive", context);
-        require(identifier.has_value(), "Both selected tables must provide keep-alive IDs.");
-
-        const auto decoded = decode_keep_alive_packet({*identifier, vector<byte>(8, byte{0})}, context);
-        require(decoded.has_value(), "Keep-alive decoding must select the direction-specific identifier.");
-    }
 }
 
 void test_unsupported_versions() {
@@ -140,33 +101,18 @@ void test_unsupported_versions() {
     for (int32_t version : {-1, 0, 771, 773, numeric_limits<int32_t>::max()}) {
         auto context = SERVERBOUND;
         context.protocol_version = version;
-        require(!get_protocol_definition(version)
-            && !is_supported_interception_protocol(version)
-            && !get_play_packet_schema(version)
-            && audit_play_schema(version).empty()
-            && get_play_packet_names(context).empty(), "Unknown versions must not reuse protocol-772 metadata or schemas.");
-
-        require(!get_play_packet_name(packet.identifier, context)
-            && !get_play_packet_identifier("held_item_slot", context)
-            && !is_play_packet(packet.identifier, "held_item_slot", context)
-            && !supports_play_context(context), "Packet lookup must reject unknown contexts even when the ID collides with protocol 772.");
-
-        const auto typed = decode_typed_play_packet(packet, context);
-        const auto slot = decode_held_item_slot_packet(packet, context);
-        const auto encoded = encode_held_item_slot_packet({0}, context);
-        require(typed && !typed->has_value() && !slot && slot.error() == PlayPacketDecodeError::UnsupportedPacketContext
-            && !encoded && encoded.error() == PlayPacketEncodeError::UnsupportedPacketContext, "Typed dispatch must leave unsupported packets opaque and refuse typed editing.");
-
+        require(!get_protocol_definition(version) && !is_supported_interception_protocol(version) && !get_play_packet_schema(version)
+            && audit_play_schema(version).empty() && get_play_packet_names(context).empty(), "Unknown versions must not reuse protocol-772 metadata or schemas.");
+        require(!get_play_packet_name(packet.identifier, context) && !get_play_packet_identifier("held_item_slot", context)
+            && !is_play_packet(packet.identifier, "held_item_slot", context) && !supports_play_context(context), "Packet lookup must reject unknown contexts even when the ID collides with protocol 772.");
+        require(m1tmc::validate_play_packet(packet, context).has_value(), "Unsupported packets must remain opaque during observation.");
         require(decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown && !find_custom_payload_schema(context, "minecraft:brand"), "Schema and channel inspection must not infer an unsupported layout.");
         require(!encode_injected_packet(packet, context, {}) && !generate_packet_mutations({1, 81, context, packet}, *parse_packet_mutation_recipe("bytes 1 0")), "Injection and mutation previews must retain their supported-protocol guard.");
         require(supports_protocol_for_mode(ProxyMode::Relay, version) && !supports_protocol_for_mode(ProxyMode::AgentIntercept, version)
             && !supports_protocol_for_mode(ProxyMode::OfflineIntercept, version), "Unknown versions must remain eligible for raw relay and ineligible for interception.");
-
         PlayPacketEventSource events;
-        const auto event = events.make_event(packet, context, PlayPacketTransformConfig{{}, 2}, true);
-        require(event.original.identifier == packet.identifier && event.original.payload == packet.payload && !event.decode_error
-            && (!event.transform || event.transform->action == PlayPacketTransformAction::Pass), "Unsupported packet bytes must remain unchanged even when a protocol-772 transform is configured.");
-
+        const auto event = events.make_event(packet, context);
+        require(event.original.identifier == packet.identifier && event.original.payload == packet.payload && !event.decode_error, "Unsupported packet bytes must remain unchanged without borrowing protocol-772 validation.");
         FingerprintCollector collector;
         collector.record_play(event, 1);
         require(collector.snapshot().entries.empty(), "A colliding unsupported packet must not create protocol-772 research evidence.");
@@ -184,7 +130,7 @@ void test_invalid_contexts() {
     auto context = SERVERBOUND;
     context.direction = static_cast<PacketDirection>(99);
     require(!supports_play_context(context) && get_play_packet_names(context).empty() && !get_play_packet_name(packet.identifier, context)
-        && !decode_held_item_slot_packet(packet, context), "An invalid direction must not fall back to a directional table.");
+        && decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown, "An invalid direction must not fall back to a directional table.");
     require(decode_command_evidence({m1tmc::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER, {}}, context).status == CommandEvidenceStatus::Limited, "Research decoding must retain the full packet context.");
 }
 
@@ -221,7 +167,6 @@ void test_coverage_cli() {
 int main() {
     test_registered_version();
     test_all_packet_names();
-    test_typed_codecs();
     test_unsupported_versions();
     test_invalid_contexts();
     test_configuration_selection();

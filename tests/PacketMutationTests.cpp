@@ -206,6 +206,14 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     const auto parsed = parse_packet_mutations(*serialized);
     require(parsed && serialize_packet_mutations(*parsed) == serialized, "Archives must regenerate source, recipe, cases and validation exactly.");
     const auto original = json::parse(*serialized);
+    auto legacy = original;
+    for (auto& item : legacy["cases"]) {
+        if (item["reason"] == "Current payload and layout validators passed; Minecraft acceptance is unverified.") {
+            item["reason"] = "Current typed and layout validators passed; Minecraft acceptance is unverified.";
+        }
+    }
+    const auto imported = parse_packet_mutations(legacy.dump());
+    require(imported && serialize_packet_mutations(*imported) == serialized, "Historical validation labels must reopen as the same verified batch.");
     for (int change = 0; change < 9; ++change) {
         auto document = original;
         if (change == 0) {

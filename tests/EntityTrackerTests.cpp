@@ -19,7 +19,6 @@ using m1tmc::EntityTracker;
 using m1tmc::EntityTrackerLimits;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEvent;
-using m1tmc::PlayPacketTransformResult;
 using m1tmc::ProtocolState;
 using std::array;
 using std::byte;
@@ -284,7 +283,6 @@ void test_source_policy_and_validation() {
     tracker.record(version);
     require(tracker.snapshot().matches == 0, "Injection, delivery, interception and unsupported contexts must not produce entity observations.");
     auto original = spawn(5, 5, 5);
-    original.transform = PlayPacketTransformResult::drop();
     tracker.record(original);
     require(current(tracker, 5).uuid.has_value(), "The tracker must describe received originals independently of forwarding decisions.");
     auto short_packet = spawn(6, 6, 6);

@@ -156,7 +156,7 @@ void test_await_matching() {
         return ++sends;
     }, [](string) {});
     auto observe = runner.observer();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     observe(7, slot_event());
     context.poll();
     require(runner.status().contains("waiting at line 1"), "Packets before arming must not be retained as matches.");
@@ -188,7 +188,7 @@ void test_await_matching() {
             event.delivery = m1tmc::PlayPacketDelivery{123, true, ""};
         }
         if (type == 8) {
-            event.decode_error = m1tmc::PlayPacketDecodeError::InvalidPacketData;
+            event.decode_error = m1tmc::PacketValidationError::InvalidPacketData;
         }
         if (type == 9) {
             event.interception = m1tmc::PlayPacketInterception{123, "held", 1, 5};
@@ -215,17 +215,17 @@ void test_await_timeout_and_stop() {
     ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
         return ++sends;
     }, [](string) {});
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.run();
     runner.observer()(7, slot_event());
     require(sends == 0 && runner.status().contains("timed out"), "Timeout must stop later steps and ignore late matches.");
     fixture.write("await c2s 0x34 1000\nsend c2s 0x34 0000");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     runner.stop();
     runner.observer()(7, slot_event());
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     require(runner.status().contains("waiting"), "Restart must ignore old cancellation callbacks.");
     runner.observer()(7, slot_event());
@@ -238,7 +238,7 @@ void test_await_timeout_and_stop() {
         return ++sends;
     }, [](string) {});
         observer = temporary.observer();
-        temporary.run(7, fixture.source);
+        temporary.run(7, 772, fixture.source);
         context.poll();
     }
     observer(7, slot_event());
@@ -320,7 +320,7 @@ void test_variable_scripts() {
         sent.push_back(std::to_integer<unsigned>(packet.payload[1]));
         return sent.size();
     }, [](string) {});
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     runner.observer()(7, slot_event());
     context.run();
@@ -328,13 +328,13 @@ void test_variable_scripts() {
     for (const auto& expression : {"9", "1 / 0", "2.5"}) {
         fixture.write("packet slot c2s 0x34 0000\nlet n = " + string(expression) + "\nset-value slot slotId n\nsend slot");
         context.restart();
-        runner.run(7, fixture.source);
+        runner.run(7, 772, fixture.source);
         context.run();
         require(sent.size() == 3 && runner.status().contains("failed at line"), "Range, division and type errors must stop sends.");
     }
     fixture.write("await c2s 0x34 1000\ncapture n missing\nsend c2s 0x34 0000");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     runner.observer()(7, slot_event());
     context.run();
@@ -416,18 +416,18 @@ void test_branch_execution() {
         sent.push_back(std::to_integer<unsigned>(packet.payload[1]));
         return sent.size();
     }, [](string) {});
-    const auto start = runner.run(7, fixture.source);
+    const auto start = runner.run(7, 772, fixture.source);
     require(start.contains("started"), "Control-flow script must validate.");
     context.run();
     require(sent == std::vector<unsigned>{5, 2, 7} && runner.status().contains("completed"), "Nested branches must select one path and repeat must reevaluate variables.");
     fixture.write("if 1 / 0 == 2\nsend c2s 0x34 0000\nendif");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.run();
     require(sent.size() == 3 && runner.status().contains("failed at line 1"), "Condition evaluation errors must stop execution.");
     fixture.write("repeat 16\nsend c2s 0x34 0000\nendrepeat");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.run_for(std::chrono::milliseconds(5));
     runner.stop();
     context.restart();
@@ -452,7 +452,7 @@ void test_branch_await() {
     ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
         return ++sends;
     }, [](string) {});
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     require(runner.status().contains("waiting at line 5"), "Only the selected branch may arm an await.");
     runner.observer()(7, slot_event());
@@ -516,7 +516,7 @@ void test_replacement_runner() {
         ++cancellations;
         completion = {};
     });
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     require(arms == 1 && sends == 0 && completion, "Replacement must wait before later sends.");
     auto stale = completion;
@@ -526,7 +526,7 @@ void test_replacement_runner() {
     context.run();
     require(sends == 1 && runner.status().contains("replaced=1"), "A completion must resume the run only once.");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     stale = completion;
     runner.stop();
@@ -534,17 +534,17 @@ void test_replacement_runner() {
     context.run();
     require(sends == 1 && cancellations == 1, "Stop must disarm and ignore stale completions.");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.run();
     require(sends == 1 && cancellations == 2 && runner.status().contains("timed out"), "Replacement timeout must disarm and prevent later sends.");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     completion(std::unexpected("Session closed"));
     context.run();
     require(sends == 1 && runner.status().contains("Session closed"), "Session closure must fail the script.");
     context.restart();
-    runner.run(7, fixture.source);
+    runner.run(7, 772, fixture.source);
     context.poll();
     stale(99);
     require(runner.status().contains("waiting for replacement"), "Old generations must not complete new replacements.");
@@ -578,7 +578,7 @@ void test_inline_replacement_completion() {
             return {};
         },
         [&](uint64_t) { ++cancellations; });
-    require(runner.run(7, "packet slot c2s 52 0000\nreplace-next slot 100\nsend slot").contains("started"), "Inline replacement fixture must start.");
+    require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 100\nsend slot").contains("started"), "Inline replacement fixture must start.");
     context.run();
     require(sends == 1 && replacements == 1 && cancellations == 0, "Inline completion must not leave a replacement timeout armed.");
     require(runner.status().contains("completed") && runner.status().contains("replaced=1"), "Duplicate inline completions must count once.");
@@ -598,7 +598,7 @@ void test_completion_from_previous_step() {
             return {};
         },
         [](uint64_t) {});
-    require(runner.run(7, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"), "Consecutive replacements must start.");
+    require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"), "Consecutive replacements must start.");
     context.poll();
     require(completions.size() == 1, "Only the first replacement may arm initially.");
     completions[0](41);
@@ -644,7 +644,7 @@ void test_packet_capture_snapshot() {
         require(session == 7 && packet.identifier == 17 && packet.payload == payload && direction == PacketDirection::ClientToServer, "Fresh capture must preserve the entire original packet and session.");
         return ++sends;
     }, [&](string line) { trace += line + "\n"; });
-    require(runner.run(7, "await c2s 0x11 1000\ncapture-packet click\nsend click").contains("started"), "Fresh click capture must start.");
+    require(runner.run(7, 772, "await c2s 0x11 1000\ncapture-packet click\nsend click").contains("started"), "Fresh click capture must start.");
     context.poll();
     runner.observer()(7, event);
     event.original.payload.clear();
@@ -664,7 +664,7 @@ void test_packet_capture_multiple_matches() {
         }
         return ++sends;
     }, [](string) {});
-    require(runner.run(7, "await c2s 52 1000\n"
+    require(runner.run(7, 772, "await c2s 52 1000\n"
         "capture-packet first\n"
         "await s2c 32767 1000\n"
         "capture-packet second\n"
@@ -702,7 +702,7 @@ void test_packet_capture_edit_and_limits() {
             require(packet.payload == expected, "Edits must affect only the captured template.");
             return ++sends;
         }, [](string) {});
-        require(runner.run(7, source).contains("started"), "Capture test must parse.");
+        require(runner.run(7, 772, source).contains("started"), "Capture test must parse.");
         context.poll();
         runner.observer()(7, event);
         context.run();
@@ -730,14 +730,33 @@ void test_buffer_run() {
         require(session == 7 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}}, "Buffer execution must preserve the submitted packet and target session.");
         return ++sends;
     }, [](string) {});
-    require(runner.run(0, "send c2s 0x34 0005").contains("positive"), "Buffer runs must require a session.");
-    require(runner.run(7, "invalid").contains("Line 1"), "Buffer syntax errors must be rejected without sending.");
+    require(runner.run(0, 772, "send c2s 0x34 0005").contains("positive"), "Buffer runs must require a session.");
+    require(runner.run(7, 772, "invalid").contains("Line 1"), "Buffer syntax errors must be rejected without sending.");
     string source = "send c2s 0x34 0005";
-    require(runner.run(7, source).contains("started"), "Valid buffer must start.");
+    require(runner.run(7, 772, source).contains("started"), "Valid buffer must start.");
     source = "send c2s 0x34 0000";
-    require(runner.run(8, source).contains("already running"), "A buffer run must not retarget an active script.");
+    require(runner.run(8, 772, source).contains("already running"), "A buffer run must not retarget an active script.");
     context.run();
     require(sends == 1 && runner.status().contains("completed"), "Buffer run must finish once.");
+}
+
+void test_protocol_binding() {
+    const auto legacy = parse_experiment_script("send c2s 52 0000");
+    const auto explicit_version = parse_experiment_script("protocol   772\nsend c2s 52 0000");
+    require(legacy && explicit_version && legacy->protocol_version == 772 && explicit_version->protocol_version == 772, "Legacy and explicit scripts must retain a concrete validated protocol.");
+    for (const auto source : {"protocol 773\nsend c2s 52 0000", "protocol -1\nsend c2s 52 0000", "protocol 772 extra\nsend c2s 52 0000", "protocol 772\nprotocol 772\nsend c2s 52 0000", "send c2s 52 0000\nprotocol 772"}) {
+        require(!parse_experiment_script(source), "Unsupported, ambiguous, duplicate and late protocol declarations must fail before execution.");
+    }
+    boost::asio::io_context context;
+    std::size_t sends = 0;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return ++sends; }, [](const string&) {});
+    require(runner.run(1, 773, "protocol 772\nsend c2s 52 0000").contains("supported protocol"), "An unsupported actual session must be rejected before scheduling any steps.");
+    context.run();
+    require(sends == 0 && runner.status().contains("idle"), "A rejected protocol binding must leave the runner and wire untouched.");
+    require(runner.run(1, 772, "protocol 772\nsend c2s 52 0000").contains("started"), "A matching protocol declaration must permit execution.");
+    context.restart();
+    context.run();
+    require(sends == 1 && runner.status().contains("completed"), "A bound script must complete through the normal send path.");
 }
 
 void test_runner() {
@@ -752,13 +771,13 @@ void test_runner() {
         return 100 + sends;
     }, [&](string line) { output.push_back(std::move(line)); });
     require(m1tmc::load_experiment_script(fixture.path).has_value() && sends == 0, "Validation must have no network effects.");
-    require(runner.run(7, fixture.source).contains("started"), "Valid run must start.");
-    require(runner.run(8, fixture.source).contains("already running"), "Concurrent runs must be rejected.");
+    require(runner.run(7, 772, fixture.source).contains("started"), "Valid run must start.");
+    require(runner.run(8, 772, fixture.source).contains("already running"), "Concurrent runs must be rejected.");
     context.run();
     require(sends == 2 && runner.status().contains("completed"), "Successful sequence must complete in order.");
     require(output.size() == 3 && output[0].contains("101") && output[1].contains("102") && output[2].contains("acceptance is not confirmed"), "Logs must identify sends without claiming Minecraft acceptance.");
     fixture.write("send c2s 0x34 0005\nbad-command");
-    require(runner.run(7, fixture.source).contains("Line 2"), "The entire file must validate before a run starts.");
+    require(runner.run(7, 772, fixture.source).contains("Line 2"), "The entire file must validate before a run starts.");
     require(sends == 2, "A later syntax error must not allow earlier sends.");
 }
 
@@ -770,17 +789,17 @@ void test_stop_restart_and_rejection() {
     ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
         return ++sends;
     }, [](string) {});
-    runner.run(2, fixture.source);
+    runner.run(2, 772, fixture.source);
     context.run_for(std::chrono::milliseconds(5));
     require(sends == 1, "First send must execute before the delayed steps.");
     require(runner.stop().contains("not undone"), "Stop must explain queued sends remain queued.");
     context.restart();
     context.run();
     require(sends == 1, "Cancellation must suppress pending callbacks.");
-    runner.run(2, fixture.source);
+    runner.run(2, 772, fixture.source);
     runner.stop();
     fixture.write("send c2s 0x34 0000");
-    runner.run(2, fixture.source);
+    runner.run(2, 772, fixture.source);
     context.restart();
     context.run();
     require(sends == 2, "A cancelled generation must not execute after restart.");
@@ -791,7 +810,7 @@ void test_stop_restart_and_rejection() {
         ++attempts;
         return std::unexpected("Session closed");
     }, [](string) {});
-    failing.run(2, fixture.source);
+    failing.run(2, 772, fixture.source);
     context.run();
     require(attempts == 1 && failing.status().contains("failed at line 1"), "Rejected sends must stop all later steps.");
     context.restart();
@@ -800,7 +819,7 @@ void test_stop_restart_and_rejection() {
             ++attempts;
             return 1;
         }, [](string) {});
-        destroyed.run(2, fixture.source);
+        destroyed.run(2, 772, fixture.source);
     }
     context.run();
     require(attempts == 1, "Destroyed runners must not retain live command callbacks.");
@@ -829,5 +848,6 @@ int main() {
     test_await_timeout_and_stop();
     test_templates();
     test_runner();
+    test_protocol_binding();
     test_stop_restart_and_rejection();
 }

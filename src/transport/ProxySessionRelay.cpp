@@ -155,11 +155,6 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
         return;
     }
 
-    if (protocol_state == ProtocolState::Status) {
-        process_server_status_data(received_data);
-        return;
-    }
-
     if (protocol_state == ProtocolState::Login || protocol_state == ProtocolState::Configuration) {
         auto forwarded_data = process_intercepted_data(received_data, PacketDirection::ServerToClient);
         if (!forwarded_data) {

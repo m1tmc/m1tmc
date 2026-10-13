@@ -6,7 +6,7 @@
 #include "control/PacketHex.hpp"
 #include "control/PacketInjection.hpp"
 #include "protocol/PacketFieldEditor.hpp"
-#include "protocol/play/PlayPacketDecoder.hpp"
+#include "protocol/PacketValidation.hpp"
 
 #include <charconv>
 #include <fstream>
@@ -57,7 +57,7 @@ bool parse_milliseconds(string_view text, uint64_t& milliseconds) {
     return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
-expected<PacketTemplate, string> parse_script_packet(string_view text) {
+expected<PacketTemplate, string> parse_script_packet(string_view text, std::int32_t protocol_version) {
     istringstream input{string(text)};
     string direction;
     string identifier;
@@ -78,8 +78,8 @@ expected<PacketTemplate, string> parse_script_packet(string_view text) {
         return unexpected("Packet payload exceeds 4 KiB.");
     }
     PacketTemplate result{selector->direction, {selector->identifier, *payload}};
-    const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, result.direction};
-    if (!decode_typed_play_packet(result.packet, context)) {
+    const PacketContext context{protocol_version, ProtocolState::Play, result.direction};
+    if (!validate_play_packet(result.packet, context)) {
         return unexpected("Known packet payload failed validation.");
     }
     return result;
@@ -96,6 +96,23 @@ public:
             string argument;
             if (split != string::npos) {
                 argument = line.substr(split + 1);
+            }
+            if (action == "protocol") {
+                if (statements || protocol_declared) {
+                    return unexpected("Line " + to_string(source.number) + ": Protocol must be declared once, before all commands.");
+                }
+                istringstream fields(argument);
+                string version;
+                string extra;
+                if (!(fields >> version) || (fields >> extra)) {
+                    return unexpected("Line " + to_string(source.number) + ": Use protocol <number>.");
+                }
+                const auto parsed = std::from_chars(version.data(), version.data() + version.size(), script.protocol_version);
+                if (parsed.ec != std::errc{} || parsed.ptr != version.data() + version.size() || !is_supported_interception_protocol(script.protocol_version)) {
+                    return unexpected("Line " + to_string(source.number) + ": Protocol must select a bundled supported version.");
+                }
+                protocol_declared = true;
+                continue;
             }
             if (++statements > MAXIMUM_SCRIPT_STATEMENTS) {
                 return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 statements.");
@@ -217,7 +234,7 @@ private:
         if (templates.size() == maximum_templates) {
             return unexpected("Script exceeds 32 templates.");
         }
-        const auto packet = parse_script_packet(value);
+        const auto packet = parse_script_packet(value, script.protocol_version);
         if (!packet) {
             return unexpected(packet.error());
         }
@@ -252,7 +269,7 @@ private:
         }
 
         auto& target = found->second;
-        const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, target.direction};
+        const PacketContext context{script.protocol_version, ProtocolState::Play, target.direction};
         const auto edited = edit_packet_field(target.packet, context, step.expression);
         if (!edited) {
             return unexpected(edited.error());
@@ -260,7 +277,7 @@ private:
         if (edited->size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
             return unexpected("Edited template payload exceeds 4 KiB.");
         }
-        if (!decode_typed_play_packet({target.packet.identifier, *edited}, context)) {
+        if (!validate_play_packet({target.packet.identifier, *edited}, context)) {
             return unexpected("Edited known packet payload failed validation.");
         }
         const size_t size = template_bytes - target.packet.payload.size() + edited->size();
@@ -415,7 +432,7 @@ private:
             step.direction = found->second.direction;
             step.packet = found->second.packet;
         } else {
-            const auto packet = parse_script_packet(argument);
+            const auto packet = parse_script_packet(argument, script.protocol_version);
             if (!packet) {
                 return unexpected(packet.error());
             }
@@ -430,6 +447,7 @@ private:
     }
 
     ExperimentScript script;
+    bool protocol_declared = false;
     std::map<string, PacketTemplate> templates;
     std::set<string> captured_templates;
     size_t template_bytes = 0;
