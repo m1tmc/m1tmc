@@ -116,7 +116,7 @@ void record_campaign_response(PacketCampaignResponses& responses, const PlayPack
     const auto& original = event.original;
     if (responses.status != PacketCampaignWindowStatus::Open || event.injected || event.delivery || event.interception
         || original.context.direction != PacketDirection::ServerToClient || original.context.state != ProtocolState::Play
-        || original.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8) {
+        || !is_supported_interception_protocol(original.context.protocol_version)) {
         return;
     }
     const MinecraftPacket packet{original.identifier, {}};
@@ -184,7 +184,7 @@ expected<string, string> serialize_packet_campaign_evidence(const PacketCampaign
     if (!campaign.run_id || !campaign.session || campaign.batch_id.empty() || campaign.batch_id.size() > MAXIMUM_BATCH_ID_CHARACTERS
         || campaign.cases.empty() || campaign.cases.size() > MAXIMUM_MUTATION_CASES || campaign.message.size() > MAXIMUM_EVIDENCE_ERROR_CHARACTERS
         || campaign.capture_session_id.size() > MAXIMUM_CAPTURE_SESSION_CHARACTERS
-        || campaign.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || campaign.context.state != ProtocolState::Play
+        || !is_supported_interception_protocol(campaign.context.protocol_version) || campaign.context.state != ProtocolState::Play
         || (campaign.context.direction != PacketDirection::ClientToServer && campaign.context.direction != PacketDirection::ServerToClient)) {
         return unexpected("No bounded campaign result is available to save.");
     }

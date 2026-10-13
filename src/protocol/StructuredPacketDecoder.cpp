@@ -1,8 +1,7 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 
-#include "PlayPacketSchemaData.hpp"
 #include "protocol/CustomPayloadSchemas.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -827,24 +826,22 @@ string_view decode_status_description(StructuredDecodeStatus status) {
 
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits) {
     StructuredPacket result;
-    if (!v772::supports_play_context(context)) {
+    const auto schema = get_play_packet_schema(context.protocol_version);
+    if (!supports_play_context(context) || !schema) {
         result.message = "No schema for this protocol/state/direction";
         return result;
     }
 
     const bool to_server = context.direction == PacketDirection::ClientToServer;
-    const span<const string_view> names = to_server
-        ? span<const string_view>(v772::SERVERBOUND_PLAY_PACKET_NAMES)
-        : span<const string_view>(v772::CLIENTBOUND_PLAY_PACKET_NAMES);
+    const auto names = get_play_packet_names(context);
     if (packet.identifier < 0 || static_cast<size_t>(packet.identifier) >= names.size()) {
         result.message = "Unknown packet ID";
         return result;
     }
 
-    static const json schema = json::parse(PLAY_PACKET_SCHEMA);
     const char* direction = to_server ? "toServer" : "toClient";
-    const auto& types = schema.at("directions").at(direction);
-    const auto& packets = schema.at("packets").at(direction);
+    const auto& types = schema->at("directions").at(direction);
+    const auto& packets = schema->at("packets").at(direction);
     const string name(names[packet.identifier]);
     if (!packets.contains(name)) {
         result.message = "No packet schema";
@@ -856,7 +853,7 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
         return result;
     }
 
-    PacketStructureDecoder decoder(packet.payload, types, schema.at("types"), limits);
+    PacketStructureDecoder decoder(packet.payload, types, schema->at("types"), limits);
     Symbols symbols;
     PacketField root;
     if (name == "custom_payload") {

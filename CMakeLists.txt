@@ -30,10 +30,15 @@ if(M1TMC_ENABLE_SANITIZERS)
     target_link_options(m1tmc_build_options INTERFACE -fsanitize=address,undefined)
 endif()
 
-set(M1TMC_SCHEMA_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v772/PlayPacketSchema.json")
-file(READ "${M1TMC_SCHEMA_PATH}" M1TMC_PLAY_PACKET_SCHEMA)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${M1TMC_SCHEMA_PATH}")
-configure_file(src/protocol/versions/v772/PlayPacketSchemaData.hpp.in generated/PlayPacketSchemaData.hpp @ONLY)
+function(m1tmc_embed_play_schema protocol)
+    set(M1TMC_VERSION_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/versions/v${protocol}")
+    set(M1TMC_SCHEMA_PATH "${M1TMC_VERSION_DIRECTORY}/PlayPacketSchema.json")
+    file(READ "${M1TMC_SCHEMA_PATH}" M1TMC_PLAY_PACKET_SCHEMA)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${M1TMC_SCHEMA_PATH}")
+    configure_file("${M1TMC_VERSION_DIRECTORY}/PlayPacketSchemaData.hpp.in" "generated/v${protocol}/PlayPacketSchemaData.hpp" @ONLY)
+endfunction()
+
+m1tmc_embed_play_schema(772)
 
 add_library(m1tmc_core STATIC
     src/agent/AgentKey.cpp
@@ -95,6 +100,7 @@ add_library(m1tmc_core STATIC
     src/protocol/PacketFieldMap.cpp
     src/protocol/PacketJsonEditor.cpp
     src/protocol/ProtocolCoverage.cpp
+    src/protocol/ProtocolVersion.cpp
     src/protocol/StructuredPacketDecoder.cpp
     src/protocol/configuration/ConfigurationPacketDecoder.cpp
     src/protocol/login/LoginPacketDecoder.cpp
@@ -110,6 +116,7 @@ add_library(m1tmc_core STATIC
     src/protocol/status/StatusPacketDecoder.cpp
     src/protocol/status/StatusPacketEncoder.cpp
     src/protocol/status/StatusResponseModifier.cpp
+    src/protocol/versions/v772/PlayPacketCodecs.cpp
 
     src/research/CommandEvidence.cpp
     src/research/EntityTracker.cpp
@@ -227,6 +234,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(fingerprint_browser_tests tests/TuiFingerprintTests.cpp m1tmc_ui)
     m1tmc_add_test(capture_comparison_tests tests/CaptureComparisonTests.cpp m1tmc_core)
     m1tmc_add_test(protocol_coverage_tests tests/ProtocolCoverageTests.cpp m1tmc_core)
+    m1tmc_add_test(protocol_version_tests tests/ProtocolVersionTests.cpp m1tmc_core)
     m1tmc_add_test(nbt_inspection_tests tests/NbtInspectionTests.cpp m1tmc_core)
     m1tmc_add_test(packet_document_tests tests/PacketDocumentTests.cpp m1tmc_core)
     m1tmc_add_test(nbt_field_tests tests/NbtFieldEditorTests.cpp m1tmc_core)

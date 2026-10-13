@@ -87,7 +87,7 @@ void ProxySession::schedule_interception_timeout() {
 expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction,
     uint64_t timeout_ms, ReplacementCompletion completion) {
     if (!can_inject()) {
-        return unexpected("Replacement requires an active encrypted protocol-772 Play session.");
+        return unexpected("Replacement requires an active encrypted Play session with a supported protocol.");
     }
     if (interception.armed() || interception.head()) {
         return unexpected("Manual interception is active; disable it before a script replacement.");
@@ -284,7 +284,7 @@ expected<void, string> ProxySession::queue_packet_write(PlayPacketEvent event, v
 expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction,
     optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
     if (!can_inject()) {
-        return unexpected("Injection requires an active encrypted protocol-772 Play session.");
+        return unexpected("Injection requires an active encrypted Play session with a supported protocol.");
     }
     if (interception.blocks(direction)) {
         return unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
@@ -407,7 +407,7 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
     }
     expire_interception();
     if (!can_inject()) {
-        return "Interception requires an active encrypted protocol-772 Play session.";
+        return "Interception requires an active encrypted Play session with a supported protocol.";
     }
 
     expected<void, string> result;

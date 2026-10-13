@@ -1,7 +1,7 @@
 #include "research/CommandEvidence.hpp"
 #include "codec/PacketReader.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <openssl/sha.h>
 
@@ -164,9 +164,9 @@ void read_suggestions(CommandEvidence& result, const StructuredPacket& decoded, 
 
 CommandEvidence decode_command_evidence(const MinecraftPacket& packet, const PacketContext& context) {
     CommandEvidence result;
-    const bool tree = packet.identifier == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
-    const bool suggestions = packet.identifier == v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
-    if (!v772::supports_play_context(context) || context.direction != PacketDirection::ServerToClient || (!tree && !suggestions)) {
+    const bool tree = is_play_packet(packet.identifier, "declare_commands", context);
+    const bool suggestions = is_play_packet(packet.identifier, "tab_complete", context);
+    if (context.direction != PacketDirection::ServerToClient || (!tree && !suggestions)) {
         result.status = CommandEvidenceStatus::Limited;
         result.message = "No command evidence decoder for this packet context.";
         return result;
@@ -195,8 +195,8 @@ CommandEvidence decode_command_evidence(const MinecraftPacket& packet, const Pac
     return result;
 }
 
-bool command_evidence_matches(const CommandEvidence& evidence, const MinecraftPacket& packet) {
-    if (evidence.status != CommandEvidenceStatus::Complete || packet.identifier != v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER) {
+bool command_evidence_matches(const CommandEvidence& evidence, const MinecraftPacket& packet, const PacketContext& context) {
+    if (evidence.status != CommandEvidenceStatus::Complete || context.direction != PacketDirection::ServerToClient || !is_play_packet(packet.identifier, "declare_commands", context)) {
         return false;
     }
     return packet.payload.size() <= COMMAND_TREE_LIMITS.packet_bytes && evidence.summary == tree_summary(evidence, packet);

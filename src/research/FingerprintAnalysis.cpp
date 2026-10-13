@@ -77,9 +77,10 @@ bool valid_source(const FingerprintEvidence& entry) {
         case FingerprintSignal::CommandSuggestion:
         case FingerprintSignal::SystemMessage:
         case FingerprintSignal::MenuTitle:
-            return first.context.state == ProtocolState::Play && first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+            return supports_play_context(first.context);
         default:
-            return first.context.state == ProtocolState::Configuration || first.context.state == ProtocolState::Play;
+            return is_supported_interception_protocol(first.context.protocol_version)
+                && (first.context.state == ProtocolState::Configuration || first.context.state == ProtocolState::Play);
     }
 }
 
@@ -187,7 +188,7 @@ optional<EvidenceContext> read_evidence_context(const FingerprintEvidence& entry
         }
     }
     if (entry.signal == FingerprintSignal::CommandTree) {
-        if (entry.command_tree && command_evidence_matches(*entry.command_tree, entry.sample)) {
+        if (entry.command_tree && command_evidence_matches(*entry.command_tree, entry.sample, entry.first.context)) {
             result.commands = *entry.command_tree;
         } else {
             result.commands = decode_command_evidence(entry.sample, entry.first.context);
@@ -223,8 +224,13 @@ void add_software_findings(FingerprintReport& report, size_t maximum, const Fing
             add_finding(report, maximum, entry, FingerprintFindingKind::Inferred, "software.family", family, reason, confidence);
         }
     }
-    if (entry.signal == FingerprintSignal::StatusProtocol && entry.value == to_string(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8)) {
-        add_finding(report, maximum, entry, FingerprintFindingKind::Inferred, "minecraft.compatibility", "1.21.7 to 1.21.8", "Advertised protocol 772 is shared by these releases; translation or customized Status data can hide the actual backend release.", FingerprintConfidence::Low);
+    if (entry.signal == FingerprintSignal::StatusProtocol) {
+        for (const auto& protocol : supported_protocols()) {
+            if (entry.value == to_string(protocol.version)) {
+                add_finding(report, maximum, entry, FingerprintFindingKind::Inferred, "minecraft.compatibility", string(protocol.releases),
+                    "Advertised protocol " + to_string(protocol.version) + " is used by these releases; translation or customized Status data can hide the actual backend release.", FingerprintConfidence::Low);
+            }
+        }
     }
 }
 

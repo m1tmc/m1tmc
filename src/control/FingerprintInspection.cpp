@@ -3,7 +3,7 @@
 #include "research/FingerprintContext.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -121,7 +121,7 @@ void describe_status_packet(ostringstream& output, const FingerprintEvidence& ev
 }
 
 void describe_command_packet(ostringstream& output, const FingerprintEvidence& evidence) {
-    const bool tree = evidence.sample.identifier == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER;
+    const bool tree = is_play_packet(evidence.sample.identifier, "declare_commands", evidence.first.context);
     output << "Name: " << (tree ? "declare_commands" : "tab_complete") << '\n';
     const auto decoded = decode_command_evidence(evidence.sample, evidence.first.context);
     if (decoded.status != CommandEvidenceStatus::Complete) {
@@ -304,8 +304,8 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
         return output.str() + "Packet exceeds the 128 KiB evidence inspection limit.\n";
     }
     const auto state = evidence.first.context.state;
-    const bool commands = evidence.sample.identifier == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER ||
-        evidence.sample.identifier == v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+    const bool commands = is_play_packet(evidence.sample.identifier, "declare_commands", evidence.first.context) ||
+        is_play_packet(evidence.sample.identifier, "tab_complete", evidence.first.context);
     if (state == ProtocolState::Status) {
         describe_status_packet(output, evidence);
     } else if (state == ProtocolState::Play && commands) {

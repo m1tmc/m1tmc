@@ -1,11 +1,11 @@
 #include "protocol/ProtocolCoverage.hpp"
 
-#include "PlayPacketSchemaData.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -15,6 +15,8 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::array;
+using std::errc;
+using std::from_chars;
 using std::int32_t;
 using std::int64_t;
 using std::map;
@@ -177,8 +179,8 @@ private:
     size_t visited_nodes = 0;
 };
 
-constexpr string_view HELP = "Usage: m1tmc protocol-coverage [--direction c2s|s2c|both] [--status supported|conditional|gaps|missing|all] [--name substring]\n"
-    "Static audit of the bundled protocol 772 Play schemas; no connection or capture required.\n";
+constexpr string_view HELP = "Usage: m1tmc protocol-coverage [--protocol number] [--direction c2s|s2c|both] [--status supported|conditional|gaps|missing|all] [--name substring]\n"
+    "m1tmc protocol-coverage --list-protocols\nStatic audit of a bundled Play schema; no connection or capture required.\n";
 
 }
 
@@ -195,17 +197,18 @@ string_view schema_coverage_name(SchemaCoverage status) {
     }
 }
 
-vector<PacketSchemaCoverage> audit_play_schema() {
-    static const json schema = json::parse(PLAY_PACKET_SCHEMA);
+vector<PacketSchemaCoverage> audit_play_schema(int32_t protocol_version) {
     vector<PacketSchemaCoverage> result;
+    const auto schema = get_play_packet_schema(protocol_version);
+    if (!schema) {
+        return result;
+    }
 
     for (PacketDirection direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
         const bool to_server = direction == PacketDirection::ClientToServer;
         const char* direction_key = to_server ? "toServer" : "toClient";
-        const span<const string_view> names = to_server
-            ? span<const string_view>(v772::SERVERBOUND_PLAY_PACKET_NAMES)
-            : span<const string_view>(v772::CLIENTBOUND_PLAY_PACKET_NAMES);
-        const auto& packets = schema.at("packets").at(direction_key);
+        const auto names = get_play_packet_names({protocol_version, ProtocolState::Play, direction});
+        const auto& packets = schema->at("packets").at(direction_key);
 
         for (size_t identifier = 0; identifier < names.size(); ++identifier) {
             PacketSchemaCoverage item;
@@ -217,7 +220,7 @@ vector<PacketSchemaCoverage> audit_play_schema() {
             if (!packets.contains(item.name)) {
                 item.reasons.push_back("no packet schema");
             } else {
-                SchemaAudit audit(schema.at("directions").at(direction_key), schema.at("types"));
+                SchemaAudit audit(schema->at("directions").at(direction_key), schema->at("types"));
                 audit.read(packets.at(item.name));
 
                 if (!audit.gaps.empty()) {
@@ -240,9 +243,16 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
     string_view direction = "both";
     string_view status = "all";
     string_view name;
+    int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
     if (arguments.size() == 1 && arguments[0] == "--help") {
         output << HELP;
+        return 0;
+    }
+    if (arguments.size() == 1 && arguments[0] == "--list-protocols") {
+        for (const auto& protocol : supported_protocols()) {
+            output << protocol.version << " | Minecraft " << protocol.releases << '\n';
+        }
         return 0;
     }
 
@@ -254,7 +264,13 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
 
         const string_view option = arguments[index];
         const string_view value = arguments[index + 1];
-        if (option == "--direction" && (value == "c2s" || value == "s2c" || value == "both")) {
+        if (option == "--protocol") {
+            const auto parsed = from_chars(value.data(), value.data() + value.size(), protocol_version);
+            if (parsed.ec != errc{} || parsed.ptr != value.data() + value.size() || !get_protocol_definition(protocol_version)) {
+                errors << "No bundled Play schema for this protocol. Use --list-protocols.\n";
+                return 1;
+            }
+        } else if (option == "--direction" && (value == "c2s" || value == "s2c" || value == "both")) {
             direction = value;
         } else if (option == "--status" && (value == "supported" || value == "conditional" || value == "gaps" || value == "missing" || value == "all")) {
             status = value;
@@ -266,7 +282,7 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
         }
     }
 
-    output << "Protocol 772 | Play schema coverage | static audit\n"
+    output << "Protocol " << protocol_version << " | Play schema coverage | static audit\n"
            << "supported: no identified schema blockers; conditional: runtime selector/flag checks needed.\n"
            << "gaps: reachable unsupported/opaque data or an audit limit; missing: no schema.\n"
            << "These are capabilities, not observed decode results or semantic validation. Recursion/traversal gaps require runtime verification. An optional gap may not occur in every packet.\n"
@@ -274,7 +290,7 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
 
     array<size_t, 4> counts{};
     map<string, size_t> reasons;
-    for (const PacketSchemaCoverage& item : audit_play_schema()) {
+    for (const PacketSchemaCoverage& item : audit_play_schema(protocol_version)) {
         const string_view label = item.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
         if (direction != "both" && direction != label) {
             continue;

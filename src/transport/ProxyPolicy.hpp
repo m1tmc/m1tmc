@@ -7,7 +7,7 @@
 
 namespace m1tmc {
 
-constexpr bool supports_protocol_for_mode(ProxyMode proxy_mode, std::int32_t protocol_version) {
+inline bool supports_protocol_for_mode(ProxyMode proxy_mode, std::int32_t protocol_version) {
     if (proxy_mode == ProxyMode::Relay) {
         return true;
     }

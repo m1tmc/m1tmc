@@ -49,10 +49,10 @@ expected<PacketSelector, string> parse_packet_selector(string_view direction, st
 }
 
 expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& packet, const PacketContext& context, optional<int32_t> compression_threshold) {
-    const bool supported_protocol = context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    const bool supported_protocol = is_supported_interception_protocol(context.protocol_version);
     const bool valid_direction = context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient;
     if (context.state != ProtocolState::Play || !supported_protocol || !valid_direction) {
-        return unexpected("Injection requires a supported protocol-772 Play context.");
+        return unexpected("Injection requires a supported Play context.");
     }
     if (packet.identifier < 0 || packet.payload.size() > MAXIMUM_INJECTED_PAYLOAD_BYTES) {
         return unexpected("Invalid packet ID or payload larger than 1 MiB.");

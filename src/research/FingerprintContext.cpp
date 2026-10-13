@@ -1,7 +1,7 @@
 #include "research/FingerprintContext.hpp"
 #include "codec/PacketReader.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -143,7 +143,7 @@ bool matching_provenance(const FingerprintRequest& request, const FingerprintSou
     if (source.context.protocol_version != response.context.protocol_version || response.context.state != ProtocolState::Play) {
         return false;
     }
-    if (response.context.direction != PacketDirection::ServerToClient || response.packet_id != v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER) {
+    if (response.context.direction != PacketDirection::ServerToClient || !is_play_packet(response.packet_id, "tab_complete", response.context)) {
         return false;
     }
     if (source.timestamp_unix_us <= 0 || response.timestamp_unix_us < source.timestamp_unix_us) {
@@ -155,10 +155,10 @@ bool matching_provenance(const FingerprintRequest& request, const FingerprintSou
 }
 
 optional<CompletionRequest> decode_completion_request(const MinecraftPacket& packet, const PacketContext& context) {
-    if (!v772::supports_play_context(context) || context.direction != PacketDirection::ClientToServer) {
+    if (!supports_play_context(context) || context.direction != PacketDirection::ClientToServer) {
         return nullopt;
     }
-    if (packet.identifier != v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER || packet.payload.size() > COMPLETION_REQUEST_BYTES) {
+    if (!is_play_packet(packet.identifier, "tab_complete", context) || packet.payload.size() > COMPLETION_REQUEST_BYTES) {
         return nullopt;
     }
     PacketReader reader(packet.payload);
@@ -240,11 +240,11 @@ string_view completion_target_name(CompletionTarget target) {
 }
 
 expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const MinecraftPacket& packet, const PacketContext& context, FingerprintSignal signal, size_t maximum) {
-    if ((signal != FingerprintSignal::SystemMessage && signal != FingerprintSignal::MenuTitle) || !v772::supports_play_context(context)) {
+    if ((signal != FingerprintSignal::SystemMessage && signal != FingerprintSignal::MenuTitle) || !supports_play_context(context)) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
-    const auto identifier = signal == FingerprintSignal::SystemMessage ? v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER : v772::CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER;
-    if (context.direction != PacketDirection::ServerToClient || packet.identifier != identifier) {
+    const string_view name = signal == FingerprintSignal::SystemMessage ? "system_chat" : "open_window";
+    if (context.direction != PacketDirection::ServerToClient || !is_play_packet(packet.identifier, name, context)) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
     const auto layout = decode_packet_structure(packet, context, GAMEPLAY_PACKET_LIMITS);

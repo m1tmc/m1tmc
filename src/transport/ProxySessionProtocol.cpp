@@ -39,7 +39,6 @@ using std::vector;
 namespace {
 
 constexpr string_view STATUS_DESCRIPTION_OVERRIDE = "Intercepted by m1tmc";
-constexpr int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
 
 string_view get_handshake_intent_name(HandshakeIntent intent) {
     if (intent == HandshakeIntent::Status) {
@@ -260,7 +259,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     if (!supports_protocol_for_mode(proxy_mode, handshake_packet.protocol_version)) {
         osyncstream(cout)
             << "Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
-            << "  Supported protocol: " << MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 << '\n';
+            << "  Use m1tmc protocol-coverage --list-protocols to list supported versions.\n";
 
         close_connection();
         return;
@@ -428,6 +427,8 @@ optional<vector<byte>> ProxySession::process_server_status_frame(const Minecraft
 }
 
 void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& frame) {
+    const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Configuration, PacketDirection::ClientToServer};
+    const auto expected_identifier = get_finish_configuration_identifier(context);
     const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
 
     if (!packet_identifier) {
@@ -436,11 +437,11 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
         return;
     }
 
-    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
+    if (!expected_identifier || *packet_identifier != *expected_identifier) {
         return;
     }
 
-    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data);
+    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data, context);
 
     if (!finish_configuration) {
         osyncstream(cout) << "Client -> server Finish Configuration was malformed.\n";
@@ -486,6 +487,8 @@ void ProxySession::handle_inspection_failure() {
 }
 
 void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& frame) {
+    const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Configuration, PacketDirection::ServerToClient};
+    const auto expected_identifier = get_finish_configuration_identifier(context);
     observe_fingerprint(frame);
     const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
 
@@ -495,11 +498,11 @@ void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& fram
         return;
     }
 
-    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
+    if (!expected_identifier || *packet_identifier != *expected_identifier) {
         return;
     }
 
-    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data);
+    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data, context);
 
     if (!finish_configuration) {
         osyncstream(cout) << "Server -> client Finish Configuration was malformed.\n";

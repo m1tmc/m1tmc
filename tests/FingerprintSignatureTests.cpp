@@ -164,6 +164,12 @@ void test_repetition_and_sessions() {
 void test_channels_and_original_validation() {
     FingerprintCollector collector;
     custom(collector, "minecraft:register", packet_bytes("bungeecord:main"), ProtocolState::Configuration);
+    auto unsupported = collector.snapshot();
+    for (auto& entry : unsupported.entries) {
+        entry.first.context.protocol_version = 773;
+        entry.last.context.protocol_version = 773;
+    }
+    require(analyze_fingerprint(unsupported).findings.empty(), "Saved evidence with an unsupported protocol must not borrow known Configuration IDs to infer server findings.");
     auto report = analyze_fingerprint(collector.snapshot());
     require(finding(report, "integration.candidate", "BungeeCord-compatible messaging").confidence == FingerprintConfidence::Low, "Registration without observed use must remain a low-confidence integration hint.");
     custom(collector, "bungeecord:main", {byte{255}, byte{0}});

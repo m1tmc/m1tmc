@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol/PacketDirection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <cstdint>
 #include <ostream>
@@ -26,7 +27,7 @@ struct PacketSchemaCoverage {
     std::vector<std::string> reasons;
 };
 
-std::vector<PacketSchemaCoverage> audit_play_schema();
+std::vector<PacketSchemaCoverage> audit_play_schema(std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8);
 std::string_view schema_coverage_name(SchemaCoverage status);
 int run_protocol_coverage(std::span<const std::string_view> arguments, std::ostream& output, std::ostream& errors);
 

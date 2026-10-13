@@ -425,10 +425,10 @@ expected<PacketMutationRecipe, string> parse_packet_mutation_recipe(string_view 
 }
 
 expected<PacketMutationBatch, string> generate_packet_mutations(const PacketMutationSource& source, const PacketMutationRecipe& recipe) {
-    if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || source.context.state != ProtocolState::Play
+    if (!is_supported_interception_protocol(source.context.protocol_version) || source.context.state != ProtocolState::Play
         || (source.context.direction != PacketDirection::ClientToServer && source.context.direction != PacketDirection::ServerToClient)
         || source.packet.identifier < 0) {
-        return unexpected("Mutation previews require a protocol-772 Play packet with a valid direction and ID.");
+        return unexpected("Mutation previews require a supported Play packet with a valid direction and ID.");
     }
     if (source.packet.payload.size() > MAXIMUM_MUTATION_PAYLOAD) {
         return unexpected("Mutation source exceeds 4 KiB. Choose a smaller draft.");

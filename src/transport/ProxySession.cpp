@@ -227,7 +227,7 @@ bool ProxySession::can_inject() const {
     if (connection_closed || proxy_mode != ProxyMode::AgentIntercept || !agent_encryption_enabled) {
         return false;
     }
-    return protocol_state == ProtocolState::Play && client_protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    return protocol_state == ProtocolState::Play && is_supported_interception_protocol(client_protocol_version.value_or(-1));
 }
 
 }

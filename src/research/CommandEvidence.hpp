@@ -30,7 +30,7 @@ struct CommandEvidence {
 };
 
 CommandEvidence decode_command_evidence(const MinecraftPacket& packet, const PacketContext& context);
-bool command_evidence_matches(const CommandEvidence& evidence, const MinecraftPacket& packet);
+bool command_evidence_matches(const CommandEvidence& evidence, const MinecraftPacket& packet, const PacketContext& context);
 std::string command_namespace(const std::string& command);
 
 }

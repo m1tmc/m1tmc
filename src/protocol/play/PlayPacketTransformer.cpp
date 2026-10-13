@@ -2,7 +2,7 @@
 #include "protocol/play/PlayPacketTransformPipeline.hpp"
 #include "protocol/play/PlayPacketDecoder.hpp"
 #include "protocol/play/PlayPacketEncoder.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <array>
 #include <utility>
@@ -13,9 +13,6 @@ using std::array;
 using std::expected;
 using std::move;
 using std::unexpected;
-using v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER;
-using v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
-using v772::supports_play_context;
 
 namespace {
 
@@ -24,7 +21,7 @@ expected<PlayPacketTransformResult, PlayPacketTransformError> apply_force_diffic
     if (!config.forced_difficulty || !supports_play_context(context)) {
         return PlayPacketTransformResult::pass();
     }
-    if (context.direction != PacketDirection::ServerToClient || packet.identifier != CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER) {
+    if (context.direction != PacketDirection::ServerToClient || !is_play_packet(packet.identifier, "difficulty", context)) {
         return PlayPacketTransformResult::pass();
     }
 
@@ -49,7 +46,7 @@ expected<PlayPacketTransformResult, PlayPacketTransformError> apply_force_held_i
     if (!config.forced_held_item_slot || !supports_play_context(context)) {
         return PlayPacketTransformResult::pass();
     }
-    if (context.direction != PacketDirection::ClientToServer || packet.identifier != SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER) {
+    if (context.direction != PacketDirection::ClientToServer || !is_play_packet(packet.identifier, "held_item_slot", context)) {
         return PlayPacketTransformResult::pass();
     }
 

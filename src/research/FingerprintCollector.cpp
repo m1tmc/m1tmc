@@ -4,8 +4,7 @@
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/status/StatusProtocolConstants.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -47,30 +46,29 @@ bool is_relevant_packet(const FingerprintSource& source) {
         return false;
     }
     if (source.context.direction == PacketDirection::ClientToServer) {
-        return v772::supports_play_context(source.context) && source.packet_id == v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+        return is_play_packet(source.packet_id, "tab_complete", source.context);
+    }
+    if (source.context.direction != PacketDirection::ServerToClient) {
+        return false;
     }
     if (source.context.state == ProtocolState::Status) {
         return source.packet_id == STATUS_INFORMATION_PACKET_IDENTIFIER;
     }
-    if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8) {
+    if (!is_supported_interception_protocol(source.context.protocol_version)) {
         return false;
     }
     if (source.context.state == ProtocolState::Configuration) {
-        return source.packet_id == v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+        const auto identifier = get_configuration_custom_payload_identifier(source.context);
+        return identifier && source.packet_id == *identifier;
     }
     if (source.context.state != ProtocolState::Play) {
         return false;
     }
-    switch (source.packet_id) {
-        case v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER:
-        case v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER:
-        case v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER:
-        case v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER:
-        case v772::CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER:
-            return true;
-        default:
-            return false;
-    }
+    return is_play_packet(source.packet_id, "custom_payload", source.context)
+        || is_play_packet(source.packet_id, "declare_commands", source.context)
+        || is_play_packet(source.packet_id, "tab_complete", source.context)
+        || is_play_packet(source.packet_id, "system_chat", source.context)
+        || is_play_packet(source.packet_id, "open_window", source.context);
 }
 
 bool is_gameplay_signal(FingerprintSignal signal) {
@@ -217,7 +215,7 @@ void FingerprintCollector::record_frame(span<const byte> packet_data, Fingerprin
         return;
     }
     close_session(source.session);
-    if (source.context.state == ProtocolState::Configuration && source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8) {
+    if (source.context.state == ProtocolState::Configuration && !is_supported_interception_protocol(source.context.protocol_version)) {
         return;
     }
     const auto decoded = decode_varint(packet_data);
@@ -230,9 +228,13 @@ void FingerprintCollector::record_frame(span<const byte> packet_data, Fingerprin
 }
 
 void FingerprintCollector::record_play(const PlayPacketEvent& event, uint64_t session) {
+    if (event.original.context.direction == PacketDirection::ClientToServer && event.original.context.state == ProtocolState::Play && !is_supported_interception_protocol(event.original.context.protocol_version)) {
+        close_session(session);
+        return;
+    }
     const bool changed_request = event.transform && event.transform->packet &&
-        event.transform->packet->identifier == v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
-    const bool original_request = event.original.identifier == v772::SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
+        is_play_packet(event.transform->packet->identifier, "tab_complete", event.original.context);
+    const bool original_request = is_play_packet(event.original.identifier, "tab_complete", event.original.context);
     if (event.original.context.direction == PacketDirection::ClientToServer && (event.interception || changed_request || original_request)) {
         const bool transformed = event.transform && event.transform->action != PlayPacketTransformAction::Pass;
         if (event.injected || event.interception || event.decode_error || event.transform_error || event.apply_error || transformed) {
@@ -277,9 +279,9 @@ void FingerprintCollector::record(span<const byte> payload, FingerprintSource so
         record_request(payload, source);
     } else if (source.context.state == ProtocolState::Status) {
         record_status(payload, source);
-    } else if (source.context.state == ProtocolState::Play && (source.packet_id == v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER || source.packet_id == v772::CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER)) {
+    } else if (is_play_packet(source.packet_id, "system_chat", source.context) || is_play_packet(source.packet_id, "open_window", source.context)) {
         record_gameplay(payload, source);
-    } else if (source.context.state == ProtocolState::Play && source.packet_id != v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER) {
+    } else if (source.context.state == ProtocolState::Play && !is_play_packet(source.packet_id, "custom_payload", source.context)) {
         record_commands(payload, source);
     } else {
         record_custom_payload(payload, source);
@@ -474,12 +476,12 @@ void FingerprintCollector::record_commands(span<const byte> payload, const Finge
         } else {
             ++counters.malformed_packets;
         }
-        if (source.packet_id == v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER) {
+        if (is_play_packet(source.packet_id, "tab_complete", source.context)) {
             close_session(source.session);
         }
         return;
     }
-    if (source.packet_id == v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER) {
+    if (is_play_packet(source.packet_id, "declare_commands", source.context)) {
         const auto summary = decoded.summary;
         append(FingerprintSignal::CommandTree, summary, payload, source, make_shared<CommandEvidence>(move(decoded)));
         return;
@@ -518,7 +520,7 @@ void FingerprintCollector::record_request(span<const byte> payload, const Finger
 }
 
 void FingerprintCollector::record_gameplay(span<const byte> payload, const FingerprintSource& source) {
-    const auto signal = source.packet_id == v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER ? FingerprintSignal::SystemMessage : FingerprintSignal::MenuTitle;
+    const auto signal = is_play_packet(source.packet_id, "system_chat", source.context) ? FingerprintSignal::SystemMessage : FingerprintSignal::MenuTitle;
     const MinecraftPacket packet{source.packet_id, vector<byte>(payload.begin(), payload.end())};
     const auto value = fingerprint_gameplay_value(packet, source.context, signal, std::min(limits.value_bytes, MAXIMUM_GAMEPLAY_VALUE_BYTES));
     if (!value) {

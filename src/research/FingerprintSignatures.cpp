@@ -2,8 +2,7 @@
 #include "research/FingerprintContext.hpp"
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/versions/v772/ConfigurationPacketDefinitions.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -134,12 +133,12 @@ bool registration_contains(span<const byte> data, string_view channel) {
 
 bool supported_channel(const FingerprintEvidence& evidence) {
     const auto& source = evidence.first;
-    if (source.context.protocol_version != MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 || evidence.sample.payload.size() > MAXIMUM_SIGNATURE_PAYLOAD_BYTES) {
+    if (!is_supported_interception_protocol(source.context.protocol_version) || evidence.sample.payload.size() > MAXIMUM_SIGNATURE_PAYLOAD_BYTES) {
         return false;
     }
-    const bool configuration = source.context.state == ProtocolState::Configuration &&
-        source.packet_id == v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
-    const bool play = source.context.state == ProtocolState::Play && source.packet_id == v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    const auto configuration_id = get_configuration_custom_payload_identifier(source.context);
+    const bool configuration = configuration_id && source.packet_id == *configuration_id;
+    const bool play = source.context.direction == PacketDirection::ServerToClient && is_play_packet(source.packet_id, "custom_payload", source.context);
     if (!configuration && !play) {
         return false;
     }

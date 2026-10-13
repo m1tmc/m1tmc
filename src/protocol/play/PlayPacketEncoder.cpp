@@ -1,51 +1,28 @@
 #include "protocol/play/PlayPacketEncoder.hpp"
-
-#include "codec/VarInt.hpp"
-#include "protocol/versions/v772/PlayPacketDefinitions.hpp"
-
-#include <cstddef>
-#include <cstdint>
-#include <utility>
-#include <vector>
+#include "protocol/ProtocolVersion.hpp"
+#include "protocol/versions/v772/PlayPacketCodecs.hpp"
 
 namespace m1tmc {
 
-using std::byte;
 using std::expected;
-using std::int32_t;
-using std::move;
 using std::unexpected;
-using std::vector;
-using v772::CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER;
-using v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
-using v772::supports_play_context;
 
 expected<MinecraftPacket, PlayPacketEncodeError> encode_difficulty_packet(const DifficultyPacket& packet, const PacketContext& context) {
-    if (!supports_play_context(context) || context.direction != PacketDirection::ServerToClient) {
-        return unexpected(PlayPacketEncodeError::UnsupportedPacketContext);
+    switch (context.protocol_version) {
+        case MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8:
+            return v772::encode_difficulty(packet, context);
+        default:
+            return unexpected(PlayPacketEncodeError::UnsupportedPacketContext);
     }
-
-    const auto difficulty = static_cast<int32_t>(packet.difficulty);
-    if (difficulty < 0 || difficulty > 3) {
-        return unexpected(PlayPacketEncodeError::InvalidPacketData);
-    }
-
-    auto payload = encode_varint(difficulty);
-    payload.push_back(packet.locked ? byte{1} : byte{0});
-    return MinecraftPacket{CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, move(payload)};
 }
 
 expected<MinecraftPacket, PlayPacketEncodeError> encode_held_item_slot_packet(const HeldItemSlotPacket& packet, const PacketContext& context) {
-    if (!supports_play_context(context) || context.direction != PacketDirection::ClientToServer) {
-        return unexpected(PlayPacketEncodeError::UnsupportedPacketContext);
+    switch (context.protocol_version) {
+        case MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8:
+            return v772::encode_held_item_slot(packet, context);
+        default:
+            return unexpected(PlayPacketEncodeError::UnsupportedPacketContext);
     }
-    if (packet.slot > 8) {
-        return unexpected(PlayPacketEncodeError::InvalidPacketData);
-    }
-
-    const byte high_byte = static_cast<byte>(packet.slot >> 8);
-    const byte low_byte = static_cast<byte>(packet.slot & 0xFF);
-    return MinecraftPacket{SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {high_byte, low_byte}};
 }
 
 }

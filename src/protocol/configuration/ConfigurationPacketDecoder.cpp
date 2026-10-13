@@ -15,12 +15,6 @@ using std::int32_t;
 using std::span;
 using std::unexpected;
 
-namespace {
-
-constexpr int32_t FINISH_CONFIGURATION_PACKET_IDENTIFIER = 0x03;
-
-}
-
 expected<int32_t, ConfigurationPacketDecodeError> decode_configuration_packet_identifier(span<const byte> packet_data) {
     PacketReader packet_reader(packet_data);
     const auto packet_identifier = packet_reader.read_varint();
@@ -32,7 +26,11 @@ expected<int32_t, ConfigurationPacketDecodeError> decode_configuration_packet_id
     return *packet_identifier;
 }
 
-expected<void, ConfigurationPacketDecodeError> decode_finish_configuration_packet(span<const byte> packet_data) {
+expected<void, ConfigurationPacketDecodeError> decode_finish_configuration_packet(span<const byte> packet_data, const PacketContext& context) {
+    const auto expected_identifier = get_finish_configuration_identifier(context);
+    if (!expected_identifier) {
+        return unexpected(ConfigurationPacketDecodeError::UnsupportedPacketContext);
+    }
     PacketReader packet_reader(packet_data);
 
     const auto packet_identifier = packet_reader.read_varint();
@@ -41,7 +39,7 @@ expected<void, ConfigurationPacketDecodeError> decode_finish_configuration_packe
         return unexpected(ConfigurationPacketDecodeError::InvalidPacketData);
     }
 
-    if (*packet_identifier != FINISH_CONFIGURATION_PACKET_IDENTIFIER) {
+    if (*packet_identifier != *expected_identifier) {
         return unexpected(ConfigurationPacketDecodeError::UnexpectedPacketIdentifier);
     }
 

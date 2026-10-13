@@ -104,10 +104,11 @@ PacketCampaignOptions read_options(const json& saved) {
 }
 
 PacketContext read_context(const json& saved) {
-    check(unsigned_number(saved.at("protocol")) == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && saved.at("state") == "play", "Unsupported campaign protocol or state.");
+    const auto protocol = static_cast<int32_t>(unsigned_number(saved.at("protocol"), numeric_limits<int32_t>::max()));
+    check(is_supported_interception_protocol(protocol) && saved.at("state") == "play", "Unsupported campaign protocol or state.");
     const string direction = text_value(saved.at("direction"), 3);
     check(direction == "c2s" || direction == "s2c", "Invalid packet direction.");
-    return {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction == "c2s" ? PacketDirection::ClientToServer : PacketDirection::ServerToClient};
+    return {protocol, ProtocolState::Play, direction == "c2s" ? PacketDirection::ClientToServer : PacketDirection::ServerToClient};
 }
 
 MinecraftPacket read_packet(const json& identifier, const json& payload, size_t maximum) {

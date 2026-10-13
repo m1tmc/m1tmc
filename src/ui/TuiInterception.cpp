@@ -151,7 +151,7 @@ void TuiInterception::paste_character(unsigned char value) {
 void TuiInterception::confirm(InterceptionAction action) {
     reload();
     if (!workspace.ready || !session || !access.command) {
-        message = "Interception requires an active encrypted protocol-772 Play session.";
+        message = "Interception requires an active encrypted Play session with a supported protocol.";
         return;
     }
     if (action != InterceptionAction::Disable && !workspace.held) {
@@ -285,7 +285,7 @@ void TuiInterception::key(unsigned char value) {
     if (value == 'a') {
         reload();
         if (!workspace.ready || !session || !access.command) {
-            message = "Interception requires an active encrypted protocol-772 Play session.";
+            message = "Interception requires an active encrypted Play session with a supported protocol.";
         } else if (workspace.held) {
             message = "Resolve the held packet before arming another rule.";
         } else {
