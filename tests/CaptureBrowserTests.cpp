@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <unistd.h>
 
@@ -18,6 +19,7 @@ namespace {
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
+using m1tmc::test::mouse_at;
 
 using m1tmc::CaptureBrowser;
 using m1tmc::CaptureIndex;
@@ -325,6 +327,57 @@ void test_semantic_byte_view() {
     require(contains(screen_lines(browser.render(80, 24)), "OFFLINE CAPTURE") && index.load(0)->fields["original"]["payload_hex"] == "000000e4c0001a30720101", "Leaving semantic inspection must return to captures without modifying the record.");
 }
 
+void click(CaptureBrowser& browser, const string& frame, string_view label) {
+    auto pressed = mouse_at(frame, label, 0);
+    auto released = pressed;
+    released.back() = 'm';
+    auto view = browser.view();
+    view.escape(pressed);
+    view.escape(released);
+}
+
+void test_mouse_controls_and_large_lists() {
+    Fixture file;
+    constexpr int RECORDS = 200;
+    string data;
+    for (int sequence = 1; sequence <= RECORDS; ++sequence) {
+        data += packet("mouse", sequence).dump() + '\n';
+    }
+    file.write(data);
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "The multi-page capture must open.");
+    CaptureBrowser browser(index, {});
+    auto view = browser.view();
+    auto frame = browser.render(80, 24);
+    view.escape(mouse_at(frame, "u Bytes", 35));
+    const auto hovered = browser.render(80, 24);
+    require(hovered != frame && !contains(screen_lines(hovered), "BYTE INSPECTOR"), "Offline action buttons must highlight on hover without opening a view.");
+    click(browser, hovered, "#2 ");
+    frame = browser.render(80, 24);
+    click(browser, frame, "u Bytes");
+    const auto bytes = screen_lines(browser.render(80, 24));
+    require(contains(bytes, "BYTE INSPECTOR") && contains(bytes, "Value: 5") && !contains(bytes, "No entries."), "The offline Bytes button must show the selected value in a compact pane without an empty second panel.");
+    browser.back();
+    browser.navigate(std::numeric_limits<int>::max());
+    frame = browser.render(80, 24);
+    require(contains(screen_lines(frame), "#200 "), "The final record must be reachable without rendering the whole indexed list.");
+    browser.navigate(std::numeric_limits<int>::min());
+    frame = browser.render(80, 24);
+    require(contains(screen_lines(frame), "#1 "), "Navigation must clamp at the first indexed record.");
+    click(browser, frame, "/ Name");
+    type(browser, string(90, 'a') + "tail");
+    frame = browser.render(80, 24);
+    require(contains(screen_lines(frame), "tail_"), "A long filter must keep its input cursor and latest characters visible.");
+    click(browser, frame, "Esc Cancel");
+    const auto valid = browser.render(80, 24);
+    browser.render(40, 10);
+    click(browser, valid, "u Bytes");
+    require(!contains(screen_lines(browser.render(80, 24)), "BYTE INSPECTOR"), "A resize fallback must invalidate the offline browser's old controls.");
+    std::ifstream saved(file.path, std::ios::binary);
+    const string contents((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+    require(contents == data, "Mouse navigation and inspection must preserve every byte of the capture file.");
+}
+
 }
 
 int main() {
@@ -335,4 +388,5 @@ int main() {
     test_analysis_views();
     test_pinned_comparison();
     test_semantic_byte_view();
+    test_mouse_controls_and_large_lists();
 }

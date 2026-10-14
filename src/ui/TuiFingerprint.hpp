@@ -28,6 +28,7 @@ public:
     bool input_active() const;
     const FingerprintFinding* selected_finding() const;
     const FingerprintEvidence* selected_evidence() const;
+    void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
 

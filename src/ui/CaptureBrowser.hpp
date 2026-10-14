@@ -11,6 +11,8 @@ namespace m1tmc {
 class CaptureBrowser {
 public:
     CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options);
+    CaptureBrowser(const CaptureBrowser&) = delete;
+    CaptureBrowser& operator=(const CaptureBrowser&) = delete;
     TerminalView view();
     bool key(unsigned char value);
     void paste(unsigned char value);
@@ -37,6 +39,10 @@ private:
     std::expected<CapturedPacketSnapshot, std::string> selected_snapshot() const;
     void refresh_comparison();
     void escape(std::string_view sequence);
+    void mouse(std::string_view sequence);
+    void scroll_details(int amount);
+    TuiPage page(std::size_t columns, std::size_t rows);
+    ftxui::Element screen_view();
     const CapturedPacket* payload() const;
     CaptureIndex& index;
     CaptureInspectionOptions options;
@@ -71,6 +77,14 @@ private:
     bool detail_view = false;
     bool help_view = false;
     bool statistics_view = false;
+    TuiPage displayed;
+    TuiPageAreas areas;
+    TuiActionBar action_bar;
+    ftxui::Component root;
+    std::size_t render_columns = 0;
+    std::size_t render_rows = 0;
+    bool view_dirty = true;
+    bool drawable = false;
 };
 
 int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& output, std::ostream& errors);

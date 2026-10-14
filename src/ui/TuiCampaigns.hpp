@@ -18,6 +18,7 @@ public:
     void paste(unsigned char value);
     void escape(std::string_view sequence);
     void navigate(int offset);
+    void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns = 120);
 
 private:

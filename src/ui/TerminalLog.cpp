@@ -97,6 +97,7 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log) {
     page.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets"};
     page.message = "Displaying retained lines.";
     const size_t count = tui_panel_rows(page, rows);
+    offset = std::min(offset, frozen.lines.size() > count ? frozen.lines.size() - count : 0);
     const size_t end = frozen.lines.size() - std::min(offset, frozen.lines.size());
     const size_t first = end > count ? end - count : 0;
     page.primary.lines.assign(frozen.lines.begin() + first, frozen.lines.begin() + end);

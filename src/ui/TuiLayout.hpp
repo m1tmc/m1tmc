@@ -1,10 +1,13 @@
 #pragma once
 
 #include <ftxui/component/component_options.hpp>
+#include <ftxui/component/component_base.hpp>
 #include <ftxui/component/mouse.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,13 +24,12 @@ inline constexpr unsigned char TERMINAL_KEY_SAVE = 19;
 inline constexpr unsigned char TERMINAL_KEY_CLEAR = 21;
 inline constexpr unsigned char TERMINAL_KEY_RELOAD = 18;
 inline constexpr std::size_t MINIMUM_TERMINAL_COLUMNS = 80;
-inline constexpr std::size_t MINIMUM_TERMINAL_ROWS = 20;
-inline constexpr std::size_t MINIMUM_WORKSPACE_ROWS = 24;
+inline constexpr std::size_t MINIMUM_TERMINAL_ROWS = 24;
+inline constexpr std::size_t MINIMUM_WORKSPACE_ROWS = MINIMUM_TERMINAL_ROWS;
 inline constexpr std::size_t MAXIMUM_TERMINAL_COLUMNS = 200;
 inline constexpr std::size_t MAXIMUM_TERMINAL_ROWS = 70;
 inline constexpr int TERMINAL_PAGE_STEP = 10;
 inline constexpr int TERMINAL_LIST_BOUNDARY_STEP = 10000;
-
 
 struct TuiAction {
     std::string label;
@@ -42,6 +44,21 @@ struct TuiPanel {
     std::optional<std::size_t> selected;
     std::size_t offset = 0;
     bool wrap = true;
+    bool selectable = false;
+};
+
+struct TuiPanelArea {
+    ftxui::Box box;
+    std::size_t first_row = 0;
+    std::size_t visible_rows = 0;
+    std::size_t maximum_offset = 0;
+    std::optional<std::size_t> row_at(int x, int y) const;
+    std::size_t scroll_offset(int amount) const;
+};
+
+struct TuiPageAreas {
+    TuiPanelArea primary;
+    TuiPanelArea secondary;
 };
 
 struct TuiPage {
@@ -58,14 +75,34 @@ struct TuiPage {
     std::vector<TuiAction> actions;
 };
 
+class TuiActionBar {
+public:
+    explicit TuiActionBar(std::function<void(unsigned char)> activate);
+    TuiActionBar(const TuiActionBar&) = delete;
+    TuiActionBar& operator=(const TuiActionBar&) = delete;
+    void set(const std::vector<TuiAction>& actions);
+    std::size_t rows(std::size_t columns) const;
+    ftxui::Element render(std::size_t columns) const;
+    ftxui::Component component() const;
+
+private:
+    std::function<void(unsigned char)> activate;
+    std::vector<TuiAction> actions;
+    std::vector<std::string> labels;
+    std::vector<ftxui::Component> buttons;
+    ftxui::Component controls;
+};
+
 std::string terminal_text(std::string_view text, std::size_t maximum);
 std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);
 
 std::size_t tui_panel_rows(const TuiPage& page, std::size_t rows);
-ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size_t rows);
-std::string render_tui_page(const TuiPage& page, std::size_t columns, std::size_t rows);
+ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
+std::string render_tui_page(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
+std::size_t tui_button_row_count(const std::vector<std::string>& labels, std::size_t columns);
+ftxui::Element tui_button_rows(const std::vector<ftxui::Component>& buttons, const std::vector<std::string>& labels, std::size_t columns);
 ftxui::Element tui_button_label(const ftxui::EntryState& state, bool selected = false);
 ftxui::ButtonOption tui_button_style();
-std::optional<ftxui::Mouse> decode_terminal_mouse(std::string_view sequence);
+std::optional<ftxui::Mouse> decode_terminal_mouse(std::string_view sequence, std::size_t columns, std::size_t rows, std::size_t top_rows = 0);
 
 }

@@ -506,6 +506,14 @@ void TuiMutations::key(unsigned char value) {
     }
 }
 
+void TuiMutations::scroll_to(size_t offset) {
+    if (inspector.visible) {
+        inspector.scroll_to(offset);
+        return;
+    }
+    detail_offset = offset;
+}
+
 TuiPage TuiMutations::render(size_t rows, size_t columns) {
     refresh_campaign();
     if (inspector.visible) {
@@ -543,6 +551,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     }
     page.primary.title = "CASES";
     page.primary.wrap = false;
+    page.primary.selectable = true;
     page.primary_columns = columns / 3;
     page.primary.selected = selected;
     page.secondary.title = "Mutation details";

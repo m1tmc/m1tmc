@@ -20,6 +20,7 @@ public:
     void navigate(int amount);
     void key(unsigned char value);
     void escape(std::string_view sequence);
+    void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
     std::uint64_t session = 0;
@@ -59,6 +60,7 @@ private:
     std::string message;
     std::size_t cursor = 0;
     std::size_t row_bytes = 8;
+    std::size_t detail_offset = 0;
 };
 
 }

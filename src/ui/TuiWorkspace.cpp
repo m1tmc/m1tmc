@@ -12,22 +12,17 @@
 namespace m1tmc {
 
 using ftxui::Button;
-using ftxui::Component;
 using ftxui::Container::Horizontal;
 using ftxui::Container::Vertical;
 using ftxui::Dimension::Fixed;
 using ftxui::Element;
-using ftxui::Elements;
 using ftxui::Event;
 using ftxui::Mouse;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
-using ftxui::dim;
 using ftxui::flex;
-using ftxui::hbox;
 using ftxui::separator;
-using ftxui::text;
 using ftxui::vbox;
 using std::array;
 using std::min;
@@ -48,7 +43,7 @@ constexpr size_t MAXIMUM_NAME_FILTER_CHARACTERS = 64;
 TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
     InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs)
     : sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs),
-      repeater(move(drafts)), intercept(move(interception)), scripts(move(scripts)) {
+      repeater(move(drafts)), intercept(move(interception)), scripts(move(scripts)), action_bar([this](unsigned char value) { key(value); }) {
     build_controls();
 }
 
@@ -240,7 +235,7 @@ void TuiWorkspace::navigate(int offset) {
             intercept.scroll(offset);
             break;
         case Page::Scripts:
-            scripts.escape(offset < 0 ? "\x1b[A" : "\x1b[B");
+            scripts.navigate(offset);
             break;
         case Page::Entities:
             entities.navigate(offset);
@@ -615,6 +610,10 @@ bool TuiWorkspace::key(unsigned char value) {
         edit_active_input(value);
         return false;
     }
+    if (value == '{' || value == '}') {
+        scroll_details(value == '{' ? -5 : 5);
+        return false;
+    }
     if (value == 'q') {
         return true;
     }
@@ -747,6 +746,11 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     if (page != Page::Intercept && !held.empty()) {
         result.status.insert(result.status.begin(), held);
     }
+    if (!result.secondary.title.empty() && !input_active()) {
+        result.secondary.title += " | { } scroll";
+    } else if (result.primary.wrap && !result.primary.selectable && !input_active()) {
+        result.primary.title += " | { } scroll";
+    }
     if (!help && !input_active() && page != Page::Status) {
         result.actions.push_back({"? Help", '?'});
     }
@@ -756,130 +760,109 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
 void TuiWorkspace::build_controls() {
     constexpr array<string_view, 9> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
     for (size_t index = 0; index < labels.size(); ++index) {
-        navigation_labels.push_back(string(labels[index]) + "  ");
+        navigation_labels.push_back(string(labels[index]));
         auto style = tui_button_style();
         style.transform = [this, index](const ftxui::EntryState& state) {
-            auto label = state;
-            const bool selected = static_cast<size_t>(page) == index;
-            label.label = ' ' + state.label + ' ';
-            if (selected) {
-                label.label = '[' + state.label + ']';
-            }
-            return tui_button_label(label, selected);
+            return tui_button_label(state, static_cast<size_t>(page) == index);
         };
         navigation_buttons.push_back(Button(string(labels[index]), [this, index] {
             select_page(static_cast<Page>(index));
         }, style));
     }
     navigation_controls = Horizontal(navigation_buttons);
-    action_controls = Horizontal({});
-    auto controls = Vertical({navigation_controls, action_controls});
+    auto controls = Vertical({navigation_controls, action_bar.component()});
     root = Renderer(controls, [this] {
         return screen_view();
     });
 }
 
-void TuiWorkspace::update_actions() {
-    if (displayed_actions == displayed.actions) {
+void TuiWorkspace::scroll_details_to(size_t offset) {
+    if (mutations.visible) {
+        mutations.scroll_to(offset);
+    } else if (inspector.visible) {
+        inspector.scroll_to(offset);
+    } else {
+        switch (page) {
+            case Page::Packets: model.detail_offset = offset; break;
+            case Page::Repeater: repeater.scroll_to(offset); break;
+            case Page::Intercept: intercept.scroll_to(offset); break;
+            case Page::Entities: entities.scroll_to(offset); break;
+            case Page::Server: fingerprint.scroll_to(offset); break;
+            case Page::Campaigns: campaigns.scroll_to(offset); break;
+            default: break;
+        }
+    }
+}
+
+void TuiWorkspace::scroll_details(int amount) {
+    const auto& area = displayed.secondary.title.empty() ? areas.primary : areas.secondary;
+    if (input_active() || area.visible_rows == 0) {
         return;
     }
-    displayed_actions = displayed.actions;
-    action_buttons.clear();
-    action_labels.clear();
-    action_controls->DetachAllChildren();
-    for (const auto& action : displayed_actions) {
-        Component button;
-        if (action.enabled) {
-            button = Button(action.label, [this, key_value = action.key] {
-                key(key_value);
-            }, tui_button_style());
-        } else {
-            button = Renderer([label = action.label] {
-                return text(' ' + label + ' ') | dim;
-            });
+    if (help || page == Page::Status) {
+        info_offset = area.scroll_offset(amount);
+    } else {
+        scroll_details_to(area.scroll_offset(amount));
+        if (page == Page::Packets) {
+            model.paused = true;
         }
-        action_buttons.push_back(button);
-        action_labels.push_back(action.label);
-        action_controls->Add(button);
     }
-}
-
-size_t TuiWorkspace::button_row_count(const vector<string>& labels) const {
-    if (labels.empty()) {
-        return 0;
-    }
-    size_t count = 1;
-    size_t width = 0;
-    for (const auto& label : labels) {
-        const size_t button_width = label.size() + 2;
-        if (width && width + button_width > render_columns) {
-            ++count;
-            width = 0;
-        }
-        width += button_width;
-    }
-    return count;
-}
-
-Element TuiWorkspace::button_rows(const vector<Component>& buttons, const vector<string>& labels) const {
-    Elements rows;
-    Elements current;
-    size_t width = 0;
-    for (size_t index = 0; index < buttons.size(); ++index) {
-        const size_t button_width = labels[index].size() + 2;
-        if (width && width + button_width > render_columns) {
-            rows.push_back(hbox(current));
-            current.clear();
-            width = 0;
-        }
-        current.push_back(buttons[index]->Render());
-        width += button_width;
-    }
-    if (!current.empty()) {
-        rows.push_back(hbox(current));
-    }
-    return vbox(rows);
+    view_dirty = true;
 }
 
 Element TuiWorkspace::screen_view() {
-    const size_t navigation_rows = button_row_count(navigation_labels) + 1;
-    const size_t action_rows = button_row_count(action_labels) + 1;
+    const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1;
+    const size_t action_rows = action_bar.rows(render_columns) + 1;
     const size_t reserved = navigation_rows + action_rows;
     const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
-    return vbox({button_rows(navigation_buttons, navigation_labels), separator(),
-        tui_page_body(displayed, render_columns, content_rows) | flex,
-        separator(), button_rows(action_buttons, action_labels)});
+    return vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator(),
+        tui_page_body(displayed, render_columns, content_rows, &areas) | flex,
+        separator(), action_bar.render(render_columns)});
 }
 
-string TuiWorkspace::render(size_t columns, size_t rows) {
+string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     drawable = false;
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
         return "m1tmc: terminal must be at least 80 columns x 24 rows.\r\nResize the terminal, or press Ctrl+D to quit.";
     }
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     rows = min(rows, MAXIMUM_TERMINAL_ROWS);
+    if (top_rows >= rows) {
+        return "Resize the terminal to show the Workbench.";
+    }
+    rows -= top_rows;
     if (render_columns != columns || render_rows != rows) {
         view_dirty = true;
         render_columns = columns;
         render_rows = rows;
     }
     if (view_dirty) {
-        const size_t navigation_rows = button_row_count(navigation_labels) + 1;
-        const size_t previous_action_rows = button_row_count(action_labels) + 1;
+        const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1;
+        const size_t previous_action_rows = action_bar.rows(render_columns) + 1;
         const size_t reserved = navigation_rows + previous_action_rows;
         const size_t content_rows = rows > reserved ? rows - reserved : 1;
         displayed = active_view(content_rows, columns);
-        update_actions();
-        const size_t current_action_rows = button_row_count(action_labels) + 1;
+        action_bar.set(displayed.actions);
+        const size_t current_action_rows = action_bar.rows(render_columns) + 1;
         if (current_action_rows != previous_action_rows) {
             const size_t current_reserved = navigation_rows + current_action_rows;
             displayed = active_view(rows > current_reserved ? rows - current_reserved : 1, columns);
-            update_actions();
+            action_bar.set(displayed.actions);
         }
         view_dirty = false;
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
+    if (!displayed.secondary.title.empty()) {
+        scroll_details_to(areas.secondary.first_row);
+        displayed.secondary.offset = areas.secondary.first_row;
+    } else if (help || page == Page::Status) {
+        info_offset = areas.primary.first_row;
+        displayed.primary.offset = info_offset;
+    } else if (displayed.primary.wrap && !displayed.primary.selectable) {
+        scroll_details_to(areas.primary.first_row);
+        displayed.primary.offset = areas.primary.first_row;
+    }
     drawable = true;
     return screen.ToString();
 }
@@ -888,23 +871,32 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (!drawable) {
         return;
     }
-    auto mouse = decode_terminal_mouse(sequence);
+    auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows, top_rows);
     if (!mouse) {
         return;
     }
-    mouse->y -= static_cast<int>(top_rows);
-    if (mouse->x >= static_cast<int>(render_columns) || mouse->y < 0 || mouse->y >= static_cast<int>(render_rows)) {
-        if (mouse->motion != Mouse::Moved) {
+    if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
+        if (mouse->motion != Mouse::Pressed || input_active() || view_dirty) {
             return;
         }
-        mouse->x = -1;
-        mouse->y = -1;
-    }
-    if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
-        if (!input_active()) {
-            navigate(mouse->button == Mouse::WheelUp ? -1 : 1);
+        const int amount = mouse->button == Mouse::WheelUp ? -1 : 1;
+        if (areas.secondary.box.Contain(mouse->x, mouse->y) && areas.secondary.visible_rows > 0) {
+            scroll_details(amount);
+        } else if (areas.primary.box.Contain(mouse->x, mouse->y) && areas.primary.visible_rows > 0) {
+            if (displayed.primary.wrap && !displayed.primary.selectable) {
+                scroll_details(amount);
+            } else {
+                navigate(amount);
+            }
         }
         return;
+    }
+    if (mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !input_active() && !view_dirty && displayed.primary.selectable && displayed.primary.selected) {
+        const auto row = areas.primary.row_at(mouse->x, mouse->y);
+        if (row) {
+            navigate(static_cast<int>(*row) - static_cast<int>(*displayed.primary.selected));
+            return;
+        }
     }
     root->OnEvent(Event::Mouse(sequence, *mouse));
 }

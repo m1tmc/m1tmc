@@ -233,6 +233,14 @@ void TuiCampaigns::key(unsigned char value) {
     }
 }
 
+void TuiCampaigns::scroll_to(size_t offset) {
+    if (inspector.visible) {
+        inspector.scroll_to(offset);
+        return;
+    }
+    detail_offset = offset;
+}
+
 TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     if (inspector.visible) {
         return inspector.render(rows, columns);
@@ -243,6 +251,7 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     string detail = "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
     page.primary.title = "Saved files";
     page.primary.wrap = false;
+    page.primary.selectable = true;
     page.primary.selected = selected;
     if (view == View::Files) {
         for (const auto& file : files) {

@@ -29,7 +29,7 @@ public:
     void mouse(std::string_view sequence, std::size_t top_rows = 0);
     void back();
     void navigate(int offset);
-    std::string render(std::size_t columns, std::size_t rows);
+    std::string render(std::size_t columns, std::size_t rows, std::size_t top_rows = 0);
 
 private:
     enum class Page {
@@ -56,10 +56,9 @@ private:
     TuiPage render_info(std::size_t rows, std::size_t columns);
     TuiPage active_view(std::size_t rows, std::size_t columns);
     void build_controls();
-    void update_actions();
+    void scroll_details(int amount);
+    void scroll_details_to(std::size_t offset);
     ftxui::Element screen_view();
-    ftxui::Element button_rows(const std::vector<ftxui::Component>& buttons, const std::vector<std::string>& labels) const;
-    std::size_t button_row_count(const std::vector<std::string>& labels) const;
     SessionReader sessions;
     HistorySnapshotReader history;
     DraftWorkspaceAccess drafts;
@@ -82,13 +81,11 @@ private:
     std::string filter_text;
     std::string notice;
     TuiPage displayed;
-    std::vector<TuiAction> displayed_actions;
-    std::vector<std::string> action_labels;
+    TuiPageAreas areas;
+    TuiActionBar action_bar;
     std::vector<std::string> navigation_labels;
     std::vector<ftxui::Component> navigation_buttons;
-    std::vector<ftxui::Component> action_buttons;
     ftxui::Component navigation_controls;
-    ftxui::Component action_controls;
     ftxui::Component root;
     std::size_t render_columns = 0;
     std::size_t render_rows = 0;

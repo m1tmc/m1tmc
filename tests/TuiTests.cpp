@@ -1061,6 +1061,27 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
 
 }
 
+void test_script_page_navigation() {
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-pages-" + std::to_string(getpid()));
+    std::filesystem::create_directories(directory);
+    for (int index = 100; index < 125; ++index) {
+        std::ofstream file(directory / ("script-" + std::to_string(index) + ".m1t"));
+        file << "protocol 772\n";
+    }
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory;
+    m1tmc::TuiScripts scripts(access);
+    scripts.open(1);
+    scripts.escape("\x1b[6~");
+    scripts.key('\r');
+    require(contains_line(render_test_page(scripts.render(24, 120), 120, 24), "script-110.m1t"), "PgDn must move by a page of saved scripts rather than one row.");
+    scripts.key('f');
+    scripts.escape("\x1b[5~");
+    scripts.key('\r');
+    require(contains_line(render_test_page(scripts.render(24, 120), 120, 24), "script-100.m1t"), "PgUp must return by the same page size.");
+    std::filesystem::remove_all(directory);
+}
+
 void test_script_workspace() {
     const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
@@ -1179,6 +1200,7 @@ int main(int count, char** arguments) {
         run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations");
     } else {
         test_script_workspace();
+        test_script_page_navigation();
         test_model();
         test_repeater();
         test_analysis_filters_and_bookmarks();

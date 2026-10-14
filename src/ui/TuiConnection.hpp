@@ -17,6 +17,7 @@ public:
     explicit TuiConnection(ProxyConnectionAccess access);
     void refresh();
     bool workspace_visible() const;
+    bool quit_requested() const;
     void home();
     void configure();
     void stop();

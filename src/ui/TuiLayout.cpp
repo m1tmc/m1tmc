@@ -1,21 +1,27 @@
 #include "ui/TuiLayout.hpp"
 
+#include <ftxui/component/component.hpp>
 #include <ftxui/screen/screen.hpp>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <utility>
 
 namespace m1tmc {
 
 using ftxui::ButtonOption;
+using ftxui::Button;
+using ftxui::Component;
 using ftxui::Color;
+using ftxui::Container::Horizontal;
 using ftxui::Dimension::Fixed;
 using ftxui::Element;
 using ftxui::Elements;
 using ftxui::EntryState;
 using ftxui::Mouse;
 using ftxui::Render;
+using ftxui::Renderer;
 using ftxui::Screen;
 using ftxui::bold;
 using ftxui::color;
@@ -24,12 +30,14 @@ using ftxui::flex;
 using ftxui::filler;
 using ftxui::hbox;
 using ftxui::inverted;
+using ftxui::reflect;
 using ftxui::size;
 using ftxui::text;
 using ftxui::vbox;
 using ftxui::window;
 using std::array;
 using std::min;
+using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -50,18 +58,21 @@ constexpr int MOUSE_WHEEL_FLAG = 0x40;
 constexpr int MOUSE_WHEEL_DIRECTION_FLAG = 0x01;
 const auto ACCENT = Color::CyanLight;
 
-Element panel_view(const TuiPanel& panel, size_t columns, size_t rows) {
+Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area) {
     const size_t width = std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
-    vector<string> lines;
-    for (const auto& line : panel.lines) {
-        const auto safe = terminal_text(line, MAXIMUM_PANEL_LINE_CHARACTERS);
-        if (!panel.wrap || safe.empty()) {
-            lines.push_back(safe);
-        } else {
-            const auto wrapped = wrap_terminal_lines(safe, width);
-            lines.insert(lines.end(), wrapped.begin(), wrapped.end());
+    vector<string> wrapped;
+    if (panel.wrap) {
+        for (const auto& line : panel.lines) {
+            const auto safe = terminal_text(line, MAXIMUM_PANEL_LINE_CHARACTERS);
+            if (safe.empty()) {
+                wrapped.emplace_back();
+            } else {
+                const auto parts = wrap_terminal_lines(safe, width);
+                wrapped.insert(wrapped.end(), parts.begin(), parts.end());
+            }
         }
     }
+    const auto& lines = panel.wrap ? wrapped : panel.lines;
     const size_t visible = std::max(size_t{1}, rows);
     size_t first = min(panel.offset, lines.size() > visible ? lines.size() - visible : 0);
     if (panel.selected && *panel.selected >= visible) {
@@ -79,10 +90,32 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows) {
         content.push_back(text("No entries.") | dim);
     }
     content.push_back(filler());
+    auto body = vbox(content);
+    if (area) {
+        area->first_row = first;
+        area->visible_rows = min(visible, lines.size() > first ? lines.size() - first : 0);
+        area->maximum_offset = lines.size() > visible ? lines.size() - visible : 0;
+        body = body | reflect(area->box);
+    }
     auto title = text(terminal_text(panel.title, width)) | bold | color(ACCENT);
-    return window(title, vbox(content)) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
+    return window(title, body) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
 }
 
+}
+
+optional<size_t> TuiPanelArea::row_at(int x, int y) const {
+    if (!box.Contain(x, y) || visible_rows == 0) {
+        return {};
+    }
+    const auto row = static_cast<size_t>(y - box.y_min);
+    if (row >= visible_rows) {
+        return {};
+    }
+    return first_row + row;
+}
+
+size_t TuiPanelArea::scroll_offset(int amount) const {
+    return static_cast<size_t>(std::clamp(static_cast<long long>(first_row) + amount, 0LL, static_cast<long long>(maximum_offset)));
 }
 
 string terminal_text(string_view text, size_t maximum) {
@@ -131,7 +164,14 @@ size_t tui_panel_rows(const TuiPage& page, size_t rows) {
     return rows - reserved;
 }
 
-Element tui_page_body(const TuiPage& page, size_t columns, size_t rows) {
+Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageAreas* areas) {
+    TuiPanelArea* primary_area = nullptr;
+    TuiPanelArea* secondary_area = nullptr;
+    if (areas) {
+        *areas = {};
+        primary_area = &areas->primary;
+        secondary_area = &areas->secondary;
+    }
     Elements content{text(terminal_text(page.title, columns)) | bold | color(ACCENT)};
     for (const auto& line : page.status) {
         content.push_back(text(terminal_text(line, columns)) | dim);
@@ -144,18 +184,18 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows) {
             primary_rows = panel_rows / 2;
         }
         primary_rows = std::clamp(primary_rows, size_t{1}, std::max(size_t{1}, panel_rows - 1));
-        auto primary = panel_view(page.primary, columns, primary_rows) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(primary_rows + PANEL_BORDER_ROWS));
-        content.push_back(vbox({primary, panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows))}) | flex);
+        auto primary = panel_view(page.primary, columns, primary_rows, primary_area) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(primary_rows + PANEL_BORDER_ROWS));
+        content.push_back(vbox({primary, panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows), secondary_area)}) | flex);
     } else if (split) {
         size_t primary_columns = page.primary_columns;
         if (primary_columns == 0) {
             primary_columns = columns / 2;
         }
         primary_columns = min(primary_columns, columns / 2 + columns / 4);
-        content.push_back(hbox({panel_view(page.primary, primary_columns, panel_rows),
-            panel_view(page.secondary, columns - primary_columns, panel_rows)}) | flex);
+        content.push_back(hbox({panel_view(page.primary, primary_columns, panel_rows, primary_area),
+            panel_view(page.secondary, columns - primary_columns, panel_rows, secondary_area)}) | flex);
     } else {
-        content.push_back(panel_view(page.primary, columns, panel_rows) | flex);
+        content.push_back(panel_view(page.primary, columns, panel_rows, primary_area) | flex);
     }
     if (!page.message.empty()) {
         content.push_back(text(terminal_text(page.message, columns)) | color(Color::YellowLight));
@@ -169,7 +209,10 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows) {
     return vbox(content);
 }
 
-string render_tui_page(const TuiPage& page, size_t columns, size_t rows) {
+string render_tui_page(const TuiPage& page, size_t columns, size_t rows, TuiPageAreas* areas) {
+    if (areas) {
+        *areas = {};
+    }
     if (columns < MINIMUM_TERMINAL_COLUMNS - 1 || rows < MINIMUM_TERMINAL_ROWS) {
         return "Resize the terminal to at least 80 columns x 24 rows.";
     }
@@ -179,12 +222,16 @@ string render_tui_page(const TuiPage& page, size_t columns, size_t rows) {
         return {};
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
-    Render(screen, tui_page_body(page, columns, rows));
+    Render(screen, tui_page_body(page, columns, rows, areas));
     return screen.ToString();
 }
 
 Element tui_button_label(const EntryState& state, bool selected) {
-    auto label = text(" " + state.label + " ");
+    string contents = " " + state.label + " ";
+    if (selected) {
+        contents = '[' + state.label + ']';
+    }
+    auto label = text(contents);
     if (state.focused) {
         return label | bold | inverted;
     }
@@ -202,7 +249,86 @@ ButtonOption tui_button_style() {
     return style;
 }
 
-optional<Mouse> decode_terminal_mouse(string_view sequence) {
+size_t tui_button_row_count(const vector<string>& labels, size_t columns) {
+    if (labels.empty()) {
+        return 0;
+    }
+    size_t count = 1;
+    size_t width = 0;
+    for (const auto& label : labels) {
+        const size_t button_width = label.size() + 2;
+        if (width && width + button_width > columns) {
+            ++count;
+            width = 0;
+        }
+        width += button_width;
+    }
+    return count;
+}
+
+Element tui_button_rows(const vector<Component>& buttons, const vector<string>& labels, size_t columns) {
+    Elements rows;
+    Elements current;
+    size_t width = 0;
+    for (size_t index = 0; index < buttons.size(); ++index) {
+        const size_t button_width = labels[index].size() + 2;
+        if (width && width + button_width > columns) {
+            rows.push_back(hbox(current));
+            current.clear();
+            width = 0;
+        }
+        current.push_back(buttons[index]->Render());
+        width += button_width;
+    }
+    if (!current.empty()) {
+        rows.push_back(hbox(current));
+    }
+    return vbox(rows);
+}
+
+TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(move(activate)), controls(Horizontal({})) {}
+
+void TuiActionBar::set(const vector<TuiAction>& next) {
+    if (actions == next) {
+        return;
+    }
+    actions = next;
+    buttons.clear();
+    labels.clear();
+    controls->DetachAllChildren();
+    for (const auto& action : actions) {
+        Component button;
+        if (action.enabled) {
+            button = Button(action.label, [this, value = action.key] {
+                activate(value);
+            }, tui_button_style());
+        } else {
+            button = Renderer([label = action.label] {
+                return text(' ' + label + ' ') | dim;
+            });
+        }
+        buttons.push_back(button);
+        labels.push_back(action.label);
+        controls->Add(button);
+    }
+}
+
+size_t TuiActionBar::rows(size_t columns) const {
+    return tui_button_row_count(labels, columns);
+}
+
+Element TuiActionBar::render(size_t columns) const {
+    return tui_button_rows(buttons, labels, columns);
+}
+
+Component TuiActionBar::component() const {
+    return controls;
+}
+
+optional<Mouse> decode_terminal_mouse(string_view sequence, size_t columns, size_t rows, size_t top_rows) {
+    if (columns == 0 || rows == 0) {
+        return {};
+    }
     if (!sequence.starts_with("\x1b[<") || (!sequence.ends_with('M') && !sequence.ends_with('m'))) {
         return {};
     }
@@ -248,7 +374,14 @@ optional<Mouse> decode_terminal_mouse(string_view sequence) {
     mouse.meta = flags & MOUSE_META_FLAG;
     mouse.control = flags & MOUSE_CONTROL_FLAG;
     mouse.x = values[1] - 1;
-    mouse.y = values[2] - 1;
+    mouse.y = values[2] - 1 - static_cast<int>(top_rows);
+    if (mouse.x >= static_cast<int>(columns) || mouse.y < 0 || mouse.y >= static_cast<int>(rows)) {
+        if (mouse.motion != Mouse::Moved) {
+            return {};
+        }
+        mouse.x = -1;
+        mouse.y = -1;
+    }
     return mouse;
 }
 

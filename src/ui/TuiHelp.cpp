@@ -9,6 +9,8 @@ vector<string> TuiWorkspace::help_lines() const {
     vector<string> lines{
         "Esc cancels an edit first; otherwise it returns to packets.",
         "? closes help. q or Ctrl+D quits; Ctrl+C stops the proxy.",
+        "Mouse: click data rows to select; wheel scrolls the pane under the pointer.",
+        "{ / } scroll details without changing the selected packet or field.",
         ""
     };
     if (mutations.visible) {

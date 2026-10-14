@@ -44,7 +44,6 @@ using std::size_t;
 using std::streambuf;
 using std::string;
 using std::string_view;
-using std::to_string;
 using std::unique_ptr;
 
 namespace {
@@ -327,15 +326,13 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         } else if (view.render) {
             contents += view.render(size.ws_col, size.ws_row);
         } else {
-            size_t workspace_rows = size.ws_row;
+            const size_t top_rows = connection ? TuiConnection::NAVIGATION_ROWS : 0;
             if (connection) {
                 contents += connection->render_navigation(columns) + "\r\n";
-                workspace_rows = size.ws_row > TuiConnection::NAVIGATION_ROWS ? size.ws_row - TuiConnection::NAVIGATION_ROWS : 0;
             }
-            const auto workspace_frame = workspace->render(size.ws_col, workspace_rows);
-            if (workspace_rows < MINIMUM_WORKSPACE_ROWS) {
-                const size_t minimum_rows = MINIMUM_WORKSPACE_ROWS + (connection ? TuiConnection::NAVIGATION_ROWS : 0);
-                contents += "Workbench needs at least 80 columns x " + to_string(minimum_rows) + " rows.\r\nResize the terminal or press F10 for Home.";
+            const auto workspace_frame = workspace->render(size.ws_col, size.ws_row, top_rows);
+            if (size.ws_row < MINIMUM_WORKSPACE_ROWS || size.ws_col < MINIMUM_TERMINAL_COLUMNS) {
+                contents += "Workbench needs at least 80 columns x 24 rows.\r\nResize the terminal or press F10 for Home.";
             } else {
                 contents += workspace_frame;
             }
@@ -368,6 +365,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         expire_escape();
         if (connection) {
             connection->refresh();
+            if (connection->quit_requested()) {
+                context.stop();
+                return;
+            }
         }
         const auto now = steady_clock::now();
         const bool workspace_visible = !connection || connection->workspace_visible();

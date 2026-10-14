@@ -469,6 +469,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.status.push_back("Origin " + string(filter_origin(filter)) + " | size " + filter_size(filter) + " | hidden " + to_string(filter.excluded.size()) + " | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped));
     page.primary.title = bookmarks_only ? "BOOKMARKS" : "PACKETS";
     page.primary.wrap = false;
+    page.primary.selectable = true;
     page.primary.selected = selected;
     for (size_t index = 0; index < history.entries.size(); ++index) {
         page.primary.lines.push_back(packet_row(history.entries[index], index == selected));

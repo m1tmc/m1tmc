@@ -486,17 +486,14 @@ void TuiConnection::paste(unsigned char value) {
     }
 }
 
+bool TuiConnection::quit_requested() const {
+    return quit;
+}
+
 void TuiConnection::mouse_event(string_view sequence) {
-    auto mouse = decode_terminal_mouse(sequence);
-    if (!mouse || mouse_columns == 0 || mouse_rows == 0) {
+    auto mouse = decode_terminal_mouse(sequence, mouse_columns, mouse_rows);
+    if (!mouse) {
         return;
-    }
-    if (mouse->x >= static_cast<int>(mouse_columns) || mouse->y >= static_cast<int>(mouse_rows)) {
-        if (mouse->motion != Mouse::Moved) {
-            return;
-        }
-        mouse->x = -1;
-        mouse->y = -1;
     }
     root->OnEvent(Event::Mouse(sequence, *mouse));
 }

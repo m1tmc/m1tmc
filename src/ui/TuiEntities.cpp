@@ -517,13 +517,25 @@ vector<string> TuiEntities::details() const {
     return lines;
 }
 
+void TuiEntities::scroll_to(size_t offset) {
+    if (inspector.visible) {
+        inspector.scroll_to(offset);
+        return;
+    }
+    detail_offset = offset;
+}
+
 TuiPage TuiEntities::render(size_t rows, size_t columns) {
     if (inspector.visible) {
         auto page = inspector.render(rows, columns);
         page.shortcuts = {"u/b packet details | n create draft | Esc packets | Read-only original"};
         page.actions.push_back({"n Draft", 'n'});
         if (!message.empty()) {
-            page.message = message;
+            if (packet_view) {
+        page.primary = page.secondary;
+        page.secondary = {};
+    }
+    page.message = message;
         }
         return page;
     }
@@ -539,6 +551,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     }
     page.primary.title = history_id ? "Entity events" : "Entity lifetimes";
     page.primary.wrap = false;
+    page.primary.selectable = true;
     page.primary.selected = history_id ? event_index : selected;
     page.primary_columns = min(columns / 3, size_t{60});
     if (history_id) {

@@ -34,6 +34,8 @@ constexpr int INSPECTOR_PAGE_BYTES = 256;
 constexpr size_t WIDE_DRAFT_COLUMNS = 120;
 constexpr size_t WIDE_PACKET_COLUMNS = 100;
 constexpr size_t MINIMUM_HEX_ROWS = 2;
+constexpr size_t COMPACT_INSPECTOR_ROWS = 28;
+constexpr size_t WIDE_COMPARISON_COLUMNS = 80;
 
 string hex_byte(unsigned int value) {
     constexpr char digits[] = "0123456789abcdef";
@@ -113,6 +115,7 @@ bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& sourc
 }
 
 void TuiByteInspector::close() {
+    detail_offset = 0;
     visible = false;
     field_mode = false;
     comparing = false;
@@ -341,6 +344,7 @@ void TuiByteInspector::edit_key(unsigned char value) {
 }
 
 void TuiByteInspector::key(unsigned char value) {
+    detail_offset = 0;
     if (editing) {
         edit_key(value);
         return;
@@ -540,19 +544,27 @@ vector<string> TuiByteInspector::detail_panel(const vector<size_t>& overlaps, si
             }
         }
     } else {
+        if (field_mode && selected_field < fields.fields.size()) {
+            const auto& field = fields.fields[selected_field];
+            panel.push_back("Fields: " + to_string(selected_field + 1) + '/' + to_string(fields.fields.size()) + " | arrows/jk select; hex follows the field");
+            panel.push_back("> " + field.path + " = " + field.value + " [@" + to_string(field.offset) + '+' + to_string(field.length) + ']');
+            const auto details = field_details(field);
+            panel.insert(panel.end(), details.begin(), details.end());
+            return panel;
+        }
         const auto rows = min(size_t{5}, (screen_rows - 10) / 3);
         const auto& indices = overlaps;
-        panel.push_back(field_mode ? "Fields: " + to_string(selected_field + 1) + "/" + to_string(fields.fields.size()) + " | arrows/jk select; hex follows the field" : "Fields overlapping selection: " + to_string(overlaps.size()) + " | n/p choose overlap; f follows its bytes");
-        const auto current = field_mode ? selected_field : static_cast<size_t>(std::find(indices.begin(), indices.end(), selected_field) - indices.begin());
-        const auto count = field_mode ? fields.fields.size() : indices.size();
+        panel.push_back("Fields overlapping selection: " + to_string(overlaps.size()) + " | n/p choose overlap; f follows its bytes");
+        const auto current = static_cast<size_t>(std::find(indices.begin(), indices.end(), selected_field) - indices.begin());
+        const auto count = indices.size();
         const auto first = current >= rows ? current - rows + 1 : 0;
         for (size_t row = 0; row < rows && first + row < count; ++row) {
-            const auto index = field_mode ? first + row : indices[first + row];
+            const auto index = indices[first + row];
             const auto& field = fields.fields[index];
             panel.push_back(string(index == selected_field ? "> " : "  ") + field.path + " = " + field.value + " [@" + to_string(field.offset) + "+" + to_string(field.length) + "]");
         }
         if (first || first + rows < count) {
-            panel.push_back("More fields available; use " + string(field_mode ? "j/k or PgUp/PgDn." : "n/p to cycle all overlaps."));
+            panel.push_back("More fields available; use n/p to cycle all overlaps.");
         }
         if (selected_field < fields.fields.size()) {
             auto details = field_details(fields.fields[selected_field]);
@@ -663,6 +675,10 @@ void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selecte
     page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
 }
 
+void TuiByteInspector::scroll_to(size_t offset) {
+    detail_offset = offset;
+}
+
 TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
     TuiPage page;
     const size_t extent = payload_extent();
@@ -673,18 +689,26 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
     render_footer(page, columns, selected_bytes);
     constexpr size_t HORIZONTAL_INSPECTOR_COLUMNS = 140;
     page.stacked = columns < HORIZONTAL_INSPECTOR_COLUMNS;
+    const bool compact = page.stacked && rows < COMPACT_INSPECTOR_ROWS;
     const size_t hex_columns = page.stacked ? columns : columns / 2;
     const size_t wide_columns = draft ? WIDE_DRAFT_COLUMNS : WIDE_PACKET_COLUMNS;
     row_bytes = hex_columns >= wide_columns && !comparing ? 16 : 8;
+    if (comparing && hex_columns < WIDE_COMPARISON_COLUMNS) {
+        row_bytes = 4;
+    }
     page.primary.title = comparing ? "Original and edited bytes" : "Hex and ASCII";
     page.primary.wrap = false;
     page.secondary.title = field_mode ? "Decoded field" : "Selection details";
+    page.secondary.offset = detail_offset;
     page.primary_columns = columns / 2;
     const size_t detail_columns = page.stacked ? columns : columns - page.primary_columns;
     page.secondary.lines = detail_panel(overlaps, selected_bytes, detail_columns > 2 ? detail_columns - 2 : 1, std::max(rows, size_t{MINIMUM_TERMINAL_ROWS}));
+    if (compact) {
+        page.stacked = false;
+    }
     const size_t content_rows = tui_panel_rows(page, rows);
     size_t hex_rows = content_rows;
-    if (page.stacked) {
+    if (page.stacked || compact) {
         size_t detail_rows = 0;
         const size_t detail_width = detail_columns > 2 ? detail_columns - 2 : 1;
         for (const auto& line : page.secondary.lines) {
@@ -711,6 +735,13 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
     }
     if (!page.primary.lines.empty()) {
         page.primary.selected = current_row - first_row;
+    }
+    if (compact) {
+        page.primary.title += " | " + page.secondary.title;
+        page.primary.lines.insert(page.primary.lines.end(), page.secondary.lines.begin(), page.secondary.lines.end());
+        page.primary.offset = detail_offset;
+        page.primary.wrap = true;
+        page.secondary = {};
     }
     return page;
 }

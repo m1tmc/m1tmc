@@ -376,11 +376,77 @@ void test_mouse_navigation_and_actions() {
     require(fixture.sends == 1, "A resize fallback must invalidate old button hit boxes.");
 }
 
+void test_small_terminal_and_row_selection() {
+    Fixture fixture;
+    fixture.history.record(packet(2, 1));
+    fixture.history.record(packet(3, 2));
+    auto ui = fixture.workspace();
+    ui.refresh();
+    const auto small = screen_lines(ui.render(80, 24, 2));
+    assert_layout(small, 22, 80);
+    require(small.size() == 22 && contains(small, "F9 Runs") && contains(small, "n Draft"), "An 80x24 terminal must retain workspace navigation and actions below the two-row header.");
+    const auto wide = ui.render(120, 30);
+    require(screen_lines(wide).front().contains("F9 Runs"), "All nine tabs must fit one row in a 120-column terminal.");
+    ui.mouse(mouse_at(wide, "1 c2s", 35));
+    require(fixture.drafts.snapshot().empty(), "Hovering a packet row must only change its presentation.");
+    click(ui, ui.render(120, 30), "1 c2s");
+    const auto selected = ui.render(120, 30);
+    require(contains(screen_lines(selected), "#1 | c2s"), "Clicking a packet row must inspect that exact original packet.");
+    click(ui, selected, "n Draft");
+    require(fixture.drafts.snapshot().size() == 1 && fixture.drafts.find(1)->source_sequence == 1 && fixture.sends == 0, "Draft creation must use the mouse-selected packet and send nothing.");
+}
+
+void test_pane_scrolling_and_boundaries() {
+    Fixture fixture;
+    auto opaque = packet(2, 0);
+    opaque.original.identifier = 32767;
+    opaque.original.payload.assign(512, std::byte{0x41});
+    fixture.history.record(opaque);
+    auto ui = fixture.workspace();
+    ui.refresh();
+    auto frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "#2 | c2s"), "The newest retained packet must initially be selected.");
+    ui.mouse(mouse_at(frame, "Name:", 65));
+    auto scrolled = ui.render(80, 24);
+    require(scrolled != frame && !contains(screen_lines(scrolled), "#2 | c2s") && contains(screen_lines(scrolled), "> 2 c2s"), "Wheeling over details must scroll their text and preserve packet selection.");
+    for (int step = 0; step < 40; ++step) {
+        ui.key('}');
+        scrolled = ui.render(80, 24);
+    }
+    ui.key('{');
+    frame = ui.render(80, 24);
+    require(frame != scrolled, "Scrolling back from the bottom must respond immediately without accumulated overscroll.");
+    const auto wheel = mouse_at(frame, "> 2 c2s", 65);
+    auto release = wheel;
+    release.back() = 'm';
+    ui.mouse(release);
+    require(ui.render(80, 24) == frame, "Wheel releases must not move a selection.");
+    ui.mouse(mouse_at(frame, "F1 Packets", 65));
+    require(ui.render(80, 24) == frame, "Wheeling over navigation must not scroll a hidden pane.");
+    ui.key('u');
+    frame = ui.render(80, 24, 2);
+    for (int step = 0; step < 20; ++step) {
+        ui.key('}');
+        frame = ui.render(80, 24, 2);
+    }
+    require(contains(screen_lines(frame), "ASCII (. = non-printable): AAAAAAAA"), "Every byte interpretation must remain reachable below an 80x24 terminal header.");
+    ui.key('u');
+    frame = ui.render(80, 24);
+    click(ui, frame, "n Draft");
+    frame = ui.render(80, 24);
+    click(ui, frame, "s Send");
+    frame = ui.render(80, 24);
+    ui.mouse(mouse_at(frame, "1 c2s", 65));
+    require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"), "Mouse scrolling during confirmation must not change or consume the send action.");
+}
+
 }
 
 int main() {
     test_navigation_and_help();
     test_mouse_navigation_and_actions();
+    test_small_terminal_and_row_selection();
+    test_pane_scrolling_and_boundaries();
     test_filter_cancellation();
     test_editor_and_send_cancellation();
     test_interception_cancellation();

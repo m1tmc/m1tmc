@@ -3,6 +3,9 @@
 #include "control/PacketInspection.hpp"
 
 #include <boost/asio/signal_set.hpp>
+#include <ftxui/component/component.hpp>
+#include <ftxui/component/event.hpp>
+#include <ftxui/screen/screen.hpp>
 
 #include <algorithm>
 #include <csignal>
@@ -13,6 +16,16 @@
 
 namespace m1tmc {
 
+using ftxui::Dimension::Fixed;
+using ftxui::Element;
+using ftxui::Event;
+using ftxui::Mouse;
+using ftxui::Render;
+using ftxui::Renderer;
+using ftxui::Screen;
+using ftxui::flex;
+using ftxui::separator;
+using ftxui::vbox;
 using std::clamp;
 using std::min;
 using std::move;
@@ -54,7 +67,9 @@ const char* direction(PacketDirection value) {
 
 }
 
-CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options) : index(index), options(move(options)) {
+CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options)
+    : index(index), options(move(options)), action_bar([this](unsigned char value) { key(value); }) {
+    root = Renderer(action_bar.component(), [this] { return screen_view(); });
     statistics_view = this->options.statistics;
     filter();
 }
@@ -71,6 +86,7 @@ TerminalView CaptureBrowser::view() {
 }
 
 void CaptureBrowser::filter() {
+    view_dirty = true;
     matches.clear();
     candidates.clear();
     analysis = {};
@@ -127,6 +143,7 @@ void CaptureBrowser::advance_search() {
     if (!searching) {
         return;
     }
+    view_dirty = true;
     const auto until = std::chrono::steady_clock::now() + SEARCH_BATCH_TIME_LIMIT;
     size_t batch = 0;
     const bool empty = matches.empty();
@@ -226,6 +243,7 @@ const CapturedPacket* CaptureBrowser::payload() const {
 }
 
 void CaptureBrowser::back() {
+    view_dirty = true;
     if (editing != Input::None) {
         editing = Input::None;
         input.clear();
@@ -249,6 +267,7 @@ void CaptureBrowser::back() {
 }
 
 void CaptureBrowser::navigate(int amount) {
+    view_dirty = true;
     if (editing != Input::None) {
         return;
     }
@@ -273,6 +292,11 @@ void CaptureBrowser::navigate(int amount) {
 }
 
 void CaptureBrowser::escape(string_view sequence) {
+    if (sequence.starts_with("\x1b[<")) {
+        mouse(sequence);
+        return;
+    }
+    view_dirty = true;
     if (inspector.visible) {
         inspector.escape(sequence);
         return;
@@ -289,6 +313,7 @@ void CaptureBrowser::escape(string_view sequence) {
 }
 
 void CaptureBrowser::paste(unsigned char value) {
+    view_dirty = true;
     if (editing == Input::None || value < ' ' || value > '~') {
         return;
     }
@@ -297,6 +322,7 @@ void CaptureBrowser::paste(unsigned char value) {
         message = "Filter input too long. Ctrl+U clears; Esc cancels.";
         return;
     }
+    view_dirty = true;
     input += static_cast<char>(value);
 }
 
@@ -418,6 +444,15 @@ void CaptureBrowser::open_byte_inspector() {
 }
 
 bool CaptureBrowser::key(unsigned char value) {
+    view_dirty = true;
+    if (value == TERMINAL_KEY_ESCAPE) {
+        back();
+        return false;
+    }
+    if (editing == Input::None && (value == '{' || value == '}')) {
+        scroll_details(value == '{' ? -5 : 5);
+        return false;
+    }
     if (editing != Input::None) {
         if (value == '\n' || value == '\r') {
             apply_input();
@@ -585,15 +620,17 @@ string CaptureBrowser::search_status() const {
     return " | complete";
 }
 
-string CaptureBrowser::render(size_t columns, size_t rows) {
-    advance_search();
-    if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
-        return "m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit";
-    }
-    rows = min(rows, MAXIMUM_TERMINAL_ROWS);
-    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
+TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
+    const size_t width = columns;
     if (inspector.visible) {
-        return render_tui_page(inspector.render(rows, width), width, rows);
+        auto page = inspector.render(rows, width);
+        page.actions.push_back({"Esc Back", TERMINAL_KEY_ESCAPE});
+        if (page.secondary.title.empty()) {
+            page.primary.title += " | { } scroll";
+        } else {
+            page.secondary.title += " | { } scroll";
+        }
+        return page;
     }
     TuiPage page;
     page.title = "m1tmc | OFFLINE CAPTURE | READ ONLY | ";
@@ -627,6 +664,8 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
         content = {
             "OFFLINE CAPTURE: no sockets, agent, Minecraft session or send commands.",
             "Arrows/j/k select; PgUp/PgDn page; Enter toggles full record details.",
+            "Mouse: click rows to select; wheel scrolls the pane under the pointer.",
+            "{ / } scroll details, including byte interpretations and packed-bit masks.",
             "[ ] scroll details; Esc cancels input first, otherwise returns to the list.",
             "Tab cycles sessions (including all); d cycles direction; o cycles event type.",
             "f filters packet ID (decimal or 0xHEX); / searches original packet names.",
@@ -666,16 +705,30 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
     }
     page.primary.title = "Indexed records";
     page.primary.wrap = false;
-    page.primary.selected = selected;
+    page.message = message;
+    page.shortcuts = {"Tab session | d direction | o event | h hide | a clear | v variant", "b baseline | c compare | p hex | w scope | { } details | Esc | q quit"};
+    page.actions = {{"Enter Details", '\r'}, {"u Bytes", 'u'}, {"/ Name", '/'}, {"f ID", 'f'}, {"i Statistics", 'i'}, {"? Help", '?'}};
+    if (editing != Input::None) {
+        const string label = input_label() + ": ";
+        const size_t available = width > label.size() + 1 ? width - label.size() - 1 : 0;
+        const size_t first = input.size() > available ? input.size() - available : 0;
+        page.prompt = label + input.substr(first) + '_';
+        page.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel"};
+        page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+    }
     if (!detail_view && !help_view && !statistics_view && !comparison_view) {
-        for (const auto match : matches) {
-            const auto& entry = index.entries()[match];
+        const size_t visible = tui_panel_rows(page, rows);
+        const size_t first = selected >= visible ? selected - visible + 1 : 0;
+        page.primary.selected = selected - first;
+        page.primary.selectable = true;
+        for (size_t row = first; row < matches.size() && row - first < visible; ++row) {
+            const auto& entry = index.entries()[matches[row]];
             page.primary.lines.push_back("L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)));
         }
         if (matches.empty()) {
             page.primary.lines = {"No matching indexed records. a clears filters."};
         }
-        page.secondary.title = "Selected record";
+        page.secondary.title = "Selected record | { } scroll";
         page.secondary.lines = content;
         page.secondary.offset = detail_offset;
         page.primary_columns = width / 3;
@@ -686,12 +739,119 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
         page.primary.selected.reset();
         page.primary.offset = detail_offset;
     }
-    page.message = message;
-    page.shortcuts = {"Tab session | d direction | f ID | / name | o event | h hide | a clear | ? help", "b baseline | c compare | i stats | p hex | w scope | v variant | u bytes | Esc | q"};
-    if (editing != Input::None) {
-        page.prompt = input_label() + " (Enter apply, Ctrl+U clear, Esc cancel): " + input;
+    if (detail_view || statistics_view || comparison_view || help_view) {
+        page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}, {"u Bytes", 'u'}, {"v Variant", 'v'}, {"b Baseline", 'b'}, {"c Compare", 'c'}, {"i Statistics", 'i'}, {"? Help", '?'}};
+        if (help_view) {
+            page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}, {"? Close help", '?'}};
+        }
+        if (editing != Input::None) {
+            page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        }
     }
-    return render_tui_page(page, width, rows);
+    if (matches.empty()) {
+        for (auto& action : page.actions) {
+            if (action.key == '\r' || action.key == 'u' || action.key == 'b' || action.key == 'c' || action.key == 'v') {
+                action.enabled = editing != Input::None;
+            }
+        }
+    }
+    return page;
+}
+
+Element CaptureBrowser::screen_view() {
+    const size_t reserved = action_bar.rows(render_columns) + 1;
+    const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
+    return vbox({tui_page_body(displayed, render_columns, content_rows, &areas) | flex, separator(), action_bar.render(render_columns)});
+}
+
+string CaptureBrowser::render(size_t columns, size_t rows) {
+    drawable = false;
+    advance_search();
+    if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
+        return "m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit";
+    }
+    columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
+    rows = min(rows, MAXIMUM_TERMINAL_ROWS);
+    if (columns != render_columns || rows != render_rows) {
+        render_columns = columns;
+        render_rows = rows;
+        view_dirty = true;
+    }
+    if (view_dirty) {
+        const size_t previous_rows = action_bar.rows(columns) + 1;
+        displayed = page(columns, rows > previous_rows ? rows - previous_rows : 1);
+        action_bar.set(displayed.actions);
+        const size_t current_rows = action_bar.rows(columns) + 1;
+        if (current_rows != previous_rows) {
+            displayed = page(columns, rows > current_rows ? rows - current_rows : 1);
+            action_bar.set(displayed.actions);
+        }
+        view_dirty = false;
+    }
+    auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
+    Render(screen, root->Render());
+    if (inspector.visible) {
+        auto& panel = displayed.secondary.title.empty() ? displayed.primary : displayed.secondary;
+        const auto& area = displayed.secondary.title.empty() ? areas.primary : areas.secondary;
+        inspector.scroll_to(area.first_row);
+        panel.offset = area.first_row;
+    } else if (!displayed.secondary.title.empty()) {
+        detail_offset = areas.secondary.first_row;
+        displayed.secondary.offset = detail_offset;
+    } else {
+        detail_offset = areas.primary.first_row;
+        displayed.primary.offset = detail_offset;
+    }
+    drawable = true;
+    return screen.ToString();
+}
+
+void CaptureBrowser::scroll_details(int amount) {
+    if (editing != Input::None) {
+        return;
+    }
+    const auto& area = displayed.secondary.title.empty() ? areas.primary : areas.secondary;
+    const size_t offset = area.scroll_offset(amount);
+    if (inspector.visible) {
+        inspector.scroll_to(offset);
+    } else {
+        detail_offset = offset;
+    }
+    view_dirty = true;
+}
+
+void CaptureBrowser::mouse(string_view sequence) {
+    if (!drawable) {
+        return;
+    }
+    auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows);
+    if (!mouse) {
+        return;
+    }
+    if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
+        if (mouse->motion != Mouse::Pressed || editing != Input::None || view_dirty) {
+            return;
+        }
+        const int amount = mouse->button == Mouse::WheelUp ? -1 : 1;
+        if (areas.secondary.box.Contain(mouse->x, mouse->y) && areas.secondary.visible_rows > 0) {
+            scroll_details(amount);
+        } else if (areas.primary.box.Contain(mouse->x, mouse->y) && areas.primary.visible_rows > 0) {
+            if (displayed.primary.wrap && !displayed.primary.selectable) {
+                scroll_details(amount);
+            } else {
+                navigate(amount);
+            }
+        }
+        return;
+    }
+    if (mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && editing == Input::None && !view_dirty && displayed.primary.selectable && displayed.primary.selected) {
+        const auto row = areas.primary.row_at(mouse->x, mouse->y);
+        if (row) {
+            navigate(static_cast<int>(*row) - static_cast<int>(*displayed.primary.selected));
+            return;
+        }
+    }
+    root->OnEvent(Event::Mouse(sequence, *mouse));
 }
 
 int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& output, std::ostream& errors) {

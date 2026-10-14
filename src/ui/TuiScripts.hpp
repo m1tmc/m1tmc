@@ -37,7 +37,8 @@ public:
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);
-    TuiPage render(std::size_t rows, std::size_t columns = 120) const;
+    void navigate(int amount);
+    TuiPage render(std::size_t rows, std::size_t columns = 120);
     bool visible = false;
 
 private:

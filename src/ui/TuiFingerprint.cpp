@@ -888,6 +888,14 @@ void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
     page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
 }
 
+void TuiFingerprint::scroll_to(size_t offset) {
+    if (inspector.visible) {
+        inspector.scroll_to(offset);
+        return;
+    }
+    detail_offset = offset;
+}
+
 TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     if (comparing && comparison && !input_active()) {
         return render_comparison(rows, columns);
@@ -920,6 +928,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     page.status.push_back(source_label());
     page.primary.title = view_name();
     page.primary.wrap = false;
+    page.primary.selectable = true;
     page.primary.selected = selected;
     page.primary_columns = min(columns * 2 / 5, size_t{60});
     if (view == View::Findings) {
@@ -940,6 +949,10 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     const bool partial = findings.omitted_evidence || findings.omitted_findings || stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals;
     page.secondary.lines.push_back("");
     page.secondary.lines.push_back(string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed");
+    if (view == View::Packet) {
+        page.primary = page.secondary;
+        page.secondary = {};
+    }
     render_footer(page, columns);
     return page;
 }
@@ -952,6 +965,7 @@ TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     page.status.push_back("Not observed means absent from this retained sample; it does not prove removal.");
     page.primary.title = "Finding changes";
     page.primary.wrap = false;
+    page.primary.selectable = true;
     page.primary.selected = comparison_selected;
     page.primary_columns = min(columns * 2 / 5, size_t{60});
     for (const auto& change : comparison->changes) {

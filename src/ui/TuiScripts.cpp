@@ -27,7 +27,6 @@ using std::vector;
 
 namespace {
 
-constexpr unsigned char FINISH_SCRIPT_EDIT_KEY = 5;
 constexpr size_t MAXIMUM_SCRIPT_NAME_CHARACTERS = 64;
 constexpr size_t MAXIMUM_SAVED_SCRIPTS = 128;
 
@@ -262,7 +261,7 @@ void TuiScripts::name_key(unsigned char value) {
 }
 
 void TuiScripts::edit_key(unsigned char value) {
-    if (value == FINISH_SCRIPT_EDIT_KEY) {
+    if (value == TERMINAL_KEY_FINISH) {
         editing = false;
         return;
     }
@@ -401,31 +400,48 @@ void TuiScripts::move_cursor_down() {
     cursor = end + 1 + std::min(column, next_length);
 }
 
+void TuiScripts::navigate(int amount) {
+    if (input_active()) {
+        return;
+    }
+    if (file_view) {
+        if (!files.empty()) {
+            selected = static_cast<size_t>(std::clamp(static_cast<long long>(selected) + amount, 0LL, static_cast<long long>(files.size() - 1)));
+        }
+    } else if (trace_view) {
+        const size_t count = access.trace ? access.trace().size() : 0;
+        trace_offset = static_cast<size_t>(std::clamp(static_cast<long long>(trace_offset) - amount, 0LL, static_cast<long long>(count)));
+    } else {
+        while (amount < 0) {
+            move_cursor_up();
+            ++amount;
+        }
+        while (amount > 0) {
+            move_cursor_down();
+            --amount;
+        }
+    }
+}
+
 void TuiScripts::escape(string_view sequence) {
     if (naming || discarding) {
         return;
     }
     const bool up = sequence == "\x1b[A" || sequence == "\x1bOA";
     const bool down = sequence == "\x1b[B" || sequence == "\x1bOB";
+    const bool page_up = sequence == "\x1b[5~";
+    const bool page_down = sequence == "\x1b[6~";
     if (!editing) {
-        if (file_view && !files.empty()) {
-            if (up && selected > 0) {
-                --selected;
-            }
-            if (down && selected + 1 < files.size()) {
-                ++selected;
-            }
-        } else if (trace_view) {
-            if (up && trace_offset < MAXIMUM_SCRIPT_TRACE_LINES - 1) {
-                ++trace_offset;
-            }
-            if (down && trace_offset > 0) {
-                --trace_offset;
-            }
+        if (up) {
+            navigate(-1);
+        } else if (down) {
+            navigate(1);
+        } else if (page_up) {
+            navigate(-TERMINAL_PAGE_STEP);
+        } else if (page_down) {
+            navigate(TERMINAL_PAGE_STEP);
         }
-        if (file_view || trace_view || (!up && !down)) {
-            return;
-        }
+        return;
     }
     if (sequence == "\x1b[D" || sequence == "\x1bOD") {
         if (cursor > 0) {
@@ -477,7 +493,7 @@ size_t TuiScripts::render_buffer(vector<string>& body, size_t columns) const {
     return position;
 }
 
-TuiPage TuiScripts::render(size_t rows, size_t columns) const {
+TuiPage TuiScripts::render(size_t rows, size_t columns) {
     TuiPage page;
     page.title = "Scripts | " + (name.empty() ? string("untitled") : name + ".m1t");
     if (text != saved) {
@@ -490,6 +506,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) const {
     page.primary.wrap = false;
     if (file_view) {
         page.primary.title = "Saved scripts";
+        page.primary.selectable = true;
         page.primary.lines = files;
         if (files.empty()) {
             page.primary.lines = {"No saved scripts. Press n to create one."};
@@ -503,7 +520,8 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) const {
         }
         const size_t count = page.primary.lines.size();
         const size_t visible = tui_panel_rows(page, rows);
-        const size_t end = count - std::min(trace_offset, count);
+        trace_offset = std::min(trace_offset, count > visible ? count - visible : 0);
+        const size_t end = count - trace_offset;
         page.primary.offset = end > visible ? end - visible : 0;
     } else {
         page.primary.title = editing ? "EDIT | script buffer" : "Script buffer";

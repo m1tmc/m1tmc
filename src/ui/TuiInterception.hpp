@@ -19,6 +19,7 @@ public:
     bool input_active() const;
     std::string summary() const;
     std::optional<PacketHistoryEntry> inspection_packet() const;
+    void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns) const;
 
     bool visible = false;

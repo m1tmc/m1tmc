@@ -337,6 +337,10 @@ string TuiInterception::confirmation_label() const {
     return workspace.edited ? "FORWARD EDITED" : "FORWARD ORIGINAL";
 }
 
+void TuiInterception::scroll_to(size_t offset) {
+    detail_offset = offset;
+}
+
 TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     TuiPage page;
     page.title = "Intercept | session " + (session ? to_string(*session) : "none");

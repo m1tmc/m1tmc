@@ -380,6 +380,10 @@ string TuiRepeater::describe_send(uint64_t id) const {
     return "Send: none | s then Enter sends once";
 }
 
+void TuiRepeater::scroll_to(size_t offset) {
+    detail_offset = offset;
+}
+
 TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
     if (document.active) {
         return document.render(rows, columns);
@@ -389,6 +393,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
     page.status = {"Session " + (session ? to_string(*session) : "none"), "Drafts: " + to_string(workspace.drafts.size()) + "/32 | retained until this session closes"};
     page.primary.title = "DRAFTS";
     page.primary.wrap = false;
+    page.primary.selectable = true;
     for (size_t index = 0; index < workspace.drafts.size(); ++index) {
         const auto& item = workspace.drafts[index];
         string direction = "s2c";

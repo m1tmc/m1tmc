@@ -32,6 +32,7 @@ public:
     const EntityHistoryEntry* selected_event() const;
     std::optional<PacketHistoryEntry> packet_for_draft();
     void report(std::string message);
+    void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
 
