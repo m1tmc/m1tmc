@@ -33,6 +33,7 @@ using std::osyncstream;
 using std::size_t;
 using std::span;
 using std::string_view;
+using std::unexpected;
 using std::vector;
 
 namespace {
@@ -389,12 +390,14 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
     }
     const bool from_server = context.direction == PacketDirection::ServerToClient;
     const bool unexpected_transition = from_server ? configuration_restart_requested : !configuration_restart_requested;
-    if (!packet.payload.empty() || unexpected_transition || interception.head() || script_replacement.active()) {
+    if (!packet.payload.empty() || unexpected_transition || interception.head()) {
         osyncstream(cout) << "Play Configuration transition was malformed, out of order, or blocked by an active held packet.\n";
         handle_inspection_failure();
         return true;
     }
     interception.clear();
+    script_replacement.cancel();
+    auto completion = move(replacement_completion);
     cancel_interception_timeout();
     configuration_restart_requested = from_server;
     if (from_server) {
@@ -404,6 +407,9 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
         finish_configuration_received = false;
         set_protocol_state(ProtocolState::Configuration);
         osyncstream(cout) << "Protocol state: Play -> Configuration\n";
+    }
+    if (completion) {
+        completion(unexpected("Configuration restart cancelled the pending replacement."));
     }
     return true;
 }

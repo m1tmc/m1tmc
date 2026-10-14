@@ -1,6 +1,7 @@
 #include "protocol/PacketFieldEditor.hpp"
 
 #include "codec/VarInt.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <bit>
 #include <charconv>
@@ -18,6 +19,7 @@ using std::errc;
 using std::expected;
 using std::from_chars;
 using std::int32_t;
+using std::int16_t;
 using std::isfinite;
 using std::numeric_limits;
 using std::size_t;
@@ -35,6 +37,30 @@ constexpr size_t MAXIMUM_PAYLOAD_BYTES = 65536;
 constexpr size_t MAXIMUM_EDIT_CHARACTERS = 8192;
 constexpr size_t MAXIMUM_NBT_STRING_BYTES = 65535;
 constexpr size_t UUID_TEXT_CHARACTERS = 36;
+constexpr size_t LEGACY_PAYLOAD_LENGTH_BYTES = sizeof(int16_t);
+
+expected<void, string> refresh_custom_payload_length(const MinecraftPacket& packet, const PacketContext& context, const vector<PacketField>& fields, vector<byte>& payload) {
+    const auto definition = get_protocol_definition(context.protocol_version);
+    if (!definition || !definition->short_custom_payload || !is_play_packet(packet.identifier, "custom_payload", context)) {
+        return {};
+    }
+    for (const auto& field : fields) {
+        if (field.name != "data_length") {
+            continue;
+        }
+        if (field.length != LEGACY_PAYLOAD_LENGTH_BYTES || field.offset > payload.size() || payload.size() - field.offset < field.length) {
+            return unexpected("Invalid legacy Custom Payload length range.");
+        }
+        const size_t length = payload.size() - field.offset - field.length;
+        if (length > static_cast<size_t>(numeric_limits<int16_t>::max())) {
+            return unexpected("Legacy Custom Payload data exceeds its signed-short length.");
+        }
+        payload[field.offset] = static_cast<byte>(length >> 8);
+        payload[field.offset + 1] = static_cast<byte>(length & 255);
+        return {};
+    }
+    return unexpected("Legacy Custom Payload is missing its length field.");
+}
 
 string_view trim(string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
@@ -385,6 +411,10 @@ expected<vector<byte>, string> edit_packet_field(const MinecraftPacket& packet, 
     payload.insert(payload.end(), replacement->begin(), replacement->end());
     payload.insert(payload.end(), packet.payload.begin() + encoding.offset + encoding.length, packet.payload.end());
 
+    const auto refreshed = refresh_custom_payload_length(packet, context, decoded.fields, payload);
+    if (!refreshed) {
+        return unexpected(refreshed.error());
+    }
     const auto checked = decode_packet_structure({packet.identifier, payload}, context);
     if (checked.status != StructuredDecodeStatus::Complete || !same_packet_field_layout(decoded.fields, checked.fields)) {
         return unexpected("Edit changes the packet layout or makes it undecodable; the draft was not changed.");

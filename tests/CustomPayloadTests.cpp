@@ -101,9 +101,32 @@ void test_opaque_and_contexts() {
     }
 }
 
+void test_legacy_brand_edits_rebuild_outer_lengths() {
+    const auto legacy_packet = [](PacketDirection direction, string_view value) {
+        auto payload = m1tmc::test::encode_minecraft_string("MC|Brand");
+        const auto data = m1tmc::test::encode_minecraft_string(value);
+        m1tmc::test::append_big_endian(payload, data.size(), 2);
+        payload.insert(payload.end(), data.begin(), data.end());
+        return MinecraftPacket{m1tmc::test::play_packet_identifier(5, direction, "custom_payload"), payload};
+    };
+    for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+        const PacketContext context{5, ProtocolState::Play, direction};
+        const auto original = legacy_packet(direction, "vanilla");
+        for (const auto& value : vector<string>{"", "x", string(128, 'a'), string(300, 'b')}) {
+            const auto edited = edit_packet_field(original, context, "data.brand=\"" + value + "\"");
+            const auto expected = legacy_packet(direction, value);
+            require(edited && *edited == expected.payload, "Resized legacy brand edits must rebuild the outer signed-short byte count and inner VarInt string length.");
+            require(decode_packet_structure({original.identifier, *edited}, context).status == StructuredDecodeStatus::Complete, "Resized legacy payloads must remain fully inspectable in both directions.");
+        }
+        require(original.payload == legacy_packet(direction, "vanilla").payload, "Typed edits must preserve the original captured packet.");
+        require(!edit_packet_field(original, context, "data_length.length=1"), "The automatically rebuilt outer count must remain read-only.");
+    }
+}
+
 }
 
 int main() {
     test_known_channels();
     test_opaque_and_contexts();
+    test_legacy_brand_edits_rebuild_outer_lengths();
 }

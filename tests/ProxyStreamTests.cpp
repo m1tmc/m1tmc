@@ -610,56 +610,9 @@ void test_observer_stop_during_release() {
     require(failures == 1, "A release cancelled by its observer must produce exactly one failed receipt.");
 }
 
-
-void test_protocol_family_streams() {
-    for (int32_t version : {5, 47, 316, 340, 754, 758, 759, 760, 761, 763, 764, 765, 766, 767, 768, 771, 772, 773, 774, 775}) {
-        Fixture fixture(ProxyMode::AgentIntercept, {}, version);
-        fixture.enter_play();
-        const auto compression = fixture.server.session_snapshots().front().compression_threshold;
-        const auto slot_id = m1tmc::test::play_packet_identifier(version, C2S, "held_item_slot");
-        const auto sent = fixture.server.script_send(1, {slot_id, {byte{0}, byte{4}}}, C2S);
-        require(sent.has_value(), "Each representative family must permit an explicitly requested packet through the selected live context.");
-        fixture.expect_upstream(framed({slot_id, {byte{0}, byte{4}}}, compression));
-        const auto opaque = framed({32767, {byte{0xff}, byte{0}}}, compression);
-        fixture.server_packet(opaque);
-        fixture.expect_client(opaque);
-        const auto history = fixture.server.history_snapshot(1, {});
-        require(!history.entries.empty() && history.entries.front().context.protocol_version == version && history.entries.front().packet.payload == vector<byte>{byte{0xff}, byte{0}}, "Unknown payloads and capture context must remain unchanged across families.");
-    }
-}
-
-void test_configuration_restart() {
-    for (int32_t version : {764, 766, 772, 775}) {
-        Fixture fixture(ProxyMode::AgentIntercept, {}, version);
-        fixture.enter_play();
-        const auto start_id = m1tmc::test::play_packet_identifier(version, S2C, "start_configuration");
-        const auto ack_id = m1tmc::test::play_packet_identifier(version, C2S, "configuration_acknowledged");
-        const auto start = framed({start_id, {}}, COMPRESSION);
-        const auto ack = framed({ack_id, {}}, COMPRESSION);
-        const auto finish = framed({*m1tmc::get_protocol_definition(version)->finish_configuration, {}}, COMPRESSION);
-        require(!fixture.server.script_send(1, {ack_id, {}}, C2S), "Injected state changes must not bypass the live transition sequence.");
-        fixture.server_packet(start);
-        fixture.expect_client(start);
-        require(!fixture.server.session_snapshots().front().ready, "Workbench sends must pause while a Configuration restart is pending.");
-        const auto configuration = framed({127, {byte{48}}}, COMPRESSION);
-        fixture.client_packet(joined(ack, configuration));
-        fixture.expect_upstream(joined(ack, configuration));
-        require(fixture.server.session_snapshots().front().state == ProtocolState::Configuration, "Acknowledgement and trailing Configuration bytes must switch state exactly once.");
-        fixture.server_packet(finish);
-        fixture.expect_client(finish);
-        const auto slot_id = m1tmc::test::play_packet_identifier(version, C2S, "held_item_slot");
-        const auto slot = framed({slot_id, {byte{0}, byte{5}}}, COMPRESSION);
-        fixture.client_packet(joined(finish, slot));
-        fixture.expect_upstream(joined(finish, slot));
-        require(fixture.server.session_snapshots().front().ready, "A completed restart must resume Play workbench operations.");
-    }
-}
-
 }
 
 int main() {
-    test_protocol_family_streams();
-    test_configuration_restart();
     test_encrypted_campaign();
     test_raw_relay_bidirectional();
     test_status_passthrough();

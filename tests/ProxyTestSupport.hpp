@@ -47,6 +47,7 @@ using m1tmc::encode_compressed_packet;
 using m1tmc::encode_handshake_packet;
 using m1tmc::encode_minecraft_frame;
 using m1tmc::encode_minecraft_packet;
+using m1tmc::encode_varint;
 using m1tmc::fingerprint_agent_secret;
 using m1tmc::test::require;
 using std::byte;
@@ -267,14 +268,16 @@ struct Fixture {
         return payload;
     }
 
-    void enter_play() {
+    void enter_play(optional<int32_t> selected_compression = COMPRESSION) {
         begin_encryption();
         const auto definition = m1tmc::get_protocol_definition(protocol_version);
         optional<int32_t> compression;
         vector<byte> server_data;
-        if (definition->login.set_compression) {
-            server_data = framed({*definition->login.set_compression, {byte{COMPRESSION}}});
-            compression = COMPRESSION;
+        if (definition->login.set_compression && selected_compression) {
+            server_data = framed({*definition->login.set_compression, encode_varint(*selected_compression)});
+            if (*selected_compression >= 0) {
+                compression = selected_compression;
+            }
         }
         const auto success = framed({definition->login.success, success_payload()}, compression);
         server_data.insert(server_data.end(), success.begin(), success.end());
