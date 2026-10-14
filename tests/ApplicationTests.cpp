@@ -37,6 +37,7 @@ using std::string_view;
 using std::array;
 using std::byte;
 using std::make_shared;
+using std::make_unique;
 using std::move;
 using std::size_t;
 using std::weak_ptr;
@@ -224,6 +225,65 @@ void test_destroy_connected_server() {
     require(static_cast<bool>(error), "Destroying a connected server must close the client after pending callbacks are drained.");
 }
 
+void test_closed_observer_replaces_itself() {
+    io_context context;
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, {}, {});
+    server.start();
+    tcp::socket client(context), peer(context);
+    bool connected = false;
+    upstream.async_accept(peer, [&](const error_code& error) {
+        require(!error, "Observer fixture must connect to its upstream.");
+        connected = true;
+    });
+    client.connect(server.listen_endpoint());
+    wait_until(context, [&] { return connected; });
+    auto owner = make_shared<int>(42);
+    const weak_ptr<int> lifetime = owner;
+    size_t notifications = 0;
+    server.set_session_closed_observer([owner, lifetime, &server, &notifications](uint64_t) {
+        const auto saved_lifetime = lifetime;
+        auto* saved_server = &server;
+        auto* saved_notifications = &notifications;
+        saved_server->set_session_closed_observer([saved_notifications](uint64_t) { ++*saved_notifications; });
+        require(!saved_lifetime.expired(), "Replacing an observer must retain the executing callback's captured objects until it returns.");
+        ++*saved_notifications;
+    });
+    owner.reset();
+    client.close();
+    wait_until(context, [&] { return server.session_snapshots().empty(); });
+    require(notifications == 1 && lifetime.expired(), "The replaced observer must finish exactly once and then release its captures.");
+}
+
+void test_destroy_server_from_closed_observer() {
+    io_context context;
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    auto server = make_unique<ProxyServer>(context, tcp::endpoint{address_v4::loopback(), 0}, UpstreamTarget{"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, nullptr, nullptr);
+    server->start();
+    tcp::socket first(context), peer(context), pending(context);
+    bool connected = false;
+    upstream.async_accept(peer, [&](const error_code& error) {
+        require(!error, "Destruction fixture must connect before shutdown.");
+        connected = true;
+    });
+    first.connect(server->listen_endpoint());
+    wait_until(context, [&] { return connected; });
+    pending.connect(server->listen_endpoint());
+    size_t notifications = 0;
+    server->set_session_closed_observer([&](uint64_t number) {
+        require(number == 1, "A pending accept must not create a session during shutdown.");
+        auto* saved_context = &context;
+        auto* saved_notifications = &notifications;
+        server.reset();
+        saved_context->poll();
+        ++*saved_notifications;
+    });
+    server->stop();
+    context.restart();
+    context.run();
+    require(!server && notifications == 1, "Observer-triggered destruction must safely cancel the ready accept and complete shutdown once.");
+}
+
 }
 
 int main() {
@@ -233,4 +293,6 @@ int main() {
     test_stopped_session_connect();
     test_failed_upstream_connection();
     test_destroy_connected_server();
+    test_closed_observer_replaces_itself();
+    test_destroy_server_from_closed_observer();
 }

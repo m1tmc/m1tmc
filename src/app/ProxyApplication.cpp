@@ -189,7 +189,10 @@ void ProxyApplication::start_experiments() {
         script(number, event);
         cases(number, event);
     });
-    proxy->set_session_closed_observer(campaign->closed_observer());
+    proxy->set_session_closed_observer([script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
+        script(number);
+        cases(number);
+    });
 }
 
 ScriptWorkspaceAccess ProxyApplication::script_workspace() {

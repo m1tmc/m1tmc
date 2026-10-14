@@ -6,11 +6,14 @@
 #include <boost/asio/error.hpp>
 
 #include <chrono>
+#include <atomic>
 #include <cstddef>
 #include <future>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -27,11 +30,14 @@ using m1tmc::PlayPacketEventDispatcher;
 using m1tmc::PlayPacketEventSource;
 using m1tmc::ProtocolState;
 using std::byte;
+using std::atomic;
 using std::chrono::seconds;
 using std::future_status;
 using std::promise;
+using std::map;
 using std::runtime_error;
 using std::string;
+using std::thread;
 using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
@@ -180,6 +186,47 @@ void test_byte_limit_and_sink_failure_isolation() {
     require(received == 2 && failing.sink_failures() == 1, "Sink exceptions must not terminate the worker or affect packet processing.");
 }
 
+void test_concurrent_publishers_and_close() {
+    constexpr unsigned PRODUCER_COUNT = 4;
+    constexpr unsigned EVENTS_PER_PRODUCER = 50;
+    vector<PlayPacketEvent> received;
+    atomic<bool> accepted{true};
+    PlayPacketEventDispatcher dispatcher([&](const PlayPacketEvent& event) { received.push_back(event); });
+    vector<thread> producers;
+    for (unsigned producer = 0; producer < PRODUCER_COUNT; ++producer) {
+        producers.emplace_back([&, producer] {
+            PlayPacketEventSource source;
+            for (unsigned sequence = 0; sequence < EVENTS_PER_PRODUCER; ++sequence) {
+                if (!dispatcher.publish(source.make_event({0x7fff, {static_cast<byte>(producer)}}, CLIENTBOUND))) {
+                    accepted.store(false);
+                }
+            }
+        });
+    }
+    for (auto& producer : producers) {
+        producer.join();
+    }
+    thread first_close([&] { dispatcher.close(); });
+    thread second_close([&] { dispatcher.close(); });
+    first_close.join();
+    second_close.join();
+    require(accepted.load() && received.size() == PRODUCER_COUNT * EVENTS_PER_PRODUCER && dispatcher.dropped_events() == 0, "Concurrent publication and repeated close must drain every accepted event exactly once.");
+    map<string, std::uint64_t> sequences;
+    map<string, byte> markers;
+    for (const auto& event : received) {
+        require(event.sequence == sequences[event.session_id] + 1, "Interleaved publishers must preserve increasing sequences within each capture session.");
+        sequences[event.session_id] = event.sequence;
+        if (!markers.contains(event.session_id)) {
+            markers[event.session_id] = event.original.payload.front();
+        }
+        require(markers[event.session_id] == event.original.payload.front(), "Event payloads must remain owned by their originating capture session.");
+    }
+    require(sequences.size() == PRODUCER_COUNT, "Concurrent event sources must create distinct capture identities.");
+    for (const auto& [identity, sequence] : sequences) {
+        require(sequence == EVENTS_PER_PRODUCER, "Every capture session must retain all of its own submitted events.");
+    }
+}
+
 }
 
 int main() {
@@ -189,4 +236,5 @@ int main() {
     test_dispatcher_order_ownership_and_drain();
     test_slow_sink_does_not_block_publication_and_reports_loss();
     test_byte_limit_and_sink_failure_isolation();
+    test_concurrent_publishers_and_close();
 }

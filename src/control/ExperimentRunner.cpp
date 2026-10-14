@@ -6,6 +6,7 @@
 #include "protocol/PacketValidation.hpp"
 
 #include <boost/asio/steady_timer.hpp>
+#include <boost/system/system_error.hpp>
 #include <chrono>
 #include <map>
 
@@ -13,6 +14,7 @@ namespace m1tmc {
 
 using boost::asio::io_context;
 using boost::system::error_code;
+using boost::system::system_error;
 using std::expected;
 using std::move;
 using std::size_t;
@@ -46,7 +48,37 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
     }
 
+    bool emit(string line) {
+        const uint64_t emitting_generation = generation;
+        const auto write_output = output;
+        if (write_output) {
+            write_output(move(line));
+        }
+        return generation == emitting_generation;
+    }
+
+    void cancel_timer() {
+        try {
+            timer.cancel();
+        } catch (const system_error&) {
+        }
+    }
+
+    void session_closed(uint64_t number) {
+        if (number != session || !active()) {
+            return;
+        }
+        phase = Phase::Failed;
+        ++generation;
+        cancel_timer();
+        status = "failed: session closed";
+        emit("Script session closed. No later steps will run; previously queued sends are not undone.");
+    }
+
     void schedule(uint64_t milliseconds) {
+        if (phase != Phase::Running) {
+            return;
+        }
         timer.expires_after(std::chrono::milliseconds(milliseconds));
         timer.async_wait([self = shared_from_this(), generation = generation](const error_code& error) {
             if (error || self->phase != Phase::Running || generation != self->generation) {
@@ -66,14 +98,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void fail(const ExperimentStep& step, const string& reason) {
         phase = Phase::Failed;
+        cancel_timer();
         status = "failed at line " + to_string(step.line) + ": " + reason;
-        output("Script " + status + ". Previously queued sends and staged replacements are not undone.");
+        emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
     }
 
     void timeout() {
         phase = Phase::TimedOut;
         status = "timed out at line " + to_string(script.steps[next_step - 1].line);
-        output("Script " + status + ". No later steps will run.");
+        emit("Script " + status + ". No later steps will run.");
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
@@ -82,7 +115,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         if (std::chrono::steady_clock::now() >= deadline) {
-            timer.cancel();
+            cancel_timer();
             timeout();
             return;
         }
@@ -106,10 +139,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         matched_context = original.context;
         matched_sequence = event.sequence;
         phase = Phase::Running;
-        timer.cancel();
+        cancel_timer();
         status = "running";
-        output("Script line " + to_string(step.line) + ": matched original packet sequence " + to_string(event.sequence) + ".");
-        schedule(0);
+        if (emit("Script line " + to_string(step.line) + ": matched original packet sequence " + to_string(event.sequence) + ".")) {
+            schedule(0);
+        }
     }
 
     void await_packet(const ExperimentStep& step) {
@@ -124,7 +158,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
             self->timeout();
         });
-        output("Script " + status + ": awaiting a future original packet for up to " + to_string(*step.await_ms) + " ms.");
+        emit("Script " + status + ": awaiting a future original packet for up to " + to_string(*step.await_ms) + " ms.");
     }
 
     void replacement_finished(expected<uint64_t, string> result, uint64_t armed_generation, size_t armed_step) {
@@ -132,7 +166,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         phase = Phase::Running;
-        timer.cancel();
+        cancel_timer();
         const auto& step = script.steps[armed_step - 1];
         if (!result) {
             fail(step, result.error());
@@ -140,8 +174,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         ++replaced;
         status = "running";
-        output("Script line " + to_string(step.line) + ": replacement staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.");
-        schedule(SCRIPT_SEND_SPACING_MS);
+        if (emit("Script line " + to_string(step.line) + ": replacement staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.")) {
+            schedule(SCRIPT_SEND_SPACING_MS);
+        }
     }
 
     void replacement_timeout(uint64_t armed_generation, size_t armed_step) {
@@ -149,8 +184,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         phase = Phase::Running;
-        cancel(session);
-        fail(script.steps[armed_step - 1], "Replacement timed out; rule disarmed.");
+        const auto step = script.steps[armed_step - 1];
+        const auto cancel_pending = cancel;
+        cancel_pending(session);
+        if (generation == armed_generation && next_step == armed_step && phase == Phase::Running) {
+            fail(step, "Replacement timed out; rule disarmed.");
+        }
     }
 
     void replace_next(const ExperimentStep& step) {
@@ -158,17 +197,21 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, "Replacement control is unavailable.");
             return;
         }
-        const auto& target = templates.at(step.name);
+        const auto target = templates.at(step.name);
         phase = Phase::AwaitingReplacement;
         status = "waiting for replacement at line " + to_string(step.line);
         const uint64_t armed_generation = generation;
         const size_t armed_step = next_step;
-        const auto armed = replace(session, target.packet, target.direction, step.wait_ms,
+        const auto replace_packet = replace;
+        const auto armed = replace_packet(session, target.packet, target.direction, step.wait_ms,
             [weak = weak_from_this(), armed_generation, armed_step](expected<uint64_t, string> result) {
                 if (const auto self = weak.lock()) {
                     self->replacement_finished(move(result), armed_generation, armed_step);
                 }
             });
+        if (generation != armed_generation || next_step != armed_step || phase == Phase::Stopped || phase == Phase::Failed) {
+            return;
+        }
         if (!armed) {
             fail(step, armed.error());
             return;
@@ -183,7 +226,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 self->replacement_timeout(armed_generation, armed_step);
             }
         });
-        output("Script " + status + ". Matching uses the outgoing packet before interception.");
+        emit("Script " + status + ". Matching uses the outgoing packet before interception.");
     }
 
     void choose_branch(const ExperimentStep& step) {
@@ -192,7 +235,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, result.error());
             return;
         }
-        output("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".");
+        if (!emit("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".")) {
+            return;
+        }
         if (!*result) {
             next_step = step.jump;
         }
@@ -228,8 +273,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         templates[step.name] = {*matched_packet, matched_context.direction};
-        output("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(matched_sequence) + ", " + to_string(matched_packet->payload.size()) + " payload bytes. Nothing sent.");
-        schedule(0);
+        if (emit("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(matched_sequence) + ", " + to_string(matched_packet->payload.size()) + " payload bytes. Nothing sent.")) {
+            schedule(0);
+        }
     }
 
     expected<double, string> variable_value(const ExperimentStep& step) const {
@@ -249,8 +295,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         variables[step.name] = *value;
-        output("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(*value));
-        schedule(0);
+        if (emit("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(*value))) {
+            schedule(0);
+        }
     }
 
     void edit_template(const ExperimentStep& step) {
@@ -284,31 +331,37 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void send_packet(const ExperimentStep& step) {
-        const MinecraftPacket* packet = &step.packet;
+        MinecraftPacket packet = step.packet;
         PacketDirection direction = step.direction;
         if (!step.name.empty()) {
             const auto& target = templates.at(step.name);
-            packet = &target.packet;
+            packet = target.packet;
             direction = target.direction;
         }
-        const auto result = send(session, *packet, direction);
+        const uint64_t sending_generation = generation;
+        const auto enqueue = send;
+        const auto result = enqueue(session, packet, direction);
+        if (generation != sending_generation || phase != Phase::Running) {
+            return;
+        }
         if (!result) {
             fail(step, result.error());
             return;
         }
         ++queued;
-        output("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.");
-        schedule(SCRIPT_SEND_SPACING_MS);
+        if (emit("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.")) {
+            schedule(SCRIPT_SEND_SPACING_MS);
+        }
     }
 
     void advance() {
         if (next_step == script.steps.size()) {
             phase = Phase::Completed;
             status = "completed";
-            output("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " replacements staged. Minecraft acceptance is not confirmed.");
+            emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " replacements staged. Minecraft acceptance is not confirmed.");
             return;
         }
-        const auto& step = script.steps[next_step++];
+        const auto step = script.steps[next_step++];
         switch (step.action) {
             case ExperimentAction::Send:
                 send_packet(step);
@@ -366,10 +419,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         const bool cancel_pending_replacement = phase == Phase::AwaitingReplacement;
         phase = Phase::Stopped;
         ++generation;
-        timer.cancel();
+        cancel_timer();
         status = "stopped";
         if (cancel_pending_replacement && cancel) {
-            cancel(session);
+            const auto cancel_pending = cancel;
+            cancel_pending(session);
         }
     }
 
@@ -409,6 +463,14 @@ std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer
     return [weak = std::weak_ptr<State>(state)](uint64_t session, const PlayPacketEvent& event) {
         if (const auto locked = weak.lock()) {
             locked->observe(session, event);
+        }
+    };
+}
+
+std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
+    return [weak = std::weak_ptr<State>(state)](uint64_t session) {
+        if (const auto locked = weak.lock()) {
+            locked->session_closed(session);
         }
     };
 }

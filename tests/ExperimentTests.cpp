@@ -825,6 +825,105 @@ void test_stop_restart_and_rejection() {
     require(attempts == 1, "Destroyed runners must not retain live command callbacks.");
 }
 
+void test_restart_from_send_callback() {
+    boost::asio::io_context context;
+    ExperimentRunner* current = nullptr;
+    std::vector<uint64_t> sessions;
+    ExperimentRunner runner(context, [&](uint64_t number, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        sessions.push_back(number);
+        if (number == 1) {
+            current->stop();
+            require(current->run(2, 772, "send c2s 52 0002").contains("started"), "An explicit restart inside a send callback must bind the new session.");
+            return std::unexpected("The previous session closed.");
+        }
+        return 102;
+    }, [](string) {});
+    current = &runner;
+    require(runner.run(1, 772, "send c2s 52 0001\nsend c2s 52 0003").contains("started"), "The original callback fixture must start.");
+    context.run();
+    require(sessions == std::vector<uint64_t>{1, 2} && runner.status().contains("completed") && runner.status().contains("queued=1"), "An old send result must not fail the new run or execute retired steps.");
+}
+
+void test_session_closure_cancels_pending_steps() {
+    for (const string source : {"wait 1000\nsend c2s 52 0000", "await s2c 10 1000\nsend c2s 52 0000", "packet slot c2s 52 0000\nreplace-next slot 1000\nsend slot"}) {
+        boost::asio::io_context context;
+        unsigned sends = 0;
+        unsigned messages = 0;
+        ReplacementCompletion completion;
+        ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+            return ++sends;
+        }, [&](string line) {
+            if (line.contains("session closed")) {
+                ++messages;
+            }
+        }, [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done) -> expected<void, string> {
+            completion = std::move(done);
+            return {};
+        }, [](uint64_t) {});
+        require(runner.run(7, 772, source).contains("started"), "Closure fixture must start with a pending wait.");
+        context.poll();
+        const auto closed = runner.closed_observer();
+        closed(8);
+        require(!runner.status().contains("session closed"), "Another session's closure must not stop the selected script.");
+        closed(7);
+        closed(7);
+        if (completion) {
+            completion(42);
+        }
+        context.restart();
+        context.run();
+        require(sends == 0 && messages == 1 && runner.status().contains("session closed"), "Closure must cancel every pending wait and ignore stale replacement completions once.");
+    }
+}
+
+void test_restart_from_output_callback() {
+    boost::asio::io_context context;
+    ExperimentRunner* current = nullptr;
+    std::vector<uint64_t> sessions;
+    bool restarted = false;
+    ExperimentRunner runner(context, [&](uint64_t number, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        sessions.push_back(number);
+        return 100 + number;
+    }, [&](string line) {
+        if (!restarted && line.contains("send 101")) {
+            restarted = true;
+            current->stop();
+            require(current->run(2, 772, "send c2s 52 0002").contains("started"), "An output callback may explicitly restart on another session.");
+        }
+    });
+    current = &runner;
+    runner.run(1, 772, "send c2s 52 0001\nsend c2s 52 0003");
+    context.run_for(std::chrono::milliseconds(10));
+    require(sessions == std::vector<uint64_t>{1, 2}, "Output from an old run must not overwrite or delay the new run's scheduled first step.");
+    context.restart();
+    context.run();
+    require(runner.status().contains("completed") && runner.status().contains("queued=1"), "The restarted script must retain only its own results.");
+}
+
+void test_destroy_from_send_callback() {
+    boost::asio::io_context context;
+    std::unique_ptr<ExperimentRunner> runner;
+    auto owner = std::make_shared<int>(42);
+    const std::weak_ptr<int> lifetime = owner;
+    unsigned sends = 0;
+    runner = std::make_unique<ExperimentRunner>(context, [owner, lifetime, &runner, &sends](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> {
+        const auto saved_lifetime = lifetime;
+        auto* saved_sends = &sends;
+        ++*saved_sends;
+        runner.reset();
+        require(!saved_lifetime.expired(), "Destroying the runner must retain the currently executing send callback's captures until return.");
+        return 101;
+    }, [](string) {});
+    const auto observe = runner->observer();
+    const auto closed = runner->closed_observer();
+    runner->run(7, 772, "send c2s 52 0001\nsend c2s 52 0002");
+    owner.reset();
+    context.run();
+    observe(7, {});
+    closed(7);
+    require(!runner && sends == 1 && lifetime.expired(), "Destroyed runners must release active callbacks and leave retained observers harmless.");
+}
+
 }
 
 int main() {
@@ -838,6 +937,10 @@ int main() {
     test_replacement_runner();
     test_inline_replacement_completion();
     test_completion_from_previous_step();
+    test_restart_from_send_callback();
+    test_session_closure_cancels_pending_steps();
+    test_restart_from_output_callback();
+    test_destroy_from_send_callback();
     test_conditions_and_repeat_parser();
     test_branch_execution();
     test_branch_await();

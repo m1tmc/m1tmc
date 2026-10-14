@@ -24,6 +24,7 @@ public:
     std::string status() const;
     std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
+    std::function<void(std::uint64_t)> closed_observer();
 
 private:
     struct State;

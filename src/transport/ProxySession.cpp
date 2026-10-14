@@ -206,17 +206,14 @@ void ProxySession::close_connection() {
         fingerprint_collector->close_session(fingerprint_session);
     }
     script_replacement.cancel();
-    if (replacement_completion) {
-        auto completion = move(replacement_completion);
-        completion(unexpected("Session closed before replacement."));
-    }
+    auto completion = move(replacement_completion);
+    const function<void()> callback = move(closed_callback);
+    optional<PlayPacketEvent> interception_closed;
     if (interception.head()) {
         const auto& head = *interception.head();
-        publish_event(play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes()));
+        interception_closed = play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes());
     }
     interception.clear();
-    client_writes.cancel(operation_aborted);
-    server_writes.cancel(operation_aborted);
 
     error_code ignored_error;
     client_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
@@ -228,9 +225,17 @@ void ProxySession::close_connection() {
     agent_server_decryptor.reset();
     agent_client_encryptor.reset();
 
+    if (completion) {
+        completion(unexpected("Session closed before replacement."));
+    }
+    if (interception_closed) {
+        publish_event(move(*interception_closed));
+    }
+    client_writes.cancel(operation_aborted);
+    server_writes.cancel(operation_aborted);
+
     osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count
                      << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
-    const function<void()> callback = move(closed_callback);
     if (callback) {
         callback();
     }

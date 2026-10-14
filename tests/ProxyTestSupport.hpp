@@ -62,6 +62,7 @@ using std::optional;
 using std::shared_ptr;
 using std::size_t;
 using std::span;
+using std::uint64_t;
 using std::vector;
 
 inline constexpr MinecraftSharedSecret SECRET{byte{1}, byte{2}, byte{3}, byte{4}};
@@ -94,33 +95,61 @@ inline vector<byte> encrypted(AesCfb8Cipher& cipher, span<const byte> data) {
     return move(*output);
 }
 
-struct Fixture {
-    int32_t protocol_version;
+struct Network {
     io_context context;
     tcp::acceptor upstream{context, {address_v4::loopback(), 0}};
     shared_ptr<AgentKeyStore> keys = make_shared<AgentKeyStore>();
     ProxyServer server;
-    tcp::socket client{context}, peer{context};
-    AesCfb8Cipher client_encryptor = AesCfb8Cipher::create_encryptor(SECRET).value();
-    AesCfb8Cipher peer_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
-    AesCfb8Cipher peer_encryptor = AesCfb8Cipher::create_encryptor(SECRET).value();
-    AesCfb8Cipher client_decryptor = AesCfb8Cipher::create_decryptor(SECRET).value();
 
-    Fixture(ProxyMode mode = ProxyMode::AgentIntercept, shared_ptr<PlayPacketEventDispatcher> events = {}, int32_t version = 772, ProxyTimeouts timeouts = {})
-        : protocol_version(version), server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, move(events), keys, timeouts) {
+    Network(ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, ProxyTimeouts timeouts)
+        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, move(events), keys, timeouts) {
         server.enable_history();
         server.start();
+    }
+
+    ~Network() {
+        server.stop();
+    }
+};
+
+struct Fixture {
+    shared_ptr<Network> network;
+    int32_t protocol_version;
+    MinecraftSharedSecret shared_secret;
+    byte ciphertext_byte;
+    uint64_t session_number = 0;
+    io_context& context;
+    tcp::acceptor& upstream;
+    shared_ptr<AgentKeyStore> keys;
+    ProxyServer& server;
+    tcp::socket client, peer;
+    AesCfb8Cipher client_encryptor, peer_decryptor, peer_encryptor, client_decryptor;
+
+    Fixture(ProxyMode mode = ProxyMode::AgentIntercept, shared_ptr<PlayPacketEventDispatcher> events = {}, int32_t version = 772, ProxyTimeouts timeouts = {})
+        : Fixture(make_shared<Network>(mode, move(events), timeouts), version, SECRET, byte{44}) {}
+
+    Fixture(shared_ptr<Network> network, int32_t version, MinecraftSharedSecret secret, byte ciphertext_byte)
+        : network(move(network)), protocol_version(version), shared_secret(secret), ciphertext_byte(ciphertext_byte),
+          context(this->network->context), upstream(this->network->upstream), keys(this->network->keys), server(this->network->server),
+          client(context), peer(context), client_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), peer_decryptor(AesCfb8Cipher::create_decryptor(secret).value()),
+          peer_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), client_decryptor(AesCfb8Cipher::create_decryptor(secret).value()) {
         bool connected = false;
         upstream.async_accept(peer, [&](const error_code& error) {
             require(!error, "Fixture upstream must accept the proxy.");
             connected = true;
         });
         client.connect(server.listen_endpoint());
-        until([&] { return connected && server.session_snapshots().size() == 1; });
+        until([&] { return connected; });
+        session_number = server.session_snapshots().back().number;
     }
 
     ~Fixture() {
-        server.stop();
+        if (network.use_count() == 1) {
+            server.stop();
+        }
+        error_code ignored;
+        client.close(ignored);
+        peer.close(ignored);
     }
 
     void until(const function<bool()>& ready) {
@@ -198,14 +227,14 @@ struct Fixture {
         const auto request = framed({1, move(request_payload)});
         write(peer, buffer(request));
         require(receive(client, request.size()) == request, "Encryption Request must remain unchanged.");
-        const vector<byte> encrypted_secret{byte{44}};
+        const vector<byte> encrypted_secret{ciphertext_byte};
         const auto fingerprint = fingerprint_agent_secret(encrypted_secret);
-        require(fingerprint && keys->store({1, *fingerprint, SECRET}), "The fixture must register exactly one matching agent secret.");
+        require(fingerprint && keys->store({1, *fingerprint, shared_secret}), "The fixture must register exactly one matching agent secret.");
         vector<byte> response_payload;
         if (layout.short_byte_arrays) {
-            response_payload = {byte{0}, byte{1}, byte{44}, byte{0}, byte{1}, byte{45}};
+            response_payload = {byte{0}, byte{1}, ciphertext_byte, byte{0}, byte{1}, byte{45}};
         } else {
-            response_payload = {byte{1}, byte{44}};
+            response_payload = {byte{1}, ciphertext_byte};
             if (layout.signed_encryption_response) {
                 response_payload.push_back(byte{1});
             }
@@ -273,8 +302,9 @@ struct Fixture {
             client_packet(slot);
             expect_upstream(slot);
         }
-        const auto snapshot = server.session_snapshots().front();
-        require(snapshot.state == ProtocolState::Play && snapshot.ready && snapshot.compression_threshold == compression && snapshot.protocol == protocol_version,
+        const auto snapshots = server.session_snapshots();
+        const auto snapshot = std::ranges::find(snapshots, session_number, &m1tmc::SessionSnapshot::number);
+        require(snapshot != snapshots.end() && snapshot->state == ProtocolState::Play && snapshot->ready && snapshot->compression_threshold == compression && snapshot->protocol == protocol_version,
             "Encryption, compression and family-specific transitions must reach the selected Play session.");
     }
 

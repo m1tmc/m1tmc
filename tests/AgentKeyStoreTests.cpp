@@ -2,10 +2,14 @@
 #include "agent/AgentKeyStore.hpp"
 
 #include <chrono>
+#include <array>
+#include <atomic>
+#include <barrier>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -15,8 +19,12 @@ using m1tmc::AgentKey;
 using m1tmc::AgentKeyStore;
 using m1tmc::fingerprint_agent_secret;
 using std::byte;
+using std::array;
+using std::atomic;
+using std::barrier;
 using std::chrono::milliseconds;
 using std::string;
+using std::thread;
 using std::uint64_t;
 using std::vector;
 
@@ -134,6 +142,48 @@ void test_idle_purge_and_explicit_clear() {
     require(key && key->shared_secret == first.shared_secret && !store.purge_expired(), "Taking the last key must remove its expiry deadline without damaging the returned secret.");
 }
 
+void test_concurrent_registration_and_consumption() {
+    constexpr std::size_t WORKER_COUNT = 4;
+    constexpr std::size_t KEYS_PER_WORKER = 8;
+    constexpr std::size_t KEY_COUNT = WORKER_COUNT * KEYS_PER_WORKER;
+    AgentKeyStore store;
+    vector<AgentKey> keys;
+    for (std::size_t index = 0; index < KEY_COUNT; ++index) {
+        keys.push_back(make_key(100, static_cast<byte>(index + 1), static_cast<byte>(index + 33)));
+    }
+    array<atomic<unsigned>, KEY_COUNT> consumed{};
+    atomic<bool> valid{true};
+    barrier registered(static_cast<std::ptrdiff_t>(WORKER_COUNT));
+    vector<thread> workers;
+    for (std::size_t worker = 0; worker < WORKER_COUNT; ++worker) {
+        workers.emplace_back([&, worker] {
+            for (std::size_t index = worker * KEYS_PER_WORKER; index < (worker + 1) * KEYS_PER_WORKER; ++index) {
+                if (!store.store(keys[index])) {
+                    valid.store(false);
+                }
+            }
+            registered.arrive_and_wait();
+            for (std::size_t index = 0; index < KEY_COUNT; ++index) {
+                const auto key = store.take(keys[index].fingerprint);
+                if (key) {
+                    ++consumed[index];
+                    if (key->process_identifier != keys[index].process_identifier || key->shared_secret != keys[index].shared_secret) {
+                        valid.store(false);
+                    }
+                }
+            }
+        });
+    }
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    require(valid.load(), "Concurrent same-PID registrations must preserve the key matched by each ciphertext fingerprint.");
+    for (const auto& count : consumed) {
+        require(count.load() == 1, "Concurrent login lookups must consume each registered key exactly once.");
+    }
+    require(!store.purge_expired(), "Concurrent consumption must leave no retained keys or expiry deadline.");
+}
+
 }
 
 int main() {
@@ -142,4 +192,5 @@ int main() {
     test_duplicates_capacity_and_expiry();
     test_identical_retries_and_conflicting_pids();
     test_idle_purge_and_explicit_clear();
+    test_concurrent_registration_and_consumption();
 }

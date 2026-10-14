@@ -250,10 +250,11 @@ void ProxyServer::stop() {
     acceptor.close(ignored);
     SessionMap closing_sessions = move(*sessions);
     sessions->clear();
+    packet_observer.reset();
+    const shared_ptr<SessionClosedObserver> observer_lifetime = session_closed_observer;
     for (const auto& [number, session] : closing_sessions) {
         session->stop();
     }
-    packet_observer.reset();
 }
 
 void ProxyServer::accept_client() {
@@ -301,13 +302,13 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     const weak_ptr<SessionMap> registry = sessions;
     const weak_ptr<SessionClosedObserver> closed_observer = session_closed_observer;
     session->set_closed_callback([registry, closed_observer, number] {
-        const auto active_sessions = registry.lock();
-        if (active_sessions) {
+        if (const auto active_sessions = registry.lock()) {
             active_sessions->erase(number);
         }
         const auto observer = closed_observer.lock();
         if (observer && *observer) {
-            (*observer)(number);
+            const SessionClosedObserver callback = *observer;
+            callback(number);
         }
     });
     observe_session(number, session);
