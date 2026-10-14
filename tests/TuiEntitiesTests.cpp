@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "ui/TuiEntities.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
@@ -19,6 +20,10 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using m1tmc::EntityState;
 using m1tmc::EntityTracker;
@@ -125,10 +130,10 @@ void test_lifetimes_and_filters() {
     TuiEntities browser(fixture.access());
     browser.open(1);
     require(browser.selected_entity() && browser.selected_entity()->name == "Bob", "Initial list must show the open lifetime, not an old identity with the same ID.");
-    auto screen = browser.render(vector<string>(30), 160);
+    auto screen = render_test_page(browser.render(30, 160), 160, 30);
     require(contains(screen, "Received originals only") && contains(screen, "Name evidence: player_info @ sequence 4"), "Identity details must show the source of the name and observation policy.");
     browser.key('a');
-    require(fixture.last_include_closed && contains(browser.render(vector<string>(30), 160), "Alice"), "All must include closed lifetimes without merging names.");
+    require(fixture.last_include_closed && contains(render_test_page(browser.render(30, 160), 160, 30), "Alice"), "All must include closed lifetimes without merging names.");
     browser.key('\r');
     const auto bob_generation = browser.selected_entity()->generation;
     require(browser.selected_event() && browser.selected_event()->name == "Bob", "Timeline must start on the selected lifetime.");
@@ -149,7 +154,7 @@ void test_lifetimes_and_filters() {
     browser.key('/');
     browser.key(21);
     type(browser, "43\n");
-    require(!browser.selected_entity() && contains(browser.render(vector<string>(30), 160), "No retained lifetimes match"), "An unmatched ID must show no entity, not a stale selection.");
+    require(!browser.selected_entity() && contains(render_test_page(browser.render(30, 160), 160, 30), "No retained lifetimes match"), "An unmatched ID must show no entity, not a stale selection.");
     browser.key('x');
     browser.key('/');
     type(browser, "42\n");
@@ -159,7 +164,7 @@ void test_lifetimes_and_filters() {
     browser.key(21);
     type(browser, string(129, 'q'));
     browser.key('\n');
-    require(browser.input_active() && fixture.reads == reads && contains(browser.render(vector<string>(30), 160), "exceeds 128 characters"), "Overlong filters must not silently become a truncated query.");
+    require(browser.input_active() && fixture.reads == reads && contains(render_test_page(browser.render(30, 160), 160, 30), "exceeds 128 characters"), "Overlong filters must not silently become a truncated query.");
     browser.cancel_input();
     require(browser.selected_entity()->name == "Bob", "Cancelling a filter must preserve the displayed entity.");
     browser.key('/');
@@ -185,7 +190,7 @@ void test_pause_and_session_changes() {
     require(browser.selected_entity()->id == 42, "Live refresh must preserve the selected lifetime when the list reorders.");
     fixture.first.record(packet(7, "entity_destroy", {byte{1}, byte{42}}));
     browser.refresh(1);
-    require(browser.selected_entity()->id == 99 && contains(browser.render(vector<string>(30), 160), "Selected lifetime is no longer"), "Removing the selected entity must disclose that the selection changed.");
+    require(browser.selected_entity()->id == 99 && contains(render_test_page(browser.render(30, 160), 160, 30), "Selected lifetime is no longer"), "Removing the selected entity must disclose that the selection changed.");
     browser.key('a');
     browser.key('/');
     type(browser, "42\n");
@@ -197,7 +202,7 @@ void test_pause_and_session_changes() {
     browser.navigate(1);
     browser.key('/');
     browser.refresh(std::nullopt);
-    require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() && contains(browser.render(vector<string>(30), 160), "No active session"), "Session closure must clear even paused snapshots and active input.");
+    require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() && contains(render_test_page(browser.render(30, 160), 160, 30), "No active session"), "Session closure must clear even paused snapshots and active input.");
     browser.close();
     const auto closed_reads = fixture.reads;
     browser.refresh(1);
@@ -213,7 +218,7 @@ void test_event_identity_and_eviction() {
     browser.key('\n');
     browser.navigate(1);
     require(browser.selected_entity()->name == "LateName" && !browser.selected_event()->name, "Current name evidence must not rewrite an earlier event's unknown identity.");
-    require(contains(browser.render(vector<string>(40), 160), "Name at event: unknown"), "Event details must explicitly display what was known at the time.");
+    require(contains(render_test_page(browser.render(40, 160), 160, 40), "Name at event: unknown"), "Event details must explicitly display what was known at the time.");
     const auto sequence = browser.selected_event()->sequence;
     for (uint64_t next = 8; next < 80; ++next) {
         fixture.first.record(packet(next, "entity_metadata", {byte{90}, byte{0}, byte{127}}));
@@ -221,8 +226,8 @@ void test_event_identity_and_eviction() {
     browser.refresh(1);
     require(browser.selected_event()->sequence == sequence, "A paused event snapshot must remain inspectable when it leaves the newest-40 event window.");
     browser.key(' ');
-    require(browser.selected_event()->sequence == 79 && contains(browser.render(vector<string>(40), 160), "no longer retained"), "Resuming must disclose an evicted displayed event and select the newest retained one.");
-    const auto partial = browser.render(vector<string>(40), 160);
+    require(browser.selected_event()->sequence == 79 && contains(render_test_page(browser.render(40, 160), 160, 40), "no longer retained"), "Resuming must disclose an evicted displayed event and select the newest retained one.");
+    const auto partial = render_test_page(browser.render(40, 160), 160, 40);
     require(contains(partial, "partial ID references: 72") && contains(partial, "packet body remains undecoded"), "Partial entity-ID references must not look like fully decoded metadata.");
 
     EntityTracker small({1, 2, 10, 65536});
@@ -233,7 +238,7 @@ void test_event_identity_and_eviction() {
     evicting.key('\n');
     small.record(spawn(2, 43, 2));
     evicting.key(' ');
-    require(!evicting.selected_entity() && evicting.selected_event()->id == 42 && contains(evicting.render(vector<string>(30), 160), "Lifetime metadata was evicted"), "Retained historical events must remain identified even when their lifetime record is evicted.");
+    require(!evicting.selected_entity() && evicting.selected_event()->id == 42 && contains(render_test_page(evicting.render(30, 160), 160, 30), "Lifetime metadata was evicted"), "Retained historical events must remain identified even when their lifetime record is evicted.");
 }
 
 void test_bounds_and_terminal_text() {
@@ -244,7 +249,7 @@ void test_bounds_and_terminal_text() {
     EntityWorkspaceAccess access{[&tracker](auto, auto filter, bool closed) { return tracker.snapshot(filter, closed); }, [&tracker](auto, auto id, auto generation) { return tracker.history(id, generation); }};
     TuiEntities browser(access);
     browser.open(1);
-    require(contains(browser.render(vector<string>(24), 80), "50/60 matches"), "Capped lists must disclose matches beyond the visible snapshot.");
+    require(contains(render_test_page(browser.render(24, 80), 80, 24), "50/60 matches"), "Capped lists must disclose matches beyond the visible snapshot.");
     browser.key('/');
     type(browser, "1\n");
     require(browser.selected_entity()->id == 1, "An ID filter must find records outside the initial newest-50 list.");
@@ -275,14 +280,14 @@ void test_bounds_and_terminal_text() {
     tracker.record(profile(62, 1, "unsafe\x1b[2J\n\r\tname"));
     browser.key(' ');
     for (const auto columns : {80U, 120U, 200U}) {
-        const auto screen = browser.render(vector<string>(40), columns);
+        const auto screen = render_test_page(browser.render(40, columns), columns, 40);
         require(screen.size() == 40 && contains(screen, "unsafe?[2J???name"), "Untrusted names must be rendered without active terminal controls.");
         for (const auto& line : screen) {
-            require(line.size() < columns, "All entity-browser lines must fit the terminal.");
-            require(std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value <= 126; }), "Entity details and packet summaries must remain printable terminal text.");
+            require(screen_width(line) < columns, "All entity-browser lines must fit the terminal.");
+            require(std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value != 127; }), "Entity details and packet summaries must remain printable terminal text.");
         }
     }
-    require(browser.render(vector<string>(10), 60).size() == 1, "Small terminals must display a resize message.");
+    require(render_test_page(browser.render(10, 60), 60, 10).size() == 1, "Small terminals must display a resize message.");
     browser.close();
     browser.open(std::nullopt);
     require(!browser.selected_entity() && !browser.selected_event(), "Reopening without a session must release prior entity data.");

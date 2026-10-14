@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "control/PacketCampaignWorkspace.hpp"
 #include "ui/TuiByteInspector.hpp"
 
@@ -16,7 +18,7 @@ public:
     void paste(unsigned char value);
     void escape(std::string_view sequence);
     void navigate(int offset);
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns = 120);
+    TuiPage render(std::size_t rows, std::size_t columns = 120);
 
 private:
     enum class View { Files, Run, Settings, Comparison };

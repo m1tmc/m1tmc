@@ -1,11 +1,10 @@
 #include "ui/TuiRepeater.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketHex.hpp"
 #include "codec/Hex.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <sstream>
 #include <utility>
 
@@ -14,10 +13,6 @@ namespace m1tmc {
 using std::byte;
 using std::clamp;
 using std::expected;
-using std::errc;
-using std::fill;
-using std::from_chars;
-using std::min;
 using std::move;
 using std::nullopt;
 using std::optional;
@@ -385,78 +380,58 @@ string TuiRepeater::describe_send(uint64_t id) const {
     return "Send: none | s then Enter sends once";
 }
 
-vector<string> TuiRepeater::render(vector<string> screen, size_t columns) const {
+TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
     if (document.active) {
-        return document.render(move(screen), columns);
+        return document.render(rows, columns);
     }
-    if (columns < MINIMUM_TERMINAL_COLUMNS || screen.size() < MINIMUM_TERMINAL_ROWS) {
-        return screen;
+    TuiPage page;
+    page.title = "Repeater | editing stays local";
+    page.status = {"Session " + (session ? to_string(*session) : "none"), "Drafts: " + to_string(workspace.drafts.size()) + "/32 | retained until this session closes"};
+    page.primary.title = "DRAFTS";
+    page.primary.wrap = false;
+    for (size_t index = 0; index < workspace.drafts.size(); ++index) {
+        const auto& item = workspace.drafts[index];
+        string direction = "s2c";
+        if (item.context.direction == PacketDirection::ClientToServer) {
+            direction = "c2s";
+        }
+        page.primary.lines.push_back(to_string(item.id) + ' ' + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
+        if (selected == item.id) {
+            page.primary.selected = index;
+        }
     }
-
-    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    const size_t left_width = width / 2;
-    const size_t right_width = width - left_width - 3;
-    const size_t body_rows = screen.size() - 8;
-    fill(screen.begin(), screen.end(), "");
-    screen[0] = "Repeater | editing stays local";
-    screen[1] = "Session " + (session ? to_string(*session) : "none");
-    screen[2] = "Drafts: " + to_string(workspace.drafts.size()) + "/32 | retained until this session closes";
-    screen[3] = "Send: none | s then Enter sends once";
-
-    const PacketDraft* draft = selected_draft();
-    string detail = "No drafts. F1 opens packets; n creates a draft.";
-    size_t index = 0;
+    page.secondary.title = comparing ? "COMPARE" : "EDITED PACKET";
+    page.secondary.offset = detail_offset;
+    const auto* draft = selected_draft();
     if (draft) {
-        index = static_cast<size_t>(draft - workspace.drafts.data());
-        detail = describe_draft(*draft);
-        screen[3] = describe_send(draft->id);
+        page.status.push_back(describe_send(draft->id));
+        page.secondary.lines = wrap_terminal_lines(describe_draft(*draft), std::max(size_t{1}, columns / 2 - 2));
+    } else {
+        page.secondary.lines = {"No drafts. Open packets and create a draft with n."};
     }
-
-    const auto details = wrap_terminal_lines(detail, right_width);
-    const size_t start = min(detail_offset, details.size() > body_rows ? details.size() - body_rows : 0);
-    const auto format_row = [left_width, right_width](string_view left, string_view right) {
-        string text = terminal_text(left, left_width);
-        text.resize(left_width, ' ');
-        return text + " | " + terminal_text(right, right_width);
-    };
-    screen[4] = format_row("DRAFTS (j/k select)", comparing ? "COMPARE ([ ] scroll)" : "EDITED PACKET ([ ] scroll)");
-
-    const size_t first = index >= body_rows ? index - body_rows + 1 : 0;
-    for (size_t row = 0; row < body_rows; ++row) {
-        string left;
-        if (first + row < workspace.drafts.size()) {
-            const PacketDraft& item = workspace.drafts[first + row];
-            const string_view direction = item.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
-            ostringstream label;
-            label << (selected == item.id ? "> " : "  ") << item.id << ' ' << direction;
-            label << ' ' << item.packet.payload.size() << "B " << packet_name(item.packet, item.context);
-            left = label.str();
-        }
-        const string_view right = start + row < details.size() ? string_view(details[start + row]) : string_view{};
-        screen[5 + row] = format_row(left, right);
+    page.message = message;
+    page.shortcuts = {"j/k select | [ ] details | Tab session | Esc packets"};
+    page.actions = {{"e Hex", 'e'}, {"E Field", 'E'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {"c Compare", 'c'}, {"s Send", 's'}, {"r Reset", 'r'}, {"x Delete", 'x'}, {"M Mutations", 'M'}};
+    for (auto& action : page.actions) {
+        action.enabled = draft != nullptr;
     }
-
-    screen[screen.size() - 3] = message;
-    screen[screen.size() - 2] = "e hex | E field | J document | u bytes | c compare";
-    screen.back() = "s send | r reset | x delete | M mutations | Tab session | Esc packets";
     if (input_mode == InputMode::HexEdit || input_mode == InputMode::FieldEdit) {
-        string prefix = "Hex (Ctrl+U clear): ";
-        screen.back() = "Enter saves locally | Esc cancels | Backspace deletes | - means empty payload";
+        string label = "Hex (Ctrl+U clear): ";
         if (input_mode == InputMode::FieldEdit) {
-            prefix = "Field path=value: ";
-            screen.back() = "Enter saves | Esc cancels | Ctrl+U clears | Strings use JSON quotes";
+            label = "Field path=value: ";
         }
-        const size_t available = width - prefix.size();
-        screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
+        const size_t available = columns > label.size() ? columns - label.size() : 0;
+        const size_t first = input.size() > available ? input.size() - available : 0;
+        page.prompt = label + input.substr(first);
+        page.shortcuts = {"Enter saves locally | Esc cancels | Ctrl+U clears | Strings use JSON quotes"};
+        page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (input_mode == InputMode::SendConfirmation && draft) {
-        const string_view target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";
-        screen[screen.size() - 2] = "SEND draft " + to_string(draft->id) + " to " + string(target) + " in session " + to_string(*session) + "?";
-        screen.back() = "Enter sends once | Esc cancels | Minecraft acceptance is not confirmed";
+        const string target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";
+        page.prompt = "SEND draft " + to_string(draft->id) + " to " + target + " in session " + to_string(*session) + "?";
+        page.shortcuts = {"Enter sends once | Esc cancels | Minecraft acceptance is not confirmed"};
+        page.actions = {{"Enter Send once", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
-    for (string& line : screen) {
-        line = terminal_text(line, width);
-    }
-    return screen;
+    return page;
 }
 
 }

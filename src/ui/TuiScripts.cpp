@@ -1,6 +1,6 @@
 #include "ui/TuiScripts.hpp"
 #include "control/ExperimentScript.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -42,7 +42,6 @@ bool valid_name(string_view name) {
         return lower || upper || digit || value == '_' || value == '-';
     });
 }
-
 
 size_t line_start(string_view text, size_t cursor) {
     if (cursor == 0) {
@@ -478,48 +477,50 @@ size_t TuiScripts::render_buffer(vector<string>& body, size_t columns) const {
     return position;
 }
 
-vector<string> TuiScripts::render(vector<string> screen, size_t columns) const {
-    if (screen.size() < 10) {
-        return screen;
+TuiPage TuiScripts::render(size_t rows, size_t columns) const {
+    TuiPage page;
+    page.title = "Scripts | " + (name.empty() ? string("untitled") : name + ".m1t");
+    if (text != saved) {
+        page.title += " *unsaved*";
     }
-    std::fill(screen.begin(), screen.end(), "");
-    screen[0] = "Scripts | " + (name.empty() ? string("untitled") : name + ".m1t") + (text != saved ? " *unsaved*" : "") + " | selected session " + (session ? std::to_string(*session) : "none");
-    screen[1] = access.status ? access.status() : "Script runner unavailable";
-    screen[2] = "Directory: " + access.directory.string();
-    vector<string> body;
-    size_t position = 0;
+    page.title += " | selected session " + (session ? std::to_string(*session) : "none");
+    page.status = {access.status ? access.status() : "Script runner unavailable", "Directory: " + access.directory.string()};
+    page.message = message;
+    page.shortcuts = {"Tab session | Esc packets | Buffer retained; a running script continues"};
+    page.primary.wrap = false;
     if (file_view) {
-        body = files;
-        if (body.empty()) {
-            body.push_back("No saved scripts. Press n to create one.");
+        page.primary.title = "Saved scripts";
+        page.primary.lines = files;
+        if (files.empty()) {
+            page.primary.lines = {"No saved scripts. Press n to create one."};
         } else {
-            body[selected] = "> " + body[selected];
-            position = selected;
+            page.primary.selected = selected;
         }
     } else if (trace_view) {
-        body = access.trace ? access.trace() : vector<string>{};
-        position = body.empty() ? 0 : body.size() - 1 - std::min(trace_offset, body.size() - 1);
+        page.primary.title = "Execution trace";
+        if (access.trace) {
+            page.primary.lines = access.trace();
+        }
+        const size_t count = page.primary.lines.size();
+        const size_t visible = tui_panel_rows(page, rows);
+        const size_t end = count - std::min(trace_offset, count);
+        page.primary.offset = end > visible ? end - visible : 0;
     } else {
-        position = render_buffer(body, columns);
+        page.primary.title = editing ? "EDIT | script buffer" : "Script buffer";
+        page.primary.selected = render_buffer(page.primary.lines, columns - 2);
     }
-    const auto rows = screen.size() - 7;
-    const auto first = position >= rows ? position - rows + 1 : 0;
-    for (size_t index = 0; index < rows && first + index < body.size(); ++index) {
-        screen[index + 3] = body[first + index];
-    }
-    screen[screen.size() - 4] = message;
+    page.actions = {{"n New", 'n'}, {"e Edit", 'e'}, {"s Save", 's'}, {"f Files", 'f'}, {"Enter Load", '\r'}, {"d Discard", 'd'}, {"v Validate", 'v'}, {"r Run", 'r'}, {"x Stop", 'x'}, {"t Trace", 't'}};
     if (naming) {
-        screen[screen.size() - 3] = "Save name (without .m1t): " + input;
+        page.prompt = "Save name (without .m1t): " + input;
+        page.actions = {{"Enter Save", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (discarding) {
-        screen[screen.size() - 3] = "Discard unsaved edits? y/N";
+        page.prompt = "Discard unsaved edits? y/N";
+        page.actions = {{"y Discard", 'y'}, {"n Keep", 'n'}};
     } else if (editing) {
-        screen[screen.size() - 3] = "EDIT | arrows/Home/End/Delete | Enter newline | Ctrl+E finish | Ctrl+S save";
-    } else {
-        screen[screen.size() - 3] = "n new | e edit | s save | f files | Enter load | d discard | v validate";
+        page.shortcuts = {"Arrows/Home/End/Delete | Enter newline | Ctrl+U clear | Ctrl+R restore"};
+        page.actions = {{"Ctrl+E Finish", TERMINAL_KEY_FINISH}, {"Ctrl+S Save", TERMINAL_KEY_SAVE}, {"Esc Finish", TERMINAL_KEY_ESCAPE}};
     }
-    screen[screen.size() - 2] = editing ? "Ctrl+U clear | Ctrl+R restore | Esc finish; buffer retained" : "r run | x stop | t trace | j/k scroll | Tab session";
-    screen.back() = "Esc packets | Buffer retained; a running script continues";
-    return screen;
+    return page;
 }
 
 }

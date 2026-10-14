@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
@@ -13,6 +14,10 @@
 #include <iostream>
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
@@ -282,34 +287,34 @@ void test_browser(const path& directory) {
     ui.key('o');
     type(ui, (directory / "before-evidence.json").string());
     ui.key('\r');
-    require(contains(ui.render(vector<string>(24), 120), "Saved campaign 1"), "The browser must open a saved run without any session access.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"), "The browser must open a saved run without any session access.");
     ui.key('b');
     ui.key('o');
     type(ui, (directory / "after-evidence.json").string());
     ui.key('\r');
     ui.key('c');
-    require(contains(ui.render(vector<string>(24), 120), "SAVED CAMPAIGN COMPARISON"), "Pinned and opened runs must be comparable in the TUI.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "SAVED CAMPAIGN COMPARISON"), "Pinned and opened runs must be comparable in the TUI.");
     ui.key('c');
     ui.key('u');
     ui.key('s');
-    require(contains(ui.render(vector<string>(24), 120), "read-only"), "Saved candidates must open a read-only byte inspector.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "read-only"), "Saved candidates must open a read-only byte inspector.");
     ui.key('u');
     ui.key('o');
     type(ui, (directory / "missing.json").string());
     ui.key('\r');
-    require(contains(ui.render(vector<string>(24), 120), "Could not open") && contains(ui.render(vector<string>(24), 120), "Saved campaign 1"), "Failed loads must leave the current run intact.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Could not open") && contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"), "Failed loads must leave the current run intact.");
     ui.key('o');
     type(ui, (directory / "prefix-evidence.json").string());
     ui.key('\r');
     ui.key('v');
     ui.key('u');
-    require(contains(ui.render(vector<string>(24), 120), "This payload is incomplete"), "Saved prefixes must not open as complete packets in the byte inspector.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "This payload is incomplete"), "Saved prefixes must not open as complete packets in the byte inspector.");
     ui.key('o');
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
-    require(contains(ui.render(vector<string>(24), 120), "SAVED CAMPAIGN SETTINGS"), "The saved-file browser must also inspect recipe and timing settings.");
-    for (const auto& line : ui.render(vector<string>(22), 80)) {
-        require(line.size() < 80 && line.find('\x1b') == string::npos, "Saved-file pages must fit the minimum terminal and sanitize file content.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "SAVED CAMPAIGN SETTINGS"), "The saved-file browser must also inspect recipe and timing settings.");
+    for (const auto& line : render_test_page(ui.render(22, 80), 80, 22)) {
+        require(screen_width(line) < 80 && line.find('\x1b') == string::npos, "Saved-file pages must fit the minimum terminal and sanitize file content.");
     }
 }
 
@@ -338,7 +343,7 @@ void test_settings_in_preview(const path& directory) {
     ui.key('g');
     ui.key('\r');
     ui.key('r');
-    require(contains(ui.render(vector<string>(24), 120), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
     ui.key('\r');
     require(sends == 1 && generations == 2, "Only the explicit run confirmation may start a campaign.");
     active = run();
@@ -346,7 +351,7 @@ void test_settings_in_preview(const path& directory) {
     ui.key('l');
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
-    require(contains(ui.render(vector<string>(24), 120), "Stop the current campaign"), "Loading settings during an active run must not discard its preview or execution state.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Stop the current campaign"), "Loading settings during an active run must not discard its preview or execution state.");
 }
 
 }

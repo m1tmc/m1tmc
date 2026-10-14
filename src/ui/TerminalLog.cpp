@@ -1,5 +1,5 @@
 #include "ui/TerminalLog.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -11,7 +11,6 @@ using std::size_t;
 using std::streamsize;
 using std::string;
 using std::to_string;
-using std::vector;
 
 namespace {
 
@@ -86,25 +85,24 @@ void TerminalLogView::toggle_pause(TerminalLog& log) {
     }
 }
 
-vector<string> TerminalLogView::render(vector<string> screen, TerminalLog& log) {
-    if (screen.size() < MINIMUM_TERMINAL_ROWS) {
-        return screen;
-    }
+TuiPage TerminalLogView::render(size_t rows, TerminalLog& log) {
     if (!paused) {
         frozen = log.snapshot();
     }
-    screen[0] = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
-    screen[2] = to_string(frozen.lines.size()) + " lines retained | " + to_string(frozen.discarded) + " older lines discarded | " + to_string(frozen.truncated) + " lines truncated";
-    screen[3] = "Up/k reads older lines. Space resumes the tail.";
-    const size_t count = screen.size() - 6;
+    TuiPage page;
+    page.title = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
+    page.status = {to_string(frozen.lines.size()) + " lines retained | " + to_string(frozen.discarded) + " older lines discarded | " + to_string(frozen.truncated) + " lines truncated"};
+    page.primary.title = "Application output";
+    page.primary.wrap = false;
+    page.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets"};
+    page.message = "Displaying retained lines.";
+    const size_t count = tui_panel_rows(page, rows);
     const size_t end = frozen.lines.size() - std::min(offset, frozen.lines.size());
     const size_t first = end > count ? end - count : 0;
-    for (size_t row = 0; row < count; ++row) {
-        screen[4 + row] = first + row < end ? frozen.lines[first + row] : "";
-    }
-    screen[screen.size() - 2] = "Displaying lines " + to_string(end == 0 ? 0 : first + 1) + "-" + to_string(end) + " of this view.";
-    screen.back() = "Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets";
-    return screen;
+    page.primary.lines.assign(frozen.lines.begin() + first, frozen.lines.begin() + end);
+    page.message = "Displaying lines " + to_string(end == 0 ? 0 : first + 1) + '-' + to_string(end) + " of this view.";
+    page.actions = {{paused ? "Space Live" : "Space Pause", ' '}};
+    return page;
 }
 
 }

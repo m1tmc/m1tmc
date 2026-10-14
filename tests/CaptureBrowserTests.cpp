@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "ui/CaptureBrowser.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
@@ -13,6 +14,10 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using m1tmc::CaptureBrowser;
 using m1tmc::CaptureIndex;
@@ -133,21 +138,21 @@ void test_browser_navigation() {
     CaptureIndex index(file.path);
     require(index.open().has_value(), "Browser fixture must open.");
     CaptureBrowser browser(index, {});
-    require(browser.match_count() == 3 && contains(browser.render(120, 40), "OFFLINE CAPTURE"), "Browser must show all indexed records initially.");
+    require(browser.match_count() == 3 && contains(screen_lines(browser.render(120, 40)), "OFFLINE CAPTURE"), "Browser must show all indexed records initially.");
     browser.key('u');
-    require(contains(browser.render(120, 40), "BYTE INSPECTOR"), "Full capture bytes must open in the inspector.");
+    require(contains(screen_lines(browser.render(120, 40)), "BYTE INSPECTOR"), "Full capture bytes must open in the inspector.");
     browser.back();
-    require(contains(browser.render(120, 40), "OFFLINE CAPTURE"), "Escape must return from bytes to the list.");
+    require(contains(screen_lines(browser.render(120, 40)), "OFFLINE CAPTURE"), "Escape must return from bytes to the list.");
     browser.navigate(1);
     browser.key('u');
-    require(contains(browser.render(120, 40), "Metadata only"), "Metadata must never become fabricated empty bytes.");
+    require(contains(screen_lines(browser.render(120, 40)), "Metadata only"), "Metadata must never become fabricated empty bytes.");
     browser.navigate(1);
     browser.key('v');
     browser.key('u');
-    require(contains(browser.render(120, 40), "offline result"), "Variant selection must inspect modified result bytes.");
+    require(contains(screen_lines(browser.render(120, 40)), "offline result"), "Variant selection must inspect modified result bytes.");
     browser.back();
     browser.key('\n');
-    require(contains(browser.render(120, 40), "slotId: 8"), "Expanded details must decode both original and changed result.");
+    require(contains(screen_lines(browser.render(120, 40)), "slotId: 8"), "Expanded details must decode both original and changed result.");
     browser.back();
     browser.key('\t');
     require(browser.match_count() == 1, "Tab must select the first session.");
@@ -171,12 +176,12 @@ void test_browser_navigation() {
     require(browser.match_count() == 0, "Packet filters must combine with names.");
     browser.key('a');
     browser.key('s');
-    require(contains(browser.render(120, 40), "read-only"), "Offline send/edit keys must have no live action.");
+    require(contains(screen_lines(browser.render(120, 40)), "read-only"), "Offline send/edit keys must have no live action.");
     browser.key('?');
-    require(contains(browser.render(120, 40), "OFFLINE CAPTURE: no sockets"), "Help must explain offline mode.");
+    require(contains(screen_lines(browser.render(120, 40)), "OFFLINE CAPTURE: no sockets"), "Help must explain offline mode.");
     browser.back();
     require(browser.key('q'), "q must request exit outside an editor.");
-    require(browser.render(60, 10).size() == 1, "Small terminals must have a resize message.");
+    require(screen_lines(browser.render(60, 10)).size() == 1, "Small terminals must have a resize message.");
 }
 
 void test_analysis_views() {
@@ -189,24 +194,24 @@ void test_analysis_views() {
     require(index.open().has_value(), "Analysis fixture must open.");
     CaptureBrowser browser(index, {});
     browser.key('i');
-    require(contains(browser.render(160, 40), "received=3") && contains(browser.render(160, 40), "original_payload_bytes=6"), "TUI statistics must include metadata observations once.");
+    require(contains(screen_lines(browser.render(160, 40)), "received=3") && contains(screen_lines(browser.render(160, 40)), "original_payload_bytes=6"), "TUI statistics must include metadata observations once.");
     browser.back();
     browser.key('p');
     type(browser, "00 08\n");
     for (int tick = 0; tick < 10; ++tick) {
-        browser.render(160, 40);
+        screen_lines(browser.render(160, 40));
     }
-    require(browser.match_count() == 1 && contains(browser.render(160, 40), "unavailable 1"), "Hex search must separate missing bytes from nonmatches.");
-    require(contains(browser.render(160, 40), "Hex match: result payload offset 0"), "Selected matches must identify the result and offset.");
+    require(browser.match_count() == 1 && contains(screen_lines(browser.render(160, 40)), "unavailable 1"), "Hex search must separate missing bytes from nonmatches.");
+    require(contains(screen_lines(browser.render(160, 40)), "Hex match: result payload offset 0"), "Selected matches must identify the result and offset.");
     browser.key('u');
-    require(contains(browser.render(160, 40), "offline result"), "Byte inspection must select the matched variant.");
+    require(contains(screen_lines(browser.render(160, 40)), "offline result"), "Byte inspection must select the matched variant.");
     browser.back();
     browser.key('i');
-    require(contains(browser.render(160, 40), "received=1"), "Statistics must follow the hex-search result set.");
+    require(contains(screen_lines(browser.render(160, 40)), "received=1"), "Statistics must follow the hex-search result set.");
     browser.back();
     browser.key('w');
     for (int tick = 0; tick < 10; ++tick) {
-        browser.render(160, 40);
+        screen_lines(browser.render(160, 40));
     }
     require(browser.match_count() == 0, "Original-only scope must exclude result-only matches.");
     browser.key('a');
@@ -214,14 +219,14 @@ void test_analysis_views() {
     browser.key('p');
     type(browser, "00\n");
     browser.back();
-    require(contains(browser.render(160, 40), "CANCELLED/PARTIAL"), "Cancelling a pending scan must label its incomplete results.");
+    require(contains(screen_lines(browser.render(160, 40)), "CANCELLED/PARTIAL"), "Cancelling a pending scan must label its incomplete results.");
     browser.key('i');
-    require(contains(browser.render(160, 40), "PARTIAL SEARCH"), "Partial search statistics must never appear complete.");
+    require(contains(screen_lines(browser.render(160, 40)), "PARTIAL SEARCH"), "Partial search statistics must never appear complete.");
     browser.back();
     browser.key('a');
     browser.key('p');
     type(browser, "xz\n");
-    require(contains(browser.render(160, 40), "requires hexadecimal"), "Invalid search input must remain editable.");
+    require(contains(screen_lines(browser.render(160, 40)), "requires hexadecimal"), "Invalid search input must remain editable.");
     browser.back();
     require(browser.match_count() == 3, "Rejected search input must not change active filters.");
 }
@@ -235,25 +240,25 @@ void test_pinned_comparison() {
     require(index.open().has_value(), "Comparison fixture must open.");
     CaptureBrowser browser(index, {});
     browser.key('c');
-    require(contains(browser.render(160, 40), "Pin a baseline"), "Comparison needs an explicit baseline.");
+    require(contains(screen_lines(browser.render(160, 40)), "Pin a baseline"), "Comparison needs an explicit baseline.");
     browser.key('b');
     browser.navigate(1);
     browser.key('c');
-    require(contains(browser.render(160, 40), "1 changed fields") && contains(browser.render(160, 40), "offset 1: 05 -> 08"), "Pinned baseline must compare against another session's packet.");
+    require(contains(screen_lines(browser.render(160, 40)), "1 changed fields") && contains(screen_lines(browser.render(160, 40)), "offset 1: 05 -> 08"), "Pinned baseline must compare against another session's packet.");
     browser.back();
     browser.key('	');
     browser.key('	');
     browser.key('c');
-    require(contains(browser.render(160, 40), "baseline L1 original") && contains(browser.render(160, 40), "1 changed fields"), "Session filtering must preserve the pinned snapshot.");
+    require(contains(screen_lines(browser.render(160, 40)), "baseline L1 original") && contains(screen_lines(browser.render(160, 40)), "1 changed fields"), "Session filtering must preserve the pinned snapshot.");
     browser.back();
     browser.key('a');
     browser.navigate(2);
     browser.key('c');
-    require(contains(browser.render(160, 40), "do not establish byte equality"), "TUI comparison must explain missing metadata bytes.");
+    require(contains(screen_lines(browser.render(160, 40)), "do not establish byte equality"), "TUI comparison must explain missing metadata bytes.");
     browser.back();
     browser.key('B');
     browser.key('c');
-    require(contains(browser.render(160, 40), "Pin a baseline"), "Explicit clear must release the baseline.");
+    require(contains(screen_lines(browser.render(160, 40)), "Pin a baseline"), "Explicit clear must release the baseline.");
 }
 
 void test_input_and_limits() {
@@ -268,7 +273,7 @@ void test_input_and_limits() {
         browser.paste(' ');
     }
     browser.key('\n');
-    require(contains(browser.render(120, 40), "Filter input too long"), "Oversized paste must not apply its truncated prefix.");
+    require(contains(screen_lines(browser.render(120, 40)), "Filter input too long"), "Oversized paste must not apply its truncated prefix.");
     browser.key(21);
     type(browser, "0x26\n");
     require(browser.match_count() == 0, "Ctrl+U must recover from overflow.");
@@ -283,7 +288,7 @@ void test_input_and_limits() {
     require(index.open().has_value(), "Large fixture must open.");
     CaptureBrowser large_browser(index, {});
     large_browser.key('u');
-    require(contains(large_browser.render(120, 40), "supports up to 64 KiB"), "Oversized byte-inspector payloads must explain the display limit.");
+    require(contains(screen_lines(large_browser.render(120, 40)), "supports up to 64 KiB"), "Oversized byte-inspector payloads must explain the display limit.");
     const vector<string_view> args{"file", "--tui", "--packet", "0x34"};
     require(m1tmc::parse_capture_inspection_options(args)->tui, "TUI option must combine with filters.");
     const vector<string_view> invalid{"file", "--tui", "--details"};
@@ -302,22 +307,22 @@ void test_semantic_byte_view() {
     browser.key('u');
     browser.key('f');
     view.escape("\x1b[B");
-    auto screen = browser.render(80, 24);
+    auto screen = screen_lines(browser.render(80, 24));
     require(contains(screen, "FIELDS") && contains(screen, "location.x = 915") && contains(screen, "@4=c0") && contains(screen, "{c0}"), "Offline captures must share field selection and packed-bit highlighting with live packets.");
     view.escape("\x1b[F");
-    require(contains(browser.render(80, 24), "Field: sequence"), "Offline End navigation must reach the final field.");
+    require(contains(screen_lines(browser.render(80, 24)), "Field: sequence"), "Offline End navigation must reach the final field.");
     view.escape("\x1b[H");
-    require(contains(browser.render(80, 24), "Field: status"), "Offline Home navigation must return to the first field.");
+    require(contains(screen_lines(browser.render(80, 24)), "Field: status"), "Offline Home navigation must return to the first field.");
     browser.key('f');
     for (int index = 0; index < 4; ++index) {
         view.escape("\x1b[C");
     }
-    screen = browser.render(80, 24);
+    screen = screen_lines(browser.render(80, 24));
     require(contains(screen, "Fields overlapping selection: 2") && contains(screen, "location.x") && contains(screen, "location.z"), "An offline shared byte must list all overlapping coordinate fields.");
     browser.key('n');
-    require(contains(browser.render(80, 24), "Field: location.z"), "Offline overlap navigation must select a different owner without changing the bytes.");
+    require(contains(screen_lines(browser.render(80, 24)), "Field: location.z"), "Offline overlap navigation must select a different owner without changing the bytes.");
     browser.back();
-    require(contains(browser.render(80, 24), "OFFLINE CAPTURE") && index.load(0)->fields["original"]["payload_hex"] == "000000e4c0001a30720101", "Leaving semantic inspection must return to captures without modifying the record.");
+    require(contains(screen_lines(browser.render(80, 24)), "OFFLINE CAPTURE") && index.load(0)->fields["original"]["payload_hex"] == "000000e4c0001a30720101", "Leaving semantic inspection must return to captures without modifying the record.");
 }
 
 }

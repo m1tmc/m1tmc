@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "research/FingerprintComparison.hpp"
 #include "ui/TuiByteInspector.hpp"
 
@@ -26,7 +28,7 @@ public:
     bool input_active() const;
     const FingerprintFinding* selected_finding() const;
     const FingerprintEvidence* selected_evidence() const;
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns);
+    TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
 
 private:
@@ -54,12 +56,11 @@ private:
     std::string source_label() const;
     std::string finding_label(const FingerprintFinding& finding) const;
     std::string input_prompt() const;
-    std::string input_label() const;
-    void render_footer(std::vector<std::string>& screen, std::size_t width) const;
+    void render_footer(TuiPage& page, std::size_t width) const;
     void open_comparison();
     void change_comparison_side();
     const FingerprintSnapshot& evidence_snapshot() const;
-    std::vector<std::string> render_comparison(std::vector<std::string> screen, std::size_t columns);
+    TuiPage render_comparison(std::size_t rows, std::size_t columns);
     std::vector<std::string> details() const;
     FingerprintWorkspaceAccess access;
     FingerprintSnapshot snapshot;

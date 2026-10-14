@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "ui/TuiFingerprint.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TerminalUi.hpp"
@@ -23,6 +24,10 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using boost::asio::io_context;
 using boost::asio::signal_set;
@@ -204,18 +209,18 @@ void test_completion_request_navigation() {
     require(browser.selected_finding() && browser.selected_finding()->value == "vulcan", "A transaction-matched root must be discoverable through contextual finding filters.");
     browser.key('\r');
     const auto evidence = *browser.selected_evidence();
-    require(evidence.request && contains(browser.render(vector<string>(50), 200), "Input: \"/vu\""), "Evidence detail must expose the first matched input and request provenance.");
+    require(evidence.request && contains(render_test_page(browser.render(50, 200), 200, 50), "Input: \"/vu\""), "Evidence detail must expose the first matched input and request provenance.");
     browser.key('r');
-    auto screen = browser.render(vector<string>(50), 200);
+    auto screen = render_test_page(browser.render(50, 200), 200, 50);
     require(contains(screen, "BYTE INSPECTOR") && contains(screen, "matched request") && contains(screen, "c2s"), "Request inspection must open the retained client sample rather than the server reply.");
     browser.key('e');
-    require(contains(browser.render(vector<string>(50), 200), "Read-only snapshot") && !fixture.draft_commands, "Request bytes must remain read-only and must not issue sends or drafts.");
+    require(contains(render_test_page(browser.render(50, 200), 200, 50), "Read-only snapshot") && !fixture.draft_commands, "Request bytes must remain read-only and must not issue sends or drafts.");
     fixture.sessions.clear();
     fixture.collector.close_session(2);
     browser.key('u');
-    require(contains(browser.render(vector<string>(50), 200), "Input: \"/vu\""), "The pinned request/reply pair must survive session closure.");
+    require(contains(render_test_page(browser.render(50, 200), 200, 50), "Input: \"/vu\""), "The pinned request/reply pair must survive session closure.");
     browser.key('u');
-    require(contains(browser.render(vector<string>(50), 200), "s2c"), "Reply inspection must keep its original server direction after inspecting the request.");
+    require(contains(render_test_page(browser.render(50, 200), 200, 50), "s2c"), "Reply inspection must keep its original server direction after inspecting the request.");
     browser.key('b');
     browser.key('b');
     browser.key('b');
@@ -261,10 +266,10 @@ void test_command_evidence_navigation() {
     browser.key('\r');
     require(browser.selected_evidence() && browser.selected_evidence()->signal == FingerprintSignal::CommandTree, "Command findings must select their owning original tree evidence.");
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "Name: declare_commands") && contains(browser.render(vector<string>(40), 180), "play-sequence=950"), "Root inspection must show the original Play packet provenance and actual packet type.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Name: declare_commands") && contains(render_test_page(browser.render(40, 180), 180, 40), "play-sequence=950"), "Root inspection must show the original Play packet provenance and actual packet type.");
     browser.key('u');
     browser.key('e');
-    require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot") && !fixture.draft_commands, "Command-tree byte inspection must remain read-only.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Read-only snapshot") && !fixture.draft_commands, "Command-tree byte inspection must remain read-only.");
     browser.key('b');
     browser.key('b');
     browser.key('b');
@@ -274,10 +279,10 @@ void test_command_evidence_navigation() {
     require(browser.selected_finding() && browser.selected_finding()->value == "Alice" && browser.selected_finding()->kind == FingerprintFindingKind::Observed, "Player-name suggestions must remain observed text rather than inferred plugins.");
     browser.key('\r');
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "Name: tab_complete") && contains(browser.render(vector<string>(40), 180), "Transaction: 7"), "Autocomplete findings must open their response packet with transaction and range metadata.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Name: tab_complete") && contains(render_test_page(browser.render(40, 180), 180, 40), "Transaction: 7"), "Autocomplete findings must open their response packet with transaction and range metadata.");
     fixture.sessions.clear();
     browser.refresh();
-    require(contains(browser.render(vector<string>(40), 180), "Alice"), "Command originals must remain inspectable after connection closure.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Alice"), "Command originals must remain inspectable after connection closure.");
     browser.close();
     require(!browser.visible && !fixture.draft_commands, "Closing command inspection must preserve read-only browsing without creating drafts or sending packets.");
 }
@@ -291,15 +296,15 @@ void test_signature_evidence_navigation() {
     type(browser, "vulcan.command\n");
     const auto* candidate = browser.selected_finding();
     require(candidate && candidate->key == "anticheat.candidate" && candidate->value == "Vulcan" && candidate->kind == FingerprintFindingKind::Inferred, "Signature identifiers must be searchable without turning candidates into advertised installation facts.");
-    auto screen = browser.render(vector<string>(50), 200);
+    auto screen = render_test_page(browser.render(50, 200), 200, 50);
     require(contains(screen, "Confidence: low") && contains(screen, "Signature: vulcan.command") && contains(screen, "Matched: command.root=") && contains(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") && contains(screen, "findings 1 | evidence 1"), "Signature details must expose confidence, exact input, primary reference and the matching original evidence count.");
     browser.key('\r');
     browser.key('\r');
-    screen = browser.render(vector<string>(40), 180);
+    screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "Name: declare_commands") && contains(screen, "play-sequence=950"), "Signature navigation must open the same owning received packet with its sequence provenance.");
     browser.key('u');
     browser.key('e');
-    require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot") && !fixture.draft_commands, "Identity evidence inspection must not create drafts or send probes.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Read-only snapshot") && !fixture.draft_commands, "Identity evidence inspection must not create drafts or send probes.");
     browser.key('b');
     browser.key('b');
     browser.key('b');
@@ -317,28 +322,28 @@ void test_findings_and_closed_sessions() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
     browser.open();
-    auto screen = browser.render(vector<string>(40), 180);
+    auto screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "FINGERPRINT FINDINGS") && contains(screen, "All retained sessions"), "The browser must include retained closed Status and active Play sessions by default.");
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
-    require(contains(browser.render(vector<string>(40), 180), "Confidence: low"), "Status-only software inference must remain visibly low confidence.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Confidence: low"), "Status-only software inference must remain visibly low confidence.");
     browser.key('\r');
     require(browser.selected_evidence() && browser.selected_evidence()->id == 1 && browser.selected_evidence()->first.session == 1, "Finding evidence must resolve exact global IDs in its own source session.");
     browser.key('\r');
-    screen = browser.render(vector<string>(40), 180);
+    screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "FINGERPRINT PACKET") && contains(screen, "Original Status JSON") && contains(screen, "original description"), "Closed-session Status inspection must show the original response body.");
     require(!contains(screen, "play-sequence="), "Status evidence must not invent a Play sequence.");
     fixture.sessions.clear();
     browser.refresh();
-    require(contains(browser.render(vector<string>(40), 180), "original description"), "Closing the Minecraft connection must not clear fingerprint packet snapshots.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "original description"), "Closing the Minecraft connection must not clear fingerprint packet snapshots.");
     browser.key('b');
     browser.key('b');
     require(browser.selected_finding() && browser.selected_finding()->key == "software.family" && browser.selected_finding()->session == 1, "Back must restore the finding that opened the evidence list.");
     browser.key('\t');
-    require(contains(browser.render(vector<string>(40), 180), "Session 1") && browser.selected_finding()->session == 1, "Tab must include a retained Status session that is no longer active.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Session 1") && browser.selected_finding()->session == 1, "Tab must include a retained Status session that is no longer active.");
     browser.key('\t');
-    require(contains(browser.render(vector<string>(40), 180), "Session 2") && browser.selected_finding()->session == 2, "Tab must keep findings scoped to one selected retained session.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Session 2") && browser.selected_finding()->session == 2, "Tab must keep findings scoped to one selected retained session.");
     browser.key('\t');
-    require(contains(browser.render(vector<string>(40), 180), "All retained sessions"), "Tab must cycle back to the all-session view.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "All retained sessions"), "Tab must cycle back to the all-session view.");
 }
 
 void test_owned_packets_and_read_only_bytes() {
@@ -349,7 +354,7 @@ void test_owned_packets_and_read_only_bytes() {
     browser.key('\r');
     require(browser.selected_evidence()->first.context.state == ProtocolState::Configuration, "The initial brand evidence must retain its Configuration context.");
     browser.key('u');
-    auto screen = browser.render(vector<string>(40), 180);
+    auto screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "BYTE INSPECTOR") && contains(screen, "state=configuration"), "Configuration byte inspection must identify its actual state and custom-payload envelope.");
     browser.key('u');
     browser.key('b');
@@ -358,7 +363,7 @@ void test_owned_packets_and_read_only_bytes() {
     browser.key('u');
     browser.escape("\x1b[C");
     browser.key('e');
-    screen = browser.render(vector<string>(40), 180);
+    screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "Payload offset 1") && contains(screen, "Read-only snapshot"), "The nested byte inspector must route navigation and reject editing original evidence.");
     const auto reads = fixture.reads;
     for (size_t index = 0; index < 140; ++index) {
@@ -368,10 +373,10 @@ void test_owned_packets_and_read_only_bytes() {
     browser.refresh();
     require(fixture.reads == reads && browser.selected_evidence()->id == evidence_id, "A pinned UI sample must survive collector and history eviction without repeated lookups.");
     browser.key('u');
-    require(contains(browser.render(vector<string>(40), 180), "play-sequence=900"), "Pinned packet details must preserve their original Play sequence.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "play-sequence=900"), "Pinned packet details must preserve their original Play sequence.");
     browser.key('b');
     browser.key(' ');
-    require(!browser.selected_evidence() && contains(browser.render(vector<string>(40), 180), "Supporting evidence was evicted"), "Resuming must explain eviction and drop stale finding/evidence selection.");
+    require(!browser.selected_evidence() && contains(render_test_page(browser.render(40, 180), 180, 40), "Supporting evidence was evicted"), "Resuming must explain eviction and drop stale finding/evidence selection.");
 }
 
 void test_filters_and_live_updates() {
@@ -380,7 +385,7 @@ void test_filters_and_live_updates() {
     browser.open();
     browser.key('/');
     type(browser, "pApEr\n");
-    require(browser.selected_finding() && contains(browser.render(vector<string>(40), 180), "filter: pApEr"), "Finding filtering must accept case-insensitive values.");
+    require(browser.selected_finding() && contains(render_test_page(browser.render(40, 180), 180, 40), "filter: pApEr"), "Finding filtering must accept case-insensitive values.");
     browser.key('e');
     require(browser.selected_evidence() && browser.selected_evidence()->value.contains("Paper"), "All-evidence mode must apply the same value filter.");
     browser.key('/');
@@ -388,7 +393,7 @@ void test_filters_and_live_updates() {
     type(browser, "example:opaque\n");
     require(browser.selected_evidence() && browser.selected_evidence()->value == "example:opaque", "Raw evidence filtering must expose unknown observed channels.");
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "Channel data remains opaque"), "Unknown channel inspection must not fabricate semantic fields or plugin identities.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Channel data remains opaque"), "Unknown channel inspection must not fabricate semantic fields or plugin identities.");
     browser.key('b');
     browser.key('x');
     browser.key('e');
@@ -398,11 +403,11 @@ void test_filters_and_live_updates() {
     require(fixture.reads == reads, "Paused research views must keep their selection stable during traffic.");
     browser.key(' ');
     select_finding(browser, 2, FingerprintFindingKind::Conflict, "software.family", "multiple candidates");
-    require(contains(browser.render(vector<string>(40), 180), "Different software-family tokens"), "Resuming must expose contradictory family claims with their explanation.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Different software-family tokens"), "Resuming must expose contradictory family claims with their explanation.");
     browser.key('/');
     type(browser, string(129, 'q'));
     browser.key('\n');
-    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "exceeds 128"), "Overlong filter input must not silently apply a truncated search.");
+    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "exceeds 128"), "Overlong filter input must not silently apply a truncated search.");
     browser.key(21);
     browser.paste_character(27);
     browser.paste_character('\n');
@@ -434,7 +439,7 @@ void test_limits_and_safe_rendering() {
     select_finding(browser, 2, FingerprintFindingKind::Observed, "custom_payload.channel", "example:large");
     browser.key('\r');
     browser.key('u');
-    require(contains(browser.render(vector<string>(40), 180), "limited to 64 KiB") && browser.selected_evidence()->sample.payload.size() > 65536, "Large original samples must remain visible while byte inspection enforces its limit.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "limited to 64 KiB") && browser.selected_evidence()->sample.payload.size() > 65536, "Large original samples must remain visible while byte inspection enforces its limit.");
     fixture.custom(ProtocolState::Play, "minecraft:brand", text("Paper\n\033[2J"), 905);
     browser.close();
     browser.open();
@@ -442,16 +447,16 @@ void test_limits_and_safe_rendering() {
     browser.key('\r');
     browser.key('\r');
     for (const size_t columns : {80, 120, 200}) {
-        const auto screen = browser.render(vector<string>(40), columns);
+        const auto screen = render_test_page(browser.render(40, columns), columns, 40);
         for (const auto& line : screen) {
-            require(line.size() < columns && std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value <= 126; }), "Fingerprint screens must fit the terminal and neutralize control characters.");
+            require(screen_width(line) < columns && std::ranges::all_of(line, [](unsigned char value) { return value >= 32 && value != 127; }), "Fingerprint screens must fit the terminal and neutralize control characters.");
         }
     }
-    require(contains(browser.render(vector<string>(40), 200), "Paper\\n\\u001b[2J"), "Control characters in server brands must remain visibly escaped in packet details.");
-    require(browser.render(vector<string>(10), 60).size() == 1, "Small terminals must show a resize message.");
+    require(contains(render_test_page(browser.render(40, 200), 200, 40), "Paper\\n\\u001b[2J"), "Control characters in server brands must remain visibly escaped in packet details.");
+    require(render_test_page(browser.render(10, 60), 60, 10).size() == 1, "Small terminals must show a resize message.");
     TuiFingerprint disabled;
     disabled.open();
-    require(!disabled.selected_finding() && contains(disabled.render(vector<string>(40), 180), "unavailable"), "Missing workspace access must not invent findings.");
+    require(!disabled.selected_finding() && contains(render_test_page(disabled.render(40, 180), 180, 40), "unavailable"), "Missing workspace access must not invent findings.");
     fixture.overridden = fixture.collector.snapshot();
     for (auto& evidence : fixture.overridden->entries) {
         evidence.first.context.direction = PacketDirection::ClientToServer;
@@ -460,7 +465,7 @@ void test_limits_and_safe_rendering() {
     browser.open();
     browser.key('e');
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "provenance does not match"), "Invalid source provenance must reject original-packet lookup.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "provenance does not match"), "Invalid source provenance must reject original-packet lookup.");
 }
 
 void test_malformed_and_large_packet_display() {
@@ -498,65 +503,65 @@ void test_saved_snapshots_and_comparison() {
     TuiFingerprint browser(fixture.access());
     browser.open();
     browser.key('c');
-    require(!browser.input_active() && contains(browser.render(vector<string>(40), 180), "Select one current session"), "Comparisons must require one current session rather than pool Status and Play connections.");
+    require(!browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "Select one current session"), "Comparisons must require one current session rather than pool Status and Play connections.");
     browser.key('s');
     type(browser, baseline + '\n');
     require(!browser.input_active() && m1tmc::load_fingerprint_archive(baseline).has_value(), "TUI export must accept paths with spaces and retain all selected sessions.");
     browser.key('s');
     type(browser, baseline + '\n');
-    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "never overwritten"), "Failed export must retain the prompt and preserve the existing file.");
+    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "never overwritten"), "Failed export must retain the prompt and preserve the existing file.");
     browser.cancel_input();
     browser.key('o');
     type(browser, baseline + '\n');
-    auto screen = browser.render(vector<string>(40), 180);
+    auto screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "SAVED SNAPSHOT") && !browser.input_active(), "TUI import must show a frozen saved snapshot.");
     const auto reads = fixture.reads;
     fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
     browser.refresh();
     browser.key(' ');
-    require(fixture.reads == reads && !contains(browser.render(vector<string>(40), 180), "multiple candidates"), "Saved snapshots must not silently resume live collection or acquire later claims.");
+    require(fixture.reads == reads && !contains(render_test_page(browser.render(40, 180), 180, 40), "multiple candidates"), "Saved snapshots must not silently resume live collection or acquire later claims.");
     browser.key('e');
     select_evidence(browser, ProtocolState::Status);
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "original description"), "Imported first original samples must remain inspectable.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "original description"), "Imported first original samples must remain inspectable.");
     browser.key('u');
     browser.key('l');
-    require(contains(browser.render(vector<string>(40), 180), "BYTE INSPECTOR"), "Byte navigation must retain its l key rather than unexpectedly jump to live findings.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"), "Byte navigation must retain its l key rather than unexpectedly jump to live findings.");
     browser.key('u');
     browser.key('l');
     browser.key('\t');
     browser.key('\t');
     browser.key('c');
     type(browser, baseline + '\n');
-    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "Baseline sessions: 1 2"), "A multi-session baseline must prompt for an independent source session.");
+    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "Baseline sessions: 1 2"), "A multi-session baseline must prompt for an independent source session.");
     type(browser, "999\n");
-    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "No retained evidence"), "Unavailable baseline session choices must remain editable.");
+    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "No retained evidence"), "Unavailable baseline session choices must remain editable.");
     browser.key(21);
     type(browser, "2\n");
-    screen = browser.render(vector<string>(40), 180);
+    screen = render_test_page(browser.render(40, 180), 180, 40);
     require(!browser.input_active() && contains(screen, "FINGERPRINT COMPARISON") && contains(screen, "changed"), "Choosing a baseline session must open a frozen comparison against current evidence.");
     browser.key('\r');
     const auto* after = browser.selected_evidence();
     require(after && after->first.session == 2, "Comparison Enter must expose supporting originals from the selected side.");
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "AFTER SNAPSHOT"), "Comparison packet detail must identify its source side.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "AFTER SNAPSHOT"), "Comparison packet detail must identify its source side.");
     browser.key('\t');
     const auto* before = browser.selected_evidence();
-    require(before && before->first.session == 2 && contains(browser.render(vector<string>(40), 180), "BEFORE SNAPSHOT"), "Tab must select independent before-side samples, not the live session list.");
+    require(before && before->first.session == 2 && contains(render_test_page(browser.render(40, 180), 180, 40), "BEFORE SNAPSHOT"), "Tab must select independent before-side samples, not the live session list.");
     browser.key('u');
     browser.key('e');
-    require(contains(browser.render(vector<string>(40), 180), "Read-only snapshot"), "Comparison evidence bytes must reject editing.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Read-only snapshot"), "Comparison evidence bytes must reject editing.");
     browser.key('b');
     browser.key('b');
     browser.key('b');
-    require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT COMPARISON"), "Back must return from comparison evidence to its finding groups.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "FINGERPRINT COMPARISON"), "Back must return from comparison evidence to its finding groups.");
     browser.key('o');
     type(browser, (directory / "missing.json").string() + '\n');
-    require(browser.input_active() && contains(browser.render(vector<string>(40), 180), "readable regular file"), "Import errors must preserve the current comparison and allow retry.");
+    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "readable regular file"), "Import errors must preserve the current comparison and allow retry.");
     browser.cancel_input();
-    require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT COMPARISON"), "Cancelling import must return to the existing comparison.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "FINGERPRINT COMPARISON"), "Cancelling import must return to the existing comparison.");
     browser.key('l');
-    require(contains(browser.render(vector<string>(40), 180), "FINGERPRINT FINDINGS"), "Live action must discard saved/comparison overlays and restore current collection.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "FINGERPRINT FINDINGS"), "Live action must discard saved/comparison overlays and restore current collection.");
 }
 
 void run_terminal_fixture(bool disconnect, bool commands, bool completion = false) {

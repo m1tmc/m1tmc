@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "ui/TuiEntities.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TuiRepeater.hpp"
@@ -17,6 +18,10 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using m1tmc::DraftCommand;
 using m1tmc::DraftWorkspaceAccess;
@@ -193,22 +198,22 @@ void test_packet_and_byte_views() {
     TuiEntities browser(fixture.access());
     timeline(browser);
     browser.key('\r');
-    auto screen = browser.render(vector<string>(40), 180);
+    auto screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "ENTITY PACKET") && contains(screen, "entityId: 42"), "Opening a timeline event must use the ordinary decoded packet inspection.");
     require(contains(screen, "Hex: 2a0064ff38012c") && contains(screen, "Name at event: Alice"), "Packet details must retain exact original bytes and identity at observation time.");
     require(fixture.packet_reads == 1 && fixture.last_session == 1, "Raw lookup must target the selected session and sequence once.");
     browser.key('u');
-    screen = browser.render(vector<string>(40), 180);
+    screen = render_test_page(browser.render(40, 180), 180, 40);
     require(contains(screen, "BYTE INSPECTOR") && contains(screen, "entity event 900 original"), "Byte inspection must label the entity event and original payload.");
     browser.escape("\x1b[C");
     browser.key('t');
-    require(contains(browser.render(vector<string>(40), 180), "Payload offset 1"), "Byte navigation must be routed to the read-only inspector.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Payload offset 1"), "Byte navigation must be routed to the read-only inspector.");
     browser.key('u');
-    require(contains(browser.render(vector<string>(40), 180), "ENTITY PACKET"), "Leaving bytes must return to the pinned packet details.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "ENTITY PACKET"), "Leaving bytes must return to the pinned packet details.");
     browser.key('b');
-    require(!contains(browser.render(vector<string>(40), 180), "ENTITY PACKET") && browser.selected_event()->sequence == 900, "Back must preserve the selected event in the timeline.");
+    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "ENTITY PACKET") && browser.selected_event()->sequence == 900, "Back must preserve the selected event in the timeline.");
     browser.key('u');
-    require(contains(browser.render(vector<string>(40), 180), "BYTE INSPECTOR"), "A timeline event must also open directly in the byte inspector.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"), "A timeline event must also open directly in the byte inspector.");
     require(fixture.send_commands == 0, "Inspecting an event must never send traffic.");
 }
 
@@ -227,7 +232,7 @@ void test_eviction_and_owned_snapshots() {
     require(fixture.packet_reads == 1, "Pinned raw bytes must not be re-read on every render or draft request.");
     browser.key('b');
     browser.key('\r');
-    require(contains(browser.render(vector<string>(40), 180), "no longer retained"), "A fresh lookup after eviction must explain that only entity metadata remains.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "no longer retained"), "A fresh lookup after eviction must explain that only entity metadata remains.");
     require(!browser.packet_for_draft(), "Evicted bytes must never be reconstructed from the entity detail text.");
     require(browser.selected_event() && browser.selected_event()->name == "Alice", "Raw eviction must preserve the timeline event and its observed identity.");
 }
@@ -258,7 +263,7 @@ void test_context_and_limits() {
         TuiEntities browser(fixture.access());
         timeline(browser);
         require(!browser.packet_for_draft(), "Mismatched sequence, origin, direction, state, version or ID must reject packet lookup.");
-        require(contains(browser.render(vector<string>(40), 180), "does not match"), "A context mismatch must have a visible explanation.");
+        require(contains(render_test_page(browser.render(40, 180), 180, 40), "does not match"), "A context mismatch must have a visible explanation.");
     }
     Fixture fixture;
     fixture.override_packet = fixture.history.find(900);
@@ -269,12 +274,12 @@ void test_context_and_limits() {
     browser.close();
     fixture.override_packet->packet.payload.push_back(byte{0});
     timeline(browser);
-    require(!browser.packet_for_draft() && contains(browser.render(vector<string>(40), 180), "64 KiB"), "Oversized callback results must be rejected before inspection or drafting.");
+    require(!browser.packet_for_draft() && contains(render_test_page(browser.render(40, 180), 180, 40), "64 KiB"), "Oversized callback results must be rejected before inspection or drafting.");
     auto access = fixture.access();
     access.packet = {};
     TuiEntities unavailable(access);
     timeline(unavailable);
-    require(!unavailable.packet_for_draft() && contains(unavailable.render(vector<string>(40), 180), "lookup is unavailable"), "An absent lookup callback must not fabricate a raw packet.");
+    require(!unavailable.packet_for_draft() && contains(render_test_page(unavailable.render(40, 180), 180, 40), "lookup is unavailable"), "An absent lookup callback must not fabricate a raw packet.");
 }
 
 void test_partial_and_unknown_packets() {
@@ -292,7 +297,7 @@ void test_partial_and_unknown_packets() {
         browser.key('\r');
         const auto packet = browser.packet_for_draft();
         require(packet && packet->packet.payload == vector<byte>{byte{42}}, "Incomplete schemas and opaque packets must preserve only the actual captured bytes.");
-        require(contains(browser.render(vector<string>(40), 180), "Hex: 2a"), "Unknown or partial event packets must still offer raw inspection.");
+        require(contains(render_test_page(browser.render(40, 180), 180, 40), "Hex: 2a"), "Unknown or partial event packets must still offer raw inspection.");
     }
 }
 
@@ -310,7 +315,7 @@ void test_draft_and_session_boundaries() {
     browser.key('u');
     browser.refresh(2);
     require(!browser.selected_event() && browser.selected_entity()->name == "Bob", "Changing sessions must clear event selection and pinned raw data even while paused.");
-    require(!contains(browser.render(vector<string>(40), 180), "BYTE INSPECTOR"), "Session changes must close the old entity byte view.");
+    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"), "Session changes must close the old entity byte view.");
     browser.key('\r');
     require(browser.packet_for_draft() && fixture.last_session == 2, "Reused sequence numbers must be resolved in the newly selected session.");
     browser.refresh(nullopt);
@@ -327,20 +332,20 @@ void test_rendering_and_feedback() {
     timeline(browser);
     browser.key('\r');
     for (const auto columns : {80U, 120U, 200U}) {
-        auto screen = browser.render(vector<string>(40), columns);
+        auto screen = render_test_page(browser.render(40, columns), columns, 40);
         require(contains(screen, "unsafe?[2J?name"), "Identity strings must not inject terminal controls into packet inspection.");
         browser.key('u');
         browser.escape("\x1b[F");
         browser.escape("\x1b[C");
         browser.report("Draft workspace rejected the snapshot.");
-        screen = browser.render(vector<string>(40), columns);
+        screen = render_test_page(browser.render(40, columns), columns, 40);
         require(contains(screen, "Draft workspace rejected"), "Draft failures must remain visible in the nested byte view.");
         for (const auto& line : screen) {
-            require(line.size() < columns && all_of(line, [](unsigned char value) { return value >= 32 && value <= 126; }), "Packet and byte screens must remain printable and fit the terminal.");
+            require(screen_width(line) < columns && all_of(line, [](unsigned char value) { return value >= 32 && value != 127; }), "Packet and byte screens must remain printable and fit the terminal.");
         }
         browser.key('b');
     }
-    require(browser.render(vector<string>(10), 60).size() == 1, "Small terminals must show a resize message in packet views.");
+    require(render_test_page(browser.render(10, 60), 60, 10).size() == 1, "Small terminals must show a resize message in packet views.");
 }
 
 void run_terminal_fixture(bool disconnect) {

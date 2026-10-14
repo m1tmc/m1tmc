@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "control/DraftWorkspace.hpp"
 #include "protocol/PacketFieldMap.hpp"
 
@@ -18,7 +20,7 @@ public:
     void navigate(int amount);
     void key(unsigned char value);
     void escape(std::string_view sequence);
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns);
+    TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
     std::uint64_t session = 0;
     std::size_t offset = 0;
@@ -35,10 +37,10 @@ private:
     void edit_key(unsigned char value);
     std::expected<std::vector<std::byte>, std::string> edited_payload(std::vector<std::byte> replacement) const;
     unsigned int selection_mask(std::size_t index, std::size_t selected_bytes) const;
-    void render_header(std::vector<std::string>& screen) const;
+    void render_header(TuiPage& page) const;
     std::vector<std::string> detail_panel(const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t width, std::size_t screen_rows) const;
     std::string hex_row(std::size_t start, std::size_t selected_bytes) const;
-    void render_footer(std::vector<std::string>& screen, std::size_t width, std::size_t selected_bytes) const;
+    void render_footer(TuiPage& page, std::size_t width, std::size_t selected_bytes) const;
     std::size_t payload_extent() const;
     std::size_t selection_size() const;
     std::optional<PacketDraft> current_draft() const;

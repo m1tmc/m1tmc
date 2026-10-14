@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "research/EntityTracker.hpp"
 #include "ui/TuiByteInspector.hpp"
 
@@ -30,7 +32,7 @@ public:
     const EntityHistoryEntry* selected_event() const;
     std::optional<PacketHistoryEntry> packet_for_draft();
     void report(std::string message);
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns);
+    TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
 
 private:

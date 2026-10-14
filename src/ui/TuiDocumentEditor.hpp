@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "control/PacketDraftStore.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 
@@ -14,7 +16,7 @@ public:
     void escape(std::string_view sequence);
     std::expected<std::vector<std::byte>, std::string> apply() const;
     bool matches(const PacketDraft& draft) const;
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
+    TuiPage render(std::size_t rows, std::size_t columns) const;
     bool active = false;
     bool editing = false;
     std::string message;
@@ -24,7 +26,7 @@ private:
     void load();
     void move_cursor_up();
     void move_cursor_down();
-    void render_editor(std::vector<std::string>& screen, std::size_t width) const;
+    void render_editor(TuiPage& page, std::size_t width) const;
     std::vector<std::string> paths;
     std::vector<std::string> details;
     std::size_t selected = 0;

@@ -1,5 +1,5 @@
 #include "ui/TuiCampaigns.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 
 #include <algorithm>
@@ -13,7 +13,6 @@ using std::size_t;
 using std::string;
 using std::string_view;
 using std::to_string;
-using std::vector;
 using std::filesystem::path;
 
 namespace {
@@ -234,83 +233,72 @@ void TuiCampaigns::key(unsigned char value) {
     }
 }
 
-vector<string> TuiCampaigns::render(vector<string> screen, size_t columns) {
+TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     if (inspector.visible) {
-        return inspector.render(move(screen), columns);
+        return inspector.render(rows, columns);
     }
-    if (columns < MINIMUM_TERMINAL_COLUMNS || screen.size() < MINIMUM_TERMINAL_ROWS) {
-        return screen;
-    }
-    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    for (auto& line : screen) {
-        line.clear();
-    }
-    screen[0] = "SAVED CAMPAIGNS | read-only";
-    screen[1] = view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string();
-    vector<string> list;
+    TuiPage page;
+    page.title = "SAVED CAMPAIGNS | read-only";
+    page.status.push_back(view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string());
     string detail = "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
-    size_t cursor = selected;
+    page.primary.title = "Saved files";
+    page.primary.wrap = false;
+    page.primary.selected = selected;
     if (view == View::Files) {
         for (const auto& file : files) {
-            list.push_back(file.filename().string());
+            page.primary.lines.push_back(file.filename().string());
         }
     } else if (view == View::Run && current) {
         const auto& item = current->cases[selected_case];
-        cursor = responses ? selected_response : selected_case;
+        page.primary.selected = selected_case;
         if (responses) {
-            screen[0] = "SAVED SERVER OBSERVATIONS | case " + to_string(item.index) + " | read-only";
+            page.title = "SAVED SERVER OBSERVATIONS | case " + to_string(item.index) + " | read-only";
+            page.primary.title = "Server observations";
+            page.primary.selected = selected_response;
             for (const auto& response : item.responses.packets) {
-                list.push_back("#" + to_string(response.sequence) + " " + packet_name(response.packet, response.context));
+                page.primary.lines.push_back('#' + to_string(response.sequence) + ' ' + packet_name(response.packet, response.context));
             }
-            detail = selected_response < item.responses.packets.size() ? describe_campaign_response(item.responses.packets[selected_response]) : describe_campaign_responses(item.responses);
+            detail = describe_campaign_responses(item.responses);
+            if (selected_response < item.responses.packets.size()) {
+                detail = describe_campaign_response(item.responses.packets[selected_response]);
+            }
         } else {
+            page.primary.title = "Campaign cases";
             for (const auto& candidate : current->cases) {
-                list.push_back(to_string(candidate.index) + " " + string(packet_campaign_case_status_name(candidate.status)));
+                page.primary.lines.push_back(to_string(candidate.index) + ' ' + string(packet_campaign_case_status_name(candidate.status)));
             }
             detail = describe_packet_campaign(*current, item.index);
         }
     } else if (view == View::Comparison && current && baseline) {
-        screen[0] = "SAVED CAMPAIGN COMPARISON | read-only";
-        screen[1] = "Before: " + baseline_file.string() + " | after: " + current_file.string();
+        page.title = "SAVED CAMPAIGN COMPARISON | read-only";
+        page.status.front() = "Before: " + baseline_file.string() + " | after: " + current_file.string();
         detail = describe_packet_campaign_comparison(*baseline, *current);
     } else if (view == View::Settings && settings) {
-        screen[0] = "SAVED CAMPAIGN SETTINGS | read-only";
+        page.title = "SAVED CAMPAIGN SETTINGS | read-only";
         const auto& options = settings->options;
         detail = "Recipe: " + packet_mutation_recipe_text(settings->recipe) + "\nRange: " + to_string(options.first_case) + ".." + to_string(options.last_case)
             + "\nDelay: " + to_string(options.delay_ms) + " ms\nResponse: " + to_string(options.response_ms) + " ms\nWrite timeout: " + to_string(options.write_timeout_ms)
             + " ms\n\nTo apply these settings, open a draft's mutation preview and press l. Generate a new preview with g before starting a campaign.\n";
     }
-    const size_t rows = screen.size() - 7;
-    const size_t left_width = list.empty() ? 0 : width / 3;
-    const size_t right_width = left_width ? width - left_width - 3 : width;
-    const auto lines = wrap_terminal_lines(detail, right_width);
-    const size_t start = lines.size() > rows ? min(detail_offset, lines.size() - rows) : 0;
-    const size_t first = cursor >= rows ? cursor - rows + 1 : 0;
-    for (size_t row = 0; row < rows; ++row) {
-        string left;
-        if (left_width) {
-            if (first + row < list.size()) {
-                left = string(first + row == cursor ? "> " : "  ") + list[first + row];
-            }
-            left = terminal_text(left, left_width);
-            left.resize(left_width, ' ');
-            left += " | ";
-        }
-        screen[3 + row] = left + (start + row < lines.size() ? lines[start + row] : "");
+    const size_t detail_columns = std::max(size_t{1}, columns - columns / 3 - 2);
+    page.secondary.title = "Saved result details";
+    page.secondary.lines = wrap_terminal_lines(detail, detail_columns);
+    page.secondary.offset = detail_offset;
+    page.primary_columns = columns / 3;
+    if (page.primary.lines.empty() && view != View::Files) {
+        page.primary = page.secondary;
+        page.secondary = {};
     }
-    screen[screen.size() - 3] = message;
-    screen[screen.size() - 2] = "Enter open | o path | D directory | l/r files | b baseline | c compare";
-    screen.back() = "j/k select | [ ] details | v responses | u bytes | Esc packets";
+    page.message = message;
+    page.shortcuts = {"j/k select | [ ] details | Esc packets | Saved files cannot send packets"};
+    page.actions = {{"Enter Open", '\r'}, {"o Path", 'o'}, {"D Directory", 'D'}, {"l Files", 'l'}, {"b Baseline", 'b'}, {"c Compare", 'c'}, {"v Responses", 'v'}, {"u Bytes", 'u'}};
     if (editing != Input::None) {
-        const string prefix = editing == Input::File ? "Open path: " : "Directory: ";
-        const size_t available = width - prefix.size();
-        screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
-        screen.back() = "Enter opens locally | Ctrl+U clears | Esc cancels";
+        const string label = editing == Input::File ? "Open path: " : "Directory: ";
+        const size_t available = columns > label.size() ? columns - label.size() : 0;
+        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0);
+        page.actions = {{"Enter Open", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
-    }
-    return screen;
+    return page;
 }
 
 }

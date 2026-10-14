@@ -1,5 +1,5 @@
 #include "ui/TuiByteInspector.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketHex.hpp"
 
@@ -33,7 +33,7 @@ constexpr size_t MAXIMUM_SELECTED_BYTES = 64;
 constexpr int INSPECTOR_PAGE_BYTES = 256;
 constexpr size_t WIDE_DRAFT_COLUMNS = 120;
 constexpr size_t WIDE_PACKET_COLUMNS = 100;
-constexpr size_t WIDE_FIELD_COLUMNS = 160;
+constexpr size_t MINIMUM_HEX_ROWS = 2;
 
 string hex_byte(unsigned int value) {
     constexpr char digits[] = "0123456789abcdef";
@@ -499,27 +499,20 @@ void TuiByteInspector::escape(string_view sequence) {
     }
 }
 
-void TuiByteInspector::render_header(vector<string>& screen) const {
+void TuiByteInspector::render_header(TuiPage& page) const {
     const auto& bytes = entry.packet.payload;
     const size_t selected = selection_size();
-    screen[0] = "BYTE INSPECTOR | " + string(field_mode ? "FIELDS" : "BYTES") + " | session " + to_string(session) + " | " + label;
-    screen[1] = "Name: " + packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(entry.packet.identifier) + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes";
-    screen[2] = "Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates";
-    string_view status = "unknown";
+    page.title = "BYTE INSPECTOR | " + string(field_mode ? "FIELDS" : "BYTES") + " | session " + to_string(session) + " | " + label;
+    page.status.push_back("Name: " + packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(entry.packet.identifier) + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes");
+    page.status.push_back("Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates");
+    string status = "unknown";
     switch (fields.status) {
-        case StructuredDecodeStatus::Complete:
-            status = "complete";
-            break;
-        case StructuredDecodeStatus::Partial:
-            status = "partial";
-            break;
-        case StructuredDecodeStatus::Malformed:
-            status = "malformed";
-            break;
-        default:
-            break;
+        case StructuredDecodeStatus::Complete: status = "complete"; break;
+        case StructuredDecodeStatus::Partial: status = "partial"; break;
+        case StructuredDecodeStatus::Malformed: status = "malformed"; break;
+        default: break;
     }
-    screen[3] = "Layout: " + string(status) + " (" + to_string(fields.consumed) + "/" + to_string(bytes.size()) + "B) | [xx] bytes, {xx} bits";
+    string layout = "Layout: " + status + " (" + to_string(fields.consumed) + "/" + to_string(bytes.size()) + "B) | [xx] bytes, {xx} bits";
     if (draft) {
         size_t changes = 0;
         for (size_t index = 0; index < max(bytes.size(), draft->original_payload.size()); ++index) {
@@ -527,9 +520,10 @@ void TuiByteInspector::render_header(vector<string>& screen) const {
                 ++changes;
             }
         }
-        screen[1] += " | original " + to_string(draft->original_payload.size()) + "B";
-        screen[3] += " | " + to_string(changes) + " changed";
+        page.status.front() += " | original " + to_string(draft->original_payload.size()) + 'B';
+        layout += " | " + to_string(changes) + " changed";
     }
+    page.status.push_back(layout);
 }
 
 vector<string> TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t selected, size_t width, size_t screen_rows) const {
@@ -633,70 +627,92 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes) const {
     return line.str();
 }
 
-void TuiByteInspector::render_footer(vector<string>& screen, size_t width, size_t selected) const {
-    screen[screen.size() - 2] = field_mode ? "j/k fields | h/l bytes | PgUp/Dn fields | f bytes | i candidates" : "Arrows/hjkl bytes | +/- length | f fields | n/p overlaps | i candidates";
-    screen.back() = draft ? "e edit selection | c compare | u draft | Esc packets | 0/$ start/end" : "0/$ start/end | t candidate endian | u back | Esc packets | Read-only snapshot";
+void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selected) const {
+    page.message = message;
+    page.shortcuts = {field_mode ? "j/k fields | h/l bytes | PgUp/Dn fields | n/p overlaps" : "Arrows/hjkl bytes | +/- length | n/p overlaps | 0/$ start/end"};
+    page.actions = {{"f Fields/bytes", 'f'}, {"i Candidates", 'i'}, {"t Endian", 't'}, {"u Back", 'u'}};
+    if (draft) {
+        page.actions.insert(page.actions.begin(), {{"e Edit", 'e'}, {"c Compare", 'c'}});
+    } else {
+        page.shortcuts.push_back("Read-only snapshot | u back | Esc packets");
+    }
     if (comparing) {
-        screen[screen.size() - 2] = "O original | E edited | * differs at same offset | -- missing | c back";
+        page.shortcuts = {"O original | E edited | * differs at same offset | -- missing | c back"};
     }
-    if (!message.empty()) {
-        screen[screen.size() - 3] = message;
+    if (!editing) {
+        return;
     }
-    if (editing) {
-        if (message.empty()) {
-            screen[screen.size() - 3] = "Replace @" + to_string(offset) + "+" + to_string(selected) + (field_mode ? " | field " + fields.fields[selected_field].path + (fields.fields[selected_field].encoding->bits ? " | other bits preserved" : "") : " | raw bytes; length may change");
+    if (message.empty()) {
+        page.message = "Replace @" + to_string(offset) + '+' + to_string(selected);
+        if (field_mode) {
+            page.message += " | field " + fields.fields[selected_field].path;
+            if (fields.fields[selected_field].encoding->bits) {
+                page.message += " | other bits preserved";
+            }
+        } else {
+            page.message += " | raw bytes; length may change";
         }
-        const size_t available = width - 6;
-        const size_t start = cursor >= available ? cursor - available + 1 : 0;
-        auto text = input.substr(start, available);
-        text.insert(cursor - start, "|");
-        screen[screen.size() - 2] = "Hex: " + text;
-        screen.back() = "Enter/Ctrl+S saves locally | Esc cancels | Ctrl+U clear | Ctrl+R restore";
     }
+    constexpr size_t HEX_PROMPT_COLUMNS = 6;
+    const size_t available = width > HEX_PROMPT_COLUMNS ? width - HEX_PROMPT_COLUMNS : 1;
+    const size_t start = cursor >= available ? cursor - available + 1 : 0;
+    auto displayed = input.substr(start, available);
+    displayed.insert(cursor - start, "|");
+    page.prompt = "Hex: " + displayed;
+    page.shortcuts = {"Enter/Ctrl+S saves locally | Esc cancels | Ctrl+U clear | Ctrl+R restore"};
+    page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
 }
 
-vector<string> TuiByteInspector::render(vector<string> screen, size_t columns) {
-    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
-        return screen;
-    }
-    for (auto& line : screen) {
-        line.clear();
-    }
+TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
+    TuiPage page;
     const size_t extent = payload_extent();
     offset = extent > 0 ? min(offset, extent - 1) : 0;
     const size_t selected_bytes = selection_size();
     const auto overlaps = packet_fields_overlapping(fields, offset, selected_bytes);
-    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    render_header(screen);
-    size_t wide_threshold = draft ? WIDE_DRAFT_COLUMNS : WIDE_PACKET_COLUMNS;
-    if (comparing) {
-        wide_threshold = WIDE_FIELD_COLUMNS;
+    render_header(page);
+    render_footer(page, columns, selected_bytes);
+    constexpr size_t HORIZONTAL_INSPECTOR_COLUMNS = 140;
+    page.stacked = columns < HORIZONTAL_INSPECTOR_COLUMNS;
+    const size_t hex_columns = page.stacked ? columns : columns / 2;
+    const size_t wide_columns = draft ? WIDE_DRAFT_COLUMNS : WIDE_PACKET_COLUMNS;
+    row_bytes = hex_columns >= wide_columns && !comparing ? 16 : 8;
+    page.primary.title = comparing ? "Original and edited bytes" : "Hex and ASCII";
+    page.primary.wrap = false;
+    page.secondary.title = field_mode ? "Decoded field" : "Selection details";
+    page.primary_columns = columns / 2;
+    const size_t detail_columns = page.stacked ? columns : columns - page.primary_columns;
+    page.secondary.lines = detail_panel(overlaps, selected_bytes, detail_columns > 2 ? detail_columns - 2 : 1, std::max(rows, size_t{MINIMUM_TERMINAL_ROWS}));
+    const size_t content_rows = tui_panel_rows(page, rows);
+    size_t hex_rows = content_rows;
+    if (page.stacked) {
+        size_t detail_rows = 0;
+        const size_t detail_width = detail_columns > 2 ? detail_columns - 2 : 1;
+        for (const auto& line : page.secondary.lines) {
+            detail_rows += std::max(size_t{1}, wrap_terminal_lines(line, detail_width).size());
+        }
+        const size_t payload_rows = (extent + row_bytes - 1) / row_bytes;
+        const size_t minimum_rows = min(payload_rows, MINIMUM_HEX_ROWS);
+        const size_t remaining = std::max(minimum_rows, content_rows > detail_rows ? content_rows - detail_rows : 1);
+        page.primary_rows = std::max(size_t{1}, min({remaining, payload_rows, content_rows / 2}));
+        hex_rows = page.primary_rows;
     }
-    row_bytes = columns >= wide_threshold ? 16 : 8;
-    auto panel = detail_panel(overlaps, selected_bytes, width, screen.size());
-    const size_t footer_rows = editing || !message.empty() ? 3 : 2;
-    const size_t maximum_panel = screen.size() - 7 - footer_rows;
-    if (panel.size() > maximum_panel) {
-        panel.resize(maximum_panel);
-    }
-    const size_t hex_rows = screen.size() - panel.size() - 4 - footer_rows;
     const size_t current_row = offset / row_bytes;
-    const size_t first_row = current_row >= hex_rows ? current_row - hex_rows + 1 : 0;
+    size_t last_row = current_row;
+    if (selected_bytes > 0) {
+        last_row = min((offset + selected_bytes - 1) / row_bytes, current_row + hex_rows - 1);
+    }
+    const size_t first_row = last_row >= hex_rows ? last_row - hex_rows + 1 : 0;
     for (size_t row = 0; row < hex_rows; ++row) {
         const size_t start = (first_row + row) * row_bytes;
         if (start >= extent) {
             break;
         }
-        screen[4 + row] = hex_row(start, selected_bytes);
+        page.primary.lines.push_back(hex_row(start, selected_bytes));
     }
-    for (size_t index = 0; index < panel.size(); ++index) {
-        screen[4 + hex_rows + index] = panel[index];
+    if (!page.primary.lines.empty()) {
+        page.primary.selected = current_row - first_row;
     }
-    render_footer(screen, width, selected_bytes);
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
-    }
-    return screen;
+    return page;
 }
 
 }

@@ -46,13 +46,12 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::unique_ptr;
-using std::vector;
 
 namespace {
 
 constexpr auto ESCAPE_SEQUENCE_TIMEOUT = milliseconds(150);
-constexpr auto TERMINAL_REFRESH_INTERVAL = milliseconds(250);
-constexpr auto CONNECTION_REFRESH_INTERVAL = milliseconds(50);
+constexpr auto WORKSPACE_REFRESH_INTERVAL = milliseconds(250);
+constexpr auto TERMINAL_REDRAW_INTERVAL = milliseconds(50);
 constexpr size_t MAXIMUM_ESCAPE_SEQUENCE_BYTES = 16;
 
 void assign_duplicate(stream_descriptor& stream, int source) {
@@ -206,8 +205,17 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             connection->configure();
         } else if (!pasting && connection && escape_sequence == "\x1b[24~") {
             connection->stop();
-        } else if (!pasting && connection && escape_sequence.starts_with("\x1b[<")) {
-            connection->escape(escape_sequence);
+        } else if (!pasting && escape_sequence.starts_with("\x1b[<")) {
+            if (connection) {
+                connection->escape(escape_sequence);
+                if (connection->workspace_visible()) {
+                    workspace->mouse(escape_sequence, TuiConnection::NAVIGATION_ROWS);
+                }
+            } else if (view.escape) {
+                view.escape(escape_sequence);
+            } else if (workspace) {
+                workspace->mouse(escape_sequence);
+            }
         } else if (!pasting && connection && !connection->workspace_visible()) {
             connection->escape(escape_sequence);
         } else if (!pasting && view.escape) {
@@ -302,75 +310,37 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         escape_sequence.clear();
     }
 
-    string render_frame(const vector<string>& lines, const winsize& size) {
-        string frame = entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[H\x1b[2J";
-        entered = true;
-        const size_t width = size.ws_col > 0 ? size.ws_col - 1 : 0;
-        size_t available_rows = size.ws_row;
-        if (connection) {
-            frame += connection->render_navigation(width) + "\r\n";
-            available_rows = 0;
-            if (size.ws_row > TuiConnection::NAVIGATION_ROWS) {
-                available_rows = size.ws_row - TuiConnection::NAVIGATION_ROWS;
-            }
-        }
-        for (size_t index = 0; index < lines.size() && index < available_rows; ++index) {
-            if (index != 0) {
-                frame += "\r\n";
-            }
-            const auto line = terminal_text(lines[index], width);
-            if (!view.render && index < 2) {
-                frame += "\x1b[1;36m";
-            } else if (!view.render && index == 2) {
-                frame += "\x1b[1m";
-            } else if (line.starts_with("> ")) {
-                frame += "\x1b[7m";
-            }
-            frame += line + "\x1b[0m\x1b[K";
-        }
-        frame += "\x1b[J";
-        return frame;
-    }
-
     bool write_frame() {
         winsize size{};
         if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0) {
             context.stop();
             return false;
         }
-        string contents;
-        if (connection && !connection->workspace_visible()) {
-            contents = entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J";
+        string contents = "\x1b[H";
+        if (!entered) {
+            contents = "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J";
             entered = true;
-            contents += connection->render(size.ws_col > 0 ? size.ws_col - 1 : 0, size.ws_row);
-            contents += "\x1b[0m\x1b[J";
-        } else {
-            size_t navigation_rows = 0;
-            if (connection) {
-                navigation_rows = TuiConnection::NAVIGATION_ROWS;
-            }
-            size_t workspace_rows = 0;
-            if (size.ws_row > navigation_rows) {
-                workspace_rows = size.ws_row - navigation_rows;
-            }
-            const bool show_shortcuts = connection && workspace_rows > MINIMUM_WORKSPACE_ROWS;
-            if (show_shortcuts) {
-                --workspace_rows;
-            }
-            vector<string> lines;
-            if (view.render) {
-                lines = view.render(size.ws_col, workspace_rows);
-            } else if (connection && workspace_rows < MINIMUM_WORKSPACE_ROWS) {
-                const auto minimum_rows = MINIMUM_WORKSPACE_ROWS + navigation_rows;
-                lines = {"Workbench needs at least 80 columns x " + to_string(minimum_rows) + " rows.", "Resize the terminal or press F10 for Home."};
-            } else {
-                lines = workspace->render(size.ws_col, workspace_rows);
-            }
-            if (show_shortcuts) {
-                lines.push_back("F10 Home | F11 Settings | F12 Stop proxy | q Stop and return Home");
-            }
-            contents = render_frame(lines, size);
         }
+        const size_t columns = size.ws_col > 0 ? size.ws_col - 1 : 0;
+        if (connection && !connection->workspace_visible()) {
+            contents += connection->render(columns, size.ws_row);
+        } else if (view.render) {
+            contents += view.render(size.ws_col, size.ws_row);
+        } else {
+            size_t workspace_rows = size.ws_row;
+            if (connection) {
+                contents += connection->render_navigation(columns) + "\r\n";
+                workspace_rows = size.ws_row > TuiConnection::NAVIGATION_ROWS ? size.ws_row - TuiConnection::NAVIGATION_ROWS : 0;
+            }
+            const auto workspace_frame = workspace->render(size.ws_col, workspace_rows);
+            if (workspace_rows < MINIMUM_WORKSPACE_ROWS) {
+                const size_t minimum_rows = MINIMUM_WORKSPACE_ROWS + (connection ? TuiConnection::NAVIGATION_ROWS : 0);
+                contents += "Workbench needs at least 80 columns x " + to_string(minimum_rows) + " rows.\r\nResize the terminal or press F10 for Home.";
+            } else {
+                contents += workspace_frame;
+            }
+        }
+        contents += "\x1b[0m\x1b[J";
         auto frame = make_shared<string>(move(contents));
         writing = true;
         async_write(output, buffer(*frame), [self = shared_from_this(), frame](const error_code& error, size_t) {
@@ -383,7 +353,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void schedule_tick() {
-        timer.expires_after(connection ? CONNECTION_REFRESH_INTERVAL : TERMINAL_REFRESH_INTERVAL);
+        timer.expires_after(TERMINAL_REDRAW_INTERVAL);
         timer.async_wait([self = shared_from_this()](const error_code& error) {
             if (!error && !self->stopped) {
                 self->tick();
@@ -401,7 +371,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         const auto now = steady_clock::now();
         const bool workspace_visible = !connection || connection->workspace_visible();
-        const bool refresh_due = now - workspace_refresh >= TERMINAL_REFRESH_INTERVAL;
+        const bool refresh_due = now - workspace_refresh >= WORKSPACE_REFRESH_INTERVAL;
         if (!view.render && workspace && workspace_visible && refresh_due) {
             workspace->refresh();
             workspace_refresh = now;

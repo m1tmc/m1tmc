@@ -19,7 +19,7 @@ struct TerminalView {
     std::function<void(unsigned char)> paste;
     std::function<void()> back;
     std::function<void(int)> navigate;
-    std::function<std::vector<std::string>(std::size_t, std::size_t)> render;
+    std::function<std::string(std::size_t, std::size_t)> render;
     std::function<void(std::string_view)> escape;
 };
 

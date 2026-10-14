@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "control/PacketCampaign.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
@@ -10,6 +11,10 @@
 #include <utility>
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using m1tmc::test::require;
 using boost::asio::io_context;
@@ -318,7 +323,7 @@ void test_tui_run_controls() {
     for (unsigned char value : string("1 4 0\r")) {
         ui.paste(value);
     }
-    require(runs == 0 && contains(ui.render(vector<string>(24), 80), "Enter starts sending"), "Pasted input must not start a campaign and the dialog must describe its send action.");
+    require(runs == 0 && contains(render_test_page(ui.render(24, 80), 80, 24), "Enter starts sending"), "Pasted input must not start a campaign and the dialog must describe its send action.");
     ui.key(27);
     require(runs == 0 && !ui.input_active(), "Esc in the run dialog must cancel without sending.");
     ui.key('r');
@@ -326,12 +331,12 @@ void test_tui_run_controls() {
     type(ui, "1 4 0");
     ui.key('\r');
     fixture.pump();
-    require(runs == 1 && fixture.packets.size() == 1 && contains(ui.render(vector<string>(30), 160), "queued"), "An explicit Enter must start the selected campaign and show its pending write.");
+    require(runs == 1 && fixture.packets.size() == 1 && contains(render_test_page(ui.render(30, 160), 160, 30), "queued"), "An explicit Enter must start the selected campaign and show its pending write.");
     fixture.deliver(101);
     fixture.pump();
     ui.key('x');
     fixture.deliver(102);
-    require(contains(ui.render(vector<string>(30), 160), "stopped") && contains(ui.render(vector<string>(30), 160), "Written 2/3"), "Stop must keep per-case write progress visible.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "stopped") && contains(render_test_page(ui.render(30, 160), 160, 30), "Written 2/3"), "Stop must keep per-case write progress visible.");
     ui.key('r');
     ui.key('\r');
     ui.close();
@@ -340,10 +345,11 @@ void test_tui_run_controls() {
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     ui.key('g');
     ui.key('\r');
-    const auto screen = ui.render(vector<string>(24), 80);
-    require(contains(screen, "Esc packets") && contains(screen, "r run"), "Run and exit controls must fit a minimum-size terminal.");
+    const auto page = ui.render(24, 80);
+    const auto screen = render_test_page(page, 80, 24);
+    require(contains(screen, "Esc packets") && std::ranges::any_of(page.actions, [](const auto& action) { return action.key == 'r' && action.enabled; }), "The run action and exit control must remain available in a minimum-size terminal.");
     for (const auto& line : screen) {
-        require(line.size() <= 79 && line.find('\x1b') == string::npos, "Campaign view must fit without terminal control injection.");
+        require(screen_width(line) <= 79 && line.find('\x1b') == string::npos, "Campaign view must fit without terminal control injection.");
     }
 }
 

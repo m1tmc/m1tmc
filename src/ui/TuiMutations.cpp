@@ -1,5 +1,5 @@
 #include "ui/TuiMutations.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
@@ -17,7 +17,6 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::uint64_t;
-using std::vector;
 
 namespace {
 
@@ -507,24 +506,18 @@ void TuiMutations::key(unsigned char value) {
     }
 }
 
-vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
+TuiPage TuiMutations::render(size_t rows, size_t columns) {
     refresh_campaign();
     if (inspector.visible) {
-        return inspector.render(move(screen), columns);
+        return inspector.render(rows, columns);
     }
-    if (columns < MINIMUM_TERMINAL_COLUMNS || screen.size() < MINIMUM_TERMINAL_ROWS) {
-        return screen;
+    TuiPage page;
+    page.title = "MUTATION PREVIEW | Nothing sent";
+    string range = "selected case";
+    if (configured_options) {
+        range = to_string(run_options.first_case) + ".." + to_string(run_options.last_case);
     }
-    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    const size_t left_width = width / 3;
-    const size_t right_width = width - left_width - 3;
-    const size_t rows = screen.size() - 9;
-    for (size_t row = 0; row < screen.size(); ++row) {
-        screen[row].clear();
-    }
-    screen[0] = "MUTATION PREVIEW | Nothing sent";
-    screen[1] = "Range: " + (configured_options ? to_string(run_options.first_case) + ".." + to_string(run_options.last_case) : "selected case")
-        + " | delay " + to_string(run_options.delay_ms) + " ms | response " + to_string(run_options.response_ms) + " ms";
+    page.status.push_back("Range: " + range + " | delay " + to_string(run_options.delay_ms) + " ms | response " + to_string(run_options.response_ms) + " ms");
     if (campaign) {
         size_t written = 0;
         size_t queued = 0;
@@ -532,100 +525,95 @@ vector<string> TuiMutations::render(vector<string> screen, size_t columns) {
         for (const auto& item : campaign->cases) {
             if (item.status == PacketCampaignCaseStatus::Written) {
                 ++written;
-            }
-            if (item.status == PacketCampaignCaseStatus::Queued || item.status == PacketCampaignCaseStatus::Unconfirmed) {
+            } else if (item.status == PacketCampaignCaseStatus::Queued || item.status == PacketCampaignCaseStatus::Unconfirmed) {
                 ++queued;
-            }
-            if (item.status == PacketCampaignCaseStatus::Skipped) {
+            } else if (item.status == PacketCampaignCaseStatus::Skipped) {
                 ++skipped;
             }
         }
-        screen[0] = "MUTATIONS | Campaign " + to_string(campaign->run_id) + " " + string(packet_campaign_status_name(campaign->status));
-        screen[1] = "Written " + to_string(written) + "/" + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued)
-            + " | skipped " + to_string(skipped) + " | response " + to_string(campaign->options.response_ms) + " ms";
+        page.title = "MUTATIONS | Campaign " + to_string(campaign->run_id) + ' ' + string(packet_campaign_status_name(campaign->status));
+        page.status.front() = "Written " + to_string(written) + '/' + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued) + " | skipped " + to_string(skipped) + " | response " + to_string(campaign->options.response_ms) + " ms";
     }
     if (source) {
-        screen[2] = "Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch";
+        page.status.push_back("Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch");
     }
-    screen[3] = "Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text);
-    screen[4] = batch ? "Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified" : "CASES | generate to preview field values or one-byte xor variations";
+    page.status.push_back("Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text));
+    if (batch) {
+        page.status.push_back("Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified");
+    }
+    page.primary.title = "CASES";
+    page.primary.wrap = false;
+    page.primary_columns = columns / 3;
+    page.primary.selected = selected;
+    page.secondary.title = "Mutation details";
+    page.secondary.offset = detail_offset;
     string description = detail;
     if (campaign && batch && selected < batch->cases.size()) {
         for (const auto& item : campaign->cases) {
-            if (item.index != batch->cases[selected].index) {
-                continue;
+            if (item.index == batch->cases[selected].index) {
+                description = "Campaign: " + string(packet_campaign_case_status_name(item.status)) + "\n" + describe_campaign_responses(item.responses) + "\n" + description;
+                if (item.send_sequence) {
+                    description = "Send sequence: " + to_string(*item.send_sequence) + '\n' + description;
+                }
+                if (!item.error.empty()) {
+                    description = item.error + '\n' + description;
+                }
+                break;
             }
-            description = "Campaign: " + string(packet_campaign_case_status_name(item.status)) + "\n"
-                + (item.send_sequence ? "Send sequence: " + to_string(*item.send_sequence) + "\n" : "")
-                + (item.error.empty() ? "" : item.error + "\n") + "\n" + describe_campaign_responses(item.responses) + "\n" + description;
-            break;
         }
     }
     const auto active_case = selected_campaign_case();
     if (viewing_responses && active_case) {
-        screen[4] = "SERVER OBSERVATIONS | case " + to_string(active_case->index) + " | " + to_string(active_case->responses.packets.size()) + " retained | v returns to cases";
-        const auto response = selected_campaign_response();
-        description = response ? describe_campaign_response(*response) : describe_campaign_responses(active_case->responses);
-    }
-    const auto details = wrap_terminal_lines(description, right_width);
-    const size_t start = details.size() > rows ? min(detail_offset, details.size() - rows) : 0;
-    const size_t cursor = viewing_responses ? selected_response : selected;
-    const size_t first = cursor >= rows ? cursor - rows + 1 : 0;
-    for (size_t row = 0; row < rows; ++row) {
-        string left;
-        if (viewing_responses && active_case && first + row < active_case->responses.packets.size()) {
-            const auto& response = active_case->responses.packets[first + row];
-            left = string(selected_response == first + row ? "> " : "  ") + "#" + to_string(response.sequence) + " " + packet_name(response.packet, response.context);
-        } else if (!viewing_responses && batch && first + row < batch->cases.size()) {
-            const auto& item = batch->cases[first + row];
-            left = string(selected == first + row ? "> " : "  ") + to_string(item.index) + " " + string(packet_mutation_status_name(item.status));
+        page.primary.title = "SERVER OBSERVATIONS";
+        page.primary.selected = selected_response;
+        for (const auto& response : active_case->responses.packets) {
+            page.primary.lines.push_back('#' + to_string(response.sequence) + ' ' + packet_name(response.packet, response.context));
+        }
+        description = describe_campaign_responses(active_case->responses);
+        if (const auto response = selected_campaign_response()) {
+            description = describe_campaign_response(*response);
+        }
+    } else if (batch) {
+        for (const auto& item : batch->cases) {
+            string label = to_string(item.index) + ' ' + string(packet_mutation_status_name(item.status));
             if (campaign) {
                 for (const auto& sent : campaign->cases) {
                     if (sent.index == item.index) {
-                        left += " | " + string(packet_campaign_case_status_name(sent.status));
+                        label += " | " + string(packet_campaign_case_status_name(sent.status));
                         break;
                     }
                 }
             }
-            left += " " + item.change;
+            page.primary.lines.push_back(label + ' ' + item.change);
         }
-        left = terminal_text(left, left_width);
-        left.resize(left_width, ' ');
-        screen[6 + row] = left + " | " + (start + row < details.size() ? details[start + row] : "");
     }
-    screen[screen.size() - 3] = message;
-    screen[screen.size() - 2] = "g recipe | t timing | p/l settings | r run | x stop | v replies | d draft | j/k";
-    screen.back() = "[ ] details | u bytes | w JSON | S script | E evidence | Esc packets (stops)";
+    page.secondary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - columns / 3 - 2));
+    page.message = message;
+    page.shortcuts = {"j/k select | [ ] details | Esc packets (stops campaign)"};
+    page.actions = {{"g Recipe", 'g'}, {"t Timing", 't'}, {"p Save settings", 'p'}, {"l Load settings", 'l'}, {"r Run", 'r'}, {"x Stop", 'x'}, {"v Responses", 'v'}, {"d Draft", 'd'}, {"u Bytes", 'u'}, {"w JSON", 'w'}, {"S Script", 'S'}, {"E Evidence", 'E'}};
     if (editing != Input::None) {
-        string prefix = "JSON path: ";
-        if (editing == Input::Recipe) {
-            prefix = "Recipe: ";
-        } else if (editing == Input::ScriptPath) {
-            prefix = "Script path: ";
-        } else if (editing == Input::Campaign) {
-            prefix = "Run first last delay response-ms: ";
-        } else if (editing == Input::EvidencePath) {
-            prefix = "Evidence path: ";
-        } else if (editing == Input::Timing) {
-            prefix = "Settings first last delay response-ms: ";
-        } else if (editing == Input::SettingsSave) {
-            prefix = "Save settings path: ";
-        } else if (editing == Input::SettingsLoad) {
-            prefix = "Load settings path: ";
+        string label = "JSON path: ";
+        switch (editing) {
+            case Input::Recipe: label = "Recipe: "; break;
+            case Input::ScriptPath: label = "Script path: "; break;
+            case Input::Campaign: label = "Run first last delay response-ms: "; break;
+            case Input::EvidencePath: label = "Evidence path: "; break;
+            case Input::Timing: label = "Settings first last delay response-ms: "; break;
+            case Input::SettingsSave: label = "Save settings path: "; break;
+            case Input::SettingsLoad: label = "Load settings path: "; break;
+            default: break;
         }
-        const auto available = width - prefix.size();
-        screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
-        screen.back() = "Enter applies locally | Ctrl+U clears | Esc cancels | Nothing sent; existing files are never overwritten";
+        const size_t available = columns > label.size() ? columns - label.size() : 0;
+        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0);
+        page.shortcuts = {"Enter applies locally | Ctrl+U clears | Esc cancels | Existing files are never overwritten"};
+        string action = "Enter Apply";
         if (editing == Input::Campaign) {
-            screen.back() = "Enter starts sending selected cases | Ctrl+U clears | Esc cancels";
-        } else if (editing == Input::EvidencePath) {
-            screen.back() = "Enter saves current run evidence | Ctrl+U clears | Esc cancels";
+            action = "Enter Start sending";
+            page.shortcuts.front() = "Enter starts sending selected cases | Ctrl+U clears | Esc cancels";
         }
+        page.actions = {{action, '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
-    }
-    return screen;
+    return page;
 }
 
 }

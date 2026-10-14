@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -35,7 +37,7 @@ public:
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns = 120) const;
+    TuiPage render(std::size_t rows, std::size_t columns = 120) const;
     bool visible = false;
 
 private:

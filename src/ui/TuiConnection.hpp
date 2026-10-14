@@ -92,6 +92,8 @@ private:
     ftxui::Component advanced_input;
     ftxui::Component root;
     bool quit = false;
+    std::size_t mouse_columns = 0;
+    std::size_t mouse_rows = 0;
 };
 
 }

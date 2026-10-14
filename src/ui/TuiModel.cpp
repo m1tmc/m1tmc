@@ -13,7 +13,6 @@ using std::find_if;
 using std::int32_t;
 using std::min;
 using std::move;
-using std::nullopt;
 using std::ostringstream;
 using std::size_t;
 using std::string;
@@ -54,7 +53,6 @@ string identifier_text(int32_t identifier) {
     return text.str();
 }
 
-
 string_view filter_direction(const PacketHistoryFilter& filter) {
     if (!filter.direction) {
         return "both";
@@ -76,35 +74,6 @@ string filter_size(const PacketHistoryFilter& filter) {
     return to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(MAXIMUM_SIZE_FILTER_BYTES));
 }
 
-}
-
-string terminal_text(string_view text, size_t maximum) {
-    string result;
-    result.reserve(min(text.size(), maximum));
-    for (const unsigned char character : text) {
-        if (result.size() == maximum) {
-            break;
-        }
-        result.push_back(character >= ' ' && character <= '~' ? static_cast<char>(character) : '?');
-    }
-    return result;
-}
-
-vector<string> wrap_terminal_lines(string_view text, size_t width) {
-    vector<string> lines;
-    if (width == 0) {
-        return lines;
-    }
-    while (!text.empty()) {
-        const auto newline = text.find('\n');
-        const auto count = min(width, newline == string_view::npos ? text.size() : newline);
-        lines.emplace_back(text.substr(0, count));
-        text.remove_prefix(count);
-        if (!text.empty() && text.front() == '\n') {
-            text.remove_prefix(1);
-        }
-    }
-    return lines;
 }
 
 bool TuiModel::BookmarkKey::operator<(const BookmarkKey& other) const {
@@ -478,58 +447,51 @@ vector<string> TuiModel::packet_details(size_t width) const {
     return detail;
 }
 
-vector<string> TuiModel::render(size_t columns, size_t rows) const {
-    if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_TERMINAL_ROWS) {
-        return {"m1tmc: terminal must be at least 80 columns x 24 rows.", "Resize the terminal, or press q to quit."};
-    }
-    const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    rows = min(rows, MAXIMUM_TERMINAL_ROWS);
-    vector<string> screen(rows);
-    string_view view_state = "live";
+TuiPage TuiModel::render(size_t columns, size_t rows) const {
+    TuiPage page;
+    string view_state = "live";
     if (bookmarks_only) {
         view_state = "saved snapshots";
     } else if (paused) {
         view_state = "paused view; traffic continues";
     }
-    screen[0] = string(bookmarks_only ? "Bookmarks" : "Packets") + " | " + string(view_state) + " | " + to_string(history.retained) + " retained";
-    const SessionSnapshot* current = session ? find_session(*session) : nullptr;
+    page.title = string(bookmarks_only ? "Bookmarks" : "Packets") + " | " + view_state + " | " + to_string(history.retained) + " retained";
+    const SessionSnapshot* current = nullptr;
+    if (session) {
+        current = find_session(*session);
+    }
     if (current) {
-        screen[1] = "Session " + to_string(current->number) + " | " + state_name(current->state) + " | protocol " + (current->protocol ? to_string(*current->protocol) : "unknown") + " | AES " + (current->encrypted ? "on" : "off") + " | " + (current->ready ? "ready" : "not ready");
+        page.status.push_back("Session " + to_string(current->number) + " | " + state_name(current->state) + " | protocol " + (current->protocol ? to_string(*current->protocol) : "unknown") + " | AES " + (current->encrypted ? "on" : "off") + " | " + (current->ready ? "ready" : "not ready"));
     } else {
-        screen[1] = "No active session. Join Minecraft through the proxy.";
+        page.status.push_back("No active session. Join Minecraft through the proxy.");
     }
-    screen[2] = "Filter: " + string(filter_direction(filter)) + " | ID " + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " | name " + (filter.name.empty() ? "any" : filter.name);
-    const string size = filter_size(filter);
-    const string origin(filter_origin(filter));
-    screen[3] = "Origin " + origin + " | size " + size + " | hidden " + to_string(filter.excluded.size()) + " | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped);
-    const size_t left_width = width / 2;
-    const size_t right_width = width - left_width - 3;
-    const size_t body_rows = rows - 8;
-    const auto detail = packet_details(right_width);
-    auto pane = [left_width, right_width](string_view left, string_view right) {
-        auto first = terminal_text(left, left_width);
-        first.resize(left_width, ' ');
-        return first + " | " + terminal_text(right, right_width);
-    };
-    screen[4] = pane(bookmarks_only ? "BOOKMARKS" : "PACKETS", "ORIGINAL | [ ] scroll");
-    const size_t detail_first = min(detail_offset, detail.size() > body_rows ? detail.size() - body_rows : 0);
-    const size_t first = selected >= body_rows ? selected - body_rows + 1 : 0;
-    for (size_t row = 0; row < body_rows; ++row) {
-        string left;
-        const size_t index = first + row;
-        if (index < history.entries.size()) {
-            const auto& entry = history.entries[index];
-            left = packet_row(entry, index == selected);
+    page.status.push_back("Filter: " + string(filter_direction(filter)) + " | ID " + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " | name " + (filter.name.empty() ? "any" : filter.name));
+    page.status.push_back("Origin " + string(filter_origin(filter)) + " | size " + filter_size(filter) + " | hidden " + to_string(filter.excluded.size()) + " | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped));
+    page.primary.title = bookmarks_only ? "BOOKMARKS" : "PACKETS";
+    page.primary.wrap = false;
+    page.primary.selected = selected;
+    for (size_t index = 0; index < history.entries.size(); ++index) {
+        page.primary.lines.push_back(packet_row(history.entries[index], index == selected));
+    }
+    page.secondary.title = "ORIGINAL | [ ] scroll";
+    const size_t detail_columns = std::max(size_t{1}, columns / 2 - 2);
+    page.secondary.lines = packet_details(detail_columns);
+    page.secondary.offset = detail_offset;
+    page.message = message;
+    page.shortcuts = {"Space live/pause | / name | f ID | d direction | h hide | b bookmark", "Tab session | [ ] details | a clear filters"};
+    page.actions = {{"Space Pause", ' '}, {"n Draft", 'n'}, {"u Bytes", 'u'}, {"/ Filter", '/'}, {"f ID", 'f'}, {"b Bookmark", 'b'}, {"B Bookmarks", 'B'}};
+    if (history.entries.empty()) {
+        for (auto& action : page.actions) {
+            if (action.key == 'n' || action.key == 'u' || action.key == 'b') {
+                action.enabled = false;
+            }
         }
-        screen[5 + row] = pane(left, detail_first + row < detail.size() ? detail[detail_first + row] : "");
     }
-    screen[rows - 3] = message;
-    screen[rows - 2] = "Space live/pause | / name | f ID | d direction | h hide | b bookmark";
-    screen.back() = "n draft | u bytes | B bookmarks | Tab session | [ ] details";
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
+    if (paused) {
+        page.actions.front().label = "Space Live";
     }
-    return screen;
+    static_cast<void>(rows);
+    return page;
 }
 
 }

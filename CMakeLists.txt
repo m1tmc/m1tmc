@@ -166,6 +166,7 @@ add_library(m1tmc_ui STATIC
     src/ui/TerminalLog.cpp
     src/ui/TerminalUi.cpp
     src/ui/TuiConnection.cpp
+    src/ui/TuiLayout.cpp
     src/ui/TuiByteInspector.cpp
     src/ui/TuiCampaigns.cpp
     src/ui/TuiDocumentEditor.cpp

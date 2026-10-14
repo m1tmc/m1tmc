@@ -16,7 +16,7 @@ public:
     void paste(unsigned char value);
     void back();
     void navigate(int amount);
-    std::vector<std::string> render(std::size_t columns, std::size_t rows);
+    std::string render(std::size_t columns, std::size_t rows);
     std::size_t match_count() const {
         return matches.size();
     }

@@ -1,6 +1,6 @@
 #include "ui/TuiFingerprint.hpp"
 #include "research/FingerprintContext.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/FingerprintInspection.hpp"
 
 #include <nlohmann/json.hpp>
@@ -35,7 +35,6 @@ constexpr size_t MAXIMUM_EVIDENCE_INSPECTION_BYTES = 128 * 1024;
 constexpr size_t MAXIMUM_FINGERPRINT_DETAIL_LINES = 8192;
 constexpr size_t MAXIMUM_FILTER_CHARACTERS = 128;
 constexpr size_t MAXIMUM_ARCHIVE_PATH_CHARACTERS = 1024;
-constexpr size_t MAXIMUM_DETAIL_LINE_CHARACTERS = 32 * 1024;
 
 size_t shifted(size_t index, int offset, size_t count) {
     if (count == 0) {
@@ -865,161 +864,119 @@ string TuiFingerprint::input_prompt() const {
     }
 }
 
-string TuiFingerprint::input_label() const {
-    switch (input_purpose) {
-        case Input::Export:
-            return "Export path: ";
-        case Input::Open:
-            return "Open path: ";
-        case Input::BaselineSession:
-            return "Baseline session: ";
-        default:
-            return "Baseline path: ";
-    }
-}
-
-void TuiFingerprint::render_footer(vector<string>& screen, size_t width) const {
-    screen[screen.size() - 4] = "s export | o saved | c compare | l live";
-    if (view == View::Findings) {
-        screen[screen.size() - 3] = "Enter evidence | e all evidence | / filter | x clear | [ ] details";
-    } else if (view == View::Packet) {
-        screen[screen.size() - 3] = "u reply bytes | r request bytes | b evidence | [ ] details | Read-only";
-    } else if (comparison_evidence) {
-        screen[screen.size() - 3] = "Enter packet | u reply | r request | b comparison | Tab before/after";
-    } else {
-        screen[screen.size() - 3] = "Enter packet | u reply bytes | r request bytes | b findings | / filter";
-    }
-    const string prompt = input_prompt();
-    screen[screen.size() - 2] = input_active() ? prompt + " (Enter apply, Ctrl+U clear, Esc cancel): " + input : message;
-    if (input_active() && input_purpose != Input::Filter) {
-        const string label = input_label();
-        const size_t available = width - label.size();
-        screen[screen.size() - 2] = label + (input.size() > available ? "..." + input.substr(input.size() - available + 3) : input);
-        screen[screen.size() - 3] = "Enter apply | Ctrl+U clear | Esc cancel | File paths accept spaces";
-    }
-    if (input_active() && !message.empty()) {
-        screen[screen.size() - 3] = message;
+void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
+    page.message = message;
+    page.shortcuts = {"j/k arrows | [ ] details | Space live/pause | Tab session | Esc packets"};
+    page.actions = {{"Enter Evidence", '\r'}, {"e Findings/evidence", 'e'}, {"/ Filter", '/'}, {"x Clear", 'x'}, {"s Export", 's'}, {"o Saved", 'o'}, {"c Compare", 'c'}, {"l Live", 'l'}};
+    if (view == View::Packet) {
+        page.actions = {{"u Reply bytes", 'u'}, {"r Request bytes", 'r'}, {"b Evidence", 'b'}, {"l Live", 'l'}};
+    } else if (view == View::Evidence) {
+        page.actions = {{"Enter Packet", '\r'}, {"u Reply bytes", 'u'}, {"r Request bytes", 'r'}, {"b Findings", 'b'}, {"/ Filter", '/'}, {"s Export", 's'}, {"o Saved", 'o'}, {"l Live", 'l'}};
     }
     if (comparison_evidence) {
-        screen.back() = "j/k arrows | Tab before/after | b previous view | Esc packets | q quit";
-    } else if (view == View::Packet) {
-        screen.back() = "j/k scroll | u bytes | b evidence | Tab session | Esc packets | q quit";
-    } else {
-        screen.back() = "j/k arrows PgUp/Dn | Space live/pause | Tab session | a all | Esc packets | q quit";
+        page.actions = {{"Enter Packet", '\r'}, {"u Reply", 'u'}, {"r Request", 'r'}, {"b Comparison", 'b'}};
+        page.shortcuts = {"j/k arrows | Tab before/after | b previous view | Esc packets"};
     }
+    if (!input_active()) {
+        return;
+    }
+    const string label = input_prompt() + ": ";
+    const size_t available = width > label.size() ? width - label.size() : 0;
+    const size_t first = input.size() > available ? input.size() - available : 0;
+    page.prompt = label + input.substr(first);
+    page.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel | File paths accept spaces"};
+    page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
 }
 
-vector<string> TuiFingerprint::render(vector<string> screen, size_t columns) {
-    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
-        return {"Fingerprint browser needs 80 columns and 24 rows."};
-    }
+TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     if (comparing && comparison && !input_active()) {
-        return render_comparison(move(screen), columns);
+        return render_comparison(rows, columns);
     }
-    const size_t width = columns - 1;
     if (inspector.visible) {
-        screen = inspector.render(move(screen), columns);
+        auto page = inspector.render(rows, columns);
         if (pinned && pinned->first.context.state != ProtocolState::Play) {
-            screen[1] = "Name: " + string(pinned->first.context.state == ProtocolState::Status ? "status_response | state=status" : "custom_payload | state=configuration") + " | s2c | protocol " + to_string(pinned->first.context.protocol_version) + " | " + to_string(pinned->sample.payload.size()) + " payload bytes";
+            string name = "custom_payload | state=configuration";
+            if (pinned->first.context.state == ProtocolState::Status) {
+                name = "status_response | state=status";
+            }
+            page.status.front() = "Name: " + name + " | s2c | protocol " + to_string(pinned->first.context.protocol_version) + " | " + to_string(pinned->sample.payload.size()) + " payload bytes";
         }
-        screen.back() = comparison_evidence ? "u/b details | r request bytes | Tab before/after | Esc packets | Read-only | q quit" : "u/b details | r request bytes | Tab session | Esc packets | Read-only | q quit";
-        for (auto& line : screen) {
-            line = terminal_text(line, width);
-        }
-        return screen;
+        page.actions = {{"u Details", 'u'}, {"r Request bytes", 'r'}, {"b Back", 'b'}};
+        page.shortcuts = {"Read-only snapshot | Tab session/before-after | Esc packets"};
+        return page;
     }
-    std::ranges::fill(screen, "");
-    screen[0] = "FINGERPRINT " + view_name() + snapshot_label();
-    screen[1] = "Passive evidence | channels alone do not prove plugin installation";
-    screen[2] = string(session ? "Session " + to_string(session) : "All retained sessions") + " | findings " + to_string(finding_rows.size()) + " | evidence " + to_string(evidence_rows.size()) + " | filter: " + (filter.empty() ? "any" : filter);
+    TuiPage page;
+    page.title = "FINGERPRINT " + view_name() + snapshot_label();
+    page.status.push_back("Passive evidence | channels alone do not prove plugin installation");
+    string source = "All retained sessions";
+    if (session) {
+        source = "Session " + to_string(session);
+    }
+    page.status.push_back(source + " | findings " + to_string(finding_rows.size()) + " | evidence " + to_string(evidence_rows.size()) + " | filter: " + (filter.empty() ? "any" : filter));
     if (comparison_evidence) {
-        screen[2] = string(comparison_after ? "After session " : "Before session ") + to_string((comparison_after ? comparison->after : comparison->before).session) + " | " + to_string(evidence_rows.size()) + " supporting evidence rows";
+        const auto& side = comparison_after ? comparison->after : comparison->before;
+        page.status.back() = string(comparison_after ? "After session " : "Before session ") + to_string(side.session) + " | " + to_string(evidence_rows.size()) + " supporting evidence rows";
     }
-    screen[3] = source_label();
-    const size_t left_width = min(columns * 2 / 5, size_t{60});
-    const size_t right_width = width - left_width - 3;
-    const size_t body_rows = screen.size() - 9;
-    vector<string> wrapped;
-    for (const auto& line : details()) {
-        const auto safe = terminal_text(line, MAXIMUM_DETAIL_LINE_CHARACTERS);
-        if (safe.empty()) {
-            wrapped.emplace_back("");
+    page.status.push_back(source_label());
+    page.primary.title = view_name();
+    page.primary.wrap = false;
+    page.primary.selected = selected;
+    page.primary_columns = min(columns * 2 / 5, size_t{60});
+    if (view == View::Findings) {
+        for (const auto row : finding_rows) {
+            const auto& finding = findings.findings[row];
+            page.primary.lines.push_back('s' + to_string(finding.session) + ' ' + finding_label(finding) + ' ' + finding.value + " | " + finding.key);
         }
-        for (size_t start = 0; start < safe.size(); start += right_width) {
-            wrapped.push_back(safe.substr(start, right_width));
+    } else {
+        for (const auto row : evidence_rows) {
+            const auto& evidence = evidence_snapshot().entries[row];
+            page.primary.lines.push_back('#' + to_string(evidence.id) + " s" + to_string(evidence.first.session) + ' ' + evidence.value);
         }
     }
-    detail_offset = min(detail_offset, wrapped.size() > body_rows ? wrapped.size() - body_rows : 0);
-    const size_t first = selected >= body_rows ? selected - body_rows + 1 : 0;
-    for (size_t row = 0; row < body_rows; ++row) {
-        const size_t item = first + row;
-        string left;
-        if (view == View::Findings && item < finding_rows.size()) {
-            const auto& finding = findings.findings[finding_rows[item]];
-            left = string(item == selected ? "> " : "  ") + "s" + to_string(finding.session) + " " + finding_label(finding) + " " + finding.value + " | " + finding.key;
-        } else if (view != View::Findings && item < evidence_rows.size()) {
-            const auto& evidence = evidence_snapshot().entries[evidence_rows[item]];
-            left = string(item == selected ? "> " : "  ") + "#" + to_string(evidence.id) + " s" + to_string(evidence.first.session) + " " + evidence.value;
-        }
-        auto padded = terminal_text(left, left_width);
-        padded.resize(left_width, ' ');
-        screen[4 + row] = padded + " | " + (detail_offset + row < wrapped.size() ? wrapped[detail_offset + row] : "");
-    }
+    page.secondary.title = "Original evidence and interpretation";
+    page.secondary.lines = details();
+    page.secondary.offset = detail_offset;
     const auto& stats = evidence_snapshot().stats;
     const bool partial = findings.omitted_evidence || findings.omitted_findings || stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals;
-    screen[screen.size() - 5] = string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed";
-    render_footer(screen, width);
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
-    }
-    return screen;
+    page.secondary.lines.push_back("");
+    page.secondary.lines.push_back(string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed");
+    render_footer(page, columns);
+    return page;
 }
 
-vector<string> TuiFingerprint::render_comparison(vector<string> screen, size_t columns) {
-    const size_t width = columns - 1;
-    std::ranges::fill(screen, "");
-    screen[0] = "FINGERPRINT COMPARISON | READ-ONLY SNAPSHOTS";
-    screen[1] = "Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) + " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence";
-    screen[2] = "Before target: " + escaped_value(comparison->before.target) + " | After target: " + escaped_value(comparison->after.target);
-    screen[3] = "Not observed means absent from this retained sample; it does not prove removal.";
-    const size_t left_width = min(columns * 2 / 5, size_t{60});
-    const size_t right_width = width - left_width - 3;
-    const size_t body_rows = screen.size() - 9;
-    vector<string> wrapped;
-    const auto description = comparison->changes.empty() ? "No retained finding groups on either side." : describe_fingerprint_change(*comparison, comparison->changes[comparison_selected]);
-    for (const auto& line : lines(description)) {
-        const auto safe = terminal_text(line, MAXIMUM_DETAIL_LINE_CHARACTERS);
-        if (safe.empty()) {
-            wrapped.emplace_back();
-        }
-        for (size_t index = 0; index < safe.size(); index += right_width) {
-            wrapped.push_back(safe.substr(index, right_width));
-        }
+TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
+    TuiPage page;
+    page.title = "FINGERPRINT COMPARISON | READ-ONLY SNAPSHOTS";
+    page.status.push_back("Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) + " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence");
+    page.status.push_back("Before target: " + escaped_value(comparison->before.target) + " | After target: " + escaped_value(comparison->after.target));
+    page.status.push_back("Not observed means absent from this retained sample; it does not prove removal.");
+    page.primary.title = "Finding changes";
+    page.primary.wrap = false;
+    page.primary.selected = comparison_selected;
+    page.primary_columns = min(columns * 2 / 5, size_t{60});
+    for (const auto& change : comparison->changes) {
+        page.primary.lines.push_back(string(fingerprint_change_name(change.change)) + ' ' + change.key + " | " + string(fingerprint_finding_kind_name(change.kind)));
     }
-    detail_offset = min(detail_offset, wrapped.size() > body_rows ? wrapped.size() - body_rows : 0);
-    const size_t first = comparison_selected >= body_rows ? comparison_selected - body_rows + 1 : 0;
-    for (size_t row = 0; row < body_rows; ++row) {
-        const size_t index = first + row;
-        string left;
-        if (index < comparison->changes.size()) {
-            const auto& change = comparison->changes[index];
-            left = string(index == comparison_selected ? "> " : "  ") + string(fingerprint_change_name(change.change)) + " " + change.key + " | " + string(fingerprint_finding_kind_name(change.kind));
-        }
-        auto padded = terminal_text(left, left_width);
-        padded.resize(left_width, ' ');
-        screen[4 + row] = padded + " | " + (detail_offset + row < wrapped.size() ? wrapped[detail_offset + row] : "");
+    page.secondary.title = "Before and after evidence";
+    if (comparison->changes.empty()) {
+        page.secondary.lines = {"No retained finding groups on either side."};
+    } else {
+        page.secondary.lines = lines(describe_fingerprint_change(*comparison, comparison->changes[comparison_selected]));
     }
+    page.secondary.offset = detail_offset;
     const auto& before = comparison->before.snapshot.stats;
     const auto& after = comparison->after.snapshot.stats;
-    screen[screen.size() - 5] = "Collector totals before/after: evicted " + to_string(before.evicted_evidence) + "/" + to_string(after.evicted_evidence) + " | skipped " + to_string(before.skipped_packets) + "/" + to_string(after.skipped_packets) + " | malformed " + to_string(before.malformed_packets) + "/" + to_string(after.malformed_packets) + " | rejected " + to_string(before.rejected_signals) + "/" + to_string(after.rejected_signals);
-    screen[screen.size() - 4] = comparison->before.target != comparison->after.target ? "Targets differ; differences do not establish a change to the same server." : "Sessions remain separate; IDs, observation counts and timestamps are not semantic changes.";
-    screen[screen.size() - 3] = "Enter supporting originals | u first evidence bytes | Tab/< > before/after";
-    screen[screen.size() - 2] = message;
-    screen.back() = "j/k arrows PgUp/Dn | [ ] details | b fingerprints | Esc packets | q quit";
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
+    page.secondary.lines.push_back("Collector totals before/after: evicted " + to_string(before.evicted_evidence) + '/' + to_string(after.evicted_evidence) + " | skipped " + to_string(before.skipped_packets) + '/' + to_string(after.skipped_packets) + " | malformed " + to_string(before.malformed_packets) + '/' + to_string(after.malformed_packets) + " | rejected " + to_string(before.rejected_signals) + '/' + to_string(after.rejected_signals));
+    if (comparison->before.target != comparison->after.target) {
+        page.secondary.lines.push_back("Targets differ; differences do not establish a change to the same server.");
+    } else {
+        page.secondary.lines.push_back("Sessions remain separate; IDs, observation counts and timestamps are not semantic changes.");
     }
-    return screen;
+    page.message = message;
+    page.shortcuts = {"j/k arrows | PgUp/Dn | [ ] details | Tab/< > before-after | Esc packets"};
+    page.actions = {{"Enter Evidence", '\r'}, {"u Bytes", 'u'}, {"b Findings", 'b'}};
+    static_cast<void>(rows);
+    return page;
 }
 
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "control/DraftWorkspace.hpp"
 #include "ui/TuiDocumentEditor.hpp"
 
@@ -13,7 +15,7 @@ public:
     void move_selection(int offset);
     void scroll(int offset);
     void key(unsigned char value);
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
+    TuiPage render(std::size_t rows, std::size_t columns) const;
     std::optional<PacketHistoryEntry> inspection_packet() const;
     std::optional<PacketDraft> inspection_draft() const;
     bool input_active() const;

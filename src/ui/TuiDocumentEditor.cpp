@@ -1,5 +1,5 @@
 #include "ui/TuiDocumentEditor.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 #include "protocol/PacketJsonEditor.hpp"
 
@@ -286,81 +286,63 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
     return edit_packet_document(source.packet, source.context, path, text);
 }
 
-void TuiDocumentEditor::render_editor(vector<string>& screen, size_t width) const {
-    vector<string> lines;
+void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
     string displayed = text;
     displayed.insert(cursor, "|");
     std::istringstream input(displayed);
     string line;
-    while (std::getline(input, line)) {
-        lines.push_back(line);
-    }
     const auto position = static_cast<size_t>(std::count(text.begin(), text.begin() + cursor, '\n'));
-    const auto begin = line_start(text, cursor);
-    const auto column = cursor - begin;
-    const auto rows = screen.size() - 8;
-    const auto first = position >= rows ? position - rows + 1 : 0;
-    const auto skip = column + 8 >= width ? column + 12 - width : 0;
-    for (size_t row = 0; row < rows && first + row < lines.size(); ++row) {
-        const auto& item = lines[first + row];
-        screen[row + 3] = to_string(first + row + 1) + " " + (skip ? "..." : "") + item.substr(min(skip, item.size()));
+    const auto column = cursor - line_start(text, cursor);
+    constexpr size_t CURSOR_SCROLL_MARGIN = 12;
+    const auto skip = column + CURSOR_SCROLL_MARGIN > width ? column + CURSOR_SCROLL_MARGIN - width : 0;
+    size_t number = 1;
+    while (std::getline(input, line)) {
+        page.primary.lines.push_back(to_string(number++) + ' ' + (skip ? "..." : "") + line.substr(min(skip, line.size())));
     }
-    screen[2] = to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position + 1) + ", column " + to_string(column + 1);
+    page.primary.wrap = false;
+    page.primary.selected = position;
+    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position + 1) + ", column " + to_string(column + 1));
 }
 
-vector<string> TuiDocumentEditor::render(vector<string> screen, size_t columns) const {
-    if (screen.size() < 10 || columns < 30) {
-        return screen;
-    }
-    std::fill(screen.begin(), screen.end(), "");
-    const auto width = columns - 1;
-    string_view kind = "Packet JSON";
+TuiPage TuiDocumentEditor::render(size_t rows, size_t columns) const {
+    TuiPage page;
+    string kind = "Packet JSON";
     if (!whole_packet) {
-        switch (format) {
-            case PacketDocumentFormat::Nbt:
-                kind = "NBT typed JSON";
-                break;
-            case PacketDocumentFormat::Json:
-                kind = "JSON";
-                break;
-            default:
-                kind = "JSON quoted string";
-                break;
+        if (format == PacketDocumentFormat::Nbt) {
+            kind = "NBT typed JSON";
+        } else if (format == PacketDocumentFormat::Json) {
+            kind = "JSON";
+        } else {
+            kind = "JSON quoted string";
         }
     }
     string title = paths.empty() ? "no document" : "choose value";
     if (editing) {
-        title = path + " | " + string(kind);
+        title = path + " | " + kind;
     }
-    screen[0] = "Document editor | draft " + to_string(source.id) + " | " + title;
-    screen[1] = packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " + to_string(source.packet.payload.size()) + " bytes";
-    if (paths.empty() && !editing) {
-        screen[2] = "Packet JSON requires a fully decoded layout. NBT and text values open as complete documents.";
-        for (size_t row = 0; row < screen.size() - 8 && row < details.size(); ++row) {
-            screen[row + 4] = details[row];
-        }
-    } else if (!editing) {
-        const auto rows = screen.size() - 8;
-        const auto first = selected >= rows ? selected - rows + 1 : 0;
-        for (size_t row = 0; row < rows && first + row < paths.size(); ++row) {
-            screen[row + 3] = (first + row == selected ? "> " : "  ") + paths[first + row];
-        }
-    } else {
-        render_editor(screen, width);
-    }
-    screen[screen.size() - 3] = message;
+    page.title = "Document editor | draft " + to_string(source.id) + " | " + title;
+    page.status.push_back(packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " + to_string(source.packet.payload.size()) + " bytes");
+    page.primary.title = "Document values";
     if (editing) {
-        screen[screen.size() - 2] = "Arrows/Home/End/Delete | Enter newline | Ctrl+U clear | Ctrl+R restore | paste supported";
+        page.primary.title = kind + " | local edits";
+        render_editor(page, columns > 2 ? columns - 2 : 1);
+        page.shortcuts = {"Arrows/Home/End/Delete | Enter newline | Ctrl+U clear | Ctrl+R restore", "Ctrl+S validates and applies to draft | Esc cancels | Nothing sent"};
+        page.actions = {{"Ctrl+S Apply", TERMINAL_KEY_SAVE}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (paths.empty()) {
-        screen[screen.size() - 2] = "Esc returns to the draft | Shift+E edits fields with path=value | e edits hex";
+        page.status.push_back("Packet JSON requires a fully decoded layout. NBT and text values open as complete documents.");
+        page.primary.lines = details;
+        page.shortcuts = {"Esc returns to the draft | Shift+E edits fields with path=value | e edits hex"};
+        page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}};
     } else {
-        screen[screen.size() - 2] = "Arrows or j/k select a value | Enter opens the complete document";
+        page.primary.lines = paths;
+        page.primary.wrap = false;
+        page.primary.selected = selected;
+        page.shortcuts = {"Arrows or j/k select a value | Enter opens the complete document | Nothing sent"};
+        page.actions = {{"Enter Open", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
     }
-    screen.back() = editing ? "Ctrl+S validates and applies to draft | Esc cancels | Nothing sent" : "Esc cancels | Nothing sent";
-    for (auto& item : screen) {
-        item = terminal_text(item, width);
-    }
-    return screen;
+    page.message = message;
+    static_cast<void>(rows);
+    return page;
 }
 
 }

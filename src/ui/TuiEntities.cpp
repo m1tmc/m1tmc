@@ -1,5 +1,5 @@
 #include "ui/TuiEntities.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
@@ -29,7 +29,6 @@ namespace {
 
 constexpr size_t MAXIMUM_ENTITY_INSPECTION_BYTES = 64 * 1024;
 constexpr size_t MAXIMUM_ENTITY_DETAIL_LINES = 8192;
-constexpr size_t MAXIMUM_ENTITY_DETAIL_LINE_CHARACTERS = 8192;
 constexpr size_t MAXIMUM_ENTITY_FILTER_CHARACTERS = 128;
 constexpr size_t MAXIMUM_DISPLAYED_LIFETIMES = 20;
 
@@ -518,102 +517,65 @@ vector<string> TuiEntities::details() const {
     return lines;
 }
 
-vector<string> TuiEntities::render(vector<string> screen, size_t columns) {
-    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
-        return {"Entity browser requires at least 80 columns and 24 rows."};
-    }
+TuiPage TuiEntities::render(size_t rows, size_t columns) {
     if (inspector.visible) {
-        screen = inspector.render(move(screen), columns);
-        screen.back() = "u/b: packet details | n: create draft | Esc packets | Read-only original | q quit";
+        auto page = inspector.render(rows, columns);
+        page.shortcuts = {"u/b packet details | n create draft | Esc packets | Read-only original"};
+        page.actions.push_back({"n Draft", 'n'});
         if (!message.empty()) {
-            screen[screen.size() - 3] = message;
+            page.message = message;
         }
-        for (auto& line : screen) {
-            line = terminal_text(line, columns - 1);
-        }
-        return screen;
+        return page;
     }
-    std::ranges::fill(screen, "");
-    const size_t width = columns - 1;
-    screen[0] = string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
-    screen[1] = "Received originals only | injected sends excluded";
+    TuiPage page;
+    page.title = string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
+    page.status.push_back("Received originals only | injected sends excluded");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
     if (history_id) {
-        screen[2] = "ID " + to_string(*history_id) + " | lifetime " + to_string(history_generation);
-        screen[2] += " | " + to_string(lifetimes.size()) + "/" + to_string(matching_lifetimes) + " lifetimes";
-        screen[2] += " | " + to_string(timeline.entries.size()) + "/" + to_string(timeline.matching_events) + " events";
+        page.status.push_back("ID " + to_string(*history_id) + " | lifetime " + to_string(history_generation) + " | " + to_string(lifetimes.size()) + "/" + to_string(matching_lifetimes) + " lifetimes | " + to_string(timeline.entries.size()) + "/" + to_string(timeline.matching_events) + " events");
     } else {
-        screen[2] = include_closed ? "All retained lifetimes" : "Open lifetimes";
-        screen[2] += " | " + to_string(entities.entries.size()) + "/" + to_string(entities.matches) + " matches";
-        screen[2] += " | filter: " + (filter.empty() ? "any" : filter);
+        page.status.push_back(string(include_closed ? "All retained lifetimes" : "Open lifetimes") + " | " + to_string(entities.entries.size()) + "/" + to_string(entities.matches) + " matches | filter: " + (filter.empty() ? "any" : filter));
     }
-    screen[3] = history_id ? "Newest first; up to 20 lifetimes and 40 events per lifetime." : "Newest 50 shown; decimal = exact ID; name: and uuid: select explicit searches.";
-    if (lifetimes.size() > MAXIMUM_DISPLAYED_LIFETIMES) {
-        screen[3] = "20 newest lifetimes plus the selected older lifetime; 40 newest events each.";
+    page.primary.title = history_id ? "Entity events" : "Entity lifetimes";
+    page.primary.wrap = false;
+    page.primary.selected = history_id ? event_index : selected;
+    page.primary_columns = min(columns / 3, size_t{60});
+    if (history_id) {
+        for (const auto& event : timeline.entries) {
+            page.primary.lines.push_back(to_string(event.sequence) + (event.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") + event.packet_name);
+        }
+    } else {
+        for (const auto& entity : entities.entries) {
+            page.primary.lines.push_back(to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + entity.name.value_or("unknown"));
+        }
     }
-    const size_t left_width = min(columns / 3, size_t{60});
-    const size_t right_width = width - left_width - 3;
-    vector<string> wrapped;
-    vector<string> content;
+    page.secondary.title = packet_view ? "Original packet" : "Observed details";
+    page.secondary.offset = detail_offset;
     if (enabled) {
-        content = details();
+        page.secondary.lines = details();
     } else if (session) {
-        content.emplace_back("Entity tracking unavailable for this session.");
+        page.secondary.lines = {"Entity tracking unavailable for this session."};
     } else {
-        content.emplace_back("No active session. Entity snapshots were cleared.");
+        page.secondary.lines = {"No active session. Entity snapshots were cleared."};
     }
-    for (const auto& line : content) {
-        const auto safe = terminal_text(line, MAXIMUM_ENTITY_DETAIL_LINE_CHARACTERS);
-        if (safe.empty()) {
-            wrapped.emplace_back("");
-        }
-        for (size_t start = 0; start < safe.size(); start += right_width) {
-            wrapped.push_back(safe.substr(start, right_width));
-        }
-    }
-    const size_t body_rows = screen.size() - 9;
-    const size_t detail_first = min(detail_offset, wrapped.size() > body_rows ? wrapped.size() - body_rows : 0);
-    const size_t index = history_id ? event_index : selected;
-    const size_t first = index >= body_rows ? index - body_rows + 1 : 0;
-    for (size_t row = 0; row < body_rows; ++row) {
-        const size_t item = first + row;
-        string left;
-        if (history_id && item < timeline.entries.size()) {
-            const auto& event = timeline.entries[item];
-            left = string(item == index ? "> " : "  ") + to_string(event.sequence) + (event.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") + event.packet_name;
-        } else if (!history_id && item < entities.entries.size()) {
-            const auto& entity = entities.entries[item];
-            left = string(item == index ? "> " : "  ") + to_string(entity.id) + ":" + to_string(entity.generation) + " " + entity.name.value_or("unknown");
-        }
-        auto padded = terminal_text(left, left_width);
-        padded.resize(left_width, ' ');
-        screen[4 + row] = padded + " | " + (detail_first + row < wrapped.size() ? wrapped[detail_first + row] : "");
-    }
-    screen[screen.size() - 5] = "Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + "/" + to_string(stats.evicted_history);
-    screen[screen.size() - 4] = "Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles);
+    page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles));
+    page.message = message;
+    page.shortcuts = {"Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history),
+        "Arrows/j/k select | { } details | Space live/pause | Tab session | Esc packets"};
+    page.actions = {{"Enter Timeline", '\r'}, {"/ Filter", '/'}, {"a Open/all", 'a'}, {"x Clear", 'x'}, {"Space Pause", ' '}};
     if (packet_view) {
-        screen[screen.size() - 3] = "u: byte inspector | n: create draft | b: timeline | { }: detail scroll";
+        page.actions = {{"u Bytes", 'u'}, {"n Draft", 'n'}, {"b Timeline", 'b'}};
     } else if (history_id) {
-        screen[screen.size() - 3] = "Enter: packet | u: bytes | n: draft | [ ] lifetime | b: entities | { } scroll";
-    } else {
-        screen[screen.size() - 3] = "Enter: lifetime timeline | /: name/UUID/ID | a: open/all | x: clear";
+        page.actions = {{"Enter Packet", '\r'}, {"u Bytes", 'u'}, {"n Draft", 'n'}, {"[ Previous", '['}, {"] Next", ']'}, {"b Entities", 'b'}};
     }
     if (editing_filter) {
-        const string prefix = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";
-        const size_t available = width > prefix.size() ? width - prefix.size() : 0;
-        screen[screen.size() - 2] = prefix + input.substr(input.size() > available ? input.size() - available : 0);
-        if (!message.empty()) {
-            screen[screen.size() - 3] = message;
-        }
-    } else {
-        screen[screen.size() - 2] = message;
+        const string label = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";
+        const size_t available = columns > label.size() ? columns - label.size() : 0;
+        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0);
+        page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
-    screen.back() = packet_view ? "Arrows/j/k PgUp/PgDn scroll | Tab session | Esc packets | Nothing sent" : "Arrows/j/k PgUp/PgDn select | Space live/pause | Tab session | Esc packets";
-    for (auto& line : screen) {
-        line = terminal_text(line, width);
-    }
-    return screen;
+    return page;
 }
 
 }

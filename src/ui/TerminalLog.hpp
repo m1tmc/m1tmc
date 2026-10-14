@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -38,7 +40,7 @@ public:
     void reset();
     void navigate(int offset, TerminalLog& log);
     void toggle_pause(TerminalLog& log);
-    std::vector<std::string> render(std::vector<std::string> screen, TerminalLog& log);
+    TuiPage render(std::size_t rows, TerminalLog& log);
 
 private:
     TerminalLogSnapshot frozen;

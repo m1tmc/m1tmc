@@ -1,5 +1,5 @@
 #include "ui/CaptureBrowser.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 
 #include <boost/asio/signal_set.hpp>
@@ -585,45 +585,36 @@ string CaptureBrowser::search_status() const {
     return " | complete";
 }
 
-vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
+string CaptureBrowser::render(size_t columns, size_t rows) {
     advance_search();
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
-        return {"m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit"};
+        return "m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit";
     }
     rows = min(rows, MAXIMUM_TERMINAL_ROWS);
     const size_t width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    vector<string> screen(rows);
-    screen[0] = "m1tmc | OFFLINE CAPTURE | READ ONLY | " + string(baseline ? "baseline L" + to_string(baseline->line) + " " + string(capture_payload_name(baseline->variant)) + " | " : "") + index.name();
-    screen[1] = "Indexed " + to_string(index.entries().size()) + "/" + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : " | reopen to refresh");
-    screen[2] = "Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_types.size());
-    screen[3] = "Event " + (options.event ? options.event->substr(CAPTURE_EVENT_PREFIX_CHARACTERS) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + string(capture_payload_name(payload_variant));
-    size_t detail_start = 4;
-    if (options.hex) {
-        screen[3] = "Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B)" + " | checked " + to_string(search_position) + "/" + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status();
+    if (inspector.visible) {
+        return render_tui_page(inspector.render(rows, width), width, rows);
     }
-    if (!detail_view && !help_view && !statistics_view && !comparison_view) {
-        const size_t list_rows = min(size_t{10}, (rows - 10) / 2);
-        const size_t start = selected >= list_rows ? selected - list_rows + 1 : 0;
-        for (size_t row = 0; row < list_rows && start + row < matches.size(); ++row) {
-            const auto& entry = index.entries()[matches[start + row]];
-            screen[4 + row] = string(start + row == selected ? "> " : "  ") + "L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + " " + direction(entry.context.direction) + " " + packet_id(entry.identifier) + " " + packet_name({entry.identifier, {}}, entry.context) + " " + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS));
-        }
-        if (matches.empty()) {
-            screen[4] = "No matching indexed records. a clears filters; ? shows help and read diagnostics.";
-        }
-        detail_start += list_rows;
-        screen[detail_start++] = "--- Selected record | Enter expands | [ ] scroll details | v payload variant ---";
+    TuiPage page;
+    page.title = "m1tmc | OFFLINE CAPTURE | READ ONLY | ";
+    if (baseline) {
+        page.title += "baseline L" + to_string(baseline->line) + ' ' + string(capture_payload_name(baseline->variant)) + " | ";
+    }
+    page.title += index.name();
+    page.status.push_back("Indexed " + to_string(index.entries().size()) + '/' + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : " | reopen to refresh"));
+    page.status.push_back("Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_types.size()));
+    page.status.push_back("Event " + (options.event ? options.event->substr(CAPTURE_EVENT_PREFIX_CHARACTERS) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + string(capture_payload_name(payload_variant)));
+    if (options.hex) {
+        page.status.back() = "Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B) | checked " + to_string(search_position) + '/' + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status();
     }
     vector<string> content = details;
     if (comparison_view) {
         content = comparison;
+        if (content.empty()) {
+            content.push_back("No readable packet selected for comparison.");
+        }
     } else if (statistics_view) {
         content = analysis.lines(0, MAXIMUM_ANALYSIS_DISPLAY_LINES);
-    }
-    if (comparison_view && content.empty()) {
-        content.push_back("No readable packet selected for comparison.");
-    }
-    if (statistics_view) {
         content.insert(content.begin(), "STATISTICS | matching indexed records" + string(searching || search_cancelled || search_errors ? " | PARTIAL SEARCH" : ""));
         if (analysis.incomplete()) {
             content.insert(content.begin() + 1, "Analysis group/counter limit reached; see the table footer for details.");
@@ -666,37 +657,41 @@ vector<string> CaptureBrowser::render(size_t columns, size_t rows) {
             "q or Ctrl+C exits the browser. The capture file is never written.",
             "Read diagnostics (first 10 invalid records):"
         };
+
         if (index.problems().empty()) {
             content.push_back("None.");
         } else {
             content.insert(content.end(), index.problems().begin(), index.problems().end());
         }
     }
-    vector<string> wrapped;
-    for (const auto& line : content) {
-        if (line.empty()) {
-            wrapped.emplace_back();
+    page.primary.title = "Indexed records";
+    page.primary.wrap = false;
+    page.primary.selected = selected;
+    if (!detail_view && !help_view && !statistics_view && !comparison_view) {
+        for (const auto match : matches) {
+            const auto& entry = index.entries()[match];
+            page.primary.lines.push_back("L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)));
         }
-        for (size_t offset = 0; offset < line.size(); offset += width) {
-            wrapped.push_back(line.substr(offset, width));
+        if (matches.empty()) {
+            page.primary.lines = {"No matching indexed records. a clears filters."};
         }
-    }
-    const size_t count = rows - detail_start - 3;
-    detail_offset = min(detail_offset, wrapped.size() > count ? wrapped.size() - count : 0);
-    for (size_t row = 0; row < count && detail_offset + row < wrapped.size(); ++row) {
-        screen[detail_start + row] = wrapped[detail_offset + row];
-    }
-    screen[rows - 3] = message;
-    if (editing != Input::None) {
-        screen[rows - 2] = input_label() + " (Enter apply, Ctrl+U clear, Esc cancel): " + input;
+        page.secondary.title = "Selected record";
+        page.secondary.lines = content;
+        page.secondary.offset = detail_offset;
+        page.primary_columns = width / 3;
     } else {
-        screen[rows - 2] = "Tab session | d direction | f ID | / name | o event | h hide | a clear | ? help";
+        page.primary.title = "Capture details";
+        page.primary.lines = content;
+        page.primary.wrap = true;
+        page.primary.selected.reset();
+        page.primary.offset = detail_offset;
     }
-    screen.back() = "b baseline | c compare | i stats | p hex | w scope | v variant | u bytes | Esc | q";
-    if (inspector.visible) {
-        screen = inspector.render(move(screen), columns);
+    page.message = message;
+    page.shortcuts = {"Tab session | d direction | f ID | / name | o event | h hide | a clear | ? help", "b baseline | c compare | i stats | p hex | w scope | v variant | u bytes | Esc | q"};
+    if (editing != Input::None) {
+        page.prompt = input_label() + " (Enter apply, Ctrl+U clear, Esc cancel): " + input;
     }
-    return screen;
+    return render_tui_page(page, width, rows);
 }
 
 int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& output, std::ostream& errors) {

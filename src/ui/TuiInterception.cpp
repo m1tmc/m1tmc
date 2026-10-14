@@ -1,5 +1,5 @@
 #include "ui/TuiInterception.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketHex.hpp"
 
@@ -12,8 +12,6 @@ namespace m1tmc {
 using std::clamp;
 using std::hex;
 using std::int32_t;
-using std::istringstream;
-using std::min;
 using std::move;
 using std::ostringstream;
 using std::optional;
@@ -21,7 +19,6 @@ using std::size_t;
 using std::string;
 using std::to_string;
 using std::uint64_t;
-using std::vector;
 
 namespace {
 
@@ -340,66 +337,51 @@ string TuiInterception::confirmation_label() const {
     return workspace.edited ? "FORWARD EDITED" : "FORWARD ORIGINAL";
 }
 
-vector<string> TuiInterception::render(vector<string> screen, size_t columns) const {
-    if (screen.size() < MINIMUM_TERMINAL_ROWS || columns < MINIMUM_TERMINAL_COLUMNS) {
-        return screen;
-    }
-    for (auto& line : screen) {
-        line.clear();
-    }
-    screen[0] = "Intercept | session " + (session ? to_string(*session) : "none");
-    screen[1] = "State: " + state_label();
+TuiPage TuiInterception::render(size_t rows, size_t columns) const {
+    TuiPage page;
+    page.title = "Intercept | session " + (session ? to_string(*session) : "none");
+    string state = "State: " + state_label();
     if (workspace.held || workspace.armed) {
-        screen[1] += " | " + selector(workspace.direction, workspace.identifier);
+        state += " | " + selector(workspace.direction, workspace.identifier);
     }
+    page.status.push_back(state);
     if (workspace.held) {
-        screen[2] = "Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms";
-        screen[3] = "Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) + "/" + to_string(workspace.maximum_bytes) + " bytes";
+        page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms");
+        page.status.push_back("Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) + "/" + to_string(workspace.maximum_bytes) + " bytes");
     } else {
-        screen[2] = workspace.armed ? "Waiting for the next matching outgoing packet." : "a sets a rule. Opening from a selected packet prefills its type.";
+        page.status.push_back(workspace.armed ? "Waiting for the next matching outgoing packet." : "a sets a rule. Opening from a selected packet prefills its type.");
     }
-    screen[4] = workspace.edited ? "EDITED locally | f then Enter forwards edits; r resets." : "Outgoing held packet | e hex | E field | c compare";
-    screen[5] = "Timeout/overflow/disable: discard edits and forward originals.";
+    page.primary.title = workspace.edited ? "EDITED locally" : "Outgoing held packet";
+    page.primary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - 2));
     if (workspace.last_decision) {
-        screen[6] = "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence);
+        page.primary.lines.insert(page.primary.lines.begin(), "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence));
     }
     if (workspace.last_write && workspace.last_write->held_sequence) {
-        screen[7] = "Last release of held #" + to_string(*workspace.last_write->held_sequence) + (workspace.last_write->written ? ": written to socket (not Minecraft acceptance)" : ": FAILED: " + workspace.last_write->error);
-    }
-    vector<string> lines;
-    istringstream content(description);
-    string line;
-    const auto width = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
-    while (std::getline(content, line)) {
-        if (line.empty()) {
-            lines.emplace_back();
+        string result = "Last release of held #" + to_string(*workspace.last_write->held_sequence);
+        if (workspace.last_write->written) {
+            result += ": written to socket (not Minecraft acceptance)";
+        } else {
+            result += ": FAILED: " + workspace.last_write->error;
         }
-        for (size_t start = 0; start < line.size(); start += width) {
-            lines.push_back(line.substr(start, width));
-        }
+        page.status.push_back(result);
     }
-    const auto count = screen.size() - 11;
-    const auto offset = min(detail_offset, lines.size() > count ? lines.size() - count : 0);
-    for (size_t index = 0; index < count && offset + index < lines.size(); ++index) {
-        screen[8 + index] = lines[offset + index];
-    }
-    screen[screen.size() - 3] = message;
-    screen[screen.size() - 2] = "e hex | E field | u bytes | [ ] details | Tab session";
+    page.primary.offset = detail_offset;
+    page.message = message;
+    page.shortcuts = {"Timeout/overflow/disable: discard edits and forward originals.", "[ ] details | Tab session | Esc packets"};
+    page.actions = {{"a Rule", 'a'}, {"e Hex", 'e'}, {"E Field", 'E'}, {"u Bytes", 'u'}, {"c Compare", 'c'}, {"f Forward", 'f'}, {"d Drop", 'd'}, {"x Disable", 'x'}, {"r Reset", 'r'}};
     if (editing) {
         const string label = input_label();
-        const auto available = columns - label.size() - 2;
-        screen[screen.size() - 2] = label + input.substr(input.size() > available ? input.size() - available : 0) + "_";
+        const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
+        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0) + '_';
+        page.shortcuts = {"Enter applies locally | Ctrl+U clear | Esc cancel"};
+        page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (confirmation) {
-        const string action = confirmation_label();
-        screen[screen.size() - 2] = "Enter: " + action + " | session " + to_string(*session) + " sequence " + to_string(confirmed_sequence) + " | Esc cancel";
+        page.prompt = "Enter: " + confirmation_label() + " | session " + to_string(*session) + " sequence " + to_string(confirmed_sequence);
+        page.shortcuts = {"Enter confirm | Esc cancel | Minecraft acceptance is not confirmed"};
+        page.actions = {{"Enter Confirm", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
-    screen.back() = "a rule | f forward | d drop | x disable | c compare | r reset | Esc packets";
-    if (editing) {
-        screen.back() = *editing == InterceptionAction::Arm ? "Enter arm | Ctrl+U clear | Esc cancel" : "Enter save locally | Ctrl+U clear | Esc cancel";
-    } else if (confirmation) {
-        screen.back() = "Enter confirm | Esc cancel | Minecraft acceptance is not confirmed";
-    }
-    return screen;
+    static_cast<void>(rows);
+    return page;
 }
 
 }

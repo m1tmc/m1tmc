@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "control/PacketMutation.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/PacketMutationArchive.hpp"
@@ -24,6 +25,10 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 
 using m1tmc::MutationWorkspace;
 using m1tmc::PacketDirection;
@@ -314,21 +319,21 @@ void test_tui(const std::filesystem::path& directory) {
     ui.key(21);
     type(ui, "field slotId 0,9");
     ui.key('\r');
-    auto screen = ui.render(vector<string>(30), 160);
+    auto screen = render_test_page(ui.render(30, 160), 160, 30);
     require(generated_count == 1 && contains(screen, "MUTATION PREVIEW") && contains(screen, "validated") && contains(screen, "rejected"), "TUI must show validators and rejected cases without sending.");
     ui.key('d');
-    require(stage_count == 1 && drafts.snapshot().size() == 2 && contains(ui.render(vector<string>(30), 160), "Created draft 2"), "Copying must create an unsent draft.");
+    require(stage_count == 1 && drafts.snapshot().size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "Created draft 2"), "Copying must create an unsent draft.");
     ui.key('u');
-    require(contains(ui.render(vector<string>(30), 160), "BYTE INSPECTOR"), "Cases must open the existing byte inspector.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "BYTE INSPECTOR"), "Cases must open the existing byte inspector.");
     ui.key('e');
-    require(contains(ui.render(vector<string>(30), 160), "Read-only"), "Candidate byte inspection must not edit the batch or source.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Read-only"), "Candidate byte inspection must not edit the batch or source.");
     ui.key('u');
     ui.key('j');
     ui.key('d');
-    require(drafts.snapshot().size() == 2 && contains(ui.render(vector<string>(30), 160), "Rejected cases"), "TUI must block promotion of rejected cases.");
+    require(drafts.snapshot().size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "Rejected cases"), "TUI must block promotion of rejected cases.");
     ui.key('S');
     ui.key('\r');
-    require(contains(ui.render(vector<string>(30), 160), "Saved script"), "Script export must save without execution.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Saved script"), "Script export must save without execution.");
     const auto filename = directory / "scripts" / ("mutations-" + workspace.snapshot()->id.substr(0, 12) + ".m1t");
     require(std::filesystem::exists(filename) && m1tmc::load_experiment_script(filename)->sends == 1, "Exported scripts must use the saved-script directory and extension.");
     ui.key('w');
@@ -346,11 +351,11 @@ void test_tui(const std::filesystem::path& directory) {
     active = false;
     ui.key('k');
     ui.key('d');
-    require(contains(ui.render(vector<string>(30), 160), "no longer active") && drafts.snapshot().size() == 2, "Closed sessions must not stage new drafts.");
-    screen = ui.render(vector<string>(24), 80);
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "no longer active") && drafts.snapshot().size() == 2, "Closed sessions must not stage new drafts.");
+    screen = render_test_page(ui.render(24, 80), 80, 24);
     require(contains(screen, "Esc packets"), "The exit shortcut must remain visible in a minimum-size terminal.");
     for (const auto& line : screen) {
-        require(line.size() <= 79, "Mutation view must fit a minimum-size terminal.");
+        require(screen_width(line) <= 79, "Mutation view must fit a minimum-size terminal.");
     }
     ui.key(27);
     require(!ui.visible && !ui.input_active() && drafts.find(*id)->packet.payload == original.packet.payload, "Esc must close the mutation view without altering the source.");

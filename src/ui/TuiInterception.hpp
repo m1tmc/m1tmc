@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiLayout.hpp"
+
 #include "control/InterceptionWorkspace.hpp"
 
 namespace m1tmc {
@@ -17,7 +19,7 @@ public:
     bool input_active() const;
     std::string summary() const;
     std::optional<PacketHistoryEntry> inspection_packet() const;
-    std::vector<std::string> render(std::vector<std::string> screen, std::size_t columns) const;
+    TuiPage render(std::size_t rows, std::size_t columns) const;
 
     bool visible = false;
     std::string message;

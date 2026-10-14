@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "control/PacketCampaign.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
@@ -13,6 +14,9 @@
 #include <iostream>
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_width;
 
 using m1tmc::test::require;
 using boost::asio::io_context;
@@ -281,7 +285,7 @@ void test_tui(const path& directory) {
     ui.key('g');
     ui.key('\r');
     ui.key('r');
-    require(contains(ui.render(vector<string>(24), 80), "500"), "The run dialog must offer an explicit response window.");
+    require(contains(render_test_page(ui.render(24, 80), 80, 24), "500"), "The run dialog must offer an explicit response window.");
     ui.key(21);
     type(ui, "1 2 0 1000");
     ui.key('\r');
@@ -289,26 +293,27 @@ void test_tui(const path& directory) {
     fixture.written();
     fixture.observe(response("set_slot", {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}}));
     ui.key('v');
-    auto screen = ui.render(vector<string>(30), 160);
+    auto screen = render_test_page(ui.render(30, 160), 160, 30);
     require(contains(screen, "SERVER OBSERVATIONS") && contains(screen, "#201") && contains(screen, "set_slot"), "The response view must show original server packet identities for the selected case.");
     ui.key('r');
-    require(!ui.input_active() && contains(ui.render(vector<string>(30), 160), "return to cases"), "A response selection must not accidentally become a campaign send selection.");
+    require(!ui.input_active() && contains(render_test_page(ui.render(30, 160), 160, 30), "return to cases"), "A response selection must not accidentally become a campaign send selection.");
     ui.key('u');
-    require(contains(ui.render(vector<string>(30), 160), "BYTE INSPECTOR"), "Complete response evidence must open the existing read-only inspector.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "BYTE INSPECTOR"), "Complete response evidence must open the existing read-only inspector.");
     ui.key('u');
     fixture.observe(response("position", vector<byte>(6000, byte{0}), 202));
     ui.key('j');
     ui.key('u');
-    require(contains(ui.render(vector<string>(30), 160), "payload is incomplete"), "Truncated evidence must not masquerade as a complete inspectable packet.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "payload is incomplete"), "Truncated evidence must not masquerade as a complete inspectable packet.");
     ui.key('E');
     ui.key(21);
     type(ui, (directory / "tui-evidence.json").string());
     ui.key('\r');
     require(exists(directory / "tui-evidence.json"), "The TUI must save current-run evidence through its explicit file dialog.");
-    screen = ui.render(vector<string>(24), 80);
-    require(contains(screen, "E evidence") && contains(screen, "Esc packets"), "Evidence and exit controls must fit a minimum-size terminal.");
+    const auto page = ui.render(24, 80);
+    screen = render_test_page(page, 80, 24);
+    require(contains(screen, "Esc packets") && std::ranges::any_of(page.actions, [](const auto& action) { return action.key == 'E' && action.enabled; }), "The evidence action and exit control must remain available in a minimum-size terminal.");
     for (const auto& line : screen) {
-        require(line.size() <= 79 && line.find('\x1b') == string::npos, "Response view must fit without terminal control injection.");
+        require(screen_width(line) <= 79 && line.find('\x1b') == string::npos, "Response view must fit without terminal control injection.");
     }
     ui.key('x');
     require(fixture.runner.snapshot().status == PacketCampaignStatus::Stopped, "The response view must preserve campaign cancellation controls.");

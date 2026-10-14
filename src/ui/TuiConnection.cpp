@@ -1,5 +1,5 @@
 #include "ui/TuiConnection.hpp"
-#include "ui/TuiModel.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
@@ -9,13 +9,11 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <utility>
 
 namespace m1tmc {
 
 using ftxui::Button;
-using ftxui::ButtonOption;
 using ftxui::CatchEvent;
 using ftxui::Checkbox;
 using ftxui::Color;
@@ -42,7 +40,6 @@ using ftxui::dim;
 using ftxui::flex;
 using ftxui::filler;
 using ftxui::hbox;
-using ftxui::inverted;
 using ftxui::paragraph;
 using ftxui::separator;
 using ftxui::size;
@@ -62,13 +59,6 @@ constexpr int LABEL_COLUMNS = 20;
 constexpr size_t MINIMUM_CONNECTION_COLUMNS = 60;
 constexpr size_t MINIMUM_CONNECTION_ROWS = 18;
 constexpr size_t MAXIMUM_INPUT_CHARACTERS = 4096;
-constexpr int MOUSE_BUTTON_MASK = 0x03;
-constexpr int MOUSE_SHIFT_FLAG = 0x04;
-constexpr int MOUSE_META_FLAG = 0x08;
-constexpr int MOUSE_CONTROL_FLAG = 0x10;
-constexpr int MOUSE_MOTION_FLAG = 0x20;
-constexpr int MOUSE_WHEEL_FLAG = 0x40;
-constexpr int MOUSE_WHEEL_DIRECTION_FLAG = 0x01;
 const auto ACCENT = Color::CyanLight;
 
 Element field(string label, const Component& component) {
@@ -80,25 +70,6 @@ Element value(string label, string contents) {
     auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | dim;
     auto contents_view = paragraph(terminal_text(contents, MAXIMUM_INPUT_CHARACTERS)) | flex;
     return hbox({name, contents_view});
-}
-
-Element button_label(const EntryState& state, bool selected = false) {
-    auto label = text(" " + state.label + " ");
-    if (state.focused) {
-        return label | bold | inverted;
-    }
-    if (selected) {
-        return label | bold | color(ACCENT);
-    }
-    return label;
-}
-
-ButtonOption button_style() {
-    ButtonOption style;
-    style.transform = [](const EntryState& state) {
-        return button_label(state);
-    };
-    return style;
 }
 
 string mode_label(string_view mode) {
@@ -144,9 +115,9 @@ Component TuiConnection::input(string& contents, string placeholder) {
 }
 
 Component TuiConnection::navigation_button(string label, Page destination) {
-    auto style = button_style();
+    auto style = tui_button_style();
     style.transform = [this, destination](const EntryState& state) {
-        return button_label(state, page == destination);
+        return tui_button_label(state, page == destination);
     };
     return Button(move(label), [this, destination] {
         select_page(destination);
@@ -170,10 +141,10 @@ void TuiConnection::build_navigation() {
 }
 
 void TuiConnection::build_home() {
-    start_button = Button("Start proxy", [this] { start(); }, button_style());
-    stop_button = Button("Stop proxy", [this] { stop(); }, button_style());
-    settings_button = Button("Configure", [this] { configure(); }, button_style());
-    quit_button = Button("Quit", [this] { quit = true; }, button_style());
+    start_button = Button("Start proxy", [this] { start(); }, tui_button_style());
+    stop_button = Button("Stop proxy", [this] { stop(); }, tui_button_style());
+    settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
+    quit_button = Button("Quit", [this] { quit = true; }, tui_button_style());
     auto start_control = Maybe(start_button, [this] {
         return current.state == ProxyConnectionState::Stopped;
     });
@@ -197,8 +168,8 @@ void TuiConnection::build_settings() {
     direction_input = Dropdown(&directions, &direction);
     capture_input = Checkbox("Record Play packets to a file", &settings.capture_enabled);
     advanced_input = Checkbox("Show advanced settings", &advanced);
-    save_button = Button("Save settings", [this] { save(); }, button_style());
-    back_button = Button("Home", [this] { home(); }, button_style());
+    save_button = Button("Save settings", [this] { save(); }, tui_button_style());
+    back_button = Button("Home", [this] { home(); }, tui_button_style());
 
     auto capture_fields = Vertical({capture_path_input, payload_input, direction_input});
     auto agent_field = Maybe(agent_input, [this] {
@@ -516,54 +487,18 @@ void TuiConnection::paste(unsigned char value) {
 }
 
 void TuiConnection::mouse_event(string_view sequence) {
-    array<int, 3> values{};
-    auto remaining = sequence.substr(3, sequence.size() - 4);
-    for (size_t index = 0; index < values.size(); ++index) {
-        const auto separator = remaining.find(';');
-        const bool more_values_expected = index + 1 < values.size();
-        if (more_values_expected && separator == string_view::npos) {
-            return;
-        }
-        if (!more_values_expected && separator != string_view::npos) {
-            return;
-        }
-        const auto token = remaining.substr(0, separator);
-        const auto parsed = std::from_chars(token.data(), token.data() + token.size(), values[index]);
-        if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size()) {
-            return;
-        }
-        if (more_values_expected) {
-            remaining.remove_prefix(separator + 1);
-        } else {
-            remaining = {};
-        }
-    }
-    const int flags = values[0];
-    const int column = values[1];
-    const int row = values[2];
-    if (flags < 0 || column <= 0 || row <= 0) {
+    auto mouse = decode_terminal_mouse(sequence);
+    if (!mouse || mouse_columns == 0 || mouse_rows == 0) {
         return;
     }
-    Mouse mouse;
-    mouse.button = static_cast<Mouse::Button>(flags & MOUSE_BUTTON_MASK);
-    if (flags & MOUSE_WHEEL_FLAG) {
-        mouse.button = Mouse::WheelUp;
-        if (flags & MOUSE_WHEEL_DIRECTION_FLAG) {
-            mouse.button = Mouse::WheelDown;
+    if (mouse->x >= static_cast<int>(mouse_columns) || mouse->y >= static_cast<int>(mouse_rows)) {
+        if (mouse->motion != Mouse::Moved) {
+            return;
         }
+        mouse->x = -1;
+        mouse->y = -1;
     }
-    mouse.motion = Mouse::Pressed;
-    if (flags & MOUSE_MOTION_FLAG) {
-        mouse.motion = Mouse::Moved;
-    } else if (sequence.ends_with('m')) {
-        mouse.motion = Mouse::Released;
-    }
-    mouse.shift = flags & MOUSE_SHIFT_FLAG;
-    mouse.meta = flags & MOUSE_META_FLAG;
-    mouse.control = flags & MOUSE_CONTROL_FLAG;
-    mouse.x = column - 1;
-    mouse.y = row - 1;
-    root->OnEvent(Event::Mouse(sequence, mouse));
+    root->OnEvent(Event::Mouse(sequence, *mouse));
 }
 
 void TuiConnection::escape(string_view sequence) {
@@ -577,21 +512,29 @@ void TuiConnection::escape(string_view sequence) {
 }
 
 string TuiConnection::render_navigation(size_t columns) {
+    mouse_columns = 0;
+    mouse_rows = 0;
     if (columns == 0) {
         return {};
     }
     columns = std::min(columns, MAXIMUM_TERMINAL_COLUMNS);
+    mouse_columns = columns;
+    mouse_rows = NAVIGATION_ROWS;
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(NAVIGATION_ROWS)));
     Render(screen, navigation_view());
     return screen.ToString();
 }
 
 string TuiConnection::render(size_t columns, size_t rows) {
+    mouse_columns = 0;
+    mouse_rows = 0;
     if (columns < MINIMUM_CONNECTION_COLUMNS - 1 || rows < MINIMUM_CONNECTION_ROWS) {
         return "Resize to at least 60 columns x 18 rows. Ctrl+D quits.";
     }
     columns = std::min(columns, MAXIMUM_TERMINAL_COLUMNS);
     rows = std::min(rows, MAXIMUM_TERMINAL_ROWS);
+    mouse_columns = columns;
+    mouse_rows = rows;
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
     return screen.ToString();

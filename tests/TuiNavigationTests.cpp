@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TuiTestSupport.hpp"
 #include "ui/TuiWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
@@ -13,6 +14,11 @@ using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
+using m1tmc::test::mouse_at;
 
 using m1tmc::DraftAction;
 using m1tmc::DraftCommand;
@@ -146,7 +152,7 @@ struct Fixture {
 void assert_layout(const vector<string>& screen, size_t rows, size_t columns) {
     require(screen.size() == rows, "The composed screen must fit the terminal height.");
     for (const auto& line : screen) {
-        require(line.size() < columns && line.find('\x1b') == string::npos, "All data and key hints must fit without terminal control injection.");
+        require(screen_width(line) < columns && line.find('\x1b') == string::npos, "All data and key hints must fit without terminal control injection.");
     }
     for (const auto label : labels) {
         require(contains(screen, label), "Every workspace key must stay visible at minimum size.");
@@ -160,11 +166,11 @@ void test_navigation_and_help() {
     for (size_t index = 0; index < keys.size(); ++index) {
         ui.escape(keys[index]);
         ui.refresh();
-        const auto screen = ui.render(80, 24);
+        const auto screen = screen_lines(ui.render(80, 24));
         assert_layout(screen, 24, 80);
         require(contains(screen, '[' + string(labels[index]) + ']'), "A workspace switch must show exactly the selected page.");
         ui.key('?');
-        auto help = ui.render(80, 24);
+        auto help = screen_lines(ui.render(80, 24));
         require(contains(help, "Help | current workspace"), "Help must be available in every workspace.");
         if (index == 1) {
             require(contains(help, "s then Enter"), "Repeater help must explain explicit sending.");
@@ -173,24 +179,24 @@ void test_navigation_and_help() {
             require(contains(help, "No probes are sent"), "Server help must state its passive behavior.");
         }
         ui.key('?');
-        require(!contains(ui.render(80, 24), "Help | current workspace"), "Closing help must restore its source page.");
+        require(!contains(screen_lines(ui.render(80, 24)), "Help | current workspace"), "Closing help must restore its source page.");
         ui.back();
-        require(contains(ui.render(80, 24), "[F1 Packets]"), "Esc must return each workspace to packets.");
+        require(contains(screen_lines(ui.render(80, 24)), "[F1 Packets]"), "Esc must return each workspace to packets.");
     }
     require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0, "Navigation and help must never perform network actions.");
     for (const auto sequence : {"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"}) {
         ui.escape(sequence);
     }
-    require(contains(ui.render(80, 24), "[F4 Scripts]"), "CSI forms of F1-F4 must also navigate.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]"), "CSI forms of F1-F4 must also navigate.");
     ui.back();
     ui.key('b');
     ui.key('B');
-    require(contains(ui.render(80, 24), "Bookmarks |"), "The bookmark snapshot must remain accessible.");
+    require(contains(screen_lines(ui.render(80, 24)), "Bookmarks |"), "The bookmark snapshot must remain accessible.");
     ui.back();
-    require(contains(ui.render(80, 24), "Packets |"), "Esc must leave bookmarks for the packet list.");
+    require(contains(screen_lines(ui.render(80, 24)), "Packets |"), "Esc must leave bookmarks for the packet list.");
     ui.escape(keys[7]);
     ui.key('\t');
-    require(contains(ui.render(80, 24), "Session 1:"), "Tab on Status must update the selected session.");
+    require(contains(screen_lines(ui.render(80, 24)), "Session 1:"), "Tab on Status must update the selected session.");
     require(ui.key('q'), "q must quit outside an editor.");
 }
 
@@ -201,25 +207,25 @@ void test_filter_cancellation() {
     ui.key('f');
     type(ui, "0xnope");
     ui.key('\r');
-    require(contains(ui.render(80, 24), "Invalid packet ID"), "Invalid filters must keep a correctable error visible.");
+    require(contains(screen_lines(ui.render(80, 24)), "Invalid packet ID"), "Invalid filters must keep a correctable error visible.");
     ui.escape(keys[1]);
-    require(contains(ui.render(80, 24), "[F1 Packets]") && contains(ui.render(80, 24), "Finish the edit"), "Workspace switches must not silently discard an active filter.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F1 Packets]") && contains(screen_lines(ui.render(80, 24)), "Finish the edit"), "Workspace switches must not silently discard an active filter.");
     ui.key(21);
     type(ui, "0x34");
     ui.key('\r');
     ui.refresh();
-    require(contains(ui.render(80, 24), "ID 0x34"), "Corrected filter input must apply normally.");
+    require(contains(screen_lines(ui.render(80, 24)), "ID 0x34"), "Corrected filter input must apply normally.");
     ui.key('/');
     for (const unsigned char value : string("q?\n")) {
         ui.paste(value);
     }
     ui.back();
-    require(contains(ui.render(80, 24), "held_item_slot") && fixture.sends == 0, "Cancelled paste must neither change the filter nor trigger shortcut actions.");
+    require(contains(screen_lines(ui.render(80, 24)), "held_item_slot") && fixture.sends == 0, "Cancelled paste must neither change the filter nor trigger shortcut actions.");
     ui.escape(keys[6]);
-    require(contains(ui.render(80, 24), "Log controls: ?[31m"), "Log controls must be displayed as text, not executed.");
+    require(contains(screen_lines(ui.render(80, 24)), "Log controls: ?[31m"), "Log controls must be displayed as text, not executed.");
     ui.back();
     ui.key('o');
-    require(contains(ui.render(80, 24), "Origin received"), "The current origin filter must be visible.");
+    require(contains(screen_lines(ui.render(80, 24)), "Origin received"), "The current origin filter must be visible.");
 }
 
 void test_editor_and_send_cancellation() {
@@ -227,20 +233,20 @@ void test_editor_and_send_cancellation() {
     auto ui = fixture.workspace();
     ui.refresh();
     ui.key('n');
-    require(fixture.drafts.snapshot().size() == 1 && contains(ui.render(80, 24), "[F2 Repeater]"), "Creating a draft must open Repeater without sending.");
+    require(fixture.drafts.snapshot().size() == 1 && contains(screen_lines(ui.render(80, 24)), "[F2 Repeater]"), "Creating a draft must open Repeater without sending.");
     ui.key('e');
     ui.key(21);
     type(ui, "0005");
     ui.escape(keys[0]);
     require(fixture.drafts.find(1)->packet.payload.back() == byte{0}, "Switching during a hex edit must not apply it.");
     ui.back();
-    require(contains(ui.render(80, 24), "[F2 Repeater]"), "The first Esc must cancel editing and leave the draft visible.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F2 Repeater]"), "The first Esc must cancel editing and leave the draft visible.");
     ui.back();
-    require(contains(ui.render(80, 24), "[F1 Packets]"), "The second Esc must return to packets.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F1 Packets]"), "The second Esc must return to packets.");
     ui.escape(keys[1]);
     ui.key('s');
     ui.escape(keys[0]);
-    require(fixture.sends == 0 && contains(ui.render(80, 24), "SEND draft 1"), "A function key must not confirm or discard a pending send.");
+    require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"), "A function key must not confirm or discard a pending send.");
     ui.back();
     ui.key('\r');
     require(fixture.sends == 0, "Enter after cancelled confirmation must not send.");
@@ -249,11 +255,11 @@ void test_editor_and_send_cancellation() {
     ui.key(21);
     type(ui, "0005");
     ui.back();
-    require(fixture.drafts.find(1)->packet.payload.back() == byte{0} && contains(ui.render(80, 24), "BYTE INSPECTOR"), "Byte-editor cancellation must preserve the draft and inspector.");
+    require(fixture.drafts.find(1)->packet.payload.back() == byte{0} && contains(screen_lines(ui.render(80, 24)), "BYTE INSPECTOR"), "Byte-editor cancellation must preserve the draft and inspector.");
     ui.back();
     ui.escape(keys[1]);
     ui.key('J');
-    require(contains(ui.render(80, 24), "Document editor"), "Complete packet JSON must remain accessible.");
+    require(contains(screen_lines(ui.render(80, 24)), "Document editor"), "Complete packet JSON must remain accessible.");
     require(!ui.key('q'), "q must be document text while editing, not a quit command.");
     ui.back();
     require(fixture.drafts.find(1)->packet.payload.back() == byte{0}, "Cancelling a document must leave the draft untouched.");
@@ -277,15 +283,15 @@ void test_interception_cancellation() {
     ui.refresh();
     ui.key('f');
     ui.escape(keys[7]);
-    require(fixture.interception_commands == 1 && contains(ui.render(80, 24), "Enter: FORWARD"), "Switching while a release is pending must neither forward nor disable it.");
+    require(fixture.interception_commands == 1 && contains(screen_lines(ui.render(80, 24)), "Enter: FORWARD"), "Switching while a release is pending must neither forward nor disable it.");
     ui.back();
     ui.key('\r');
     require(fixture.interception_commands == 1, "Cancelled held-packet confirmation must not release anything.");
     ui.back();
-    require(fixture.intercept.held && contains(ui.render(80, 24), "HELD #77"), "Leaving Intercept must keep the hold and show its status on the packet screen.");
+    require(fixture.intercept.held && contains(screen_lines(ui.render(80, 24)), "HELD #77"), "Leaving Intercept must keep the hold and show its status on the packet screen.");
     fixture.intercept.held->sequence = 12345678901234567890ULL;
     ui.refresh();
-    require(ui.render(80, 24)[2].starts_with("HELD #12345678901234567890 | 10000 ms"), "The held sequence and timeout must remain visible on a narrow terminal.");
+    require(contains(screen_lines(ui.render(80, 24)), "HELD #12345678901234567890 | 10000 ms"), "The held sequence and timeout must remain visible on a narrow terminal.");
     ui.escape(keys[2]);
     ui.key('d');
     ui.key('\r');
@@ -300,34 +306,81 @@ void test_script_buffer_and_resize() {
     ui.key('n');
     type(ui, "send c2s 0x34 0000\n");
     ui.escape(keys[0]);
-    require(contains(ui.render(80, 24), "[F4 Scripts]") && fixture.script_runs == 0, "A function key during script editing must not execute or discard the buffer.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]") && fixture.script_runs == 0, "A function key during script editing must not execute or discard the buffer.");
     ui.back();
-    require(contains(ui.render(80, 24), "*unsaved*"), "Esc from script editing must retain the unsaved buffer.");
+    require(contains(screen_lines(ui.render(80, 24)), "*unsaved*"), "Esc from script editing must retain the unsaved buffer.");
     ui.back();
     ui.escape(keys[3]);
-    require(contains(ui.render(80, 24), "send c2s 0x34 0000"), "Reopening scripts must preserve edits from the previous visit.");
+    require(contains(screen_lines(ui.render(80, 24)), "send c2s 0x34 0000"), "Reopening scripts must preserve edits from the previous visit.");
     ui.key('s');
     ui.back();
-    require(contains(ui.render(80, 24), "*unsaved*"), "Cancelling Save As must not drop the script text.");
+    require(contains(screen_lines(ui.render(80, 24)), "*unsaved*"), "Cancelling Save As must not drop the script text.");
     ui.key('r');
-    require(fixture.script_runs == 0 && contains(ui.render(80, 24), "Save the script"), "Unsaved buffers must not run.");
+    require(fixture.script_runs == 0 && contains(screen_lines(ui.render(80, 24)), "Save the script"), "Unsaved buffers must not run.");
     for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 35U}, std::pair{200U, 70U}}) {
-        assert_layout(ui.render(dimensions.first, dimensions.second), dimensions.second, dimensions.first);
+        assert_layout(screen_lines(ui.render(dimensions.first, dimensions.second)), dimensions.second, dimensions.first);
     }
-    require(contains(ui.render(40, 10), "80 columns"), "Small terminals must show a resize message.");
+    require(contains(screen_lines(ui.render(40, 10)), "80 columns"), "Small terminals must show a resize message.");
     ui.key('e');
     require(ui.key(4), "Ctrl+D must quit even while editing.");
     ui.back();
     fixture.sessions.clear();
     ui.refresh();
     ui.back();
-    require(contains(ui.render(80, 24), "No active session"), "Session closure must release the displayed packet snapshot.");
+    require(contains(screen_lines(ui.render(80, 24)), "No active session"), "Session closure must release the displayed packet snapshot.");
+}
+
+void click(TuiWorkspace& ui, const string& frame, string_view label) {
+    const auto pressed = mouse_at(frame, label, 0);
+    auto released = pressed;
+    released.back() = 'm';
+    ui.mouse(pressed);
+    ui.mouse(released);
+}
+
+void test_mouse_navigation_and_actions() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    const auto initial = ui.render(120, 30);
+    ui.mouse(mouse_at(initial, "F2 Repeater", 35));
+    const auto hovered = ui.render(120, 30);
+    require(hovered != initial && contains(screen_lines(hovered), "[F1 Packets]"), "Hover must highlight a workspace tab without changing pages.");
+    require(fixture.sends == 0 && fixture.drafts.snapshot().empty(), "Hover must never create drafts or send packets.");
+    click(ui, hovered, "F2 Repeater");
+    const auto empty_repeater = ui.render(120, 30);
+    require(contains(screen_lines(empty_repeater), "[F2 Repeater]"), "Mouse clicks must open the corresponding workspace.");
+    click(ui, empty_repeater, "s Send");
+    require(fixture.sends == 0, "A disabled send button must not act when there is no draft.");
+    click(ui, ui.render(120, 30), "F1 Packets");
+    click(ui, ui.render(120, 30), "n Draft");
+    require(fixture.drafts.snapshot().size() == 1 && fixture.sends == 0, "The Draft button must create a local draft without sending.");
+    click(ui, ui.render(120, 30), "e Hex");
+    const auto editing = ui.render(120, 30);
+    click(ui, editing, "F3 Intercept");
+    const auto blocked = screen_lines(ui.render(120, 30));
+    require(contains(blocked, "[F2 Repeater]") && contains(blocked, "Finish the edit"), "Mouse navigation must preserve unfinished edits and explain why the switch was blocked.");
+    click(ui, ui.render(120, 30), "Esc Cancel");
+    click(ui, ui.render(120, 30), "s Send");
+    auto confirmation = ui.render(120, 30);
+    require(contains(screen_lines(confirmation), "SEND draft 1") && fixture.sends == 0, "The Send button must open the existing confirmation without transmitting.");
+    ui.mouse(mouse_at(confirmation, "Enter Send once", 32));
+    require(fixture.sends == 0, "Dragging over a confirmation button must not transmit.");
+    click(ui, confirmation, "Enter Send once");
+    require(fixture.sends == 1 && fixture.last_send_session == fixture.sessions.back().number, "Confirming by mouse must send exactly once to the selected session.");
+    ui.mouse(mouse_at(confirmation, "Enter Send once", 0));
+    require(fixture.sends == 1, "An additional press before redraw must not reuse a consumed send confirmation.");
+    const auto valid = ui.render(120, 30);
+    ui.render(40, 10);
+    click(ui, valid, "s Send");
+    require(fixture.sends == 1, "A resize fallback must invalidate old button hit boxes.");
 }
 
 }
 
 int main() {
     test_navigation_and_help();
+    test_mouse_navigation_and_actions();
     test_filter_cancellation();
     test_editor_and_send_cancellation();
     test_interception_cancellation();
