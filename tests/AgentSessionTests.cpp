@@ -27,6 +27,7 @@ using boost::asio::local::stream_protocol;
 using boost::asio::write;
 using boost::system::error_code;
 using m1tmc::AesCfb8Cipher;
+using m1tmc::AGENT_REGISTRATION_BYTE_COUNT;
 using m1tmc::AgentKey;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::AgentKeyStore;
@@ -66,7 +67,7 @@ private:
 struct Registration {
     vector<byte> encrypted_secret;
     AgentKey key;
-    array<byte, 60> message;
+    array<byte, AGENT_REGISTRATION_BYTE_COUNT> message;
 };
 
 Registration registration(uint64_t pid, byte marker) {
@@ -183,6 +184,37 @@ void test_abandoned_registration_and_capacity_recovery() {
     verify_login_secret(store, next);
 }
 
+void test_retry_acknowledgements_and_clear() {
+    SocketDirectory directory;
+    io_context context;
+    AgentKeyStore::Clock::time_point now{};
+    AgentKeyStore store(milliseconds(100), 1, [&] { return now; });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) { return store.store(move(key)); });
+    receiver.start();
+    const auto original = registration(100, byte{11});
+    const auto exchange = [&](const Registration& item, byte acknowledgement) {
+        stream_protocol::socket client(context);
+        client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+        write(client, buffer(item.message));
+        pump(context);
+        require_acknowledgement(client, acknowledgement);
+    };
+    exchange(original, byte{1});
+    now += milliseconds(50);
+    exchange(original, byte{1});
+    auto conflict = original;
+    conflict.message.back() = byte{99};
+    exchange(conflict, byte{0});
+    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(100), "Acknowledged retries must not extend retention of an unused login key.");
+    receiver.stop();
+    store.clear();
+    require(!store.take(original.key.fingerprint), "Proxy shutdown must make an accepted but unused key unavailable.");
+    AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey key) { return store.store(move(key)); });
+    replacement.start();
+    exchange(original, byte{1});
+    verify_login_secret(store, original);
+}
+
 void test_stop_with_pending_acknowledgement_and_restart() {
     SocketDirectory directory;
     io_context context;
@@ -217,5 +249,6 @@ void test_stop_with_pending_acknowledgement_and_restart() {
 int main() {
     test_overlapping_registrations();
     test_abandoned_registration_and_capacity_recovery();
+    test_retry_acknowledgements_and_clear();
     test_stop_with_pending_acknowledgement_and_restart();
 }

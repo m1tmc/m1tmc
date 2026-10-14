@@ -3,6 +3,7 @@
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/asio/read.hpp>
 
@@ -15,6 +16,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -24,11 +26,13 @@ using m1tmc::test::require;
 using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::local::stream_protocol;
+using boost::asio::post;
 using boost::asio::write;
 using boost::asio::read;
 using boost::system::error_code;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::AgentKey;
+using m1tmc::AGENT_REGISTRATION_BYTE_COUNT;
 using m1tmc::MinecraftSharedSecret;
 using std::array;
 using std::byte;
@@ -42,11 +46,12 @@ using std::ofstream;
 using std::pair;
 using std::size_t;
 using std::string;
+using std::this_thread::sleep_for;
 using std::to_string;
 using std::uint64_t;
 using std::vector;
 
-using Message = array<byte, 60>;
+using Message = array<byte, AGENT_REGISTRATION_BYTE_COUNT>;
 
 class SocketDirectory {
 public:
@@ -83,7 +88,7 @@ void pump(io_context& context, milliseconds duration = milliseconds(20)) {
     context.run_for(duration);
 }
 
-void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = 60) {
+void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = AGENT_REGISTRATION_BYTE_COUNT) {
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(socket_path.string()));
     write(client, buffer(message.data(), size));
@@ -260,6 +265,84 @@ void test_stop_with_ready_message() {
     require(callbacks == 0, "A completed read dispatched after shutdown must not publish a key.");
 }
 
+void test_message_dispatched_after_deadline() {
+    SocketDirectory directory;
+    io_context context;
+    size_t callbacks = 0;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        return true;
+    }, milliseconds(40));
+    receiver.start();
+    stream_protocol::socket client(context);
+    client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+    context.poll();
+    post(context, [&] {
+        write(client, buffer(message_for(1)));
+        sleep_for(milliseconds(80));
+    });
+    pump(context, milliseconds(120));
+    require(callbacks == 0, "A registration dispatched after its deadline must not publish a key even if the read completed first.");
+    array<byte, 1> response{};
+    error_code error;
+    client.non_blocking(true);
+    const auto count = client.read_some(buffer(response), error);
+    require(count == 0 && error == boost::asio::error::eof, "An expired registration must close without a success acknowledgement.");
+}
+
+void test_handler_finishes_after_deadline() {
+    SocketDirectory directory;
+    io_context context;
+    size_t callbacks = 0;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        sleep_for(milliseconds(80));
+        return true;
+    }, milliseconds(40));
+    receiver.start();
+    stream_protocol::socket client(context);
+    client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+    write(client, buffer(message_for(1)));
+    pump(context, milliseconds(120));
+    array<byte, 1> response{};
+    error_code error;
+    client.non_blocking(true);
+    const auto count = client.read_some(buffer(response), error);
+    require(callbacks == 1 && count == 0 && error == boost::asio::error::eof, "A slow registration handler must not send success after the absolute acknowledgement deadline.");
+}
+
+void test_shutdown_preserves_replaced_path() {
+    SocketDirectory directory;
+    io_context context;
+    size_t callbacks = 0;
+    const auto handler = [&](AgentKey) {
+        ++callbacks;
+        return true;
+    };
+    {
+        AgentKeyReceiver old_receiver(context, directory.socket_path(), handler);
+        old_receiver.start();
+        require(std::filesystem::remove(directory.socket_path()), "The test must unlink the old socket pathname.");
+        AgentKeyReceiver replacement(context, directory.socket_path(), handler);
+        replacement.start();
+        old_receiver.stop();
+        require(std::filesystem::is_socket(directory.socket_path()), "Stopping an old receiver must preserve a socket bound by its replacement.");
+        send_message(context, directory.socket_path(), message_for(2));
+        pump(context);
+        require(callbacks == 1, "The replacement receiver must remain reachable after the old receiver stops.");
+    }
+    {
+        AgentKeyReceiver receiver(context, directory.socket_path(), handler);
+        require(std::filesystem::remove(directory.socket_path()), "The test must unlink the second socket pathname.");
+        {
+            ofstream replacement(directory.socket_path());
+            replacement << "preserve";
+        }
+        receiver.stop();
+        require(std::filesystem::is_regular_file(directory.socket_path()), "Receiver cleanup must preserve a regular file that replaced its socket.");
+    }
+}
+
 void test_invalid_configuration_and_existing_path() {
     SocketDirectory directory;
     io_context context;
@@ -314,6 +397,9 @@ int main() {
     test_connection_limit_waits_for_a_slot();
     test_destroy_with_pending_operations_and_rebind();
     test_stop_with_ready_message();
+    test_message_dispatched_after_deadline();
+    test_handler_finishes_after_deadline();
+    test_shutdown_preserves_replaced_path();
     test_rejected_registration_acknowledgement();
     test_invalid_configuration_and_existing_path();
 }

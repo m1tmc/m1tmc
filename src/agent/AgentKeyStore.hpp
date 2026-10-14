@@ -17,8 +17,11 @@ public:
     using Now = std::function<Clock::time_point()>;
 
     explicit AgentKeyStore(std::chrono::milliseconds lifetime = std::chrono::seconds(10), std::size_t capacity = 64, Now now = Clock::now);
+    ~AgentKeyStore();
     bool store(AgentKey key);
     std::optional<AgentKey> take(const AgentKeyFingerprint& fingerprint);
+    std::optional<Clock::time_point> purge_expired();
+    void clear();
 
 private:
     struct Entry {

@@ -1,6 +1,8 @@
 #include "app/ProxyApplication.hpp"
 #include "app/PacketLogging.hpp"
 
+#include <boost/system/system_error.hpp>
+
 #include <csignal>
 #include <iostream>
 #include <stdexcept>
@@ -10,7 +12,9 @@
 namespace m1tmc {
 
 using boost::asio::ip::tcp;
+using boost::asio::steady_timer;
 using boost::system::error_code;
+using boost::system::system_error;
 using std::cout;
 using std::expected;
 using std::filesystem::path;
@@ -20,6 +24,7 @@ using std::move;
 using std::osyncstream;
 using std::optional;
 using std::runtime_error;
+using std::shared_ptr;
 using std::string;
 using std::string_view;
 using std::to_string;
@@ -30,6 +35,27 @@ using std::vector;
 namespace {
 
 constexpr std::size_t MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS = 160;
+
+void cancel_agent_key_deadline(steady_timer& deadline) {
+    try {
+        deadline.cancel();
+    } catch (const system_error&) {
+    }
+}
+
+void schedule_agent_key_expiry(const shared_ptr<AgentKeyStore>& store, const shared_ptr<steady_timer>& deadline) {
+    const auto next_expiry = store->purge_expired();
+    if (!next_expiry) {
+        cancel_agent_key_deadline(*deadline);
+        return;
+    }
+    deadline->expires_at(*next_expiry);
+    deadline->async_wait([store, deadline](const error_code& error) {
+        if (!error) {
+            schedule_agent_key_expiry(store, deadline);
+        }
+    });
+}
 
 }
 
@@ -90,13 +116,16 @@ void ProxyApplication::start_agent() {
         return;
     }
     keys = make_shared<AgentKeyStore>();
-    agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys](AgentKey key) {
+    agent_key_deadline = make_shared<steady_timer>(context);
+    agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys, deadline = agent_key_deadline](AgentKey key) {
         const auto process_identifier = key.process_identifier;
         const bool accepted = store->store(move(key));
+        key.clear_secret();
+        schedule_agent_key_expiry(store, deadline);
         if (accepted) {
             osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
         } else {
-            osyncstream(cout) << "Rejected duplicate, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+            osyncstream(cout) << "Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
         }
         return accepted;
     });
@@ -349,6 +378,12 @@ void ProxyApplication::shutdown() {
     }
     if (agent) {
         agent->stop();
+    }
+    if (agent_key_deadline) {
+        cancel_agent_key_deadline(*agent_key_deadline);
+    }
+    if (keys) {
+        keys->clear();
     }
     if (events) {
         events->close();

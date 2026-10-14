@@ -9,6 +9,7 @@
 #include "ui/TerminalUi.hpp"
 
 #include <boost/asio/signal_set.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 namespace m1tmc {
 
@@ -38,6 +39,7 @@ private:
     ProxyOptions options;
     std::shared_ptr<PlayPacketCaptureWriter> capture;
     std::shared_ptr<AgentKeyStore> keys;
+    std::shared_ptr<boost::asio::steady_timer> agent_key_deadline;
     std::unique_ptr<AgentKeyReceiver> agent;
     std::shared_ptr<PlayPacketEventDispatcher> events;
     std::unique_ptr<ProxyServer> proxy;

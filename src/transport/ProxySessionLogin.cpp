@@ -110,7 +110,7 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
         return;
     }
 
-    const auto agent_key = agent_key_store->take(*fingerprint);
+    auto agent_key = agent_key_store->take(*fingerprint);
     if (!agent_key) {
         osyncstream(cout) << "No matching agent secret for this login. Check that the M1K2 Java agent is loaded and connected to this proxy.\n";
         close_connection();
@@ -121,6 +121,7 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
     auto server_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
     auto server_decryptor = AesCfb8Cipher::create_decryptor(agent_key->shared_secret);
     auto client_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
+    agent_key->clear_secret();
     if (!client_decryptor || !server_encryptor || !server_decryptor || !client_encryptor) {
         osyncstream(cout) << "Agent AES-128-CFB8 cipher initialization failed.\n";
         close_connection();

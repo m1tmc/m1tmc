@@ -88,10 +88,58 @@ void test_duplicates_capacity_and_expiry() {
     require(!other.store(invalid), "Invalid PIDs must not enter the key store.");
 }
 
+void test_identical_retries_and_conflicting_pids() {
+    AgentKeyStore::Clock::time_point now{};
+    AgentKeyStore store(milliseconds(100), 1, [&] { return now; });
+    const auto original = make_key(100, byte{1}, byte{11});
+    require(store.store(original), "The original registration must succeed.");
+    now += milliseconds(50);
+    require(store.store(original), "An identical retry must succeed even when all key slots are occupied.");
+    auto other_process = original;
+    other_process.process_identifier = 200;
+    require(!store.store(other_process), "A fingerprint already owned by another PID must not be replaced.");
+    auto other_secret = original;
+    other_secret.shared_secret.fill(byte{22});
+    require(!store.store(other_secret), "A retry with different secret bytes must be rejected.");
+    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(100), "Retries must preserve the original expiration deadline.");
+    now += milliseconds(50);
+    require(!store.purge_expired() && !store.take(original.fingerprint), "An identical retry must not keep an abandoned key alive past its original deadline.");
+    require(store.store(other_process), "Expiry must permit a new registration for the same fingerprint.");
+    const auto taken = store.take(original.fingerprint);
+    require(taken && taken->process_identifier == 200 && taken->shared_secret == original.shared_secret, "The new registration must retain its own PID and secret.");
+    require(!store.take(original.fingerprint), "Accepted retries must still produce only one consumable key.");
+}
+
+void test_idle_purge_and_explicit_clear() {
+    AgentKeyStore::Clock::time_point now{};
+    AgentKeyStore store(milliseconds(100), 2, [&] { return now; });
+    const auto first = make_key(100, byte{1}, byte{11});
+    const auto second = make_key(200, byte{2}, byte{22});
+    require(!store.purge_expired(), "An empty store must not require an expiry timer.");
+    require(store.store(first), "The first timed key must be accepted.");
+    now += milliseconds(25);
+    require(store.store(second), "Keys with different expiration times must coexist.");
+    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(100), "The next deadline must refer to the earliest retained key.");
+    now += milliseconds(75);
+    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(125), "Idle pruning must remove expired keys and return the next live deadline.");
+    require(!store.take(first.fingerprint), "Purged keys must no longer be consumable.");
+    now += milliseconds(25);
+    require(!store.purge_expired(), "Pruning the last expired key must stop expiry scheduling.");
+    require(store.store(first) && store.store(second), "Idle pruning must release all occupied slots.");
+    store.clear();
+    store.clear();
+    require(!store.purge_expired() && !store.take(first.fingerprint) && !store.take(second.fingerprint), "Shutdown cleanup must discard all retained keys and tolerate repeated calls.");
+    require(store.store(first), "A cleared store must remain usable for a later receiver.");
+    const auto key = store.take(first.fingerprint);
+    require(key && key->shared_secret == first.shared_secret && !store.purge_expired(), "Taking the last key must remove its expiry deadline without damaging the returned secret.");
+}
+
 }
 
 int main() {
     test_fingerprint_known_vector();
     test_out_of_order_connections_and_single_use();
     test_duplicates_capacity_and_expiry();
+    test_identical_retries_and_conflicting_pids();
+    test_idle_purge_and_explicit_clear();
 }
