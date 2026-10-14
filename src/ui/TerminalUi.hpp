@@ -7,6 +7,7 @@
 #include "ui/TuiEntities.hpp"
 #include "ui/TuiFingerprint.hpp"
 #include "ui/TuiMutations.hpp"
+#include "control/ProxyConnection.hpp"
 #include <boost/asio/io_context.hpp>
 
 #include <memory>
@@ -26,12 +27,14 @@ class TerminalUi {
 public:
     using StatusReader = std::function<std::vector<std::string>()>;
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
-    TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {}, StatusReader status = {}, InterceptionWorkspaceAccess interception = {}, ScriptWorkspaceAccess scripts = {});
+    TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {},
+        StatusReader status = {}, InterceptionWorkspaceAccess interception = {}, ScriptWorkspaceAccess scripts = {}, ProxyConnectionAccess connection = {});
     TerminalUi(boost::asio::io_context& context, TerminalView view);
     ~TerminalUi();
     void set_entity_workspace(EntityWorkspaceAccess access);
     void set_fingerprint_workspace(FingerprintWorkspaceAccess access);
     void set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory = {});
+    void reset_workspaces();
     void start();
     void stop();
     static bool supported();

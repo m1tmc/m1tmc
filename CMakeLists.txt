@@ -11,6 +11,23 @@ find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(ZLIB REQUIRED)
 
+find_package(ftxui 7.0.3 EXACT CONFIG QUIET)
+if(NOT ftxui_FOUND)
+    include(FetchContent)
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(ftxui
+        URL https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v7.0.3.tar.gz
+        URL_HASH SHA256=e7c62ffe19009759821b4f0f8df7f2a6fb83784c3a9f1477d81f56d3ee723c88
+    )
+    FetchContent_MakeAvailable(ftxui)
+endif()
+
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 include(CTest)
 
@@ -148,6 +165,7 @@ add_library(m1tmc_ui STATIC
     src/ui/CaptureBrowser.cpp
     src/ui/TerminalLog.cpp
     src/ui/TerminalUi.cpp
+    src/ui/TuiConnection.cpp
     src/ui/TuiByteInspector.cpp
     src/ui/TuiCampaigns.cpp
     src/ui/TuiDocumentEditor.cpp
@@ -161,12 +179,14 @@ add_library(m1tmc_ui STATIC
     src/ui/TuiScripts.cpp
     src/ui/TuiWorkspace.cpp
 )
-target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench)
+target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
 
 add_library(m1tmc_app STATIC
     src/app/PacketLogging.cpp
     src/app/ProxyApplication.cpp
+    src/app/ProxyApplicationConnection.cpp
     src/app/ProxyOptions.cpp
+    src/app/ProxySettings.cpp
 )
 target_link_libraries(m1tmc_app PUBLIC m1tmc_transport m1tmc_ui)
 
@@ -201,6 +221,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(configuration_tests tests/ConfigurationPacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(packet_tests tests/MinecraftPacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(packet_logging_tests tests/PacketLoggingTests.cpp m1tmc_app)
+    m1tmc_add_test(connection_tests tests/ConnectionTests.cpp m1tmc_app)
     m1tmc_add_test(play_packet_event_tests tests/PlayPacketEventTests.cpp m1tmc_transport)
     m1tmc_add_test(play_packet_capture_serializer_tests tests/PlayPacketCaptureSerializerTests.cpp m1tmc_workbench)
     m1tmc_add_test(play_packet_capture_writer_tests tests/PlayPacketCaptureWriterTests.cpp m1tmc_workbench)

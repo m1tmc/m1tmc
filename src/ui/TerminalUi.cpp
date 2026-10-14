@@ -2,6 +2,7 @@
 #include "ui/TuiModel.hpp"
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiWorkspace.hpp"
+#include "ui/TuiConnection.hpp"
 
 #include <boost/asio/posix/stream_descriptor.hpp>
 #include <boost/asio/steady_timer.hpp>
@@ -43,6 +44,7 @@ using std::size_t;
 using std::streambuf;
 using std::string;
 using std::string_view;
+using std::to_string;
 using std::unique_ptr;
 using std::vector;
 
@@ -50,6 +52,7 @@ namespace {
 
 constexpr auto ESCAPE_SEQUENCE_TIMEOUT = milliseconds(150);
 constexpr auto TERMINAL_REFRESH_INTERVAL = milliseconds(250);
+constexpr auto CONNECTION_REFRESH_INTERVAL = milliseconds(50);
 constexpr size_t MAXIMUM_ESCAPE_SEQUENCE_BYTES = 16;
 
 void assign_duplicate(stream_descriptor& stream, int source) {
@@ -68,9 +71,20 @@ void assign_duplicate(stream_descriptor& stream, int source) {
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
-    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts)
+    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts,
+        StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts)
         : context(context), input(context), output(context), timer(context),
-          workspace(make_unique<TuiWorkspace>(move(sessions), move(history), move(drafts), move(status), move(interception), move(scripts), logs)) {}
+          sessions(move(sessions)), history(move(history)), drafts(move(drafts)), status(move(status)), interception(move(interception)), scripts(move(scripts)) {
+        reset_workspaces();
+    }
+
+    void reset_workspaces() {
+        workspace = make_unique<TuiWorkspace>(sessions, history, drafts, status, interception, scripts, logs);
+        workspace_refresh = {};
+        workspace->set_entities(entities);
+        workspace->set_fingerprint(fingerprints);
+        workspace->set_mutations(mutations, script_directory);
+    }
 
     ~State() {
         stop();
@@ -124,7 +138,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         output.close(ignored);
         try {
             timer.cancel();
-        } catch (const boost::system::system_error&) {}
+        } catch (const boost::system::system_error&) {
+        }
         if (previous_output) {
             cout.rdbuf(previous_output);
         }
@@ -137,11 +152,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             fcntl(STDOUT_FILENO, F_SETFL, output_flags);
         }
         if (entered) {
-            constexpr string_view restore = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
+            constexpr string_view restore = "\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
             const auto ignored_write = ::write(STDOUT_FILENO, restore.data(), restore.size());
             static_cast<void>(ignored_write);
         }
         workspace.reset();
+        connection.reset();
         view = {};
     }
 
@@ -162,7 +178,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void back() {
-        if (view.back) {
+        if (connection && !connection->workspace_visible()) {
+            connection->key(TERMINAL_KEY_ESCAPE);
+        } else if (view.back) {
             view.back();
         } else if (workspace) {
             workspace->back();
@@ -182,6 +200,16 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             pasting = true;
         } else if (escape_sequence == "\x1b[201~") {
             pasting = false;
+        } else if (!pasting && connection && escape_sequence == "\x1b[21~") {
+            connection->home();
+        } else if (!pasting && connection && escape_sequence == "\x1b[23~") {
+            connection->configure();
+        } else if (!pasting && connection && escape_sequence == "\x1b[24~") {
+            connection->stop();
+        } else if (!pasting && connection && escape_sequence.starts_with("\x1b[<")) {
+            connection->escape(escape_sequence);
+        } else if (!pasting && connection && !connection->workspace_visible()) {
+            connection->escape(escape_sequence);
         } else if (!pasting && view.escape) {
             view.escape(escape_sequence);
         } else if (!pasting && view.render) {
@@ -234,16 +262,33 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return;
         }
         if (pasting) {
-            if (view.paste) {
+            if (connection && !connection->workspace_visible()) {
+                connection->paste(value);
+            } else if (view.paste) {
                 view.paste(value);
             } else if (workspace) {
                 workspace->paste(value);
             }
             return;
         }
-        const bool quit = view.key ? view.key(value) : workspace && workspace->key(value);
+        if (connection && !connection->workspace_visible()) {
+            if (connection->key(value)) {
+                context.stop();
+            }
+            return;
+        }
+        bool quit = false;
+        if (view.key) {
+            quit = view.key(value);
+        } else if (workspace) {
+            quit = workspace->key(value);
+        }
         if (quit) {
-            context.stop();
+            if (connection && value != TERMINAL_KEY_QUIT) {
+                connection->stop();
+            } else {
+                context.stop();
+            }
         }
     }
 
@@ -261,7 +306,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         string frame = entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[H\x1b[2J";
         entered = true;
         const size_t width = size.ws_col > 0 ? size.ws_col - 1 : 0;
-        for (size_t index = 0; index < lines.size() && index < size.ws_row; ++index) {
+        size_t available_rows = size.ws_row;
+        if (connection) {
+            frame += connection->render_navigation(width) + "\r\n";
+            available_rows = 0;
+            if (size.ws_row > TuiConnection::NAVIGATION_ROWS) {
+                available_rows = size.ws_row - TuiConnection::NAVIGATION_ROWS;
+            }
+        }
+        for (size_t index = 0; index < lines.size() && index < available_rows; ++index) {
             if (index != 0) {
                 frame += "\r\n";
             }
@@ -285,8 +338,40 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             context.stop();
             return false;
         }
-        const auto lines = view.render ? view.render(size.ws_col, size.ws_row) : workspace->render(size.ws_col, size.ws_row);
-        auto frame = make_shared<string>(render_frame(lines, size));
+        string contents;
+        if (connection && !connection->workspace_visible()) {
+            contents = entered ? "\x1b[H" : "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J";
+            entered = true;
+            contents += connection->render(size.ws_col > 0 ? size.ws_col - 1 : 0, size.ws_row);
+            contents += "\x1b[0m\x1b[J";
+        } else {
+            size_t navigation_rows = 0;
+            if (connection) {
+                navigation_rows = TuiConnection::NAVIGATION_ROWS;
+            }
+            size_t workspace_rows = 0;
+            if (size.ws_row > navigation_rows) {
+                workspace_rows = size.ws_row - navigation_rows;
+            }
+            const bool show_shortcuts = connection && workspace_rows > MINIMUM_WORKSPACE_ROWS;
+            if (show_shortcuts) {
+                --workspace_rows;
+            }
+            vector<string> lines;
+            if (view.render) {
+                lines = view.render(size.ws_col, workspace_rows);
+            } else if (connection && workspace_rows < MINIMUM_WORKSPACE_ROWS) {
+                const auto minimum_rows = MINIMUM_WORKSPACE_ROWS + navigation_rows;
+                lines = {"Workbench needs at least 80 columns x " + to_string(minimum_rows) + " rows.", "Resize the terminal or press F10 for Home."};
+            } else {
+                lines = workspace->render(size.ws_col, workspace_rows);
+            }
+            if (show_shortcuts) {
+                lines.push_back("F10 Home | F11 Settings | F12 Stop proxy | q Stop and return Home");
+            }
+            contents = render_frame(lines, size);
+        }
+        auto frame = make_shared<string>(move(contents));
         writing = true;
         async_write(output, buffer(*frame), [self = shared_from_this(), frame](const error_code& error, size_t) {
             self->writing = false;
@@ -298,7 +383,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void schedule_tick() {
-        timer.expires_after(TERMINAL_REFRESH_INTERVAL);
+        timer.expires_after(connection ? CONNECTION_REFRESH_INTERVAL : TERMINAL_REFRESH_INTERVAL);
         timer.async_wait([self = shared_from_this()](const error_code& error) {
             if (!error && !self->stopped) {
                 self->tick();
@@ -311,8 +396,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return;
         }
         expire_escape();
-        if (!view.render && workspace) {
+        if (connection) {
+            connection->refresh();
+        }
+        const auto now = steady_clock::now();
+        const bool workspace_visible = !connection || connection->workspace_visible();
+        const bool refresh_due = now - workspace_refresh >= TERMINAL_REFRESH_INTERVAL;
+        if (!view.render && workspace && workspace_visible && refresh_due) {
             workspace->refresh();
+            workspace_refresh = now;
         }
         if (!writing && !write_frame()) {
             return;
@@ -326,7 +418,19 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     stream_descriptor output;
     steady_timer timer;
     TerminalLog logs;
+    SessionReader sessions;
+    HistorySnapshotReader history;
+    DraftWorkspaceAccess drafts;
+    StatusReader status;
+    InterceptionWorkspaceAccess interception;
+    ScriptWorkspaceAccess scripts;
+    EntityWorkspaceAccess entities;
+    FingerprintWorkspaceAccess fingerprints;
+    MutationWorkspaceAccess mutations;
+    std::filesystem::path script_directory;
     unique_ptr<TuiWorkspace> workspace;
+    unique_ptr<TuiConnection> connection;
+    steady_clock::time_point workspace_refresh{};
     bool pasting = false;
     streambuf* previous_output = nullptr;
     streambuf* previous_error = nullptr;
@@ -347,8 +451,12 @@ bool TerminalUi::supported() {
     return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && terminal && *terminal && string_view(terminal) != "dumb";
 }
 
-TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts)
+TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts,
+    StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, ProxyConnectionAccess connection)
     : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception), move(scripts))) {
+    if (connection.start) {
+        state->connection = make_unique<TuiConnection>(move(connection));
+    }
     state->initialize();
 }
 
@@ -368,18 +476,22 @@ void TerminalUi::start() {
 }
 
 void TerminalUi::set_entity_workspace(EntityWorkspaceAccess access) {
+    state->entities = access;
     if (state->workspace) {
         state->workspace->set_entities(move(access));
     }
 }
 
 void TerminalUi::set_fingerprint_workspace(FingerprintWorkspaceAccess access) {
+    state->fingerprints = access;
     if (state->workspace) {
         state->workspace->set_fingerprint(move(access));
     }
 }
 
 void TerminalUi::set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory) {
+    state->mutations = access;
+    state->script_directory = script_directory;
     if (state->workspace) {
         state->workspace->set_mutations(move(access), move(script_directory));
     }
@@ -387,6 +499,12 @@ void TerminalUi::set_mutation_workspace(MutationWorkspaceAccess access, std::fil
 
 void TerminalUi::stop() {
     state->stop();
+}
+
+void TerminalUi::reset_workspaces() {
+    if (!state->stopped) {
+        state->reset_workspaces();
+    }
 }
 
 }

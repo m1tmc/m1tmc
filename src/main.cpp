@@ -21,6 +21,10 @@
 namespace {
 
 using m1tmc::ProxyApplication;
+using m1tmc::ProxySettings;
+using m1tmc::default_proxy_settings;
+using m1tmc::default_proxy_settings_path;
+using m1tmc::load_proxy_settings;
 using m1tmc::describe_packet_mutation_case;
 using m1tmc::describe_packet_mutations;
 using m1tmc::describe_packet_campaign;
@@ -32,6 +36,7 @@ using m1tmc::load_experiment_script;
 using m1tmc::load_packet_mutations;
 using m1tmc::parse_capture_inspection_options;
 using m1tmc::parse_proxy_options;
+using m1tmc::proxy_usage;
 using m1tmc::run_capture_browser;
 using m1tmc::run_capture_comparison;
 using m1tmc::run_capture_inspection;
@@ -49,6 +54,7 @@ using std::optional;
 using std::size_t;
 using std::span;
 using std::string_view;
+using std::string;
 using std::uint64_t;
 using std::vector;
 
@@ -167,6 +173,10 @@ optional<int> run_command(span<const string_view> arguments) {
     }
     const auto command = arguments[0];
     const auto parameters = arguments.subspan(1);
+    if (command == "--help" && parameters.empty()) {
+        cout << proxy_usage() << '\n';
+        return 0;
+    }
     if (command == "inspect-campaign" || command == "compare-campaigns" || command == "inspect-campaign-settings") {
         return campaign_files(command, parameters);
     }
@@ -195,6 +205,20 @@ optional<int> run_command(span<const string_view> arguments) {
 }
 
 int run_proxy(span<const string_view> arguments) {
+    if (arguments.empty()) {
+        const auto file = default_proxy_settings_path();
+        auto settings = load_proxy_settings(file);
+        ProxySettings initial_settings = default_proxy_settings();
+        string settings_error;
+        if (settings) {
+            initial_settings = move(*settings);
+        } else {
+            settings_error = settings.error();
+        }
+        ProxyApplication application({});
+        application.run_interactive(move(initial_settings), file, move(settings_error));
+        return 0;
+    }
     auto options = parse_proxy_options(arguments);
     if (!options) {
         cerr << options.error() << '\n';

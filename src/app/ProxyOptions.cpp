@@ -86,9 +86,6 @@ expected<void, string> validate_proxy_options(const ProxyOptions& options, bool 
     if (capture_options_set && !options.capture_path) {
         return unexpected("Capture options require --capture <path>.");
     }
-    if (options.tui && options.mode != ProxyMode::AgentIntercept) {
-        return unexpected("TUI requires agent-intercept mode.");
-    }
     return {};
 }
 
@@ -150,7 +147,8 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
 }
 
 string_view proxy_usage() {
-    return "Usage: m1tmc --mode <relay|offline-intercept|agent-intercept> [--play-log <all|important|none>] "
+    return "Usage: m1tmc (opens Home and Settings in an interactive terminal)\n"
+           "       m1tmc --mode <relay|offline-intercept|agent-intercept> [--play-log <all|important|none>] "
            "[--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
            "<listen-address> <listen-port> <target-address> <target-port>\n"

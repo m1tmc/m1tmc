@@ -69,7 +69,10 @@ void test_options() {
     require(!options({}), "Missing arguments must return usage.");
     require(!options({"--mode", "agent-intercept", "127.0.0.1", "25565", "server", "25565"}), "Agent mode must require a socket path.");
     require(!options({"--mode", "relay", "--capture-payload", "metadata", "127.0.0.1", "25565", "server", "25565"}), "Capture policy must require a file target.");
-    require(!options({"--mode", "relay", "--tui", "on", "127.0.0.1", "25565", "server", "25565"}), "TUI must require agent mode.");
+    const auto relay_ui = options({"--mode", "relay", "--tui", "on", "127.0.0.1", "25565", "server", "25565"});
+    require(relay_ui && relay_ui->tui && relay_ui->mode == ProxyMode::Relay, "TUI startup must allow relay mode without an agent socket.");
+    const auto offline_ui = options({"--mode", "offline-intercept", "--tui", "on", "127.0.0.1", "25565", "server", "25565"});
+    require(offline_ui && offline_ui->tui && offline_ui->mode == ProxyMode::OfflineIntercept, "TUI startup must allow offline mode without an agent socket.");
     require(!options({"--mode", "relay", "--console", "on", "127.0.0.1", "25565", "server", "25565"}), "Removed console mode must remain rejected.");
     require(!options({"--mode", "relay", "--play-log", "127.0.0.1", "25565", "server", "25565"}), "Options must not consume endpoint arguments as a missing value.");
     require(!options({"--mode", "relay", "localhost", "25565", "server", "25565"}), "Listen addresses must be numeric IP addresses.");

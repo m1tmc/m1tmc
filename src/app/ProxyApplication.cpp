@@ -17,6 +17,8 @@ using boost::system::error_code;
 using boost::system::system_error;
 using std::cout;
 using std::expected;
+using std::int32_t;
+using std::size_t;
 using std::filesystem::path;
 using std::make_shared;
 using std::make_unique;
@@ -34,7 +36,7 @@ using std::vector;
 
 namespace {
 
-constexpr std::size_t MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS = 160;
+constexpr size_t MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS = 160;
 
 void cancel_agent_key_deadline(steady_timer& deadline) {
     try {
@@ -196,7 +198,6 @@ void ProxyApplication::start_experiments() {
 }
 
 ScriptWorkspaceAccess ProxyApplication::script_workspace() {
-    ExperimentRunner* runner = experiment.get();
     ScriptWorkspaceAccess scripts;
     scripts.directory = default_script_directory();
     scripts.check = [](string_view source) {
@@ -206,101 +207,177 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         }
         return string("Syntax valid; runtime values checked during execution. Nothing sent.");
     };
-    scripts.run = [this, runner](uint64_t number, string_view source) {
+    scripts.run = [this](uint64_t number, string_view source) {
+        if (!proxy || !experiment) {
+            return string("Start the proxy before running a script.");
+        }
         for (const auto& session : proxy->session_snapshots()) {
             if (session.number == number) {
                 if (!session.ready || !session.protocol) {
                     return string("Script execution requires a ready session with a supported protocol.");
                 }
-                return runner->run(number, *session.protocol, source);
+                return experiment->run(number, *session.protocol, source);
             }
         }
         return string("Session is no longer active.");
     };
-    scripts.stop = [runner] { return runner->stop(); };
-    scripts.status = [runner] { return runner->status(); };
-    scripts.trace = [this] { return script_trace; };
+    scripts.stop = [this] {
+        if (!experiment) {
+            return string("No script is running.");
+        }
+        return experiment->stop();
+    };
+    scripts.status = [this] {
+        if (!experiment) {
+            return string("Proxy stopped.");
+        }
+        return experiment->status();
+    };
+    scripts.trace = [this] {
+        return script_trace;
+    };
     return scripts;
 }
 
 DraftWorkspaceAccess ProxyApplication::draft_workspace() {
-    ProxyServer* server = proxy.get();
     DraftWorkspaceAccess drafts;
-    drafts.snapshot = [server](uint64_t number) {
-        return server->draft_snapshot(number);
+    drafts.snapshot = [this](uint64_t number) {
+        if (!proxy) {
+            return DraftWorkspaceSnapshot{};
+        }
+        return proxy->draft_snapshot(number);
     };
-    drafts.create = [server](uint64_t number, const PacketHistoryEntry& entry) {
-        return server->create_draft(number, entry);
+    drafts.create = [this](uint64_t number, const PacketHistoryEntry& entry) -> expected<uint64_t, string> {
+        if (!proxy) {
+            return unexpected("Proxy stopped.");
+        }
+        return proxy->create_draft(number, entry);
     };
-    drafts.change = [server](uint64_t number, const DraftCommand& command) {
-        return server->change_draft(number, command);
+    drafts.change = [this](uint64_t number, const DraftCommand& command) -> expected<void, string> {
+        if (!proxy) {
+            return unexpected("Proxy stopped.");
+        }
+        return proxy->change_draft(number, command);
     };
-    drafts.send = [server](uint64_t number, uint64_t id) {
-        return server->send_draft(number, id);
+    drafts.send = [this](uint64_t number, uint64_t id) -> expected<uint64_t, string> {
+        if (!proxy) {
+            return unexpected("Proxy stopped.");
+        }
+        return proxy->send_draft(number, id);
     };
     return drafts;
 }
 
 InterceptionWorkspaceAccess ProxyApplication::interception_workspace() {
     InterceptionWorkspaceAccess interception;
-    interception.snapshot = [this](uint64_t session) { return proxy->interception_snapshot(session); };
-    interception.command = [this](uint64_t session, const InterceptionCommand& command) { return proxy->interception_command(session, command); };
+    interception.snapshot = [this](uint64_t session) {
+        if (!proxy) {
+            return InterceptionSnapshot{};
+        }
+        return proxy->interception_snapshot(session);
+    };
+    interception.command = [this](uint64_t session, const InterceptionCommand& command) {
+        if (!proxy) {
+            return string("Proxy stopped.");
+        }
+        return proxy->interception_command(session, command);
+    };
     return interception;
 }
 
 void ProxyApplication::configure_research_workspaces(const path& script_directory) {
-    ProxyServer* server = proxy.get();
     EntityWorkspaceAccess entities;
-    entities.snapshot = [server](uint64_t number, string_view filter, bool include_removed) {
-        return server->entity_snapshot(number, filter, include_removed);
+    entities.snapshot = [this](uint64_t number, string_view filter, bool include_removed) {
+        if (!proxy) {
+            return EntitySnapshot{};
+        }
+        return proxy->entity_snapshot(number, filter, include_removed);
     };
-    entities.history = [server](uint64_t number, std::int32_t id, uint64_t generation) {
-        return server->entity_history_snapshot(number, id, generation);
+    entities.history = [this](uint64_t number, int32_t id, uint64_t generation) {
+        if (!proxy) {
+            return EntityHistorySnapshot{};
+        }
+        return proxy->entity_history_snapshot(number, id, generation);
     };
-    entities.packet = [server](uint64_t number, uint64_t sequence) {
-        return server->packet_snapshot(number, sequence);
+    entities.packet = [this](uint64_t number, uint64_t sequence) -> expected<PacketHistoryEntry, string> {
+        if (!proxy) {
+            return unexpected("Proxy stopped.");
+        }
+        return proxy->packet_snapshot(number, sequence);
     };
     tui->set_entity_workspace(move(entities));
     FingerprintWorkspaceAccess fingerprints;
-    fingerprints.snapshot = [server] { return server->fingerprint_snapshot(); };
+    fingerprints.snapshot = [this] {
+        if (!proxy) {
+            return FingerprintSnapshot{};
+        }
+        return proxy->fingerprint_snapshot();
+    };
     fingerprints.target = options.target_host + ':' + to_string(options.target_port);
     tui->set_fingerprint_workspace(move(fingerprints));
     MutationWorkspaceAccess mutations;
-    mutations.generate = [server](uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
-        return server->generate_mutations(number, draft, recipe);
+    mutations.generate = [this](uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) -> expected<PacketMutationBatch, string> {
+        if (!proxy) {
+            return unexpected("Proxy stopped.");
+        }
+        return proxy->generate_mutations(number, draft, recipe);
     };
-    mutations.stage = [server](uint64_t number, string_view batch, std::size_t index) {
-        return server->stage_mutation(number, batch, index);
+    mutations.stage = [this](uint64_t number, string_view batch, size_t index) -> expected<uint64_t, string> {
+        if (!proxy) {
+            return unexpected("Proxy stopped.");
+        }
+        return proxy->stage_mutation(number, batch, index);
     };
-    PacketCampaignRunner* runner = campaign.get();
-    mutations.run = [server, runner](uint64_t number, string_view batch_id, const PacketCampaignOptions& options) -> expected<void, string> {
-        const auto batch = server->mutation_snapshot(number, batch_id);
+    mutations.run = [this](uint64_t number, string_view batch_id, const PacketCampaignOptions& options) -> expected<void, string> {
+        if (!proxy || !campaign) {
+            return unexpected("Start the proxy before running a campaign.");
+        }
+        const auto batch = proxy->mutation_snapshot(number, batch_id);
         if (!batch) {
             return unexpected(batch.error());
         }
-        return runner->start(number, *batch, options);
+        return campaign->start(number, *batch, options);
     };
-    mutations.stop = [runner](uint64_t number) {
-        if (runner->snapshot().session != number) {
+    mutations.stop = [this](uint64_t number) {
+        if (!campaign || campaign->snapshot().session != number) {
             return string("No campaign is running for this session.");
         }
-        return runner->stop();
+        return campaign->stop();
     };
-    mutations.campaign = [runner] { return runner->snapshot(); };
+    mutations.campaign = [this] {
+        if (!campaign) {
+            return PacketCampaignSnapshot{};
+        }
+        return campaign->snapshot();
+    };
     tui->set_mutation_workspace(move(mutations), script_directory);
 }
 
-void ProxyApplication::start_ui() {
-    proxy->enable_history();
-    start_experiments();
+void ProxyApplication::start_ui(ProxyConnectionAccess connection) {
+    if (proxy) {
+        proxy->enable_history();
+        start_experiments();
+    }
     auto scripts = script_workspace();
     const auto script_directory = scripts.directory;
     auto drafts = draft_workspace();
     auto interception = interception_workspace();
-    const auto read_sessions = [this] { return proxy->session_snapshots(); };
-    const auto read_history = [this](uint64_t session, const PacketHistoryFilter& filter) { return proxy->history_snapshot(session, filter); };
-    const auto read_status = [this] { return status_lines(); };
-    tui = make_unique<TerminalUi>(context, read_sessions, read_history, move(drafts), read_status, move(interception), move(scripts));
+    const auto read_sessions = [this] {
+        if (!proxy) {
+            return vector<SessionSnapshot>{};
+        }
+        return proxy->session_snapshots();
+    };
+    const auto read_history = [this](uint64_t session, const PacketHistoryFilter& filter) {
+        if (!proxy) {
+            return PacketHistorySnapshot{};
+        }
+        return proxy->history_snapshot(session, filter);
+    };
+    const auto read_status = [this] {
+        return status_lines();
+    };
+    tui = make_unique<TerminalUi>(context, read_sessions, read_history, move(drafts), read_status, move(interception), move(scripts), move(connection));
     configure_research_workspaces(script_directory);
     tui->start();
 }
@@ -308,7 +385,7 @@ void ProxyApplication::start_ui() {
 vector<string> ProxyApplication::status_lines() const {
     vector<string> lines;
     if (!capture) {
-        lines.push_back("Capture: off | output drops " + to_string(events->dropped_events()));
+        lines.push_back("Capture: off | output drops " + to_string(events ? events->dropped_events() : 0));
     } else {
         const auto status = capture->status();
         string state;
@@ -348,7 +425,7 @@ vector<string> ProxyApplication::status_lines() const {
         lines.push_back(move(identifiers));
         lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
     }
-    lines.push_back("Output events dropped: " + to_string(events->dropped_events()) + " | sink failures: " + to_string(events->sink_failures()));
+    lines.push_back("Output events dropped: " + to_string(events ? events->dropped_events() : 0) + " | sink failures: " + to_string(events ? events->sink_failures() : 0));
     lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
     if (campaign) {
         const auto current = campaign->snapshot();
@@ -364,12 +441,9 @@ vector<string> ProxyApplication::status_lines() const {
     return lines;
 }
 
-void ProxyApplication::shutdown() {
-    if (stopped) {
-        return;
-    }
-    stopped = true;
-    context.stop();
+void ProxyApplication::stop_proxy() {
+    string summary;
+    cancel_startup();
     if (experiment) {
         experiment->stop();
     }
@@ -391,15 +465,42 @@ void ProxyApplication::shutdown() {
     if (events) {
         events->close();
     }
-    if (tui) {
-        tui->stop();
-        osyncstream(cout) << "TUI closed. Proxy stopped.\n";
-    }
     if (capture && !capture->flush()) {
         osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+        summary = "Capture flush failed; the capture may be incomplete.";
     }
     if (events && (events->dropped_events() || events->sink_failures())) {
         osyncstream(cout) << "Event output summary: " << events->dropped_events() << " dropped, " << events->sink_failures() << " sink failures.\n";
+        summary += " Output events dropped: " + to_string(events->dropped_events()) + "; sink failures: " + to_string(events->sink_failures()) + '.';
+    }
+    campaign.reset();
+    experiment.reset();
+    proxy.reset();
+    agent.reset();
+    agent_key_deadline.reset();
+    keys.reset();
+    events.reset();
+    capture.reset();
+    script_trace.clear();
+    connection_status = {};
+    connection_status.message = move(summary);
+    if (tui) {
+        tui->reset_workspaces();
+    }
+}
+
+void ProxyApplication::shutdown() {
+    if (stopped) {
+        return;
+    }
+    stopped = true;
+    context.stop();
+    if (tui) {
+        tui->stop();
+    }
+    stop_proxy();
+    if (tui) {
+        osyncstream(cout) << "TUI closed. Proxy stopped.\n";
     }
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/ProxyOptions.hpp"
+#include "app/ProxySettings.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "control/ExperimentRunner.hpp"
@@ -20,13 +21,19 @@ public:
     ProxyApplication(const ProxyApplication&) = delete;
     ProxyApplication& operator=(const ProxyApplication&) = delete;
     void run();
+    void run_interactive(ProxySettings settings, const std::filesystem::path& settings_file, std::string message = {});
 
 private:
     UpstreamTarget resolve_target();
     void start_capture();
     void start_agent();
     void start_events();
-    void start_ui();
+    void start_ui(ProxyConnectionAccess connection = {});
+    std::expected<void, std::string> begin_start(const ProxySettings& settings);
+    void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
+    void finish_start(const UpstreamTarget& target);
+    void cancel_startup();
+    void stop_proxy();
     void start_experiments();
     ScriptWorkspaceAccess script_workspace();
     DraftWorkspaceAccess draft_workspace();
@@ -48,6 +55,10 @@ private:
     std::unique_ptr<PacketCampaignRunner> campaign;
     std::unique_ptr<TerminalUi> tui;
     boost::asio::signal_set signals;
+    std::unique_ptr<boost::asio::ip::tcp::resolver> resolver;
+    std::unique_ptr<boost::asio::steady_timer> startup_deadline;
+    ProxyConnectionSnapshot connection_status;
+    std::uint64_t startup_generation = 0;
     bool stopped = false;
 };
 
