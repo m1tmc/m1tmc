@@ -1,0 +1,441 @@
+#include "ProxyTestSupport.hpp"
+#include "transport/ProxySession.hpp"
+
+#include <boost/asio/error.hpp>
+
+#include <array>
+#include <chrono>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+using boost::asio::async_write;
+using boost::asio::buffer;
+using boost::asio::io_context;
+using boost::asio::ip::address_v4;
+using boost::asio::ip::tcp;
+using boost::asio::write;
+using boost::system::error_code;
+using m1tmc::HandshakeIntent;
+using m1tmc::InterceptionAction;
+using m1tmc::InterceptionCommand;
+using m1tmc::MinecraftPacket;
+using m1tmc::PlayPacketEvent;
+using m1tmc::ProxyMode;
+using m1tmc::ProxySession;
+using m1tmc::ProxyTimeouts;
+using m1tmc::get_protocol_definition;
+using m1tmc::encode_handshake_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::test::play_packet_identifier;
+using m1tmc::test::require;
+using m1tmc::test::proxy::C2S;
+using m1tmc::test::proxy::S2C;
+using m1tmc::test::proxy::COMPRESSION;
+using m1tmc::test::proxy::Fixture;
+using m1tmc::test::proxy::framed;
+using m1tmc::test::proxy::joined;
+using std::array;
+using std::byte;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::expected;
+using std::make_shared;
+using std::move;
+using std::mt19937;
+using std::size_t;
+using std::string;
+using std::uint64_t;
+using std::vector;
+using std::weak_ptr;
+
+void pump(io_context& context, milliseconds duration) {
+    context.restart();
+    context.run_for(duration);
+}
+
+void send_handshake(Fixture& fixture, HandshakeIntent intent) {
+    const auto handshake = encode_handshake_packet({fixture.protocol_version, "local.invalid", 25565, intent}).value();
+    const auto rewritten = encode_handshake_packet({fixture.protocol_version, "127.0.0.1", fixture.upstream.local_endpoint().port(), intent}).value();
+    const auto expected = encode_minecraft_frame(rewritten).value();
+    write(fixture.client, buffer(encode_minecraft_frame(handshake).value()));
+    require(fixture.receive(fixture.peer, expected.size()) == expected, "The lifecycle fixture must enter its requested protocol state.");
+}
+
+void enter_configuration(Fixture& fixture) {
+    fixture.begin_encryption();
+    const auto definition = get_protocol_definition(fixture.protocol_version);
+    const auto success = joined(framed({*definition->login.set_compression, {byte{COMPRESSION}}}), framed({definition->login.success, fixture.success_payload()}, COMPRESSION));
+    fixture.server_packet(success);
+    fixture.expect_client(success);
+    const auto acknowledged = framed({*definition->login.acknowledged, {}}, COMPRESSION);
+    fixture.client_packet(acknowledged);
+    fixture.expect_upstream(acknowledged);
+}
+
+vector<byte> incompressible_payload(size_t size) {
+    mt19937 generator(1);
+    vector<byte> payload(size);
+    for (byte& value : payload) {
+        value = static_cast<byte>(generator() & 255);
+    }
+    return payload;
+}
+
+void test_handshake_timeout_with_partial_input() {
+    ProxyTimeouts timeouts;
+    timeouts.handshake = milliseconds(150);
+    Fixture fixture(ProxyMode::Relay, {}, 772, timeouts);
+    size_t closures = 0;
+    fixture.server.set_session_closed_observer([&](uint64_t) { ++closures; });
+    write(fixture.client, buffer(array{byte{0x80}}));
+    pump(fixture.context, milliseconds(90));
+    require(fixture.server.session_snapshots().size() == 1, "An incomplete Handshake may wait within its deadline.");
+    write(fixture.client, buffer(array{byte{0x80}}));
+    pump(fixture.context, milliseconds(90));
+    require(fixture.server.session_snapshots().empty() && closures == 1, "More incomplete bytes must not restart the absolute Handshake deadline.");
+    fixture.server.stop();
+    pump(fixture.context, milliseconds(20));
+    require(closures == 1, "Canceled reads and timers must not close a timed-out session twice.");
+}
+
+void test_status_and_login_deadlines() {
+    for (const auto intent : {HandshakeIntent::Status, HandshakeIntent::Login}) {
+        ProxyTimeouts timeouts;
+        timeouts.status = milliseconds(100);
+        timeouts.login = milliseconds(100);
+        Fixture fixture(ProxyMode::Relay, {}, 772, timeouts);
+        send_handshake(fixture, intent);
+        const auto packet = framed({127, {byte{1}}});
+        pump(fixture.context, milliseconds(60));
+        if (intent == HandshakeIntent::Login) {
+            write(fixture.client, buffer(packet));
+            require(fixture.receive(fixture.peer, packet.size()) == packet, "An unrelated Login packet must still pass unchanged.");
+        }
+        pump(fixture.context, milliseconds(60));
+        require(fixture.server.session_snapshots().empty(), "Status and Login must finish within their own absolute deadlines.");
+    }
+}
+
+void test_configuration_deadlines() {
+    for (const bool restarting : {false, true}) {
+        ProxyTimeouts timeouts;
+        timeouts.configuration = milliseconds(100);
+        Fixture fixture(ProxyMode::AgentIntercept, {}, 772, timeouts);
+        if (restarting) {
+            fixture.enter_play();
+            const auto start = framed({play_packet_identifier(772, S2C, "start_configuration"), {}}, COMPRESSION);
+            fixture.server_packet(start);
+            fixture.expect_client(start);
+        } else {
+            enter_configuration(fixture);
+        }
+        pump(fixture.context, milliseconds(130));
+        require(fixture.server.session_snapshots().empty(), "Configuration must time out while awaiting either completion or the restart acknowledgement.");
+    }
+}
+
+void test_play_cancels_setup_deadlines() {
+    for (const int version : {47, 772}) {
+        ProxyTimeouts timeouts;
+        timeouts.handshake = milliseconds(150);
+        timeouts.login = milliseconds(150);
+        timeouts.configuration = milliseconds(150);
+        Fixture fixture(ProxyMode::AgentIntercept, {}, version, timeouts);
+        fixture.enter_play();
+        pump(fixture.context, milliseconds(190));
+        require(fixture.server.session_snapshots().size() == 1 && fixture.server.session_snapshots().front().ready, "Entering native Play must cancel every previous setup deadline.");
+    }
+}
+
+void test_inactivity_tracks_both_directions() {
+    for (const auto mode : {ProxyMode::Relay, ProxyMode::AgentIntercept}) {
+        ProxyTimeouts timeouts;
+        timeouts.inactivity = milliseconds(180);
+        timeouts.login = milliseconds(100);
+        Fixture fixture(mode, {}, mode == ProxyMode::Relay ? 999 : 772, timeouts);
+        if (mode == ProxyMode::Relay) {
+            send_handshake(fixture, HandshakeIntent::Login);
+        } else {
+            fixture.enter_play();
+        }
+        const auto packet = framed({32767, {byte{1}, byte{2}}}, COMPRESSION);
+        for (size_t index = 0; index < 3; ++index) {
+            pump(fixture.context, milliseconds(110));
+            require(fixture.server.session_snapshots().size() == 1, "Recent network traffic must keep an opaque relay or encrypted Play session alive.");
+            if (mode == ProxyMode::Relay) {
+                tcp::socket& source = index % 2 == 0 ? fixture.client : fixture.peer;
+                tcp::socket& destination = index % 2 == 0 ? fixture.peer : fixture.client;
+                write(source, buffer(packet));
+                require(fixture.receive(destination, packet.size()) == packet, "Opaque activity must preserve every original byte.");
+            } else if (index % 2 == 0) {
+                fixture.client_packet(packet);
+                fixture.expect_upstream(packet);
+            } else {
+                fixture.server_packet(packet);
+                fixture.expect_client(packet);
+            }
+        }
+        fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+    }
+}
+
+void test_stalled_relay_writes() {
+    for (const auto direction : {C2S, S2C}) {
+        ProxyTimeouts timeouts;
+        timeouts.write = milliseconds(100);
+        Fixture fixture(ProxyMode::Relay, {}, 999, timeouts);
+        send_handshake(fixture, HandshakeIntent::Login);
+        tcp::socket& source = direction == C2S ? fixture.client : fixture.peer;
+        tcp::socket& destination = direction == C2S ? fixture.peer : fixture.client;
+        destination.set_option(tcp::socket::receive_buffer_size(1024));
+        const auto data = make_shared<vector<byte>>(16 * 1024 * 1024, byte{0x42});
+        bool completed = false;
+        async_write(source, buffer(*data), [data, &completed](const error_code&, size_t) { completed = true; });
+        fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+        error_code ignored;
+        source.close(ignored);
+        fixture.until([&] { return completed; });
+    }
+}
+
+void test_write_timeout_cancels_injections_once() {
+    for (const auto direction : {C2S, S2C}) {
+        vector<PlayPacketEvent> receipts;
+        ProxyTimeouts timeouts;
+        timeouts.write = milliseconds(500);
+        Fixture fixture(ProxyMode::AgentIntercept, {}, 772, timeouts);
+        fixture.enter_play();
+        tcp::socket& destination = direction == C2S ? fixture.peer : fixture.client;
+        destination.set_option(tcp::socket::receive_buffer_size(1024));
+        fixture.server.set_packet_observer([&](uint64_t, const PlayPacketEvent& event) {
+            if (event.delivery) {
+                receipts.push_back(event);
+            }
+        });
+        const MinecraftPacket packet{32767, incompressible_payload(1024 * 1024)};
+        vector<uint64_t> sequences;
+        for (size_t index = 0; index < 6; ++index) {
+            const auto queued = fixture.server.script_send(1, packet, direction);
+            require(queued.has_value(), "The timeout fixture must queue its valid injections.");
+            sequences.push_back(*queued);
+        }
+        fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+        require(receipts.size() == sequences.size(), "A write timeout must finish every active and pending injection exactly once.");
+        size_t failed = 0;
+        for (size_t index = 0; index < receipts.size(); ++index) {
+            const auto& delivery = *receipts[index].delivery;
+            require(delivery.send_sequence == sequences[index], "Timeout receipts must preserve queue order and send identity.");
+            if (!delivery.written) {
+                ++failed;
+                require(!delivery.error.empty(), "Every canceled injection must report its failure.");
+            }
+        }
+        require(failed != 0, "A peer that stops reading must trigger cancellation rather than retain pending writes indefinitely.");
+        fixture.server.stop();
+        fixture.context.restart();
+        fixture.context.run();
+        require(receipts.size() == sequences.size(), "Late socket and timer handlers must not duplicate timeout receipts.");
+    }
+}
+
+void test_disconnect_drains_queued_writes() {
+    for (const auto direction : {C2S, S2C}) {
+        vector<PlayPacketEvent> receipts;
+        Fixture fixture;
+        fixture.enter_play();
+        fixture.server.set_packet_observer([&](uint64_t, const PlayPacketEvent& event) {
+            if (event.delivery) {
+                receipts.push_back(event);
+            }
+        });
+        const MinecraftPacket packet{32767, incompressible_payload(1024 * 1024)};
+        const auto frame = framed(packet, COMPRESSION);
+        vector<byte> expected_bytes;
+        for (size_t index = 0; index < 6; ++index) {
+            require(fixture.server.script_send(1, packet, direction).has_value(), "The disconnect fixture must queue its injections before EOF.");
+            expected_bytes.insert(expected_bytes.end(), frame.begin(), frame.end());
+        }
+        tcp::socket& source = direction == C2S ? fixture.client : fixture.peer;
+        source.shutdown(tcp::socket::shutdown_send);
+        fixture.until([&] {
+            const auto snapshots = fixture.server.session_snapshots();
+            return snapshots.empty() || !snapshots.front().ready;
+        });
+        require(fixture.server.session_snapshots().size() == 1 && receipts.size() < 6, "EOF must stop new work while retaining outstanding writes until they drain.");
+        require(!fixture.server.script_send(1, packet, direction), "A disconnecting session must reject new injections.");
+        if (direction == C2S) {
+            fixture.expect_upstream(expected_bytes);
+        } else {
+            fixture.expect_client(expected_bytes);
+        }
+        fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+        require(receipts.size() == 6, "A normal EOF must preserve a single receipt for every queued write.");
+        for (const auto& receipt : receipts) {
+            require(receipt.delivery->written, "Writes drained before normal closure must retain their successful delivery receipts.");
+        }
+    }
+}
+
+void test_quiet_replacement_timeout_and_cancel() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto before = fixture.server.session_snapshots().front();
+    size_t completions = 0;
+    require(fixture.server.script_replace(1, {0x34, {byte{0}, byte{6}}}, C2S, 100, [&](expected<uint64_t, string> result) {
+        require(!result && result.error().contains("timed out"), "A quiet replacement must report its own timeout.");
+        ++completions;
+    }).has_value(), "A quiet replacement must arm.");
+    fixture.until([&] { return completions == 1; });
+    const auto after = fixture.server.session_snapshots().front();
+    require(after.client_bytes == before.client_bytes && after.server_bytes == before.server_bytes, "Replacement expiration must not send test packets or metadata to either peer.");
+    require(fixture.server.script_replace(1, {0x34, {byte{0}, byte{7}}}, C2S, 100, [&](expected<uint64_t, string>) { ++completions; }).has_value(), "A replacement must arm again after its timeout.");
+    fixture.server.cancel_script_replacement(1);
+    InterceptionCommand command{InterceptionAction::Arm, C2S, 0x34};
+    command.timeout_ms = 100;
+    require(fixture.server.interception_command(1, command).contains("armed"), "Manual interception must arm after the replacement is canceled.");
+    const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
+    fixture.client_packet(original);
+    fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
+    fixture.server.cancel_script_replacement(1);
+    fixture.expect_upstream(original);
+    const auto interception = fixture.server.interception_snapshot(1);
+    require(completions == 1 && interception.last_decision && interception.last_decision->action == "timeout_forward", "Canceling an inactive replacement must preserve the manual hold's timeout.");
+    require(fixture.server.script_replace(1, {0x34, {byte{0}, byte{8}}}, C2S, 100, [&](expected<uint64_t, string> result) {
+        require(!result && result.error().contains("closed"), "Stopping must complete an armed replacement as a closure.");
+        ++completions;
+    }).has_value(), "A replacement must arm before shutdown.");
+    fixture.server.stop();
+    fixture.context.restart();
+    fixture.context.run();
+    require(completions == 2, "Shutdown and a canceled replacement timer must complete the request only once.");
+}
+
+void test_disconnect_has_absolute_deadline() {
+    ProxyTimeouts timeouts;
+    timeouts.write = milliseconds(500);
+    Fixture fixture(ProxyMode::AgentIntercept, {}, 772, timeouts);
+    fixture.enter_play();
+    size_t successful = 0;
+    size_t failed = 0;
+    fixture.server.set_packet_observer([&](uint64_t, const PlayPacketEvent& event) {
+        if (event.delivery) {
+            if (event.delivery->written) {
+                ++successful;
+            } else {
+                ++failed;
+            }
+        }
+    });
+    const MinecraftPacket packet{32767, incompressible_payload(64 * 1024)};
+    for (size_t index = 0; index < 96; ++index) {
+        require(fixture.server.script_send(1, packet, C2S).has_value(), "The drain deadline fixture must queue valid packets before EOF.");
+    }
+    fixture.client.shutdown(tcp::socket::shutdown_send);
+    fixture.until([&] {
+        const auto snapshots = fixture.server.session_snapshots();
+        return snapshots.empty() || !snapshots.front().ready;
+    });
+    require(fixture.server.session_snapshots().size() == 1, "The deadline fixture must still have pending writes when EOF is observed.");
+    const size_t completed_before_drain = successful;
+    fixture.peer.non_blocking(true);
+    array<byte, 128 * 1024> discarded{};
+    const auto deadline = steady_clock::now() + milliseconds(800);
+    while (!fixture.server.session_snapshots().empty() && steady_clock::now() < deadline) {
+        pump(fixture.context, milliseconds(40));
+        error_code error;
+        fixture.peer.read_some(buffer(discarded), error);
+    }
+    require(successful > completed_before_drain, "Individual writes must keep making progress during the drain deadline test.");
+    require(fixture.server.session_snapshots().empty() && failed != 0, "The complete disconnect drain must have a deadline even while individual writes keep completing.");
+}
+
+void test_session_lifetime_after_stop() {
+    io_context context;
+    tcp::acceptor listener(context, {address_v4::loopback(), 0});
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    tcp::socket client(context);
+    client.connect(listener.local_endpoint());
+    auto accepted = listener.accept();
+    auto session = make_shared<ProxySession>(move(accepted), context, m1tmc::UpstreamTarget{"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, nullptr, nullptr);
+    const weak_ptr<ProxySession> lifetime = session;
+    size_t closures = 0;
+    session->set_closed_callback([&] { ++closures; });
+    session->connect_to_server();
+    session->connect_to_server();
+    pump(context, milliseconds(10));
+    write(client, buffer(array{byte{0x80}}));
+    pump(context, milliseconds(10));
+    session->stop();
+    session->stop();
+    session.reset();
+    context.restart();
+    context.run();
+    require(lifetime.expired() && closures == 1, "Stopped sessions must release every pending read, timer, and self-reference exactly once.");
+}
+
+void test_connect_timeout_and_refusal() {
+    for (const bool stalled : {false, true}) {
+        io_context context;
+        tcp::acceptor listener(context, {address_v4::loopback(), 0});
+        tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+        const auto endpoint = upstream.local_endpoint();
+        vector<tcp::socket> waiting;
+        size_t connected = 0;
+        if (stalled) {
+            upstream.listen(1);
+            for (size_t index = 0; index < 8; ++index) {
+                waiting.emplace_back(context);
+                waiting.back().async_connect(endpoint, [&](const error_code& error) {
+                    if (!error) {
+                        ++connected;
+                    }
+                });
+            }
+            pump(context, milliseconds(40));
+            require(connected != 0 && connected < waiting.size(), "The loopback fixture must fill the upstream listen backlog without accepting connections.");
+        } else {
+            upstream.close();
+        }
+        tcp::socket client(context);
+        client.connect(listener.local_endpoint());
+        auto accepted = listener.accept();
+        ProxyTimeouts timeouts;
+        timeouts.connect = milliseconds(100);
+        auto session = make_shared<ProxySession>(move(accepted), context, m1tmc::UpstreamTarget{"127.0.0.1", endpoint.port(), endpoint}, ProxyMode::Relay, nullptr, nullptr, timeouts);
+        const weak_ptr<ProxySession> lifetime = session;
+        size_t closures = 0;
+        session->set_closed_callback([&] { ++closures; });
+        session->connect_to_server();
+        pump(context, milliseconds(140));
+        require(session->is_closed() && closures == 1, "Refused and stalled upstream connections must close the session within its connect deadline.");
+        session.reset();
+        error_code ignored;
+        for (auto& socket : waiting) {
+            socket.close(ignored);
+        }
+        context.restart();
+        context.run();
+        require(lifetime.expired() && closures == 1, "A connect timeout must cancel its pending socket operation and release the session exactly once.");
+    }
+}
+
+}
+
+int main() {
+    test_handshake_timeout_with_partial_input();
+    test_status_and_login_deadlines();
+    test_configuration_deadlines();
+    test_play_cancels_setup_deadlines();
+    test_inactivity_tracks_both_directions();
+    test_stalled_relay_writes();
+    test_write_timeout_cancels_injections_once();
+    test_disconnect_drains_queued_writes();
+    test_disconnect_has_absolute_deadline();
+    test_quiet_replacement_timeout_and_cancel();
+    test_session_lifetime_after_stop();
+    test_connect_timeout_and_refusal();
+}

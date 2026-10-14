@@ -25,13 +25,14 @@ public:
     std::expected<void, std::string> arm(const MinecraftPacket& packet, const PacketContext& context, std::uint64_t timeout_ms, Clock::time_point now);
     PacketReplacementResult offer(const MinecraftPacket& outgoing, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, std::optional<std::int32_t> compression, Clock::time_point now);
     bool active() const;
+    Clock::time_point deadline() const;
     void cancel();
 
 private:
     static constexpr std::size_t MAXIMUM_PAYLOAD_BYTES = 4 * 1024;
     std::optional<MinecraftPacket> replacement_packet;
     PacketContext selected_context{};
-    Clock::time_point deadline;
+    Clock::time_point replacement_deadline;
 };
 
 }

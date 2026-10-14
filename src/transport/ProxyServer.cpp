@@ -2,6 +2,7 @@
 #include "transport/ProxySession.hpp"
 
 #include <iostream>
+#include <stdexcept>
 #include <syncstream>
 #include <utility>
 
@@ -13,6 +14,7 @@ using boost::system::error_code;
 using std::cout;
 using std::expected;
 using std::int32_t;
+using std::invalid_argument;
 using std::make_shared;
 using std::move;
 using std::optional;
@@ -26,8 +28,12 @@ using std::unexpected;
 using std::vector;
 using std::weak_ptr;
 
-ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
-    : context(context), acceptor(context, listen_endpoint), target(move(target)), mode(mode), events(move(events)), keys(move(keys)) {}
+ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
+    : context(context), acceptor(context, listen_endpoint), target(move(target)), mode(mode), timeouts(timeouts), events(move(events)), keys(move(keys)) {
+    if (!timeouts.valid()) {
+        throw invalid_argument("Proxy timeouts must be positive.");
+    }
+}
 
 ProxyServer::~ProxyServer() {
     stop();
@@ -225,9 +231,10 @@ tcp::endpoint ProxyServer::listen_endpoint() const {
 }
 
 void ProxyServer::start() {
-    if (stopping) {
+    if (started || stopping) {
         return;
     }
+    started = true;
     const auto endpoint = listen_endpoint();
     osyncstream(cout) << "Listening on " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
     osyncstream(cout) << "Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port() << ")\n";
@@ -287,7 +294,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         osyncstream(cout) << "Client connected from " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
     }
 
-    const auto session = make_shared<ProxySession>(move(client), context, target, mode, events, keys);
+    const auto session = make_shared<ProxySession>(move(client), context, target, mode, events, keys, timeouts);
     const uint64_t number = next_session++;
     sessions->emplace(number, session);
 

@@ -2,8 +2,11 @@
 #include "protocol/ProtocolVersion.hpp"
 
 #include <boost/asio/error.hpp>
+#include <boost/system/system_error.hpp>
 
+#include <chrono>
 #include <iostream>
+#include <stdexcept>
 #include <syncstream>
 #include <utility>
 
@@ -12,11 +15,17 @@ namespace m1tmc {
 using boost::asio::error::operation_aborted;
 using boost::asio::io_context;
 using boost::asio::ip::tcp;
+using boost::asio::steady_timer;
 using boost::system::error_code;
+using boost::system::system_error;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::byte;
 using std::cout;
 using std::expected;
 using std::function;
 using std::int32_t;
+using std::invalid_argument;
 using std::make_shared;
 using std::move;
 using std::optional;
@@ -26,16 +35,24 @@ using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::unexpected;
+using std::vector;
 
 ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode,
-    shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys)
-    : client_socket(move(client)), server_socket(context), interception_timer(context), upstream_target(move(target)),
-      proxy_mode(mode), play_event_dispatcher(move(events)), agent_key_store(move(keys)) {}
+    shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
+    : client_socket(move(client)), server_socket(context), interception_timer(context), protocol_timer(context), inactivity_timer(context),
+      client_write_timer(context), server_write_timer(context), timeouts(timeouts), upstream_target(move(target)),
+      proxy_mode(mode), play_event_dispatcher(move(events)), agent_key_store(move(keys)) {
+    if (!timeouts.valid()) {
+        throw invalid_argument("Proxy timeouts must be positive.");
+    }
+}
 
 void ProxySession::connect_to_server() {
-    if (connection_closed) {
+    if (connection_started || connection_closed) {
         return;
     }
+    connection_started = true;
+    arm_protocol_timeout(timeouts.connect, "connecting to the server");
     const shared_ptr<ProxySession> session = shared_from_this();
     server_socket.async_connect(upstream_target.endpoint, [session](const error_code& error) {
         session->handle_server_connect(error);
@@ -57,8 +74,112 @@ void ProxySession::handle_server_connect(const error_code& error) {
 }
 
 void ProxySession::start_relay() {
+    update_protocol_timeout();
+    last_activity = steady_clock::now();
+    schedule_inactivity_timeout();
     read_from_client();
     read_from_server();
+}
+
+void ProxySession::cancel_timer(steady_timer& timer) {
+    try {
+        timer.cancel();
+    } catch (const system_error&) {
+    }
+}
+
+void ProxySession::cancel_protocol_timeout() {
+    ++protocol_timeout_generation;
+    cancel_timer(protocol_timer);
+}
+
+void ProxySession::arm_protocol_timeout(milliseconds timeout, string_view phase) {
+    cancel_protocol_timeout();
+    if (connection_closed) {
+        return;
+    }
+    protocol_timer.expires_after(timeout);
+    const uint64_t generation = protocol_timeout_generation;
+    const shared_ptr<ProxySession> session = shared_from_this();
+    protocol_timer.async_wait([session, generation, phase](const error_code& error) {
+        if (error || session->connection_closed || generation != session->protocol_timeout_generation) {
+            return;
+        }
+        osyncstream(cout) << "Session timed out while " << phase << ".\n";
+        session->close_connection();
+    });
+}
+
+void ProxySession::update_protocol_timeout() {
+    if (connection_closed || connection_closing) {
+        return;
+    }
+    if (!client_frame_inspection_enabled || !server_frame_inspection_enabled || (protocol_state == ProtocolState::Play && !configuration_restart_requested)) {
+        cancel_protocol_timeout();
+        return;
+    }
+    milliseconds timeout;
+    string_view phase;
+    switch (protocol_state) {
+        case ProtocolState::Handshake:
+            timeout = timeouts.handshake;
+            phase = "waiting for the Handshake";
+            break;
+        case ProtocolState::Status:
+            timeout = timeouts.status;
+            phase = "waiting for Status completion";
+            break;
+        case ProtocolState::Login:
+            timeout = timeouts.login;
+            phase = "logging in";
+            break;
+        case ProtocolState::Configuration:
+        case ProtocolState::Play:
+            timeout = timeouts.configuration;
+            phase = "configuring the session";
+            break;
+    }
+    arm_protocol_timeout(timeout, phase);
+}
+
+void ProxySession::set_protocol_state(ProtocolState state) {
+    protocol_state = state;
+    update_protocol_timeout();
+}
+
+void ProxySession::schedule_inactivity_timeout() {
+    if (connection_closed || connection_closing) {
+        return;
+    }
+    inactivity_timer.expires_at(last_activity + timeouts.inactivity);
+    const shared_ptr<ProxySession> session = shared_from_this();
+    inactivity_timer.async_wait([session](const error_code& error) {
+        if (error || session->connection_closed || session->connection_closing) {
+            return;
+        }
+        if (steady_clock::now() - session->last_activity >= session->timeouts.inactivity) {
+            osyncstream(cout) << "Session timed out with no network activity.\n";
+            session->close_connection();
+            return;
+        }
+        session->schedule_inactivity_timeout();
+    });
+}
+
+void ProxySession::begin_disconnect() {
+    if (connection_closed || connection_closing) {
+        return;
+    }
+    connection_closing = true;
+    arm_protocol_timeout(timeouts.write, "draining queued writes");
+    cancel_timer(inactivity_timer);
+    cancel_interception_timeout();
+}
+
+void ProxySession::finish_disconnect() {
+    if (connection_closing && !connection_closed && client_writes.empty() && server_writes.empty()) {
+        close_connection();
+    }
 }
 
 void ProxySession::stop() {
@@ -71,8 +192,15 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    connection_closing = true;
+    cancel_protocol_timeout();
+    cancel_timer(inactivity_timer);
+    cancel_timer(client_write_timer);
+    cancel_timer(server_write_timer);
+    cancel_interception_timeout();
     client_frame_decoder.clear();
     server_frame_decoder.clear();
+    initial_client_data_buffer = vector<byte>{};
     mutation_workspace.clear();
     if (fingerprint_collector) {
         fingerprint_collector->close_session(fingerprint_session);
@@ -82,7 +210,6 @@ void ProxySession::close_connection() {
         auto completion = move(replacement_completion);
         completion(unexpected("Session closed before replacement."));
     }
-    cancel_interception_timeout();
     if (interception.head()) {
         const auto& head = *interception.head();
         publish_event(play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes()));
@@ -96,6 +223,10 @@ void ProxySession::close_connection() {
     client_socket.close(ignored_error);
     server_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
     server_socket.close(ignored_error);
+    agent_client_decryptor.reset();
+    agent_server_encryptor.reset();
+    agent_server_decryptor.reset();
+    agent_client_encryptor.reset();
 
     osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count
                      << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
@@ -226,7 +357,7 @@ void ProxySession::publish_event(PlayPacketEvent event) {
 }
 
 bool ProxySession::can_inject() const {
-    if (connection_closed || proxy_mode != ProxyMode::AgentIntercept || !agent_encryption_enabled || configuration_restart_requested) {
+    if (connection_closed || connection_closing || proxy_mode != ProxyMode::AgentIntercept || !agent_encryption_enabled || configuration_restart_requested) {
         return false;
     }
     return protocol_state == ProtocolState::Play && is_supported_interception_protocol(client_protocol_version.value_or(-1));

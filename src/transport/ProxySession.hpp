@@ -18,6 +18,7 @@
 #include "research/FingerprintCollector.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include "transport/ProxyMode.hpp"
+#include "transport/ProxyPolicy.hpp"
 #include "transport/UpstreamTarget.hpp"
 
 #include <boost/asio/io_context.hpp>
@@ -25,6 +26,7 @@
 #include <boost/asio/steady_timer.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -46,7 +48,7 @@ public:
     using PacketObserver = std::function<void(const PlayPacketEvent&)>;
 
     ProxySession(boost::asio::ip::tcp::socket client, boost::asio::io_context& context, UpstreamTarget target, ProxyMode mode,
-        std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
+        std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts = {});
     void connect_to_server();
     void stop();
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t sequence) const;
@@ -85,11 +87,21 @@ private:
     void handle_server_connect(const boost::system::error_code& error);
     void start_relay();
     void close_connection();
+    void begin_disconnect();
+    void finish_disconnect();
+    static void cancel_timer(boost::asio::steady_timer& timer);
+    void cancel_protocol_timeout();
+    void arm_protocol_timeout(std::chrono::milliseconds timeout, std::string_view phase);
+    void update_protocol_timeout();
+    void set_protocol_state(ProtocolState state);
+    void schedule_inactivity_timeout();
 
     void read_from_client();
     void read_from_server();
     void handle_client_read(const boost::system::error_code& error, std::size_t received_byte_count);
     void handle_server_read(const boost::system::error_code& error, std::size_t received_byte_count);
+    void process_client_data(std::span<const std::byte> received_data);
+    void process_server_data(std::span<const std::byte> received_data);
     std::optional<std::vector<std::byte>> process_client_encryption_boundary(std::span<const std::byte> received_data);
     void forward_to_client(std::vector<std::byte> data);
     void forward_to_server(std::vector<std::byte> data);
@@ -133,6 +145,7 @@ private:
     void schedule_interception_timeout();
     void cancel_interception_timeout();
     void expire_interception();
+    void expire_script_replacement();
     std::string release_interception(std::uint64_t sequence, InterceptionRelease action);
 
     std::function<void()> closed_callback;
@@ -154,6 +167,13 @@ private:
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;
     boost::asio::steady_timer interception_timer;
+    boost::asio::steady_timer protocol_timer;
+    boost::asio::steady_timer inactivity_timer;
+    boost::asio::steady_timer client_write_timer;
+    boost::asio::steady_timer server_write_timer;
+    ProxyTimeouts timeouts;
+    std::uint64_t protocol_timeout_generation = 0;
+    std::chrono::steady_clock::time_point last_activity;
     UpstreamTarget upstream_target;
     std::array<std::byte, RELAY_BUFFER_SIZE> client_receive_buffer{};
     std::array<std::byte, RELAY_BUFFER_SIZE> server_receive_buffer{};
@@ -173,6 +193,8 @@ private:
     bool client_frame_inspection_enabled = true;
     bool server_frame_inspection_enabled = true;
     bool connection_closed = false;
+    bool connection_closing = false;
+    bool connection_started = false;
     PacketWriteQueue client_writes;
     PacketWriteQueue server_writes;
     std::vector<std::byte> initial_client_data_buffer;

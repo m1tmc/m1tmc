@@ -143,7 +143,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
         << "  Server address: " << rewritten_handshake.server_address << '\n'
         << "  Server port:    " << rewritten_handshake.server_port << '\n';
 
-    initial_client_data_buffer.clear();
+    initial_client_data_buffer = vector<byte>{};
     forward_to_server(move(transformed_data));
 }
 
@@ -152,6 +152,9 @@ void ProxySession::disable_frame_inspection() {
     server_frame_inspection_enabled = false;
     client_frame_decoder.clear();
     server_frame_decoder.clear();
+    if (!connection_closing) {
+        cancel_protocol_timeout();
+    }
     osyncstream(cout) << "Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
 }
 
@@ -269,9 +272,9 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     }
 
     if (handshake_packet.intent == HandshakeIntent::Status) {
-        protocol_state = ProtocolState::Status;
+        set_protocol_state(ProtocolState::Status);
     } else {
-        protocol_state = ProtocolState::Login;
+        set_protocol_state(ProtocolState::Login);
     }
 
     osyncstream(cout)
@@ -282,8 +285,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
 
     if (proxy_mode == ProxyMode::Relay && !is_supported_interception_protocol(handshake_packet.protocol_version)) {
-        client_frame_inspection_enabled = false;
-        server_frame_inspection_enabled = false;
+        disable_frame_inspection();
 
         osyncstream(cout)
             << "Relay mode: protocol " << handshake_packet.protocol_version
@@ -355,7 +357,7 @@ void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& fram
         return;
     }
 
-    protocol_state = ProtocolState::Play;
+    set_protocol_state(ProtocolState::Play);
 
     osyncstream(cout) << "Client -> server FINISH CONFIGURATION\n" << "Protocol state: Configuration -> Play\n";
 }
@@ -396,10 +398,11 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
     cancel_interception_timeout();
     configuration_restart_requested = from_server;
     if (from_server) {
+        update_protocol_timeout();
         osyncstream(cout) << "Server requested Configuration; awaiting the client's acknowledgement.\n";
     } else {
         finish_configuration_received = false;
-        protocol_state = ProtocolState::Configuration;
+        set_protocol_state(ProtocolState::Configuration);
         osyncstream(cout) << "Protocol state: Play -> Configuration\n";
     }
     return true;
@@ -579,7 +582,7 @@ optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byt
     }
 
     auto forwarded_data = process_intercepted_data(*plaintext, direction);
-    if (!forwarded_data) {
+    if (!forwarded_data || connection_closed) {
         return nullopt;
     }
 

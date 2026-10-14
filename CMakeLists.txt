@@ -233,6 +233,8 @@ if(BUILD_TESTING)
     m1tmc_add_test(experiment_tests tests/ExperimentTests.cpp m1tmc_workbench)
     m1tmc_add_test(application_tests tests/ApplicationTests.cpp m1tmc_app)
     m1tmc_add_test(proxy_stream_tests tests/ProxyStreamTests.cpp m1tmc_transport)
+    m1tmc_add_test(proxy_lifecycle_tests tests/ProxyLifecycleTests.cpp m1tmc_transport)
 
     set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests proxy_stream_tests packet_campaign_tests packet_campaign_analysis_tests PROPERTIES TIMEOUT 15)
+    set_tests_properties(proxy_lifecycle_tests PROPERTIES TIMEOUT 30)
 endif()

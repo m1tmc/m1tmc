@@ -10,6 +10,7 @@
 #include "research/EntityTracker.hpp"
 #include "research/FingerprintCollector.hpp"
 #include "transport/ProxyMode.hpp"
+#include "transport/ProxyPolicy.hpp"
 #include "transport/UpstreamTarget.hpp"
 
 #include <boost/asio/io_context.hpp>
@@ -36,7 +37,7 @@ public:
     using PacketObserver = std::function<void(std::uint64_t, const PlayPacketEvent&)>;
     using SessionClosedObserver = std::function<void(std::uint64_t)>;
 
-    ProxyServer(boost::asio::io_context& context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys);
+    ProxyServer(boost::asio::io_context& context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts = {});
     ~ProxyServer();
     ProxyServer(const ProxyServer&) = delete;
     ProxyServer& operator=(const ProxyServer&) = delete;
@@ -79,6 +80,7 @@ private:
     boost::asio::ip::tcp::acceptor acceptor;
     UpstreamTarget target;
     ProxyMode mode;
+    ProxyTimeouts timeouts;
     std::shared_ptr<PlayPacketEventDispatcher> events;
     std::shared_ptr<AgentKeyStore> keys;
     std::shared_ptr<SessionMap> sessions = std::make_shared<SessionMap>();
@@ -87,6 +89,7 @@ private:
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::uint64_t next_session = 1;
     bool history_enabled = false;
+    bool started = false;
     bool stopping = false;
 };
 

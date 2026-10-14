@@ -40,7 +40,7 @@ expected<void, string> PacketReplacement::arm(const MinecraftPacket& replacement
 
     replacement_packet = replacement;
     selected_context = context;
-    deadline = now + milliseconds(timeout_ms);
+    replacement_deadline = now + milliseconds(timeout_ms);
     return {};
 }
 
@@ -51,7 +51,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     if (!replacement_packet) {
         return result;
     }
-    if (now >= deadline) {
+    if (now >= replacement_deadline) {
         cancel();
         result.completion = unexpected("Replacement timed out; packet forwarded unchanged.");
         return result;
@@ -79,6 +79,10 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
 
 bool PacketReplacement::active() const {
     return replacement_packet.has_value();
+}
+
+PacketReplacement::Clock::time_point PacketReplacement::deadline() const {
+    return replacement_deadline;
 }
 
 void PacketReplacement::cancel() {

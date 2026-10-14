@@ -86,8 +86,7 @@ void ProxySession::inspect_encryption_response(const MinecraftFrame& frame) {
         << "  Encrypted verify token:  " << response->encrypted_verify_token.size() << " bytes\n";
 
     if (proxy_mode == ProxyMode::Relay) {
-        client_frame_inspection_enabled = false;
-        server_frame_inspection_enabled = false;
+        disable_frame_inspection();
         osyncstream(cout)
             << "Relay mode: encryption begins after this packet; "
             << "subsequent traffic will be relayed without packet inspection.\n";
@@ -151,7 +150,7 @@ void ProxySession::inspect_login_acknowledged(const MinecraftFrame& frame) {
         return;
     }
 
-    protocol_state = ProtocolState::Configuration;
+    set_protocol_state(ProtocolState::Configuration);
     osyncstream(cout)
         << "Client -> server LOGIN ACKNOWLEDGED\n"
         << "Protocol state: Login -> Configuration\n";
@@ -191,7 +190,7 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
         login_success_received = true;
         osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
         if (!identifiers->acknowledged) {
-            protocol_state = ProtocolState::Play;
+            set_protocol_state(ProtocolState::Play);
             osyncstream(cout) << "Protocol state: Login -> Play\n";
         }
         return;

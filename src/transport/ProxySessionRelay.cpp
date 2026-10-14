@@ -1,9 +1,11 @@
 #include "transport/ProxySession.hpp"
 
 #include <boost/asio/buffer.hpp>
+#include <boost/asio/error.hpp>
 #include <boost/asio/write.hpp>
 
 #include <iostream>
+#include <chrono>
 #include <syncstream>
 #include <utility>
 
@@ -11,9 +13,11 @@ namespace m1tmc {
 
 using boost::asio::async_write;
 using boost::asio::buffer;
+using boost::asio::error::eof;
 using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::byte;
+using std::chrono::steady_clock;
 using std::cout;
 using std::make_shared;
 using std::move;
@@ -24,9 +28,10 @@ using std::shared_ptr;
 using std::size_t;
 using std::span;
 using std::vector;
+using std::weak_ptr;
 
 void ProxySession::read_from_client() {
-    if (connection_closed) {
+    if (connection_closed || connection_closing) {
         return;
     }
     const shared_ptr<ProxySession> session = shared_from_this();
@@ -37,7 +42,7 @@ void ProxySession::read_from_client() {
 }
 
 void ProxySession::read_from_server() {
-    if (connection_closed) {
+    if (connection_closed || connection_closing) {
         return;
     }
     const shared_ptr<ProxySession> session = shared_from_this();
@@ -51,12 +56,23 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
     if (connection_closed) {
         return;
     }
-    if (error) {
+    if (error && error != eof) {
         close_connection();
         return;
     }
+    if (error == eof) {
+        begin_disconnect();
+    }
+    if (received_byte_count != 0) {
+        last_activity = steady_clock::now();
+        process_client_data(span<const byte>(client_receive_buffer.data(), received_byte_count));
+    } else if (!error) {
+        read_from_client();
+    }
+    finish_disconnect();
+}
 
-    const span<const byte> received_data(client_receive_buffer.data(), received_byte_count);
+void ProxySession::process_client_data(span<const byte> received_data) {
     if (protocol_state == ProtocolState::Handshake) {
         process_initial_client_handshake_data(received_data);
         return;
@@ -125,13 +141,23 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
     if (connection_closed) {
         return;
     }
-    if (error) {
+    if (error && error != eof) {
         close_connection();
         return;
     }
+    if (error == eof) {
+        begin_disconnect();
+    }
+    if (received_byte_count != 0) {
+        last_activity = steady_clock::now();
+        process_server_data(span<const byte>(server_receive_buffer.data(), received_byte_count));
+    } else if (!error) {
+        read_from_server();
+    }
+    finish_disconnect();
+}
 
-    const span<const byte> received_data(server_receive_buffer.data(), received_byte_count);
-
+void ProxySession::process_server_data(span<const byte> received_data) {
     if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
         auto transformed_data = process_agent_encrypted_data(received_data, PacketDirection::ServerToClient);
 
@@ -230,6 +256,16 @@ void ProxySession::start_write(PacketDirection direction) {
     }
     const shared_ptr<ProxySession> session = shared_from_this();
     tcp::socket& socket = direction == PacketDirection::ClientToServer ? server_socket : client_socket;
+    auto& timer = direction == PacketDirection::ClientToServer ? server_write_timer : client_write_timer;
+    timer.expires_after(timeouts.write);
+    timer.async_wait([session, direction, pending = weak_ptr<PendingPacketWrite>(write)](const error_code& error) {
+        const PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? session->server_writes : session->client_writes;
+        if (error || session->connection_closed || !queue.is_writing(pending.lock())) {
+            return;
+        }
+        osyncstream(cout) << "Socket write timed out; closing session.\n";
+        session->close_connection();
+    });
     async_write(socket, buffer(write->data), [session, direction, write](const error_code& error, size_t count) {
         session->handle_write_completion(direction, write, error, count);
     });
@@ -242,6 +278,11 @@ void ProxySession::handle_write_completion(PacketDirection direction, const shar
 
     PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
     queue.complete_write();
+    auto& timer = direction == PacketDirection::ClientToServer ? server_write_timer : client_write_timer;
+    cancel_timer(timer);
+    if (count != 0) {
+        last_activity = steady_clock::now();
+    }
     if (write->completion) {
         write->completion(error, count);
     }
@@ -250,6 +291,7 @@ void ProxySession::handle_write_completion(PacketDirection direction, const shar
         return;
     }
     start_write(direction);
+    finish_disconnect();
 }
 
 }

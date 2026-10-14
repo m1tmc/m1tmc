@@ -12,7 +12,6 @@
 namespace m1tmc {
 
 using boost::system::error_code;
-using boost::system::system_error;
 using std::byte;
 using std::chrono::duration_cast;
 using std::chrono::milliseconds;
@@ -56,7 +55,7 @@ InterceptionSnapshot ProxySession::interception_snapshot() {
 }
 
 void ProxySession::expire_interception() {
-    if (connection_closed || !interception.expired(PacketInterception::Clock::now())) {
+    if (connection_closed || connection_closing || !interception.expired(PacketInterception::Clock::now())) {
         return;
     }
     const uint64_t sequence = interception.head()->sequence;
@@ -64,10 +63,7 @@ void ProxySession::expire_interception() {
 }
 
 void ProxySession::cancel_interception_timeout() {
-    try {
-        interception_timer.cancel();
-    } catch (const system_error&) {
-    }
+    cancel_timer(interception_timer);
 }
 
 void ProxySession::schedule_interception_timeout() {
@@ -101,11 +97,32 @@ expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacke
         return armed;
     }
     replacement_completion = move(completion);
+    interception_timer.expires_at(script_replacement.deadline());
+    const shared_ptr<ProxySession> session = shared_from_this();
+    interception_timer.async_wait([session](const error_code& error) {
+        if (!error) {
+            session->expire_script_replacement();
+        }
+    });
     return {};
 }
 
-void ProxySession::cancel_script_replacement() {
+void ProxySession::expire_script_replacement() {
+    if (connection_closed || connection_closing || !script_replacement.active() || PacketReplacement::Clock::now() < script_replacement.deadline()) {
+        return;
+    }
     script_replacement.cancel();
+    auto completion = move(replacement_completion);
+    if (completion) {
+        completion(unexpected("Replacement timed out before a matching packet arrived."));
+    }
+}
+
+void ProxySession::cancel_script_replacement() {
+    if (script_replacement.active()) {
+        script_replacement.cancel();
+        cancel_interception_timeout();
+    }
     replacement_completion = {};
 }
 
@@ -135,6 +152,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     auto result = script_replacement.offer(outgoing, context, sequence, move(frame), compression_threshold, PacketReplacement::Clock::now());
     ReplacementCompletion completion;
     if (result.completion) {
+        cancel_interception_timeout();
         completion = move(replacement_completion);
     }
 
