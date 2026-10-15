@@ -47,7 +47,12 @@ vector<string> TuiWorkspace::help_lines() const {
         switch (page) {
             case Page::Packets:
                 lines.insert(lines.end(), {
-                    "Packets: 1 Live, 2 Hidden types, 3 Watchlist. Mouse buttons above.",
+                    "Packets: 1 Live, 2 Hidden types, 3 Watchlist, 4 Catalog.",
+                    "Catalog: / searches names/hex IDs; s phase; d direction; a clear.",
+                    "Catalog: p selects a protocol; P follows the session protocol.",
+                    "Catalog: n copies a retained example; t makes a supported template.",
+                    "Templates contain zero placeholders; review them before sending.",
+                    "Catalog has all bundled Play names and a core subset of other phases.",
                     "Hidden lists type rules, not hidden traffic; r restores, c restores all.",
                     "w watches a selected packet type; W edits the watchlist IDs.",
                     "Watchlist: Enter opens the selected type's traffic; Esc returns.",
@@ -68,7 +73,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Pins survive history eviction; use file capture to save traffic to disk.",
                     "c2s: client to server. s2c: server to client. *: injected packet.",
                     "Encryption shows the connection state; Sending shows availability.",
-                    "v/t/S/E/F also open Repeater/Intercept/Scripts/Entities/Server."
+                    "Outside Catalog: v/t/S/E/F open Repeater/Intercept/Scripts/Entities/Server."
                 });
                 break;
             case Page::Repeater:

@@ -353,7 +353,12 @@ string TuiRepeater::describe_draft(const PacketDraft& draft) const {
     const PacketContext& context = draft.context;
     const string_view direction = context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
     ostringstream detail;
-    detail << "Draft " << draft.id << " | source packet #" << draft.source_sequence << '\n';
+    detail << "Draft " << draft.id;
+    if (draft.source_sequence == 0) {
+        detail << " | local template (no source packet)\nPlaceholder values require review before sending.\n";
+    } else {
+        detail << " | source packet #" << draft.source_sequence << '\n';
+    }
     detail << "Destination: " << (context.direction == PacketDirection::ClientToServer ? "server" : "client") << " (" << direction << ") | Protocol " << context.protocol_version << '\n';
     detail << "Payload: " << draft.packet.payload.size() << " bytes | " << (draft.packet.payload == draft.original_payload ? "matches the original" : "locally edited") << '\n';
     if (comparing) {
@@ -406,7 +411,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         if (item.context.direction == PacketDirection::ClientToServer) {
             direction = "c2s";
         }
-        const string state = item.packet.payload == item.original_payload ? "original" : "edited";
+        const string state = item.packet.payload == item.original_payload ? (item.source_sequence == 0 ? "template" : "original") : "edited";
         page.primary.lines.push_back(to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
         if (selected == item.id) {
             page.primary.selected = index;

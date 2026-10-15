@@ -69,6 +69,7 @@ add_library(m1tmc_core STATIC
     src/protocol/HandshakePacketEncoder.cpp
     src/protocol/MinecraftPacketDecoder.cpp
     src/protocol/MinecraftPacketEncoder.cpp
+    src/protocol/PacketCatalog.cpp
     src/protocol/PacketDocumentEditor.cpp
     src/protocol/PacketFieldEditor.cpp
     src/protocol/PacketFieldMap.cpp
@@ -176,6 +177,7 @@ add_library(m1tmc_ui STATIC
     src/ui/TuiInterception.cpp
     src/ui/TuiModel.cpp
     src/ui/TuiMutations.cpp
+    src/ui/TuiPacketCatalog.cpp
     src/ui/TuiRepeater.cpp
     src/ui/TuiScripts.cpp
     src/ui/TuiTextInput.cpp
@@ -202,6 +204,7 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND m1tmc_${name})
     endfunction()
 
+    m1tmc_add_test(packet_catalog_tests tests/PacketCatalogTests.cpp m1tmc_core)
     m1tmc_add_test(packet_mutation_tests tests/PacketMutationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_campaign_tests tests/PacketCampaignTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_campaign_analysis_tests tests/PacketCampaignAnalysisTests.cpp m1tmc_ui)

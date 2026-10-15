@@ -71,6 +71,7 @@ void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem
 void TuiWorkspace::refresh() {
     view_dirty = true;
     model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history);
+    catalog.refresh(model.sessions, model.session);
     scripts.refresh(model.session);
     repeater.refresh(model.session);
     intercept.refresh(model.session);
@@ -172,6 +173,9 @@ void TuiWorkspace::back() {
     view_dirty = true;
     notice.clear();
     if (filter_kind) {
+        if (filter_kind == 'C' || filter_kind == 'p') {
+            catalog.message = "Catalog edit cancelled.";
+        }
         filter_kind = 0;
         filter_text.clear();
         text_input.reset();
@@ -252,7 +256,11 @@ void TuiWorkspace::navigate(int offset) {
     }
     switch (page) {
         case Page::Packets:
-            model.move_selection(offset);
+            if (model.packet_view == TuiPacketView::Catalog) {
+                catalog.navigate(offset);
+            } else {
+                model.move_selection(offset);
+            }
             break;
         case Page::Repeater:
             repeater.move_selection(offset);
@@ -358,7 +366,11 @@ void TuiWorkspace::paste(unsigned char value) {
     if (filter_kind) {
         text_input.append(filter_text, value, (filter_kind == 'x' || filter_kind == 'W') ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_NAME_FILTER_CHARACTERS);
         if (text_input.failed()) {
-            model.message = text_input.error();
+            if (filter_kind == 'C' || filter_kind == 'p') {
+                catalog.message = text_input.error();
+            } else {
+                model.message = text_input.error();
+            }
         }
         return;
     }
@@ -390,7 +402,11 @@ void TuiWorkspace::begin_filter(unsigned char kind) {
     filter_kind = kind;
     text_input.reset();
     model.paused = true;
-    if (kind == 'W') {
+    if (kind == 'C') {
+        filter_text = catalog.search_text();
+    } else if (kind == 'p') {
+        filter_text = catalog.protocol_text();
+    } else if (kind == 'W') {
         filter_text = model.watches_text();
     } else if (kind == 'x') {
         filter_text = model.exclusions_text();
@@ -405,11 +421,19 @@ void TuiWorkspace::begin_filter(unsigned char kind) {
 void TuiWorkspace::edit_filter(unsigned char value) {
     if (value == '\r' || value == '\n') {
         if (!text_input.ready()) {
-            model.message = text_input.error();
+            if (filter_kind == 'C' || filter_kind == 'p') {
+                catalog.message = text_input.error();
+            } else {
+                model.message = text_input.error();
+            }
             return;
         }
         bool applied = false;
-        if (filter_kind == '/') {
+        if (filter_kind == 'C') {
+            applied = catalog.set_search(filter_text);
+        } else if (filter_kind == 'p') {
+            applied = catalog.set_protocol(filter_text);
+        } else if (filter_kind == '/') {
             applied = model.set_name_filter(filter_text);
         } else if (filter_kind == 'z') {
             applied = model.set_size_filter(filter_text);
@@ -458,6 +482,47 @@ void TuiWorkspace::create_draft() {
         select_page(Page::Repeater);
     } else {
         model.message = repeater.message;
+    }
+}
+
+void TuiWorkspace::create_catalog_draft(bool from_template) {
+    const auto entry = catalog.selected_packet();
+    if (!entry || !model.session || !catalog.can_create_draft()) {
+        catalog.message = "Select a Play type matching the active session protocol.";
+        return;
+    }
+    std::optional<PacketHistoryEntry> source;
+    if (from_template) {
+        const auto packet = make_packet_template(*entry);
+        if (!packet) {
+            catalog.message = packet.error();
+            return;
+        }
+        source = PacketHistoryEntry{0, entry->context, *packet, false};
+    } else if (history) {
+        PacketHistoryFilter filter;
+        filter.direction = entry->context.direction;
+        filter.identifier = entry->identifier;
+        const auto retained = history(*model.session, filter);
+        for (const auto& packet : retained.entries) {
+            if (packet.context.protocol_version == entry->context.protocol_version && packet.context.state == entry->context.state) {
+                source = packet;
+                break;
+            }
+        }
+    }
+    if (!source) {
+        catalog.message = "No retained example of this type. Wait for matching traffic or use a supported template.";
+        return;
+    }
+    repeater.create(*source);
+    if (!repeater.visible) {
+        catalog.message = repeater.message;
+        return;
+    }
+    select_page(Page::Repeater);
+    if (from_template) {
+        repeater.message = "Created local template with zero placeholders. Review values before sending.";
     }
 }
 
@@ -536,7 +601,11 @@ bool TuiWorkspace::handle_navigation_key(unsigned char value) {
             intercept.scroll(amount);
             break;
         case Page::Packets:
-            model.scroll_detail(amount);
+            if (model.packet_view == TuiPacketView::Catalog) {
+                catalog.scroll(amount);
+            } else {
+                model.scroll_detail(amount);
+            }
             break;
         default:
             navigate(amount);
@@ -551,6 +620,20 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
             log_view.toggle_pause(logs);
         } else if (value == 'g') {
             select_page(Page::Packets);
+        }
+        return;
+    }
+    if (page == Page::Packets && model.packet_view == TuiPacketView::Catalog && value != '1' && value != '2' && value != '3' && value != '4') {
+        switch (value) {
+            case '/': begin_filter('C'); break;
+            case 'p': begin_filter('p'); break;
+            case 'P': catalog.follow_session(); break;
+            case 's': catalog.cycle_phase(); break;
+            case 'd': catalog.cycle_direction(); break;
+            case 'a': catalog.clear_filters(); break;
+            case 'n': create_catalog_draft(false); break;
+            case 't': create_catalog_draft(true); break;
+            default: break;
         }
         return;
     }
@@ -589,8 +672,8 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
         }
         return;
     }
-    if (value >= '1' && value <= '3') {
-        model.select_packet_view(value == '1' ? TuiPacketView::Live : value == '2' ? TuiPacketView::Hidden : TuiPacketView::Watchlist);
+    if (value >= '1' && value <= '4') {
+        model.select_packet_view(static_cast<TuiPacketView>(value - '1'));
         return;
     }
     if (value == 'W' || value == 'x') {
@@ -660,7 +743,6 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
         case 'f':
         case '/':
         case 'z':
-        case 'x':
             begin_filter(value);
             break;
         default:
@@ -785,7 +867,14 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result = inspector.render(rows, columns);
     } else {
         switch (page) {
-            case Page::Packets: result = model.render(columns, rows); break;
+            case Page::Packets:
+                if (model.packet_view == TuiPacketView::Catalog) {
+                    result = catalog.render(columns, rows, model.connection_status());
+                    result.sections = model.packet_sections();
+                } else {
+                    result = model.render(columns, rows);
+                }
+                break;
             case Page::Repeater: result = repeater.render(rows, columns, model.connection_status()); break;
             case Page::Intercept: result = intercept.render(rows, columns); break;
             case Page::Scripts: result = scripts.render(rows, columns); break;
@@ -798,7 +887,11 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     }
     if (filter_kind) {
         string label = "Packet ID";
-        if (filter_kind == '/') {
+        if (filter_kind == 'C') {
+            label = "Catalog search";
+        } else if (filter_kind == 'p') {
+            label = "Catalog protocol";
+        } else if (filter_kind == '/') {
             label = "Name contains";
         } else if (filter_kind == 'z') {
             label = "Bytes min:max";
@@ -858,7 +951,13 @@ void TuiWorkspace::scroll_details_to(size_t offset) {
         inspector.scroll_to(offset);
     } else {
         switch (page) {
-            case Page::Packets: model.detail_offset = offset; break;
+            case Page::Packets:
+                if (model.packet_view == TuiPacketView::Catalog) {
+                    catalog.scroll_to(offset);
+                } else {
+                    model.detail_offset = offset;
+                }
+                break;
             case Page::Repeater: repeater.scroll_to(offset); break;
             case Page::Intercept: intercept.scroll_to(offset); break;
             case Page::Entities: entities.scroll_to(offset); break;

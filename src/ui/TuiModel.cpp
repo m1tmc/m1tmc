@@ -412,7 +412,7 @@ void TuiModel::watch_selected_type() {
 }
 
 void TuiModel::remove_selected_type() {
-    if (packet_list_visible()) {
+    if (packet_list_visible() || packet_view == TuiPacketView::Catalog) {
         return;
     }
     auto& types = packet_view == TuiPacketView::Hidden ? filter.excluded : watches;
@@ -426,7 +426,7 @@ void TuiModel::remove_selected_type() {
 }
 
 void TuiModel::clear_packet_types() {
-    if (packet_list_visible()) {
+    if (packet_list_visible() || packet_view == TuiPacketView::Catalog) {
         return;
     }
     auto& types = packet_view == TuiPacketView::Hidden ? filter.excluded : watches;
@@ -688,7 +688,7 @@ string TuiModel::type_description(const PacketHistoryExclusion& type) const {
 }
 
 vector<TuiAction> TuiModel::packet_sections() const {
-    return {{"1 Live", '1', true, packet_view == TuiPacketView::Live}, {"2 Hidden", '2', true, packet_view == TuiPacketView::Hidden}, {"3 Watchlist", '3', true, packet_view == TuiPacketView::Watchlist}};
+    return {{"1 Live", '1', true, packet_view == TuiPacketView::Live}, {"2 Hidden", '2', true, packet_view == TuiPacketView::Hidden}, {"3 Watchlist", '3', true, packet_view == TuiPacketView::Watchlist}, {"4 Catalog", '4', true, packet_view == TuiPacketView::Catalog}};
 }
 
 TuiPage TuiModel::render_packet_types(size_t columns, size_t rows) const {

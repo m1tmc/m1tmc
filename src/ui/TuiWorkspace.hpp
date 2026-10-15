@@ -5,6 +5,7 @@
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiModel.hpp"
 #include "ui/TuiRepeater.hpp"
+#include "ui/TuiPacketCatalog.hpp"
 #include "ui/TuiInterception.hpp"
 #include "ui/TuiScripts.hpp"
 #include "ui/TuiEntities.hpp"
@@ -60,6 +61,7 @@ private:
     bool input_active() const;
     void select_page(Page next);
     void create_draft();
+    void create_catalog_draft(bool from_template);
     void open_inspector();
     void begin_filter(unsigned char kind);
     void edit_filter(unsigned char value);
@@ -80,6 +82,7 @@ private:
     StatusReader status;
     TerminalLog& logs;
     TuiModel model;
+    TuiPacketCatalog catalog;
     TuiRepeater repeater;
     TuiInterception intercept;
     TuiScripts scripts;

@@ -568,6 +568,114 @@ void test_packet_subsections() {
     require(contains(screen_lines(ui.render(80, 24)), "[1 Live]"), "Esc from a type list must return to Live.");
 }
 
+void test_packet_catalog_workflow() {
+    Fixture fixture;
+    for (uint64_t sequence = 2; sequence < 150; ++sequence) {
+        auto unrelated = packet(sequence, 0);
+        unrelated.original.context.direction = PacketDirection::ServerToClient;
+        unrelated.original.identifier = 0x0a;
+        fixture.history.record(unrelated);
+    }
+    auto ui = fixture.workspace();
+    ui.refresh();
+    auto frame = ui.render(80, 24);
+    click(ui, frame, "4 Catalog");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[4 Catalog]") && contains(screen_lines(frame), "Reference: 772"), "F1 must expose the selected session's protocol catalog by mouse.");
+    click(ui, frame, "/ Search");
+    type(ui, "HELD_ITEM");
+    ui.paste('4');
+    ui.key(127);
+    ui.escape(keys[1]);
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Catalog search:") && contains(screen_lines(frame), "Finish the edit"), "Catalog input must prevent workspace switches and treat pasted subsection keys as text.");
+    ui.key('\r');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Play c2s 0x34 held_item_slot") && contains(screen_lines(frame), "Play s2c"), "Catalog search must be case-insensitive and preserve opposite-direction types.");
+    click(ui, frame, "t Create template");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[template]") && fixture.drafts.find(1)->source_sequence == 0 && fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{0}}, "Template creation must create a labeled local draft with valid placeholder bytes and no invented source packet.");
+    require(contains(screen_lines(frame), "zero placeholders") && fixture.sends == 0, "Template creation must explain placeholder values and send nothing.");
+    ui.key('J');
+    ui.key(21);
+    type(ui, "{\"slotId\":5}");
+    ui.key(19);
+    require(fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0, "A catalog template must be editable through the existing JSON editor without sending.");
+    ui.escape(keys[0]);
+    ui.key('4');
+    ui.key('n');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[F2 Repeater]") && fixture.drafts.find(2)->source_sequence == 1, "Creating from retained history must find the requested type before snapshot limits, not reuse the last Live selection.");
+    ui.escape(keys[0]);
+    ui.key('4');
+    ui.key('/');
+    ui.key(21);
+    type(ui, "keep_alive");
+    ui.key('\r');
+    ui.key('n');
+    require(contains(screen_lines(ui.render(80, 24)), "No retained example") && fixture.drafts.snapshot().size() == 2, "Missing retained examples must leave the catalog open without creating a blank packet.");
+    ui.key('p');
+    ui.key(21);
+    type(ui, "47");
+    ui.key('\r');
+    ui.key('n');
+    ui.key('t');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Reference: 47") && fixture.drafts.snapshot().size() == 2, "Browsing another protocol must not create drafts for the current session.");
+    ui.key('p');
+    ui.key(21);
+    type(ui, "999999");
+    ui.key('\r');
+    require(contains(screen_lines(ui.render(80, 24)), "Choose a supported protocol"), "Invalid catalog protocol input must keep the edit open and explain the error.");
+    ui.back();
+    require(contains(screen_lines(ui.render(80, 24)), "Reference: 47"), "Cancelling invalid protocol input must preserve the reference protocol.");
+    ui.key('P');
+    ui.key('a');
+    ui.key('s');
+    ui.key('d');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Phase: Handshake") && contains(screen_lines(frame), "Handshake c2s 0x0 handshake"), "Phase and direction filters must include known non-Play types.");
+    ui.key('n');
+    ui.key('t');
+    require(fixture.drafts.snapshot().size() == 2, "Non-Play catalog types must remain reference-only.");
+    ui.key('s');
+    ui.key('d');
+    require(contains(screen_lines(ui.render(80, 24)), "Status s2c 0x0 status_response"), "Direction and phase filtering must combine without mixing identical IDs.");
+    ui.key('a');
+    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 40U}, std::pair{200U, 70U}}) {
+        frame = ui.render(dimensions.first, dimensions.second);
+        assert_layout(screen_lines(frame), dimensions.second, dimensions.first);
+        require(contains(screen_lines(frame), "4 Catalog") && contains(screen_lines(frame), "/ Search") && contains(screen_lines(frame), "t Create template"), "Catalog navigation and actions must remain visible at supported sizes.");
+    }
+    ui.key('/');
+    type(ui, "no_such_packet_type");
+    ui.key('\r');
+    ui.key('n');
+    ui.key('t');
+    require(contains(screen_lines(ui.render(80, 24)), "No packet types match") && fixture.drafts.snapshot().size() == 2, "Empty search results must not create drafts from a stale catalog selection.");
+    ui.key('a');
+    fixture.sessions.back().protocol = 999999;
+    ui.refresh();
+    require(contains(screen_lines(ui.render(80, 24)), "No catalog for this protocol."), "Unknown negotiated protocols must not fall back to protocol 772.");
+    fixture.sessions.back().protocol = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    fixture.sessions.back().state = ProtocolState::Login;
+    ui.refresh();
+    ui.key('/');
+    type(ui, "held_item_slot");
+    ui.key('\r');
+    ui.key('t');
+    require(fixture.drafts.snapshot().size() == 2, "A matching protocol in the wrong connection phase must not allow draft creation.");
+    fixture.sessions.clear();
+    ui.refresh();
+    ui.key('t');
+    ui.key('n');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "held_item_slot") && fixture.drafts.snapshot().size() == 2, "Catalog browsing must remain available offline while draft creation requires a session.");
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0, "Catalog reference, filters and local drafts must never trigger network, interception or script actions.");
+    ui.back();
+    require(contains(screen_lines(ui.render(80, 24)), "[1 Live]"), "Esc from Catalog must return to Live.");
+}
+
 void test_packet_and_repeater_responsive_layout() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -892,6 +1000,7 @@ int main() {
     test_mouse_navigation_and_actions();
     test_packet_filter_controls_and_pins();
     test_packet_subsections();
+    test_packet_catalog_workflow();
     test_packet_and_repeater_responsive_layout();
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();

@@ -13,7 +13,7 @@ namespace m1tmc {
 
 using HistorySnapshotReader = std::function<PacketHistorySnapshot(std::uint64_t, const PacketHistoryFilter&)>;
 
-enum class TuiPacketView { Live, Hidden, Watchlist };
+enum class TuiPacketView { Live, Hidden, Watchlist, Catalog };
 
 class TuiModel {
 public:
@@ -34,6 +34,7 @@ public:
     void select_packet_view(TuiPacketView view);
     bool back_packet_view();
     bool packet_list_visible() const;
+    std::vector<TuiAction> packet_sections() const;
     void watch_selected_type();
     bool set_watches(std::string_view text);
     std::string watches_text() const;
@@ -71,7 +72,6 @@ private:
     std::string filter_summary() const;
     std::vector<std::string> filter_details(std::size_t width) const;
     TuiPage render_packet_types(std::size_t columns, std::size_t rows) const;
-    std::vector<TuiAction> packet_sections() const;
     std::string type_description(const PacketHistoryExclusion& type) const;
     PacketHistoryFilter display_filter() const;
     void reset_view();
