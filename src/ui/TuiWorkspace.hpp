@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/TuiTextInput.hpp"
+#include "ui/TuiPreferences.hpp"
 
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiModel.hpp"
@@ -27,6 +28,8 @@ public:
     void set_entities(EntityWorkspaceAccess access);
     void set_fingerprint(FingerprintWorkspaceAccess access);
     void set_mutations(MutationWorkspaceAccess access, std::filesystem::path script_directory);
+    void set_preferences_file(std::filesystem::path file);
+    void cancel_drag();
     void refresh();
     bool key(unsigned char value);
     void paste(unsigned char value);
@@ -58,6 +61,22 @@ private:
         int y;
         bool released = false;
     };
+    struct PaneDrag {
+        std::string view;
+        std::optional<TuiPaneSize> original;
+        ftxui::Box primary;
+        ftxui::Box secondary;
+        bool stacked;
+        int start;
+        int grab_offset;
+        bool changed = false;
+    };
+    std::string layout_key() const;
+    bool packet_colors_enabled() const;
+    void apply_preferences(TuiPage& result, std::size_t columns, std::size_t rows) const;
+    void save_preferences();
+    bool drag_mouse(const ftxui::Mouse& mouse);
+    void update_drag(const ftxui::Mouse& mouse);
     bool input_active() const;
     void select_page(Page next);
     void create_draft();
@@ -94,6 +113,10 @@ private:
     TerminalLogView log_view;
     Page page = Page::Packets;
     bool help = false;
+    bool layout_controls = false;
+    TuiPreferences preferences;
+    std::filesystem::path preferences_file;
+    std::optional<PaneDrag> pane_drag;
     std::size_t info_offset = 0;
     unsigned char filter_kind = 0;
     std::string filter_text;

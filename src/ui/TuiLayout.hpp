@@ -20,6 +20,7 @@ inline constexpr unsigned char TERMINAL_KEY_INTERRUPT = 3;
 inline constexpr unsigned char TERMINAL_KEY_QUIT = 4;
 inline constexpr unsigned char TERMINAL_KEY_FINISH = 5;
 inline constexpr unsigned char TERMINAL_KEY_FILTERS = 6;
+inline constexpr unsigned char TERMINAL_KEY_LAYOUT = 12;
 inline constexpr unsigned char TERMINAL_KEY_BACKSPACE = 8;
 inline constexpr unsigned char TERMINAL_KEY_DELETE = 127;
 inline constexpr unsigned char TERMINAL_KEY_SAVE = 19;
@@ -47,6 +48,16 @@ struct TuiTextCursor {
     bool operator==(const TuiTextCursor&) const = default;
 };
 
+enum class TuiPacketFamily { Other, Movement, Entity, Inventory, Chat, World, Connection };
+
+struct TuiPacketLabel {
+    std::size_t offset;
+    std::size_t length;
+    TuiPacketFamily family;
+};
+
+TuiPacketFamily tui_packet_family(std::string_view name);
+
 struct TuiPanel {
     std::string title;
     std::vector<std::string> lines;
@@ -58,6 +69,8 @@ struct TuiPanel {
     std::size_t first_column = 0;
     bool double_click_opens = false;
     bool text_area = false;
+    bool packet_colors = false;
+    std::vector<std::optional<TuiPacketLabel>> packet_labels;
 };
 
 struct TuiPanelArea {
@@ -72,6 +85,11 @@ struct TuiPanelArea {
 struct TuiPageAreas {
     TuiPanelArea primary;
     TuiPanelArea secondary;
+    ftxui::Box primary_frame;
+    ftxui::Box secondary_frame;
+    bool resizable = false;
+    bool stacked = false;
+    bool divider_at(int x, int y) const;
 };
 
 struct TuiPage {
@@ -81,6 +99,7 @@ struct TuiPage {
     TuiPanel secondary;
     std::size_t primary_columns = 0;
     bool stacked = false;
+    bool resizable = false;
     std::size_t primary_rows = 0;
     std::string message;
     std::string prompt;
@@ -106,6 +125,8 @@ private:
     std::vector<ftxui::Component> buttons;
     ftxui::Component controls;
 };
+
+void tui_highlight_packet(TuiPanel& panel, std::size_t row, std::string_view name);
 
 std::string terminal_text(std::string_view text, std::size_t maximum);
 std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);

@@ -253,6 +253,7 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
         return inspector.render(rows, columns);
     }
     TuiPage page;
+    page.resizable = true;
     page.title = "SAVED CAMPAIGNS | read-only";
     page.status.push_back(view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string());
     string detail = "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
@@ -297,9 +298,8 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
             + "\nDelay: " + to_string(options.delay_ms) + " ms\nResponse: " + to_string(options.response_ms) + " ms\nWrite timeout: " + to_string(options.write_timeout_ms)
             + " ms\n\nTo apply these settings, open a draft's mutation preview and press l. Generate a new preview with g before starting a campaign.\n";
     }
-    const size_t detail_columns = std::max(size_t{1}, columns - columns / 3 - 2);
     page.secondary.title = "Saved result details";
-    page.secondary.lines = wrap_terminal_lines(detail, detail_columns);
+    page.secondary.lines = wrap_terminal_lines(detail, 4096);
     page.secondary.offset = detail_offset;
     page.primary_columns = columns / 3;
     if (page.primary.lines.empty() && view != View::Files) {

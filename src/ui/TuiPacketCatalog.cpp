@@ -174,6 +174,7 @@ string TuiPacketCatalog::protocol_text() const {
 
 TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<string>& connection_status) const {
     TuiPage page;
+    page.resizable = true;
     page.title = "Packets | Catalog";
     page.status = connection_status;
     const auto definition = protocol ? get_protocol_definition(*protocol) : nullptr;
@@ -187,6 +188,7 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     }
     for (const auto index : matches) {
         page.primary.lines.push_back(entry_label(entries[index]));
+        tui_highlight_packet(page.primary, page.primary.lines.size() - 1, entries[index].name);
     }
     if (matches.empty()) {
         page.primary.lines = {entries.empty() ? "No catalog for this protocol." : "No packet types match. Use a to clear filters."};
@@ -223,11 +225,7 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     page.stacked = columns < 110;
     page.primary_columns = columns * 45 / 100;
     page.secondary.title = "Packet type and structure";
-    const size_t width = max(size_t{1}, (page.stacked ? columns : columns - page.primary_columns) - 2);
-    for (const auto& line : detail) {
-        const auto wrapped = wrap_terminal_lines(line, width);
-        page.secondary.lines.insert(page.secondary.lines.end(), wrapped.begin(), wrapped.end());
-    }
+    page.secondary.lines = detail;
     page.secondary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {"Reference only | Drafts stay local; sending still requires confirmation"};

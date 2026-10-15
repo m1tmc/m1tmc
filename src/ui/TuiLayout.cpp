@@ -62,6 +62,18 @@ constexpr int MOUSE_WHEEL_FLAG = 0x40;
 constexpr int MOUSE_WHEEL_DIRECTION_FLAG = 0x01;
 const auto ACCENT = Color::CyanLight;
 
+Color packet_color(TuiPacketFamily family) {
+    switch (family) {
+        case TuiPacketFamily::Movement: return Color::CyanLight;
+        case TuiPacketFamily::Entity: return Color::MagentaLight;
+        case TuiPacketFamily::Inventory: return Color::GreenLight;
+        case TuiPacketFamily::Chat: return Color::YellowLight;
+        case TuiPacketFamily::World: return Color::BlueLight;
+        case TuiPacketFamily::Connection: return Color::GrayLight;
+        default: return Color::Default;
+    }
+}
+
 Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area) {
     const bool text_area = panel.text_area || panel.caret.has_value();
     const size_t width = text_area ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
@@ -91,7 +103,15 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     }
     Elements content;
     for (size_t row = first; row < lines.size() && row - first < visible; ++row) {
-        auto line = text(terminal_text(lines[row], width));
+        const auto contents = terminal_text(lines[row], width);
+        auto line = text(contents);
+        if (panel.packet_colors && !panel.wrap && !text_area && (!panel.selected || row != *panel.selected) && row < panel.packet_labels.size() && panel.packet_labels[row]) {
+            const auto& label = *panel.packet_labels[row];
+            if (label.family != TuiPacketFamily::Other && label.offset < contents.size()) {
+                const size_t length = min(label.length, contents.size() - label.offset);
+                line = hbox({text(contents.substr(0, label.offset)), text(contents.substr(label.offset, length)) | color(packet_color(label.family)), text(contents.substr(label.offset + length))});
+            }
+        }
         if (panel.selected && row == *panel.selected && !text_area) {
             line = line | bold | inverted;
         }
@@ -115,6 +135,16 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     return window(title, body) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
 }
 
+}
+
+bool TuiPageAreas::divider_at(int x, int y) const {
+    if (!resizable) {
+        return false;
+    }
+    if (stacked) {
+        return x > primary_frame.x_min && x < primary_frame.x_max && y >= primary_frame.y_max && y <= secondary_frame.y_min;
+    }
+    return y > primary_frame.y_min && y < primary_frame.y_max && x >= primary_frame.x_max && x <= secondary_frame.x_min;
 }
 
 optional<size_t> TuiPanelArea::row_at(int x, int y) const {
@@ -247,6 +277,10 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
     }
     const size_t panel_rows = tui_panel_rows(page, rows);
     const bool split = !page.secondary.title.empty() || !page.secondary.lines.empty();
+    if (areas) {
+        areas->resizable = split && page.resizable;
+        areas->stacked = page.stacked;
+    }
     if (split && page.stacked) {
         size_t primary_rows = page.primary_rows;
         if (primary_rows == 0) {
@@ -254,15 +288,26 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
         }
         primary_rows = std::clamp(primary_rows, size_t{1}, std::max(size_t{1}, panel_rows - 1));
         auto primary = panel_view(page.primary, columns, primary_rows, primary_area) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(primary_rows + PANEL_BORDER_ROWS));
-        content.push_back(vbox({primary, panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows), secondary_area)}) | flex);
+        auto secondary = panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows), secondary_area);
+        if (areas) {
+            primary = primary | reflect(areas->primary_frame);
+            secondary = secondary | reflect(areas->secondary_frame);
+        }
+        content.push_back(vbox({primary, secondary}) | flex);
     } else if (split) {
         size_t primary_columns = page.primary_columns;
         if (primary_columns == 0) {
             primary_columns = columns / 2;
         }
-        primary_columns = min(primary_columns, columns / 2 + columns / 4);
-        content.push_back(hbox({panel_view(page.primary, primary_columns, panel_rows, primary_area),
-            panel_view(page.secondary, columns - primary_columns, panel_rows, secondary_area)}) | flex);
+        const size_t minimum_columns = min(size_t{24}, columns / 2);
+        primary_columns = std::clamp(primary_columns, minimum_columns, columns - minimum_columns);
+        auto primary = panel_view(page.primary, primary_columns, panel_rows, primary_area);
+        auto secondary = panel_view(page.secondary, columns - primary_columns, panel_rows, secondary_area);
+        if (areas) {
+            primary = primary | reflect(areas->primary_frame);
+            secondary = secondary | reflect(areas->secondary_frame);
+        }
+        content.push_back(hbox({primary, secondary}) | flex);
     } else {
         content.push_back(panel_view(page.primary, columns, panel_rows, primary_area) | flex);
     }

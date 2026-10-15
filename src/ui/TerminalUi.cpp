@@ -80,6 +80,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     void reset_workspaces() {
         workspace = make_unique<TuiWorkspace>(sessions, history, drafts, status, interception, scripts, logs);
+        workspace->set_preferences_file(default_tui_preferences_path());
         workspace_refresh = {};
         workspace->set_entities(entities);
         workspace->set_fingerprint(fingerprints);
@@ -201,16 +202,27 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         } else if (escape_sequence == "\x1b[201~") {
             pasting = false;
         } else if (!pasting && connection && escape_sequence == "\x1b[21~") {
+            if (workspace) {
+                workspace->cancel_drag();
+            }
             connection->home();
         } else if (!pasting && connection && escape_sequence == "\x1b[23~") {
+            if (workspace) {
+                workspace->cancel_drag();
+            }
             connection->configure();
         } else if (!pasting && connection && escape_sequence == "\x1b[24~") {
+            if (workspace) {
+                workspace->cancel_drag();
+            }
             connection->stop();
         } else if (!pasting && escape_sequence.starts_with("\x1b[<")) {
             if (connection) {
                 connection->escape(escape_sequence);
                 if (connection->workspace_visible()) {
                     workspace->mouse(escape_sequence, TuiConnection::NAVIGATION_ROWS);
+                } else if (workspace) {
+                    workspace->cancel_drag();
                 }
             } else if (view.escape) {
                 view.escape(escape_sequence);

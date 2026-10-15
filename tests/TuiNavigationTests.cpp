@@ -676,6 +676,136 @@ void test_packet_catalog_workflow() {
     require(contains(screen_lines(ui.render(80, 24)), "[1 Live]"), "Esc from Catalog must return to Live.");
 }
 
+struct PaneDivider {
+    int x;
+    int y;
+    bool stacked;
+};
+
+PaneDivider pane_divider(const string& frame) {
+    const auto lines = screen_lines(frame);
+    bool primary = false;
+    for (size_t row = 0; row < lines.size(); ++row) {
+        if (lines[row].contains("╭")) {
+            primary = true;
+            if (lines[row].contains("╮╭")) {
+                const auto end = lines[row].find("╮");
+                return {static_cast<int>(screen_width(lines[row].substr(0, end))), static_cast<int>(row + 1), false};
+            }
+        }
+        if (primary && lines[row].contains("╰")) {
+            return {10, static_cast<int>(row), true};
+        }
+    }
+    throw std::runtime_error("Could not locate a pane divider: " + frame);
+}
+
+string pointer(int flags, int x, int y, bool released = false) {
+    return "\x1b[<" + std::to_string(flags) + ';' + std::to_string(x + 1) + ';' + std::to_string(y + 1) + (released ? 'm' : 'M');
+}
+
+void drag_divider(TuiWorkspace& ui, const PaneDivider& divider, int distance, bool release = true) {
+    ui.mouse(pointer(0, divider.x, divider.y));
+    ui.mouse(pointer(32, divider.x + (divider.stacked ? 0 : distance), divider.y + (divider.stacked ? distance : 0)));
+    if (release) {
+        ui.mouse(pointer(0, divider.x + (divider.stacked ? 0 : distance), divider.y + (divider.stacked ? distance : 0), true));
+    }
+}
+
+void test_pane_dragging_and_preferences() {
+    Fixture fixture;
+    fixture.history.record(packet(2, 1));
+    fixture.history.record(packet(3, 2));
+    FileDirectory directory;
+    const auto preferences_file = directory.root / "workbench.json";
+    auto ui = fixture.workspace();
+    ui.set_preferences_file(preferences_file);
+    ui.refresh();
+    auto frame = ui.render(120, 40);
+    const auto original = pane_divider(frame);
+    require(!original.stacked, "Wide packet panes must expose a vertical divider.");
+    drag_divider(ui, original, 18, false);
+    require(!std::filesystem::exists(preferences_file), "Dragging must not write preferences before release.");
+    ui.mouse(pointer(0, original.x + 18, original.y, true));
+    frame = ui.render(120, 40);
+    const auto wide = pane_divider(frame);
+    require(wide.x >= original.x + 15 && contains(screen_lines(frame), "Following live traffic"), "A divider drag must resize the panes without pausing or selecting traffic.");
+    const auto saved = m1tmc::load_tui_preferences(preferences_file);
+    require(saved && saved->panes.at("packets.live").width_percent.has_value(), "Releasing the divider must persist this view's width proportion.");
+    drag_divider(ui, wide, -10, false);
+    ui.key(27);
+    require(pane_divider(ui.render(120, 40)).x == wide.x && m1tmc::load_tui_preferences(preferences_file) == *saved, "Esc must restore an unfinished drag without navigating or saving it.");
+    ui.mouse(pointer(4, wide.x, wide.y));
+    ui.mouse(pointer(36, wide.x - 10, wide.y));
+    ui.mouse(pointer(4, wide.x - 10, wide.y, true));
+    require(pane_divider(ui.render(120, 40)).x == wide.x, "Shift selection gestures on a border must not start pane resizing.");
+    drag_divider(ui, wide, 30);
+    frame = ui.render(120, 40);
+    require(pane_divider(frame).x <= 95, "Dragging toward the edge must preserve the other pane's minimum width.");
+    ui.key('4');
+    frame = ui.render(120, 40);
+    const auto catalog = pane_divider(frame);
+    require(catalog.x == original.x, "Catalog must keep its own width rather than inherit Live's drag.");
+    drag_divider(ui, catalog, -12);
+    const auto catalog_size = m1tmc::load_tui_preferences(preferences_file)->panes.at("packets.catalog");
+    ui.key('1');
+    frame = ui.render(80, 24);
+    const auto narrow = pane_divider(frame);
+    require(narrow.stacked, "Narrow packet views must resize their horizontal divider.");
+    drag_divider(ui, narrow, 1);
+    frame = ui.render(80, 24);
+    require(pane_divider(frame).y == narrow.y + 1, "A one-row divider drag must change stacked panes by exactly one row despite percentage rounding.");
+    const auto orientations = m1tmc::load_tui_preferences(preferences_file);
+    require(orientations && orientations->panes.at("packets.live").width_percent && orientations->panes.at("packets.live").height_percent, "Width and height preferences must coexist for the same view.");
+    frame = ui.render(120, 40);
+    const auto restored_wide = pane_divider(frame);
+    drag_divider(ui, restored_wide, -8, false);
+    ui.render(80, 24);
+    require(m1tmc::load_tui_preferences(preferences_file) == *orientations, "A terminal resize must cancel an unfinished drag without saving it.");
+    frame = ui.render(120, 40);
+    require(pane_divider(frame).x == restored_wide.x, "Returning to a wide terminal must restore the saved width proportion.");
+    auto reloaded = fixture.workspace();
+    reloaded.set_preferences_file(preferences_file);
+    reloaded.refresh();
+    require(pane_divider(reloaded.render(120, 40)).x == restored_wide.x, "A new workbench must reload saved pane proportions.");
+    frame = ui.render(120, 40);
+    click(ui, frame, "Ctrl+L Layout");
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Layout controls") && contains(screen_lines(frame), "r Reset pane sizes"), "Layout reset and color controls must be available by mouse.");
+    click(ui, frame, "r Reset pane sizes");
+    frame = ui.render(120, 40);
+    require(pane_divider(frame).x == original.x, "Reset must restore the current view's default pane width.");
+    ui.key('?');
+    ui.back();
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Layout controls"), "Esc from help must restore open layout controls first.");
+    click(ui, frame, contains(screen_lines(frame), "c Packet colors: on") ? "c Packet colors: on" : "c Packet colors: off");
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "c Packet colors: off"), "The packet color toggle must show its current state.");
+    const auto reset = m1tmc::load_tui_preferences(preferences_file);
+    require(reset && !reset->packet_colors && !reset->panes.contains("packets.live") && reset->panes.at("packets.catalog") == catalog_size, "Reset and color changes must persist while preserving other views' proportions.");
+    ui.back();
+    frame = ui.render(120, 40);
+    require(!contains(screen_lines(frame), "Layout controls") && contains(screen_lines(frame), "[1 Live]"), "Esc must close layout controls before leaving the current view.");
+    const auto before = pane_divider(frame);
+    drag_divider(ui, before, 8, false);
+    ui.escape(keys[1]);
+    ui.escape(keys[0]);
+    require(pane_divider(ui.render(120, 40)).x == original.x, "Switching workspaces must cancel an active drag without leaking its temporary size.");
+    frame = ui.render(120, 40, 2);
+    const auto shifted = pane_divider(frame);
+    ui.mouse(pointer(0, shifted.x, shifted.y + 2), 2);
+    ui.mouse(pointer(32, shifted.x + 8, shifted.y + 2), 2);
+    ui.key(27);
+    require(pane_divider(ui.render(120, 40, 2)).x == shifted.x, "Divider hit testing must subtract the outer Home/Workbench navigation rows.");
+    frame = ui.render(120, 40);
+    const auto edge = pane_divider(frame);
+    drag_divider(ui, edge, 8, false);
+    ui.mouse(pointer(32, 1000, edge.y));
+    require(pane_divider(ui.render(120, 40)).x == edge.x, "Moving outside the rendered terminal must cancel divider capture and restore its original size.");
+    require(fixture.drafts.snapshot().empty() && fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0, "Presentation changes must not create drafts or trigger network actions.");
+}
+
 void test_packet_and_repeater_responsive_layout() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -1001,6 +1131,7 @@ int main() {
     test_packet_filter_controls_and_pins();
     test_packet_subsections();
     test_packet_catalog_workflow();
+    test_pane_dragging_and_preferences();
     test_packet_and_repeater_responsive_layout();
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();

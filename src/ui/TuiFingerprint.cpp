@@ -915,6 +915,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
         return page;
     }
     TuiPage page;
+    page.resizable = true;
     page.title = "FINGERPRINT " + view_name() + snapshot_label();
     page.status.push_back("Passive evidence | channels alone do not prove plugin installation");
     string source = "All retained sessions";
@@ -960,6 +961,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
 
 TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     TuiPage page;
+    page.resizable = true;
     page.title = "FINGERPRINT COMPARISON | READ-ONLY SNAPSHOTS";
     page.status.push_back("Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) + " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence");
     page.status.push_back("Before target: " + escaped_value(comparison->before.target) + " | After target: " + escaped_value(comparison->after.target));

@@ -541,6 +541,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         return page;
     }
     TuiPage page;
+    page.resizable = true;
     page.title = string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
     page.status.push_back("Received originals only | injected sends excluded");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;

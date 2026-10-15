@@ -177,6 +177,8 @@ add_library(m1tmc_ui STATIC
     src/ui/TuiInterception.cpp
     src/ui/TuiModel.cpp
     src/ui/TuiMutations.cpp
+    src/ui/TuiPacketStyle.cpp
+    src/ui/TuiPreferences.cpp
     src/ui/TuiPacketCatalog.cpp
     src/ui/TuiRepeater.cpp
     src/ui/TuiScripts.cpp
@@ -204,6 +206,7 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND m1tmc_${name})
     endfunction()
 
+    m1tmc_add_test(tui_presentation_tests tests/TuiPresentationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_catalog_tests tests/PacketCatalogTests.cpp m1tmc_core)
     m1tmc_add_test(packet_mutation_tests tests/PacketMutationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_campaign_tests tests/PacketCampaignTests.cpp m1tmc_ui)

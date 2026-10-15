@@ -9,7 +9,7 @@ vector<string> TuiWorkspace::help_lines() const {
     vector<string> lines{
         "Esc cancels active input; otherwise it goes back.",
         "? closes help. q or Ctrl+D quits; Ctrl+C stops the proxy.",
-        "Mouse: click data rows to select; wheel scrolls the pane under the pointer.",
+        "Mouse: click rows; wheel scrolls; drag pane borders. Ctrl+L: layout/colors.",
         "{ / } scroll details without changing the selected packet or field.",
         ""
     };
@@ -176,6 +176,13 @@ vector<string> TuiWorkspace::help_lines() const {
                 break;
         }
     }
+    lines.insert(lines.end(), {
+        "",
+        "Ctrl+L: layout controls, reset pane sizes, and toggle packet-family colors.",
+        "Release a divider to save this view's width or height proportion.",
+        "Esc, keys, workspace switches and terminal resize cancel an active drag.",
+        "NO_COLOR disables packet-family colors; names and directions remain explicit."
+    });
     return lines;
 }
 

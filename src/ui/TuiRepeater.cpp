@@ -400,6 +400,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         return document.render(rows, columns);
     }
     TuiPage page;
+    page.resizable = true;
     page.title = "Repeater | " + to_string(workspace.drafts.size()) + "/32 temporary drafts";
     page.status = connection_status.empty() ? vector<string>{"Session " + (session ? to_string(*session) : "none")} : connection_status;
     page.primary.title = "Local drafts";
@@ -413,6 +414,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         }
         const string state = item.packet.payload == item.original_payload ? (item.source_sequence == 0 ? "template" : "original") : "edited";
         page.primary.lines.push_back(to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
+        tui_highlight_packet(page.primary, index, packet_name(item.packet, item.context));
         if (selected == item.id) {
             page.primary.selected = index;
         }
@@ -424,8 +426,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     const auto* draft = selected_draft();
     if (draft) {
         page.status.push_back(describe_send(draft->id));
-        const size_t detail_columns = std::max(size_t{1}, (page.stacked ? columns : columns - page.primary_columns) - 2);
-        page.secondary.lines = wrap_terminal_lines(describe_draft(*draft), detail_columns);
+        page.secondary.lines = wrap_terminal_lines(describe_draft(*draft), 4096);
     } else {
         page.primary.lines = {"No drafts in this session."};
         page.primary.selectable = false;

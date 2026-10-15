@@ -68,10 +68,10 @@ private:
 
     const SessionSnapshot* find_session(std::uint64_t number) const;
     std::string packet_row(const PacketHistoryEntry& entry, bool current) const;
-    std::vector<std::string> packet_details(std::size_t width) const;
+    std::vector<std::string> packet_details() const;
     std::string filter_summary() const;
-    std::vector<std::string> filter_details(std::size_t width) const;
-    TuiPage render_packet_types(std::size_t columns, std::size_t rows) const;
+    std::vector<std::string> filter_details() const;
+    TuiPage render_packet_types(std::size_t rows) const;
     std::string type_description(const PacketHistoryExclusion& type) const;
     PacketHistoryFilter display_filter() const;
     void reset_view();

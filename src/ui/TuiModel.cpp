@@ -588,7 +588,7 @@ string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current) const
     return row;
 }
 
-vector<string> TuiModel::packet_details(size_t width) const {
+vector<string> TuiModel::packet_details() const {
     if (history.entries.empty()) {
         const auto* current = session ? find_session(*session) : nullptr;
         if (!current) {
@@ -615,7 +615,7 @@ vector<string> TuiModel::packet_details(size_t width) const {
     vector<string> detail;
     detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
     detail.push_back(to_string(entry.packet.payload.size()) + " bytes | " + (entry.injected ? "Injected packet" : "Received traffic") + " | to " + (entry.context.direction == PacketDirection::ClientToServer ? "server" : "client"));
-    const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), width);
+    const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), 4096);
     detail.insert(detail.end(), fields.begin(), fields.end());
     return detail;
 }
@@ -650,7 +650,7 @@ string TuiModel::filter_summary() const {
     return summary;
 }
 
-vector<string> TuiModel::filter_details(size_t width) const {
+vector<string> TuiModel::filter_details() const {
     ostringstream detail;
     detail << "Name contains: " << (filter.name.empty() ? "any name" : filter.name) << '\n';
     detail << "Packet ID: " << (filter.identifier ? identifier_text(*filter.identifier) : "any ID") << '\n';
@@ -668,7 +668,7 @@ vector<string> TuiModel::filter_details(size_t width) const {
     detail << "The live list shows at most 100 packets / 1 MiB from the newest matching entries.\n";
     detail << "c2s means client to server; s2c means server to client.\nHidden types affect Live only. IDs accept values such as c2s:0x34 or s2c:0x26.\n";
     detail << "Blank name, ID, size or hidden-types input clears that filter.\nUse the buttons below; Ctrl+F or Esc returns to packet details.";
-    return wrap_terminal_lines(detail.str(), width);
+    return wrap_terminal_lines(detail.str(), 4096);
 }
 
 string TuiModel::type_description(const PacketHistoryExclusion& type) const {
@@ -691,10 +691,11 @@ vector<TuiAction> TuiModel::packet_sections() const {
     return {{"1 Live", '1', true, packet_view == TuiPacketView::Live}, {"2 Hidden", '2', true, packet_view == TuiPacketView::Hidden}, {"3 Watchlist", '3', true, packet_view == TuiPacketView::Watchlist}, {"4 Catalog", '4', true, packet_view == TuiPacketView::Catalog}};
 }
 
-TuiPage TuiModel::render_packet_types(size_t columns, size_t rows) const {
+TuiPage TuiModel::render_packet_types(size_t rows) const {
     const bool hidden = packet_view == TuiPacketView::Hidden;
     const auto& types = hidden ? filter.excluded : watches;
     TuiPage page;
+    page.resizable = true;
     page.title = hidden ? "Packets | Hidden types" : "Packets | Watchlist";
     page.status = connection_status();
     page.status.push_back("Play type rules | Shared across sessions | Kept until this workbench closes");
@@ -707,12 +708,15 @@ TuiPage TuiModel::render_packet_types(size_t columns, size_t rows) const {
     }
     for (size_t index = 0; index < types.size(); ++index) {
         page.primary.lines.push_back(string(index == selected_type ? "> " : "  ") + type_description(types[index]));
+        const auto current = session ? find_session(*session) : nullptr;
+        if (types[index].direction && current && current->protocol) {
+            tui_highlight_packet(page.primary, index, packet_name({types[index].identifier, {}}, {*current->protocol, ProtocolState::Play, *types[index].direction}));
+        }
     }
     if (types.empty()) {
         page.primary.lines = {hidden ? "No hidden packet types." : "No watched packet types."};
     }
     page.secondary.title = hidden ? "Hidden type controls" : "Watchlist controls";
-    const size_t width = std::max(size_t{1}, columns - 2);
     string detail;
     if (selected_type < types.size()) {
         detail = type_description(types[selected_type]) + "\n\n";
@@ -720,7 +724,7 @@ TuiPage TuiModel::render_packet_types(size_t columns, size_t rows) const {
     detail += hidden ? "These types are excluded from Live only. This is a rule list, not a stream of hidden packets.\n\nr restores the selected type; c restores all. Other Live filters still apply.\nHidden types remain available in Watchlist and pinned packets."
         : "Select a type and press Enter to follow its retained traffic. Hidden types and Live filters do not restrict watched traffic.\n\nFrom Live, w adds the selected packet type. W edits the type list directly.\nr removes the selected type; c clears the watchlist.\nWatching uses the existing bounded history, not a separate capture buffer.";
     detail += "\n\nx edits hidden types; W edits watched types. IDs can be qualified as c2s:0x34 or s2c:0x26; bare IDs match both directions.\n\nRules use Play packet IDs for the selected session's protocol. Names are unknown without a known protocol.\nNo forwarding, interception or file capture settings are changed.";
-    page.secondary.lines = wrap_terminal_lines(detail, width);
+    page.secondary.lines = wrap_terminal_lines(detail, 4096);
     page.secondary.offset = detail_offset;
     page.stacked = true;
     page.message = message;
@@ -733,9 +737,10 @@ TuiPage TuiModel::render_packet_types(size_t columns, size_t rows) const {
 
 TuiPage TuiModel::render(size_t columns, size_t rows) const {
     if (!packet_list_visible()) {
-        return render_packet_types(columns, rows);
+        return render_packet_types(rows);
     }
     TuiPage page;
+    page.resizable = true;
     page.sections = packet_sections();
     page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots" : paused ? "Packets | View paused; traffic continues" : "Packets | Following live traffic";
     if (!session) {
@@ -758,6 +763,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.primary.selected = selected;
     for (size_t index = 0; index < history.entries.size(); ++index) {
         page.primary.lines.push_back(packet_row(history.entries[index], index == selected));
+        tui_highlight_packet(page.primary, index, packet_name(history.entries[index].packet, history.entries[index].context));
     }
     if (history.entries.empty()) {
         page.primary.lines = {bookmarks_only ? "No matching pins." : "No packets in this view."};
@@ -766,9 +772,8 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     }
     page.stacked = columns < 110;
     page.primary_columns = columns * 45 / 100;
-    const size_t detail_columns = std::max(size_t{1}, (page.stacked ? columns : columns - page.primary_columns) - 2);
     page.secondary.title = filters_visible ? "Display filters" : "Packet details";
-    page.secondary.lines = filters_visible ? filter_details(detail_columns) : packet_details(detail_columns);
+    page.secondary.lines = filters_visible ? filter_details() : packet_details();
     page.secondary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {bookmarks_only ? "Pins stay in memory until unpinned or their session closes." : "c2s: client to server | s2c: server to client | * injected packet", "Tab changes session | [ ] scroll details | F8 retention and capture status"};

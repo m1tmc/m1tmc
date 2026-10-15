@@ -51,6 +51,135 @@ TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history
     build_controls();
 }
 
+void TuiWorkspace::set_preferences_file(std::filesystem::path file) {
+    cancel_drag();
+    preferences_file = move(file);
+    const auto loaded = load_tui_preferences(preferences_file);
+    preferences = loaded ? *loaded : TuiPreferences{};
+    if (!loaded) {
+        notice = loaded.error() + " Using defaults.";
+    }
+    view_dirty = true;
+}
+
+string TuiWorkspace::layout_key() const {
+    if (page == Page::Packets) {
+        if (model.packet_view == TuiPacketView::Catalog) {
+            return "packets.catalog";
+        }
+        if (model.packet_view == TuiPacketView::Hidden) {
+            return "packets.hidden";
+        }
+        if (model.packet_view == TuiPacketView::Watchlist) {
+            return model.packet_list_visible() ? "packets.watched" : "packets.watchlist";
+        }
+        if (model.bookmarks_only) {
+            return "packets.pins";
+        }
+        return model.filters_visible ? "packets.filters" : "packets.live";
+    }
+    constexpr array<string_view, 9> names{"packets.live", "repeater", "intercept", "scripts", "entities", "server", "logs", "status", "runs"};
+    return string(names[static_cast<size_t>(page)]);
+}
+
+bool TuiWorkspace::packet_colors_enabled() const {
+    const char* no_color = std::getenv("NO_COLOR");
+    return preferences.packet_colors && (!no_color || !*no_color);
+}
+
+void TuiWorkspace::save_preferences() {
+    if (preferences_file.empty()) {
+        return;
+    }
+    const auto saved = save_tui_preferences(preferences_file, preferences);
+    if (!saved) {
+        notice = "Using preferences for this workbench; save failed: " + saved.error();
+    }
+}
+
+void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t rows) const {
+    result.primary.packet_colors = packet_colors_enabled();
+    result.resizable = result.resizable && !help && !input_active() && !mutations.visible && !inspector.visible
+        && !result.primary.text_area && !result.primary.caret && !result.secondary.title.empty();
+    if (!result.resizable) {
+        return;
+    }
+    const auto found = preferences.panes.find(layout_key());
+    if (found == preferences.panes.end()) {
+        return;
+    }
+    const auto& size = found->second;
+    if (result.stacked && size.height_percent) {
+        result.primary_rows = std::max(size_t{1}, tui_panel_rows(result, rows) * *size.height_percent / 100);
+    } else if (!result.stacked && size.width_percent) {
+        result.primary_columns = columns * *size.width_percent / 100;
+    }
+}
+
+void TuiWorkspace::cancel_drag() {
+    if (!pane_drag) {
+        return;
+    }
+    if (pane_drag->original) {
+        preferences.panes[pane_drag->view] = *pane_drag->original;
+    } else {
+        preferences.panes.erase(pane_drag->view);
+    }
+    pane_drag.reset();
+    view_dirty = true;
+}
+
+void TuiWorkspace::update_drag(const Mouse& mouse) {
+    auto& drag = *pane_drag;
+    const int coordinate = drag.stacked ? mouse.y : mouse.x;
+    if (!drag.changed && coordinate == drag.start) {
+        return;
+    }
+    const int total = drag.stacked ? drag.secondary.y_max - drag.primary.y_min + 1 - 4 : drag.secondary.x_max - drag.primary.x_min + 1;
+    if (total < (drag.stacked ? 2 : 48)) {
+        return;
+    }
+    const int first = drag.stacked ? coordinate - drag.grab_offset - drag.primary.y_min - 1 : coordinate - drag.grab_offset - drag.primary.x_min + 1;
+    const int minimum = drag.stacked ? 1 : 24;
+    const int clamped = std::clamp(first, minimum, total - minimum);
+    const auto percent = static_cast<size_t>(std::clamp((clamped * 100 + total - 1) / total, 10, 90));
+    auto& size = preferences.panes[drag.view];
+    (drag.stacked ? size.height_percent : size.width_percent) = percent;
+    drag.changed = true;
+    view_dirty = true;
+}
+
+bool TuiWorkspace::drag_mouse(const Mouse& mouse) {
+    const bool modified = mouse.shift || mouse.meta || mouse.control;
+    if (pane_drag) {
+        if (modified || mouse.x < 0 || mouse.y < 0 || mouse.button != Mouse::Left
+            || (mouse.motion != Mouse::Moved && mouse.motion != Mouse::Released)) {
+            cancel_drag();
+            return true;
+        }
+        update_drag(mouse);
+        if (mouse.motion == Mouse::Released) {
+            const bool changed = pane_drag->changed;
+            pane_drag.reset();
+            if (changed) {
+                save_preferences();
+            }
+        }
+        return true;
+    }
+    if (!modified && mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed && !view_dirty && !input_active() && areas.divider_at(mouse.x, mouse.y)) {
+        const auto name = layout_key();
+        const auto found = preferences.panes.find(name);
+        const auto original = found == preferences.panes.end() ? std::optional<TuiPaneSize>{} : std::optional<TuiPaneSize>{found->second};
+        const int coordinate = areas.stacked ? mouse.y : mouse.x;
+        const int edge = areas.stacked ? areas.primary_frame.y_max : areas.primary_frame.x_max;
+        pane_drag = PaneDrag{name, original, areas.primary_frame, areas.secondary_frame, areas.stacked, coordinate, coordinate - edge};
+        file_click.reset();
+        return true;
+    }
+    return false;
+}
+
 void TuiWorkspace::set_entities(EntityWorkspaceAccess access) {
     view_dirty = true;
     entities = TuiEntities(move(access));
@@ -105,6 +234,8 @@ bool TuiWorkspace::input_active() const {
 }
 
 void TuiWorkspace::select_page(Page next) {
+    cancel_drag();
+    layout_controls = false;
     file_click.reset();
     view_dirty = true;
     if (input_active()) {
@@ -169,6 +300,16 @@ void TuiWorkspace::select_page(Page next) {
 }
 
 void TuiWorkspace::back() {
+    if (pane_drag) {
+        cancel_drag();
+        return;
+    }
+    if (layout_controls && !help) {
+        layout_controls = false;
+        notice.clear();
+        view_dirty = true;
+        return;
+    }
     file_click.reset();
     view_dirty = true;
     notice.clear();
@@ -237,6 +378,7 @@ void TuiWorkspace::back() {
 }
 
 void TuiWorkspace::navigate(int offset) {
+    cancel_drag();
     file_click.reset();
     view_dirty = true;
     if (input_active()) {
@@ -289,6 +431,7 @@ void TuiWorkspace::navigate(int offset) {
 }
 
 void TuiWorkspace::escape(string_view sequence) {
+    cancel_drag();
     file_click.reset();
     view_dirty = true;
     constexpr array<string_view, 9> function_keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
@@ -353,6 +496,7 @@ void TuiWorkspace::escape(string_view sequence) {
 }
 
 void TuiWorkspace::paste(unsigned char value) {
+    cancel_drag();
     file_click.reset();
     view_dirty = true;
     if (mutations.visible) {
@@ -751,6 +895,12 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
 }
 
 bool TuiWorkspace::key(unsigned char value) {
+    if (pane_drag) {
+        cancel_drag();
+        if (value == TERMINAL_KEY_ESCAPE) {
+            return false;
+        }
+    }
     file_click.reset();
     view_dirty = true;
     if (value == TERMINAL_KEY_QUIT) {
@@ -763,6 +913,28 @@ bool TuiWorkspace::key(unsigned char value) {
     notice.clear();
     if (input_active()) {
         edit_active_input(value);
+        return false;
+    }
+    if (value == TERMINAL_KEY_LAYOUT && !help && !inspector.visible && !mutations.visible) {
+        layout_controls = !layout_controls;
+        return false;
+    }
+    if (layout_controls && !help) {
+        if (value == 'q') {
+            return true;
+        }
+        if (value == 'r') {
+            preferences.panes.erase(layout_key());
+            notice = "Default proportions restored for this view.";
+            save_preferences();
+        } else if (value == 'c') {
+            preferences.packet_colors = !preferences.packet_colors;
+            notice = packet_colors_enabled() ? "Packet-family colors enabled." : "Packet-family colors disabled (preference or NO_COLOR).";
+            save_preferences();
+        } else if (value == '?') {
+            help = true;
+            info_offset = 0;
+        }
         return false;
     }
     if (value == '{' || value == '}') {
@@ -907,6 +1079,15 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
         result.sections.clear();
     }
+    const bool layout_available = !help && !input_active() && !mutations.visible && !inspector.visible;
+    if (layout_controls && layout_available) {
+        result.title += " | Layout controls";
+        result.sections.clear();
+        result.actions = {{"r Reset pane sizes", 'r', result.resizable && !result.secondary.title.empty()}, {packet_colors_enabled() ? "c Packet colors: on" : "c Packet colors: off", 'c'}, {"Ctrl+L Done", TERMINAL_KEY_LAYOUT}};
+        result.shortcuts = {"Drag the pane border | Release saves | Esc cancels an active drag",
+            "Movement cyan | Entities magenta | Inventory green | Chat yellow | World blue",
+            "Connection gray | NO_COLOR disables packet colors | Esc closes controls"};
+    }
     if (!notice.empty()) {
         result.message = notice;
     }
@@ -922,6 +1103,10 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     if (!help && !input_active() && page != Page::Status) {
         result.actions.push_back({"? Help", '?'});
     }
+    if (layout_available && !layout_controls) {
+        result.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
+    }
+    apply_preferences(result, columns, rows);
     return result;
 }
 
@@ -998,17 +1183,20 @@ Element TuiWorkspace::screen_view() {
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     drawable = false;
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
+        cancel_drag();
         file_click.reset();
         return "m1tmc: terminal must be at least 80 columns x 24 rows.\r\nResize the terminal, or press Ctrl+D to quit.";
     }
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     rows = min(rows, MAXIMUM_TERMINAL_ROWS);
     if (top_rows >= rows) {
+        cancel_drag();
         file_click.reset();
         return "Resize the terminal to show the Workbench.";
     }
     rows -= top_rows;
     if (render_columns != columns || render_rows != rows) {
+        cancel_drag();
         file_click.reset();
         view_dirty = true;
         render_columns = columns;
@@ -1099,7 +1287,11 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     }
     auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows, top_rows);
     if (!mouse) {
+        cancel_drag();
         file_click.reset();
+        return;
+    }
+    if (drag_mouse(*mouse)) {
         return;
     }
     const bool plain_click = mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->shift && !mouse->meta && !mouse->control;
