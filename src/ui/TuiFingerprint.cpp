@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <set>
 #include <sstream>
@@ -14,12 +15,14 @@
 namespace m1tmc {
 
 using nlohmann::json;
+using std::array;
 using std::clamp;
 using std::getline;
 using std::istringstream;
 using std::min;
 using std::move;
 using std::optional;
+using std::pair;
 using std::set;
 using std::size_t;
 using std::string;
@@ -62,13 +65,60 @@ bool same_finding(const FingerprintFinding& left, const FingerprintFinding& righ
 }
 
 int finding_order(FingerprintFindingKind kind) {
-    if (kind == FingerprintFindingKind::Inferred) {
+    if (kind == FingerprintFindingKind::Conflict) {
         return 0;
     }
-    if (kind == FingerprintFindingKind::Conflict) {
+    if (kind == FingerprintFindingKind::Observed) {
         return 1;
     }
     return kind == FingerprintFindingKind::Advertised ? 2 : 3;
+}
+
+string field_label(string_view key) {
+    constexpr array<pair<string_view, string_view>, 20> labels{{
+        {"status.version.name", "Status version name"},
+        {"status.version.protocol", "Status protocol number"},
+        {"status.enforcesSecureChat", "Secure-chat policy"},
+        {"custom_payload.channel", "Payload channel"},
+        {"minecraft:brand", "Server brand"},
+        {"minecraft:register.channel", "Registered channel"},
+        {"command.tree", "Command-tree fingerprint"},
+        {"command.suggestion", "Autocomplete reply"},
+        {"gameplay.system_message", "System-message text"},
+        {"gameplay.menu_title", "Menu-title text"},
+        {"software.family", "Software family"},
+        {"minecraft.compatibility", "Minecraft compatibility"},
+        {"command.root", "Advertised root command"},
+        {"command.namespace", "Command namespace"},
+        {"command.completion.root", "Suggested root command"},
+        {"command.completion.argument", "Suggested argument"},
+        {"command.completion.namespace", "Suggested namespace"},
+        {"plugin.candidate", "Possible plugin family"},
+        {"anticheat.candidate", "Possible anti-cheat"},
+        {"integration.candidate", "Possible integration"}
+    }};
+    const auto found = std::ranges::find(labels, key, &pair<string_view, string_view>::first);
+    return string(found == labels.end() ? key : found->second);
+}
+
+string kind_label(FingerprintFindingKind kind) {
+    switch (kind) {
+        case FingerprintFindingKind::Observed: return "Observed traffic";
+        case FingerprintFindingKind::Advertised: return "Server claim";
+        case FingerprintFindingKind::Inferred: return "Inference";
+        case FingerprintFindingKind::Conflict: return "Conflicting evidence";
+    }
+    return "Unknown classification";
+}
+
+string kind_description(FingerprintFindingKind kind) {
+    switch (kind) {
+        case FingerprintFindingKind::Observed: return "A value or pattern received in original server traffic; its meaning may be unknown.";
+        case FingerprintFindingKind::Advertised: return "The server advertised this value; it may be customized, forwarded or spoofed.";
+        case FingerprintFindingKind::Inferred: return "A candidate explanation of retained evidence; implementation and installation are unverified.";
+        case FingerprintFindingKind::Conflict: return "Different values appeared in one source session; inspect the alternatives before drawing conclusions.";
+    }
+    return {};
 }
 
 vector<string> lines(string_view text) {
@@ -77,6 +127,13 @@ vector<string> lines(string_view text) {
     for (string line; getline(input, line);) {
         result.push_back(move(line));
     }
+    return result;
+}
+
+vector<string> evidence_lines(const FingerprintEvidence& evidence) {
+    auto result = lines(describe_fingerprint_packet(evidence));
+    result[0] = "Evidence #" + to_string(evidence.id) + " | Session " + to_string(evidence.first.session) + " | first original server packet";
+    result[1] = field_label(fingerprint_signal_name(evidence.signal)) + ": " + escaped_value(evidence.value) + " | observations=" + to_string(evidence.observations);
     return result;
 }
 
@@ -117,6 +174,7 @@ void TuiFingerprint::close() {
     selected = 0;
     detail_offset = 0;
     view = View::Findings;
+    category = Category::All;
     filter.clear();
     message.clear();
 }
@@ -155,25 +213,68 @@ const FingerprintSnapshot& TuiFingerprint::evidence_snapshot() const {
     return side.snapshot;
 }
 
+bool TuiFingerprint::matches_category(FingerprintFindingKind kind) const {
+    return category == Category::All || (category == Category::Observed && kind == FingerprintFindingKind::Observed)
+        || (category == Category::Claims && kind == FingerprintFindingKind::Advertised)
+        || (category == Category::Inferences && kind == FingerprintFindingKind::Inferred)
+        || (category == Category::Conflicts && kind == FingerprintFindingKind::Conflict);
+}
+
+void TuiFingerprint::select_category(Category next) {
+    if (category == next && view == View::Findings) {
+        return;
+    }
+    category = next;
+    parent.reset();
+    clear_packet();
+    view = View::Findings;
+    selected = 0;
+    detail_offset = 0;
+    rebuild();
+    message.clear();
+}
+
+string TuiFingerprint::category_name() const {
+    switch (category) {
+        case Category::All: return "All findings";
+        case Category::Observed: return "Observed traffic";
+        case Category::Claims: return "Server claims";
+        case Category::Inferences: return "Inferences";
+        case Category::Conflicts: return "Conflicts";
+    }
+    return {};
+}
+
+string TuiFingerprint::category_description() const {
+    switch (category) {
+        case Category::All: return "Observed traffic, server claims and inferences | Conflicts shown first";
+        case Category::Observed: return "Received traffic; channel and command names do not identify their owner.";
+        case Category::Claims: return "Server self-reports; values may be customized, forwarded or spoofed.";
+        case Category::Inferences: return "Unverified candidates | Low = weak hint; medium = stronger hint";
+        case Category::Conflicts: return "Different values in one session; inspect all alternatives.";
+    }
+    return {};
+}
+
 void TuiFingerprint::rebuild() {
     finding_rows.clear();
     evidence_rows.clear();
     const auto query = folded(filter);
+    set<uint64_t> supporting;
     for (size_t index = 0; index < findings.findings.size(); ++index) {
         const auto& finding = findings.findings[index];
-        auto text = folded(finding.key + " " + finding.value + " " + string(fingerprint_finding_kind_name(finding.kind)) + " " + (finding.confidence ? string(fingerprint_confidence_name(*finding.confidence)) : ""));
+        auto text = folded(finding.key + " " + field_label(finding.key) + " " + finding.value + " " + kind_label(finding.kind) + " " + string(fingerprint_finding_kind_name(finding.kind)) + " " + (finding.confidence ? string(fingerprint_confidence_name(*finding.confidence)) : ""));
         for (const auto& match : finding.signature_matches) {
             text += " " + folded(match.signature + " " + match.signal + " " + match.value);
         }
         if ((!session || finding.session == session) && (query.empty() || text.contains(query))) {
-            finding_rows.push_back(index);
+            supporting.insert(finding.evidence_ids.begin(), finding.evidence_ids.end());
+            if (matches_category(finding.kind)) {
+                finding_rows.push_back(index);
+            }
         }
     }
     std::stable_sort(finding_rows.begin(), finding_rows.end(), [&](size_t left, size_t right) { return finding_order(findings.findings[left].kind) < finding_order(findings.findings[right].kind); });
-    set<uint64_t> supporting;
-    for (const auto index : finding_rows) {
-        supporting.insert(findings.findings[index].evidence_ids.begin(), findings.findings[index].evidence_ids.end());
-    }
     const auto& source = evidence_snapshot();
     for (size_t index = 0; index < min(source.entries.size(), MAXIMUM_DISPLAYED_EVIDENCE); ++index) {
         const auto& evidence = source.entries[index];
@@ -194,7 +295,8 @@ void TuiFingerprint::rebuild() {
                 continue;
             }
         } else if (!query.empty() && !supporting.contains(evidence.id)) {
-            auto text = folded(string(fingerprint_signal_name(evidence.signal)) + " " + evidence.value);
+            const auto key = fingerprint_signal_name(evidence.signal);
+            auto text = folded(string(key) + " " + field_label(key) + " " + evidence.value);
             if (evidence.request) {
                 const auto request = decode_completion_request(evidence.request->sample, evidence.request->source.context);
                 if (request) {
@@ -307,7 +409,7 @@ void TuiFingerprint::open_packet(bool bytes) {
     }
     if (!pinned) {
         pinned = *evidence;
-        packet_details = lines(describe_fingerprint_packet(*pinned));
+        packet_details = evidence_lines(*pinned);
     }
     view = View::Packet;
     detail_offset = 0;
@@ -331,7 +433,7 @@ void TuiFingerprint::open_request() {
     }
     if (!pinned) {
         pinned = *evidence;
-        packet_details = lines(describe_fingerprint_packet(*pinned));
+        packet_details = evidence_lines(*pinned);
     }
     const auto& request = *pinned->request;
     const PacketHistoryEntry packet{request.source.play_sequence.value_or(0), request.source.context, request.sample, false};
@@ -471,6 +573,9 @@ void TuiFingerprint::begin_file(Input purpose) {
     text_input.reset();
     paused = true;
     message.clear();
+    if (purpose == Input::Export || purpose == Input::Compare) {
+        message = "Uses all retained evidence in the session scope; view filters do not limit it.";
+    }
 }
 
 void TuiFingerprint::export_snapshot() {
@@ -517,6 +622,7 @@ void TuiFingerprint::show_archive(FingerprintArchive loaded) {
     selected = 0;
     detail_offset = 0;
     filter.clear();
+    category = Category::All;
     rebuild();
     message = "Opened saved fingerprint. Read-only; l returns to live evidence.";
 }
@@ -725,6 +831,10 @@ void TuiFingerprint::key(unsigned char value) {
         }
         return;
     }
+    if (value >= '1' && value <= '5' && view != View::Packet && !comparing && !comparison_evidence) {
+        select_category(static_cast<Category>(value - '1'));
+        return;
+    }
     if (value == 's' && !comparing && !comparison_evidence) {
         begin_file(Input::Export);
         return;
@@ -775,19 +885,27 @@ vector<string> TuiFingerprint::details() const {
     }
     if (view == View::Evidence) {
         const auto* evidence = selected_evidence();
-        return evidence ? lines(describe_fingerprint_packet(*evidence)) : vector<string>{"No retained evidence matches this selection.", "x clears the filter; b returns to findings; o opens a saved snapshot."};
+        return evidence ? evidence_lines(*evidence) : vector<string>{"No retained evidence matches this selection.", "x clears the filter; b returns to findings; o opens a saved snapshot."};
     }
     const auto* finding = selected_finding();
     if (!finding) {
-        return {archive ? "No findings match in this saved snapshot." : (snapshot.enabled ? "No retained findings match. A server-list ping through this proxy supplies Status evidence." : "Fingerprint collection is unavailable. Start with --tui on before connecting."),
-            "x clears the filter; e opens all retained evidence; o opens a saved snapshot.",
+        return {archive ? "No findings match in this saved snapshot." : (snapshot.enabled ? "No retained findings match this category, session and filter." : "Fingerprint collection is unavailable. Start with --tui on before connecting."),
+            category_description(),
+            "1 shows all categories; x clears the text filter; e opens all evidence.",
+            "Missing evidence does not prove that software is absent. A server-list ping through this proxy supplies Status evidence.",
             "This view is passive; it sends no probes."};
     }
-    vector<string> result{"Session: " + to_string(finding->session), "Kind: " + string(fingerprint_finding_kind_name(finding->kind)), "Key: " + finding->key, "Value: " + escaped_value(finding->value)};
+    vector<string> result{field_label(finding->key) + ": " + escaped_value(finding->value), "Classification: " + kind_label(finding->kind) + " | Session: " + to_string(finding->session)};
     if (finding->confidence) {
-        result.push_back("Confidence: " + string(fingerprint_confidence_name(*finding->confidence)) + " (inference strength; installation is unverified)");
+        result.push_back("Confidence: " + string(fingerprint_confidence_name(*finding->confidence)) + (*finding->confidence == FingerprintConfidence::Medium ? " (stronger hint; still unverified)" : " (weak hint; still unverified)"));
     }
     result.push_back("Reason: " + finding->reason);
+    result.push_back("Meaning: " + kind_description(finding->kind));
+    result.push_back("Session: " + to_string(finding->session) + " (retained source connection; may be closed)");
+    if (finding->kind == FingerprintFindingKind::Inferred) {
+        result.emplace_back("Confidence is a rule-based hint strength, not a measured probability. Repeated packets do not raise it.");
+    }
+    result.push_back("Key: " + finding->key);
     if (!finding->signature_matches.empty()) {
         result.push_back("Signature catalog: " + findings.signature_catalog);
     }
@@ -810,7 +928,7 @@ string TuiFingerprint::view_name() const {
         case View::Findings:
             return "Findings";
         case View::Evidence:
-            return "Evidence";
+            return parent || comparison_evidence ? "Evidence" : "All evidence";
         case View::Packet:
             return "Original reply";
     }
@@ -832,25 +950,19 @@ string TuiFingerprint::source_label() const {
         return "Comparison evidence | " + comparison->changes[comparison_selected].key + " | Tab switches before/after";
     }
     if (parent) {
-        return "Supporting evidence for " + parent->key + "=" + escaped_value(parent->value);
+        return "Supporting evidence for " + field_label(parent->key) + "=" + escaped_value(parent->value);
+    }
+    if (view == View::Evidence) {
+        return "All evidence in the selected session and text filter; category selection applies only to findings.";
     }
     if (archive) {
         return "Saved target: " + escaped_value(archive->target) + " | saved_at_unix_us=" + to_string(archive->saved_at_unix_us);
     }
-    return "Source sessions remain separate; repeated packets do not raise confidence.";
+    return access.target.empty() ? "Session numbers identify retained connections, including closed ones." : "Target: " + escaped_value(access.target) + " | Tab selects a retained source session.";
 }
 
 string TuiFingerprint::finding_label(const FingerprintFinding& finding) const {
-    if (finding.confidence) {
-        return string(fingerprint_confidence_name(*finding.confidence));
-    }
-    if (finding.kind == FingerprintFindingKind::Conflict) {
-        return "conflict";
-    }
-    if (finding.kind == FingerprintFindingKind::Observed) {
-        return "seen";
-    }
-    return "claim";
+    return kind_label(finding.kind) + (finding.confidence ? " (" + string(fingerprint_confidence_name(*finding.confidence)) + ')' : "");
 }
 
 string TuiFingerprint::input_prompt() const {
@@ -882,6 +994,9 @@ void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
         page.shortcuts = {"j/k arrows | Tab before/after | b previous view | Esc packets"};
     }
     if (!input_active()) {
+        if (view != View::Packet && !comparison_evidence) {
+            page.sections = {{"1 All", '1', true, category == Category::All}, {"2 Observed", '2', true, category == Category::Observed}, {"3 Claims", '3', true, category == Category::Claims}, {"4 Inferences", '4', true, category == Category::Inferences}, {"5 Conflicts", '5', true, category == Category::Conflicts}};
+        }
         if (!archive && !comparison_evidence && view != View::Packet) {
             page.actions.push_back({paused ? "Space Resume live" : "Space Pause view", ' '});
         }
@@ -923,7 +1038,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = "Server | " + view_name() + snapshot_label();
-    page.status.push_back("Passive evidence | channels alone do not prove plugin installation");
+    page.status.push_back(view == View::Findings ? category_description() : "Supporting original traffic | Enter shows the first retained packet");
     string source = "All retained sessions";
     if (session) {
         source = "Session " + to_string(session);
@@ -934,7 +1049,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
         page.status.back() = string(comparison_after ? "After session " : "Before session ") + to_string(side.session) + " | " + to_string(evidence_rows.size()) + " supporting evidence rows";
     }
     page.status.push_back(source_label());
-    page.primary.title = view_name();
+    page.primary.title = view == View::Findings ? category_name() : view_name();
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
@@ -942,25 +1057,28 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     if (view == View::Findings) {
         for (const auto row : finding_rows) {
             const auto& finding = findings.findings[row];
-            page.primary.lines.push_back('s' + to_string(finding.session) + ' ' + finding_label(finding) + ' ' + finding.value + " | " + finding.key);
+            page.primary.lines.push_back(finding_label(finding) + " | " + field_label(finding.key) + ": " + finding.value + " | Session " + to_string(finding.session));
         }
     } else {
         for (const auto row : evidence_rows) {
             const auto& evidence = evidence_snapshot().entries[row];
-            page.primary.lines.push_back('#' + to_string(evidence.id) + " s" + to_string(evidence.first.session) + ' ' + evidence.value);
+            page.primary.lines.push_back("Evidence #" + to_string(evidence.id) + " | " + field_label(fingerprint_signal_name(evidence.signal)) + ": " + evidence.value + " | Session " + to_string(evidence.first.session));
         }
     }
     if (page.primary.lines.empty()) {
         page.primary.selectable = false;
         page.primary.lines = {view == View::Findings ? "No matching findings." : "No matching evidence."};
     }
-    page.secondary.title = "Original evidence and interpretation";
+    page.secondary.title = view == View::Findings ? "Finding and supporting evidence" : "Original evidence and interpretation";
     page.secondary.lines = details();
     page.secondary.offset = detail_offset;
     const auto& stats = evidence_snapshot().stats;
     const bool partial = findings.omitted_evidence || findings.omitted_findings || stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals;
     page.secondary.lines.push_back("");
-    page.secondary.lines.push_back(string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals: " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed");
+    page.secondary.lines.push_back(string(partial ? "Partial evidence coverage" : "Retained evidence") + " | collector totals (all sessions): " + to_string(stats.evidence) + " rows, " + to_string(stats.evicted_evidence) + " evicted, " + to_string(stats.skipped_packets) + " skipped, " + to_string(stats.malformed_packets) + " malformed, " + to_string(stats.rejected_signals) + " rejected");
+    if (findings.omitted_evidence || findings.omitted_findings) {
+        page.secondary.lines.push_back("Analysis omitted: " + to_string(findings.omitted_evidence) + " evidence rows, " + to_string(findings.omitted_findings) + " findings. Missing results do not prove absence.");
+    }
     if (view == View::Packet) {
         page.primary = page.secondary;
         page.secondary = {};
@@ -984,7 +1102,7 @@ TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     page.primary.selected = comparison_selected;
     page.primary_columns = min(columns * 2 / 5, size_t{60});
     for (const auto& change : comparison->changes) {
-        page.primary.lines.push_back(string(fingerprint_change_name(change.change)) + ' ' + change.key + " | " + string(fingerprint_finding_kind_name(change.kind)));
+        page.primary.lines.push_back(string(fingerprint_change_name(change.change)) + " | " + field_label(change.key) + " | " + kind_label(change.kind));
     }
     page.secondary.title = "Before and after evidence";
     if (comparison->changes.empty()) {

@@ -37,9 +37,14 @@ public:
 private:
     TuiTextInput text_input;
     enum class View { Findings, Evidence, Packet };
+    enum class Category { All, Observed, Claims, Inferences, Conflicts };
     enum class Input { None, Filter, Export, Open, Compare, BaselineSession };
     void reload();
     void rebuild();
+    bool matches_category(FingerprintFindingKind kind) const;
+    void select_category(Category next);
+    std::string category_name() const;
+    std::string category_description() const;
     void cycle_session();
     void open_evidence();
     void open_packet(bool bytes);
@@ -85,6 +90,7 @@ private:
     std::vector<std::string> packet_details;
     TuiByteInspector inspector;
     View view = View::Findings;
+    Category category = Category::All;
     std::uint64_t session = 0;
     std::size_t selected = 0;
     std::size_t detail_offset = 0;

@@ -154,6 +154,7 @@ struct Fixture {
 };
 
 void select_finding(TuiFingerprint& browser, uint64_t session, FingerprintFindingKind kind, string_view key, string_view value) {
+    browser.navigate(-2147483647);
     for (size_t index = 0; index < 384; ++index) {
         const auto* finding = browser.selected_finding();
         if (finding && finding->session == session && finding->kind == kind && finding->key == key && finding->value == value) {
@@ -161,7 +162,7 @@ void select_finding(TuiFingerprint& browser, uint64_t session, FingerprintFindin
         }
         browser.navigate(1);
     }
-    throw runtime_error("Finding selection was unavailable.");
+    throw runtime_error("Finding selection was unavailable: session " + to_string(session) + " " + string(key) + "=" + string(value));
 }
 
 void select_evidence(TuiFingerprint& browser, ProtocolState state) {
@@ -316,6 +317,72 @@ void test_signature_evidence_navigation() {
     browser.refresh();
     require(browser.selected_finding() && browser.selected_finding()->evidence_ids.size() == 1, "Signature evidence must remain inspectable after the source session closes.");
     browser.close();
+}
+
+void test_categories_and_readable_findings() {
+    Fixture fixture;
+    auto access = fixture.access();
+    access.target = "example.org:25565";
+    TuiFingerprint browser(access);
+    browser.open();
+    const auto initial = fixture.collector.snapshot();
+    auto page = browser.render(40, 180);
+    require(page.sections.size() == 5 && page.sections.front().active && page.primary.title == "All findings", "Server categories must expose an active all-findings view by default.");
+    require(contains(page.status, "Target: \"example.org:25565\"") && contains(page.secondary.lines, "retained source connection"), "The target and source session meaning must be explicit.");
+    for (const auto& [key, kind] : {std::pair{'2', FingerprintFindingKind::Observed}, {'3', FingerprintFindingKind::Advertised}, {'4', FingerprintFindingKind::Inferred}}) {
+        browser.key(key);
+        page = browser.render(40, 180);
+        require(!page.primary.lines.empty() && page.sections[static_cast<size_t>(key - '1')].active, "Selecting a category must update the active mouse control.");
+        for (size_t row = 0; row < page.primary.lines.size(); ++row) {
+            require(browser.selected_finding() && browser.selected_finding()->kind == kind, "A category must show only findings with its actual analysis classification.");
+            require(!page.primary.lines[row].starts_with("s1 ") && !page.primary.lines[row].starts_with("s2 "), "Finding labels must replace session shorthand with readable classifications and field names.");
+            browser.navigate(1);
+        }
+    }
+    browser.key('4');
+    browser.navigate(-2147483647);
+    select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
+    page = browser.render(40, 180);
+    require(contains(page.primary.lines, "Inference (low) | Software family: Paper | Session 1") && contains(page.secondary.lines, "Confidence: low (weak hint; still unverified)") && contains(page.secondary.lines, "not a measured probability"), "A weak Status inference must identify its field, source and uncertainty in plain language.");
+    browser.navigate(-2147483647);
+    select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
+    require(contains(browser.render(40, 180).secondary.lines, "Confidence: medium (stronger hint; still unverified)"), "Medium confidence must remain an unverified hint rather than a fact or probability.");
+    browser.key('3');
+    select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper");
+    page = browser.render(40, 180);
+    require(contains(page.secondary.lines, "Classification: Server claim") && contains(page.secondary.lines, "customized, forwarded or spoofed") && !contains(page.secondary.lines, "Confidence:"), "Brand claims must not acquire an inference score merely because they share an inferred value.");
+    browser.key('2'); browser.key('/'); type(browser, "pAyLoAd ChAnNeL\n");
+    require(browser.selected_finding() && browser.selected_finding()->key == "custom_payload.channel", "Friendly field names must be searchable, case-insensitively, with the category applied.");
+    browser.key('4');
+    require(!browser.selected_finding() && contains(browser.render(40, 180).secondary.lines, "Missing evidence does not prove"), "A category with no filtered match must explain missing coverage instead of claiming software absence.");
+    browser.key('x'); browser.key('/'); type(browser, "software.family\n"); browser.key('2');
+    require(!browser.selected_finding(), "Text searches must remain combined with the selected category.");
+    browser.key('e');
+    require(browser.selected_evidence() && browser.selected_evidence()->value.contains("Paper"), "All-evidence mode must resolve text-matching findings independently of the category filter.");
+    browser.key('4');
+    require(browser.selected_finding() && browser.selected_finding()->kind == FingerprintFindingKind::Inferred, "Selecting a category from evidence must return to findings without retaining a stale parent.");
+    browser.key('x'); browser.key('5');
+    require(!browser.selected_finding(), "Consistent retained claims must not invent conflicts.");
+    browser.key(' ');
+    fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
+    browser.refresh();
+    require(browser.selected_finding() && browser.selected_finding()->kind == FingerprintFindingKind::Conflict, "Live collection must populate an empty conflict category when contradictory claims arrive.");
+    browser.key('1');
+    require(browser.selected_finding()->kind == FingerprintFindingKind::Conflict, "All findings must surface contradictions before candidate explanations.");
+    browser.key('5'); browser.key('\r');
+    require(browser.selected_evidence() && browser.selected_evidence()->first.session == 2, "A conflict must open supporting originals from its own source session.");
+    const auto before = *browser.selected_evidence();
+    browser.key('3');
+    require(!browser.selected_evidence() && browser.selected_finding()->kind == FingerprintFindingKind::Advertised, "Category changes must clear supporting-evidence selection.");
+    browser.key('\t');
+    require(browser.selected_finding() && browser.selected_finding()->session == 1 && browser.selected_finding()->kind == FingerprintFindingKind::Advertised, "Session cycling must preserve the category while isolating its source connection.");
+    browser.key('4'); browser.key('\t');
+    require(browser.selected_finding() && browser.selected_finding()->session == 2 && browser.selected_finding()->kind == FingerprintFindingKind::Inferred, "Inference confidence must remain scoped to the selected retained session.");
+    browser.key('/'); browser.paste_character('3');
+    require(browser.input_active() && browser.render(40, 180).sections.empty(), "Category shortcuts must remain literal text while a filter prompt is open.");
+    browser.cancel_input(); browser.key('l');
+    require(browser.render(40, 180).sections.front().active, "Returning to live data must reset category, filter and old evidence overlays.");
+    require(!fixture.draft_commands && fixture.collector.find(before.id)->sample.payload == before.sample.payload && fixture.collector.find(initial.entries.front().id)->sample.payload == initial.entries.front().sample.payload, "Categorizing and browsing must never mutate received samples or issue draft/send commands.");
 }
 
 void test_findings_and_closed_sessions() {
@@ -504,9 +571,12 @@ void test_saved_snapshots_and_comparison() {
     browser.open();
     browser.key('c');
     require(!browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "Select one current session"), "Comparisons must require one current session rather than pool Status and Play connections.");
+    browser.key('4'); browser.key('/'); type(browser, "software.family\n");
     browser.key('s');
+    require(browser.render(40, 180).message.contains("filters do not limit"), "Export must explain that view filters do not limit the saved session evidence.");
     type(browser, baseline + '\n');
     require(!browser.input_active() && m1tmc::load_fingerprint_archive(baseline).has_value(), "TUI export must accept paths with spaces and retain all selected sessions.");
+    require(m1tmc::load_fingerprint_archive(baseline)->snapshot.entries.size() == fixture.collector.snapshot().entries.size(), "A category and text filter must not silently discard evidence from exports.");
     browser.key('s');
     type(browser, baseline + '\n');
     require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "never overwritten"), "Failed export must retain the prompt and preserve the existing file.");
@@ -564,13 +634,16 @@ void test_saved_snapshots_and_comparison() {
     require(contains(render_test_page(browser.render(40, 180), 180, 40), "Server | Findings"), "Live action must discard saved/comparison overlays and restore current collection.");
 }
 
-void run_terminal_fixture(bool disconnect, bool commands, bool completion = false) {
+void run_terminal_fixture(bool disconnect, bool commands, bool completion = false, bool conflicts = false) {
     Fixture fixture;
-    if (commands) {
+    if (commands || conflicts) {
         add_command_fixture(fixture);
     }
     if (completion) {
         add_completion_fixture(fixture);
+    }
+    if (conflicts) {
+        fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
     }
     io_context context;
     signal_set signals(context, SIGINT, SIGTERM);
@@ -606,8 +679,9 @@ void run_terminal_fixture(bool disconnect, bool commands, bool completion = fals
 int main(int count, char** arguments) {
     try {
         if (count == 2) {
-            run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands", string_view(arguments[1]) == "--terminal-context");
+            run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands", string_view(arguments[1]) == "--terminal-context", string_view(arguments[1]) == "--terminal-conflicts");
         } else {
+            test_categories_and_readable_findings();
             test_findings_and_closed_sessions();
             test_owned_packets_and_read_only_bytes();
             test_filters_and_live_updates();

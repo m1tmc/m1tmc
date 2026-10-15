@@ -149,12 +149,19 @@ vector<string> TuiWorkspace::help_lines() const {
             case Page::Server:
                 lines.insert(lines.end(), {
                     "Passive server research",
+                    "No probes are sent. Evidence stays scoped to its source session.",
+                    "1: all findings. 2: observed traffic. 3: server claims.",
+                    "4: inferences. 5: conflicts. Category and text filters combine.",
+                    "Observed means received bytes; claims are server self-reports.",
+                    "Inferences are candidates: low is a weak hint, medium a stronger hint.",
+                    "Neither confidence level verifies installation or gives a probability.",
                     "Enter: supporting evidence, then original reply. r: request bytes.",
                     "u: byte inspector. b: previous view. [ ]: details. /: filter.",
                     "Tab: retained session, or before/after during comparison.",
                     "e: all evidence. a: all sessions. Space: live/pause.",
                     "s: export scope. o: open saved. c: compare. l: live data.",
-                    "No probes are sent. Evidence stays scoped to its source session.",
+                    "Export/compare use all evidence in the session scope, regardless of filters.",
+                    "Session numbers identify source connections; closed connections stay retained.",
                     "Confidence measures inference; a channel alone does not prove a plugin.",
                     "Not observed in a sample does not prove absence or removal."
                 });
