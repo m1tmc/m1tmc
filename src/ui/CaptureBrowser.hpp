@@ -10,9 +10,15 @@
 
 namespace m1tmc {
 
+struct CaptureFileAccess {
+    std::function<void()> open = {};
+    std::function<void()> reload = {};
+    bool home = false;
+};
+
 class CaptureBrowser {
 public:
-    CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options);
+    CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options, CaptureFileAccess files = {});
     CaptureBrowser(const CaptureBrowser&) = delete;
     CaptureBrowser& operator=(const CaptureBrowser&) = delete;
     TerminalView view();
@@ -49,6 +55,7 @@ private:
     const CapturedPacket* payload() const;
     CaptureIndex& index;
     CaptureInspectionOptions options;
+    CaptureFileAccess files;
     std::vector<std::size_t> matches;
     std::vector<std::size_t> candidates;
     CaptureAnalysis analysis;

@@ -170,6 +170,7 @@ target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
 add_library(m1tmc_ui STATIC
     src/ui/CaptureBrowser.cpp
+    src/ui/TuiCaptureFiles.cpp
     src/ui/TerminalLog.cpp
     src/ui/TerminalUi.cpp
     src/ui/TuiConnection.cpp
@@ -250,6 +251,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(packet_draft_tests tests/PacketDraftTests.cpp m1tmc_workbench)
     m1tmc_add_test(tui_tests tests/TuiTests.cpp m1tmc_ui)
     m1tmc_add_test(tui_byte_highlight_tests tests/TuiByteHighlightTests.cpp m1tmc_ui)
+    m1tmc_add_test(capture_opening_tests tests/CaptureOpeningTests.cpp m1tmc_ui)
     m1tmc_add_test(tui_text_input_tests tests/TuiTextInputTests.cpp m1tmc_ui)
     m1tmc_add_test(tui_navigation_tests tests/TuiNavigationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_structure_tests tests/StructuredPacketTests.cpp m1tmc_core)

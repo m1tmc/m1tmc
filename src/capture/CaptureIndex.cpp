@@ -73,7 +73,7 @@ string_view CaptureIndex::event_name(unsigned int event) {
     return "unknown";
 }
 
-expected<void, string> CaptureIndex::open() {
+expected<void, string> CaptureIndex::open(std::stop_token cancellation) {
     records.clear();
     session_ids.clear();
     diagnostics.clear();
@@ -83,12 +83,22 @@ expected<void, string> CaptureIndex::open() {
     input.clear();
 
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) {
-        return unexpected("Capture path must be a regular file");
+    const auto status = std::filesystem::status(path, error);
+    if (error == std::errc::no_such_file_or_directory || status.type() == std::filesystem::file_type::not_found) {
+        return unexpected("Capture file was not found. Check the path and try again.");
+    }
+    if (error) {
+        return unexpected("Cannot inspect capture file: " + error.message());
+    }
+    if (std::filesystem::is_directory(status)) {
+        return unexpected("Capture path is a directory. Choose a JSONL file.");
+    }
+    if (!std::filesystem::is_regular_file(status)) {
+        return unexpected("Capture path must be a regular file, not a pipe or device.");
     }
     input.open(path, std::ios::binary);
     if (!input) {
-        return unexpected("Cannot open capture file");
+        return unexpected("Cannot read capture file. Check its permissions and try again.");
     }
 
     std::map<string, size_t> sessions;
@@ -107,7 +117,10 @@ expected<void, string> CaptureIndex::open() {
         if (diagnostics.size() < MAXIMUM_CAPTURE_DIAGNOSTICS) {
             diagnostics.push_back("Line " + to_string(line) + ": " + string(problem));
         }
-    });
+    }, cancellation);
+    if (read_stats.cancelled) {
+        return unexpected("Capture indexing cancelled.");
+    }
     if (read_stats.io_error) {
         diagnostics.push_back("Read failed; the index is incomplete.");
     }
@@ -131,7 +144,7 @@ expected<CaptureRecord, string> CaptureIndex::load(size_t index) {
     string bytes(static_cast<size_t>(location.length), '\0');
     input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     if (!input || capture_fingerprint(bytes) != location.fingerprint) {
-        return unexpected("Capture changed or could not be read; close and reopen the browser");
+        return unexpected("Capture changed or could not be read; reload it before browsing further.");
     }
     if (!bytes.empty() && bytes.back() == '\n') {
         bytes.pop_back();

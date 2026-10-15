@@ -232,8 +232,12 @@ expected<CaptureRecord, string> parse_capture_record(string_view line) {
 
 CaptureReadStats scan_capture(std::istream& input,
     const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& on_record,
-    const std::function<void(uint64_t, string_view)>& on_problem) {
+    const std::function<void(uint64_t, string_view)>& on_problem, std::stop_token cancellation) {
     CaptureReadStats stats;
+    if (cancellation.stop_requested()) {
+        stats.cancelled = true;
+        return stats;
+    }
     if (!input.good()) {
         stats.io_error = true;
         return stats;
@@ -267,6 +271,10 @@ CaptureReadStats scan_capture(std::istream& input,
     try {
         auto* buffer = input.rdbuf();
         for (auto value = buffer->sbumpc(); value != std::char_traits<char>::eof(); value = buffer->sbumpc()) {
+            if ((location.length % 4096 == 0) && cancellation.stop_requested()) {
+                stats.cancelled = true;
+                return stats;
+            }
             ++location.length;
             location.fingerprint = (location.fingerprint ^ static_cast<unsigned char>(value)) * fingerprint_multiplier;
             if (value == '\n') {

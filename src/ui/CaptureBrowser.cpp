@@ -1,4 +1,5 @@
 #include "ui/CaptureBrowser.hpp"
+#include "ui/TuiCaptureFiles.hpp"
 #include "ui/TuiLayout.hpp"
 #include "control/PacketInspection.hpp"
 
@@ -67,8 +68,8 @@ const char* direction(PacketDirection value) {
 
 }
 
-CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options)
-    : index(index), options(move(options)), action_bar([this](unsigned char value) { key(value); }) {
+CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options, CaptureFileAccess files)
+    : index(index), options(move(options)), files(move(files)), action_bar([this](unsigned char value) { key(value); }) {
     root = Renderer(action_bar.component(), [this] { return screen_view(); });
     statistics_view = this->options.statistics;
     filter();
@@ -472,6 +473,10 @@ bool CaptureBrowser::key(unsigned char value) {
     if (value == 'q' || value == TERMINAL_KEY_QUIT) {
         return true;
     }
+    if ((value == 'O' && files.open) || (value == 'r' && files.reload)) {
+        (value == 'O' ? files.open : files.reload)();
+        return false;
+    }
     if (inspector.visible) {
         if (value == 'u') {
             inspector.close();
@@ -639,7 +644,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         page.title += "baseline L" + to_string(baseline->line) + ' ' + string(capture_payload_name(baseline->variant)) + " | ";
     }
     page.title += index.name();
-    page.status.push_back("Indexed " + to_string(index.entries().size()) + '/' + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : " | reopen to refresh"));
+    page.status.push_back("Indexed " + to_string(index.entries().size()) + '/' + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : files.reload ? " | r reload snapshot" : " | reopen to refresh"));
     page.status.push_back("Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_types.size()));
     page.status.push_back("Event " + (options.event ? options.event->substr(CAPTURE_EVENT_PREFIX_CHARACTERS) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + string(capture_payload_name(payload_variant)));
     if (options.hex) {
@@ -664,6 +669,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     if (help_view) {
         content = {
             "OFFLINE CAPTURE: no sockets, agent, Minecraft session or send commands.",
+            "O opens another file; r reloads appended/changed data when file controls are available.",
             "Arrows/j/k select; PgUp/PgDn page; Enter toggles full record details.",
             "Mouse: click rows to select; wheel scrolls the pane under the pointer.",
             "{ / } scroll details, including byte interpretations and packed-bit masks.",
@@ -691,7 +697,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             "Bytes above 64 KiB remain decodable but cannot open in the byte inspector.",
             "Metadata captures have no recoverable bytes. Lifecycle records may have none.",
             "Socket write receipts do not confirm Minecraft acceptance.",
-            "The file is indexed once. Close and reopen to see newly appended records.",
+            "The file is a snapshot. Reload to see newly appended records; filters/baseline reset.",
             "Invalid records are skipped and counted. Index cap: 250000 records / 1024 sessions.",
             "Capture filters and event loss can leave gaps. This is not a completeness check.",
             "q or Ctrl+C exits the browser. The capture file is never written.",
@@ -726,7 +732,15 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             page.primary.lines.push_back("L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)));
         }
         if (matches.empty()) {
-            page.primary.lines = {"No matching indexed records. a clears filters."};
+            if (index.entries().empty()) {
+                page.primary.lines = {"No valid packet records were indexed."};
+                content = {index.stats().lines == 0 ? "This capture file is empty." : "No supported capture records were found. Use ? Help for line diagnostics.",
+                    "Choose a m1tmc JSONL capture with one packet/event record per line.", "Metadata captures can be browsed; they do not contain recoverable packet bytes."};
+            } else {
+                page.primary.lines = {"No matching indexed records. a clears filters."};
+                content = {"No records match the current session, event and packet filters.", "a clears all filters; O chooses another capture file."};
+            }
+            page.primary.selectable = false;
         }
         page.secondary.title = "Selected record | { } scroll";
         page.secondary.lines = content;
@@ -753,6 +767,17 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             if (action.key == '\r' || action.key == 'u' || action.key == 'b' || action.key == 'c' || action.key == 'v') {
                 action.enabled = editing != Input::None;
             }
+        }
+    }
+    if (editing == Input::None) {
+        if (files.open) {
+            page.actions.push_back({"O Open capture", 'O'});
+        }
+        if (files.reload) {
+            page.actions.push_back({"r Reload capture", 'r'});
+        }
+        if (files.home) {
+            page.shortcuts.back() = "O open | r reload | F10 Home | q close capture";
         }
     }
     return page;
@@ -860,22 +885,16 @@ int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& o
         return 1;
     }
     try {
-        output << "Indexing capture (up to 250000 records)...\n" << std::flush;
-        CaptureIndex index(options.path);
-        const auto opened = index.open();
-        if (!opened) {
-            errors << opened.error() << '\n';
-            return 1;
-        }
-        CaptureBrowser browser(index, options);
+        TuiCaptureFiles files(options);
         boost::asio::io_context context;
         boost::asio::signal_set signals(context, SIGINT, SIGTERM);
         signals.async_wait([&](const boost::system::error_code&, int) { context.stop(); });
-        TerminalUi terminal(context, browser.view());
+        TerminalUi terminal(context, files.view());
         terminal.start();
         context.run();
         terminal.stop();
-        return index.stats().invalid || index.stats().io_error || index.limited() ? 2 : 0;
+        (void)output;
+        return files.exit_status();
     } catch (const std::exception& error) {
         errors << "Offline browser failed: " << error.what() << '\n';
         return 1;

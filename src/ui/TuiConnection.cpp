@@ -1,5 +1,6 @@
 #include "ui/TuiConnection.hpp"
 #include "ui/TuiLayout.hpp"
+#include "ui/TuiCaptureFiles.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
@@ -87,6 +88,7 @@ string mode_label(string_view mode) {
 }
 
 TuiConnection::TuiConnection(ProxyConnectionAccess access) : access(move(access)), settings(this->access.settings), notice(this->access.message) {
+    captures = std::make_unique<TuiCaptureFiles>(CaptureInspectionOptions{}, true);
     notice_error = !notice.empty();
     if (settings.mode == "relay") {
         mode = Relay;
@@ -104,6 +106,8 @@ TuiConnection::TuiConnection(ProxyConnectionAccess access) : access(move(access)
     build_components();
     refresh();
 }
+
+TuiConnection::~TuiConnection() = default;
 
 Component TuiConnection::input(string& contents, string placeholder) {
     auto style = InputOption::Default();
@@ -191,6 +195,10 @@ void TuiConnection::build_home() {
     start_button = Button("Start proxy", [this] { start(); }, tui_button_style());
     stop_button = Button("Stop proxy", [this] { stop(); }, tui_button_style());
     settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
+    capture_button = Button("Open capture", [this] {
+        captures->open(settings.capture_path);
+        select_page(Page::Capture);
+    }, tui_button_style());
     quit_button = Button("Quit", [this] { quit = true; }, tui_button_style());
     auto start_control = Maybe(start_button, [this] {
         return current.state == ProxyConnectionState::Stopped;
@@ -198,7 +206,7 @@ void TuiConnection::build_home() {
     auto stop_control = Maybe(stop_button, [this] {
         return current.state != ProxyConnectionState::Stopped;
     });
-    home_controls = Horizontal({start_control, stop_control, settings_button, quit_button});
+    home_controls = Horizontal({start_control, stop_control, settings_button, capture_button, quit_button});
 }
 
 void TuiConnection::build_settings() {
@@ -408,6 +416,10 @@ void TuiConnection::save() {
 }
 
 void TuiConnection::refresh() {
+    captures->refresh();
+    if (page == Page::Capture && captures->closed()) {
+        home();
+    }
     update_choices();
     const auto snapshot = access.snapshot();
     if (snapshot.message != current.message && !snapshot.message.empty()) {
@@ -436,6 +448,9 @@ void TuiConnection::select_page(Page destination) {
     if (destination == Page::Workbench && !workbench_available()) {
         return;
     }
+    if (page == Page::Capture && destination != Page::Capture) {
+        captures->cancel_loading();
+    }
     page = destination;
     open_when_ready = false;
     if (page == Page::Settings) {
@@ -462,6 +477,15 @@ void TuiConnection::stop() {
 }
 
 bool TuiConnection::key(unsigned char value) {
+    if (page == Page::Capture) {
+        if (value == TERMINAL_KEY_QUIT) {
+            captures->cancel_loading();
+            quit = true;
+        } else if (captures->key(value)) {
+            home();
+        }
+        return quit;
+    }
     if (value == TERMINAL_KEY_ESCAPE) {
         if (!root->OnEvent(Event::Escape)) {
             home();
@@ -509,7 +533,7 @@ void TuiConnection::move_focus(bool reverse) {
         } else {
             controls.push_back(stop_button);
         }
-        controls.insert(controls.end(), {settings_button, quit_button});
+        controls.insert(controls.end(), {settings_button, capture_button, quit_button});
     }
     size_t index = 0;
     for (size_t candidate = 0; candidate < controls.size(); ++candidate) {
@@ -528,6 +552,10 @@ void TuiConnection::move_focus(bool reverse) {
 }
 
 void TuiConnection::paste(unsigned char value) {
+    if (page == Page::Capture) {
+        captures->paste(value);
+        return;
+    }
     for (const auto& component : inputs) {
         if (component->Focused()) {
             component->OnEvent(Event::Character(static_cast<char>(value)));
@@ -549,7 +577,9 @@ void TuiConnection::mouse_event(string_view sequence) {
 }
 
 void TuiConnection::escape(string_view sequence) {
-    if (sequence == "\x1b[Z") {
+    if (page == Page::Capture) {
+        captures->escape(sequence);
+    } else if (sequence == "\x1b[Z") {
         move_focus(true);
     } else if (sequence.starts_with("\x1b[<") && (sequence.ends_with('M') || sequence.ends_with('m'))) {
         mouse_event(sequence);
@@ -573,6 +603,9 @@ string TuiConnection::render_navigation(size_t columns) {
 }
 
 string TuiConnection::render(size_t columns, size_t rows) {
+    if (page == Page::Capture) {
+        return captures->render(columns + 1, rows);
+    }
     mouse_columns = 0;
     mouse_rows = 0;
     if (columns < MINIMUM_CONNECTION_COLUMNS - 1 || rows < MINIMUM_CONNECTION_ROWS) {

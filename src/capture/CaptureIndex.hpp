@@ -27,7 +27,7 @@ struct CaptureIndexEntry {
 class CaptureIndex {
 public:
     explicit CaptureIndex(std::filesystem::path path, std::size_t maximum_records = 250000);
-    std::expected<void, std::string> open();
+    std::expected<void, std::string> open(std::stop_token cancellation = {});
     std::expected<CaptureRecord, std::string> load(std::size_t index);
     const std::vector<CaptureIndexEntry>& entries() const { return records; }
     const std::vector<std::string>& sessions() const { return session_ids; }

@@ -21,6 +21,7 @@ struct TerminalView {
     std::function<void(int)> navigate;
     std::function<std::string(std::size_t, std::size_t)> render;
     std::function<void(std::string_view)> escape;
+    std::function<bool()> closed = {};
 };
 
 class TerminalUi {

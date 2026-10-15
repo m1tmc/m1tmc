@@ -13,11 +13,14 @@
 
 namespace m1tmc {
 
+class TuiCaptureFiles;
+
 class TuiConnection {
 public:
     static constexpr std::size_t NAVIGATION_ROWS = 2;
 
     explicit TuiConnection(ProxyConnectionAccess access);
+    ~TuiConnection();
     void refresh();
     bool workspace_visible() const;
     bool quit_requested() const;
@@ -31,7 +34,7 @@ public:
     std::string render_navigation(std::size_t columns);
 
 private:
-    enum class Page { Home, Settings, Workbench };
+    enum class Page { Home, Settings, Workbench, Capture };
     enum Mode { AgentIntercept, Relay, OfflineIntercept };
     enum Payload { FullPayload, MetadataOnly };
     enum Direction { BothDirections, ClientToServer, ServerToClient };
@@ -81,6 +84,7 @@ private:
     ftxui::Component start_button;
     ftxui::Component stop_button;
     ftxui::Component settings_button;
+    ftxui::Component capture_button;
     ftxui::Component quit_button;
     ftxui::Component save_button;
     ftxui::Component back_button;
@@ -101,6 +105,7 @@ private:
     bool quit = false;
     std::size_t mouse_columns = 0;
     std::size_t mouse_rows = 0;
+    std::unique_ptr<TuiCaptureFiles> captures;
 };
 
 }

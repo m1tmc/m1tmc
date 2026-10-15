@@ -417,6 +417,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (stopped) {
             return;
         }
+        if (view.closed && view.closed()) {
+            context.stop();
+            return;
+        }
         expire_escape();
         if (connection) {
             connection->refresh();
