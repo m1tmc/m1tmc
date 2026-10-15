@@ -494,6 +494,80 @@ void test_packet_filter_controls_and_pins() {
     require(contains(screen_lines(frame), "No matching pins.") && fixture.sends == 0 && fixture.script_runs == 0, "Unpinning the last packet must leave a usable empty view without a network action.");
 }
 
+void test_packet_subsections() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    auto frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[1 Live]") && contains(screen_lines(frame), "2 Hidden") && contains(screen_lines(frame), "3 Watchlist"), "F1 must expose clickable subsections at minimum terminal size.");
+    click(ui, frame, "w Watch type");
+    ui.key('h');
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No packets in this view."), "Hiding must remove the selected type from Live.");
+    click(ui, frame, "2 Hidden");
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[2 Hidden]") && contains(screen_lines(frame), "c2s 0x34") && !contains(screen_lines(frame), "n New draft"), "Hidden must display type rules and omit packet-only actions.");
+    ui.key('n');
+    ui.key('u');
+    require(fixture.drafts.snapshot().empty(), "Packet shortcuts on type lists must never use a stale packet selection.");
+    click(ui, frame, "3 Watchlist");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[3 Watchlist]") && contains(screen_lines(frame), "Watched types | 1/32"), "Watchlist must show the selected packet type.");
+    click(ui, frame, "Enter Open traffic");
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Following watched traffic") && contains(screen_lines(frame), "1 c2s"), "Opening a watched type must show its traffic even when hidden from Live.");
+    click(ui, frame, "u Inspect bytes");
+    ui.back();
+    require(contains(screen_lines(ui.render(80, 24)), "Watched traffic paused"), "Closing the inspector must return to the watched stream.");
+    ui.back();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Watched types | 1/32"), "Esc must return watched traffic to the type list first.");
+    click(ui, frame, "W Edit watchlist");
+    ui.key(21);
+    type(ui, "s2c:0x0a,c2s:0x34");
+    ui.paste('3');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Watch Play IDs:") && !contains(screen_lines(frame), "[3 Watchlist]"), "Subsections must disappear while editing; pasted action keys remain input.");
+    ui.key(127);
+    ui.key('\r');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Watched types | 2/32"), "Applying a watchlist edit must update only its rule list.");
+    ui.escape("\x1b[B");
+    ui.render(80, 24);
+    ui.key('r');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Watched types | 1/32") && !contains(screen_lines(frame), "c2s 0x34"), "Removing a watched row must target the mouse/keyboard selection.");
+    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 40U}, std::pair{200U, 70U}}) {
+        for (const unsigned char section : {'1', '2', '3'}) {
+            ui.key(section);
+            ui.refresh();
+            const auto lines = screen_lines(ui.render(dimensions.first, dimensions.second));
+            assert_layout(lines, dimensions.second, dimensions.first);
+            require(contains(lines, "1 Live") && contains(lines, "2 Hidden") && contains(lines, "3 Watchlist"), "All subsection controls must remain visible at supported sizes.");
+        }
+    }
+    ui.key('2');
+    frame = ui.render(80, 24);
+    click(ui, frame, "r Show selected");
+    ui.key('1');
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "1 c2s") && fixture.history.snapshot({}).entries.size() == 1, "Restoring a hidden rule must reveal its retained traffic without changing history.");
+    ui.key('3');
+    ui.key('c');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No watched packet types."), "Clearing watches must leave a usable empty list.");
+    ui.key('\r');
+    ui.key('n');
+    require(fixture.drafts.snapshot().empty() && fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0, "Type management and an empty watchlist must not create drafts or trigger network actions.");
+    ui.back();
+    ui.refresh();
+    require(contains(screen_lines(ui.render(80, 24)), "[1 Live]"), "Esc from a type list must return to Live.");
+}
+
 void test_packet_and_repeater_responsive_layout() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -817,6 +891,7 @@ int main() {
     test_navigation_and_help();
     test_mouse_navigation_and_actions();
     test_packet_filter_controls_and_pins();
+    test_packet_subsections();
     test_packet_and_repeater_responsive_layout();
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();

@@ -26,8 +26,8 @@ namespace {
 constexpr size_t MAXIMUM_SIZE_FILTER_BYTES = 64 * 1024;
 constexpr long long MAXIMUM_PACKET_DETAIL_LINES = 4096;
 constexpr size_t MAXIMUM_NAME_FILTER_CHARACTERS = 64;
-constexpr size_t MAXIMUM_EXCLUSION_FILTER_CHARACTERS = 1024;
-constexpr size_t MAXIMUM_EXCLUDED_PACKET_TYPES = 32;
+constexpr size_t MAXIMUM_PACKET_TYPE_INPUT_CHARACTERS = 1024;
+constexpr size_t MAXIMUM_PACKET_TYPES = 32;
 constexpr size_t MAXIMUM_BOOKMARKS = 32;
 constexpr size_t MAXIMUM_BOOKMARK_PAYLOAD_BYTES = 1024 * 1024;
 
@@ -72,6 +72,67 @@ string filter_size(const PacketHistoryFilter& filter) {
         return "any";
     }
     return to_string(filter.minimum_bytes.value_or(0)) + ".." + to_string(filter.maximum_bytes.value_or(MAXIMUM_SIZE_FILTER_BYTES)) + " bytes";
+}
+
+string packet_types_text(const vector<PacketHistoryExclusion>& types) {
+    string text;
+    for (const auto& type : types) {
+        if (!text.empty()) {
+            text += ',';
+        }
+        if (type.direction) {
+            text += *type.direction == PacketDirection::ClientToServer ? "c2s:" : "s2c:";
+        }
+        text += identifier_text(type.identifier);
+    }
+    return text;
+}
+
+bool parse_packet_types(string_view text, vector<PacketHistoryExclusion>& types) {
+    if (text.size() > MAXIMUM_PACKET_TYPE_INPUT_CHARACTERS) {
+        return false;
+    }
+    vector<PacketHistoryExclusion> excluded;
+    if (!text.empty() && text != "all") {
+        while (true) {
+            const auto comma = text.find(',');
+            auto token = text.substr(0, comma);
+            while (token.starts_with(' ')) {
+                token.remove_prefix(1);
+            }
+            while (token.ends_with(' ')) {
+                token.remove_suffix(1);
+            }
+            PacketHistoryExclusion item{{}, 0};
+            if (token.starts_with("c2s:")) {
+                item.direction = PacketDirection::ClientToServer;
+                token.remove_prefix(4);
+            } else if (token.starts_with("s2c:")) {
+                item.direction = PacketDirection::ServerToClient;
+                token.remove_prefix(4);
+            }
+            const bool hexadecimal = token.starts_with("0x") || token.starts_with("0X");
+            if (hexadecimal) {
+                token.remove_prefix(2);
+            }
+            const auto parsed = std::from_chars(token.data(), token.data() + token.size(), item.identifier, hexadecimal ? 16 : 10);
+            if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() || item.identifier < 0) {
+                return false;
+            }
+            if (std::find(excluded.begin(), excluded.end(), item) == excluded.end()) {
+                excluded.push_back(item);
+            }
+            if (excluded.size() > MAXIMUM_PACKET_TYPES) {
+                return false;
+            }
+            if (comma == string_view::npos) {
+                break;
+            }
+            text.remove_prefix(comma + 1);
+        }
+    }
+    types = move(excluded);
+    return true;
 }
 
 }
@@ -120,10 +181,13 @@ void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySna
             message = "Previous session closed; its displayed packets were released.";
         }
     }
+    if (!packet_list_visible()) {
+        return;
+    }
     if (bookmarks_only) {
         refresh_bookmarks();
     } else if (session && !paused) {
-        history = read_history(*session, filter);
+        history = read_history(*session, display_filter());
         selected = 0;
         detail_offset = 0;
     }
@@ -144,6 +208,13 @@ void TuiModel::next_session() {
 }
 
 void TuiModel::move_selection(int offset) {
+    if (!packet_list_visible()) {
+        const auto& types = packet_view == TuiPacketView::Hidden ? filter.excluded : watches;
+        const auto next = static_cast<long long>(selected_type) + offset;
+        selected_type = static_cast<size_t>(std::clamp(next, 0LL, types.empty() ? 0LL : static_cast<long long>(types.size() - 1)));
+        detail_offset = 0;
+        return;
+    }
     paused = true;
     detail_offset = 0;
     if (history.entries.empty()) {
@@ -159,7 +230,7 @@ void TuiModel::scroll_detail(int offset) {
 }
 
 void TuiModel::toggle_pause() {
-    if (bookmarks_only) {
+    if (bookmarks_only || !packet_list_visible()) {
         return;
     }
     paused = !paused;
@@ -247,88 +318,151 @@ void TuiModel::cycle_origin() {
 }
 
 string TuiModel::exclusions_text() const {
-    string text;
-    for (const auto& excluded : filter.excluded) {
-        if (!text.empty()) {
-            text += ',';
-        }
-        if (excluded.direction) {
-            text += *excluded.direction == PacketDirection::ClientToServer ? "c2s:" : "s2c:";
-        }
-        text += identifier_text(excluded.identifier);
-    }
-    return text;
+    return packet_types_text(filter.excluded);
 }
 
 bool TuiModel::set_exclusions(string_view text) {
-    const string error = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs hide both directions.";
-    if (text.size() > MAXIMUM_EXCLUSION_FILTER_CHARACTERS) {
-        message = error;
+    if (!parse_packet_types(text, filter.excluded)) {
+        message = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs hide both directions.";
         return false;
     }
-    vector<PacketHistoryExclusion> excluded;
-    if (!text.empty() && text != "all") {
-        while (true) {
-            const auto comma = text.find(',');
-            auto token = text.substr(0, comma);
-            while (token.starts_with(' ')) {
-                token.remove_prefix(1);
-            }
-            while (token.ends_with(' ')) {
-                token.remove_suffix(1);
-            }
-            PacketHistoryExclusion item{{}, 0};
-            if (token.starts_with("c2s:")) {
-                item.direction = PacketDirection::ClientToServer;
-                token.remove_prefix(4);
-            } else if (token.starts_with("s2c:")) {
-                item.direction = PacketDirection::ServerToClient;
-                token.remove_prefix(4);
-            }
-            const bool hexadecimal = token.starts_with("0x") || token.starts_with("0X");
-            if (hexadecimal) {
-                token.remove_prefix(2);
-            }
-            const auto parsed = std::from_chars(token.data(), token.data() + token.size(), item.identifier, hexadecimal ? 16 : 10);
-            if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() || item.identifier < 0) {
-                message = error;
-                return false;
-            }
-            if (std::find(excluded.begin(), excluded.end(), item) == excluded.end()) {
-                excluded.push_back(item);
-            }
-            if (excluded.size() > MAXIMUM_EXCLUDED_PACKET_TYPES) {
-                message = error;
-                return false;
-            }
-            if (comma == string_view::npos) {
-                break;
-            }
-            text.remove_prefix(comma + 1);
-        }
+    if (packet_view == TuiPacketView::Hidden) {
+        selected_type = 0;
     }
-    filter.excluded = move(excluded);
     reset_view();
-    message = "Exclusions updated. Forwarding and file capture are unchanged.";
+    message = "Hidden types updated. Forwarding and file capture are unchanged.";
     return true;
 }
 
+string TuiModel::watches_text() const {
+    return packet_types_text(watches);
+}
+
+bool TuiModel::set_watches(string_view text) {
+    if (!parse_packet_types(text, watches)) {
+        message = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs watch both directions.";
+        return false;
+    }
+    selected_type = 0;
+    watch_traffic = false;
+    reset_view();
+    message = "Watchlist updated. Uses existing history; nothing is sent.";
+    return true;
+}
+
+bool TuiModel::packet_list_visible() const {
+    return packet_view == TuiPacketView::Live || watch_traffic;
+}
+
+void TuiModel::select_packet_view(TuiPacketView view) {
+    packet_view = view;
+    watch_traffic = false;
+    bookmarks_only = false;
+    filters_visible = false;
+    selected_type = 0;
+    reset_view();
+    message.clear();
+}
+
+bool TuiModel::back_packet_view() {
+    if (watch_traffic) {
+        watch_traffic = false;
+        reset_view();
+        message.clear();
+        return true;
+    }
+    if (packet_view != TuiPacketView::Live) {
+        select_packet_view(TuiPacketView::Live);
+        return true;
+    }
+    return false;
+}
+
+PacketHistoryFilter TuiModel::display_filter() const {
+    if (watch_traffic && selected_type < watches.size()) {
+        PacketHistoryFilter result;
+        result.direction = watches[selected_type].direction;
+        result.identifier = watches[selected_type].identifier;
+        return result;
+    }
+    auto result = filter;
+    if (bookmarks_only) {
+        result.excluded.clear();
+    }
+    return result;
+}
+
+void TuiModel::watch_selected_type() {
+    if (!packet_list_visible() || history.entries.empty() || selected >= history.entries.size()) {
+        message = "Select a packet to watch its type, or use W to edit the watchlist.";
+        return;
+    }
+    const auto& entry = history.entries[selected];
+    const PacketHistoryExclusion type{entry.context.direction, entry.packet.identifier};
+    if (std::find(watches.begin(), watches.end(), type) != watches.end()) {
+        message = "This packet type is already watched. Use 3 to open the Watchlist.";
+        return;
+    }
+    if (watches.size() >= MAXIMUM_PACKET_TYPES) {
+        message = "Watchlist limit reached (32 types). Remove a type first.";
+        return;
+    }
+    watches.push_back(type);
+    message = "Watching " + type_description(type) + ". Use 3 to open the Watchlist.";
+}
+
+void TuiModel::remove_selected_type() {
+    if (packet_list_visible()) {
+        return;
+    }
+    auto& types = packet_view == TuiPacketView::Hidden ? filter.excluded : watches;
+    if (selected_type >= types.size()) {
+        return;
+    }
+    types.erase(types.begin() + static_cast<std::ptrdiff_t>(selected_type));
+    selected_type = types.empty() ? 0 : min(selected_type, types.size() - 1);
+    detail_offset = 0;
+    message = packet_view == TuiPacketView::Hidden ? "Type restored to Live, subject to its other filters." : "Type removed from Watchlist.";
+}
+
+void TuiModel::clear_packet_types() {
+    if (packet_list_visible()) {
+        return;
+    }
+    auto& types = packet_view == TuiPacketView::Hidden ? filter.excluded : watches;
+    types.clear();
+    selected_type = 0;
+    detail_offset = 0;
+    message = packet_view == TuiPacketView::Hidden ? "All hidden types restored to Live." : "Watchlist cleared.";
+}
+
+void TuiModel::open_watched_type() {
+    if (packet_view != TuiPacketView::Watchlist || watch_traffic || selected_type >= watches.size()) {
+        return;
+    }
+    watch_traffic = true;
+    reset_view();
+    message.clear();
+}
+
 void TuiModel::hide_selected_type() {
-    if (!session || history.entries.empty()) {
+    if (!packet_list_visible() || !session || history.entries.empty()) {
         message = "Select a packet to hide its type.";
         return;
     }
     const auto& entry = history.entries[selected];
     const PacketHistoryExclusion item{entry.context.direction, entry.packet.identifier};
     if (std::find(filter.excluded.begin(), filter.excluded.end(), item) == filter.excluded.end()) {
-        if (filter.excluded.size() == MAXIMUM_EXCLUDED_PACKET_TYPES) {
+        if (filter.excluded.size() == MAXIMUM_PACKET_TYPES) {
             message = "Exclusion limit reached. Press x to edit the list.";
             return;
         }
         filter.excluded.push_back(item);
     }
-    message = "Hidden " + string(entry.context.direction == PacketDirection::ClientToServer ? "c2s:" : "s2c:") + identifier_text(entry.packet.identifier) + ". Press x to edit exclusions or a to clear filters.";
-    reset_view();
+    message = "Type hidden from Live. Use 2 to manage hidden types; watched traffic stays visible.";
+    if (!watch_traffic && !bookmarks_only) {
+        reset_view();
+    }
 }
 
 void TuiModel::clear_filters() {
@@ -342,7 +476,7 @@ bool TuiModel::is_bookmarked(std::uint64_t sequence) const {
 }
 
 void TuiModel::toggle_bookmark() {
-    if (!session || history.entries.empty()) {
+    if (!packet_list_visible() || !session || history.entries.empty()) {
         message = "Select a retained packet first.";
         return;
     }
@@ -369,6 +503,12 @@ void TuiModel::toggle_bookmark() {
 }
 
 void TuiModel::toggle_bookmarks() {
+    if (!packet_list_visible()) {
+        return;
+    }
+    if (packet_view != TuiPacketView::Live) {
+        select_packet_view(TuiPacketView::Live);
+    }
     bookmarks_only = !bookmarks_only;
     reset_view();
     if (bookmarks_only) {
@@ -385,7 +525,7 @@ void TuiModel::refresh_bookmarks() {
         }
         ++history.retained;
         history.retained_bytes += item->second.packet.payload.size();
-        if (matches_history_filter(item->second, filter)) {
+        if (matches_history_filter(item->second, display_filter())) {
             history.entries.push_back(item->second);
         }
     }
@@ -417,14 +557,20 @@ vector<string> TuiModel::status_lines() const {
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
         lines.push_back("Bytes to server: " + to_string(current->client_bytes) + " | bytes to client: " + to_string(current->server_bytes));
     }
-    lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
-    lines.push_back("Packet filters (AND):");
+    if (packet_list_visible()) {
+        lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
+    } else {
+        lines.push_back("History counters: open Live or watched traffic to load a packet snapshot.");
+    }
+    lines.push_back("Live display filters (AND):");
     lines.push_back("Direction: " + string(filter_direction(filter)) + " | ID: " + (filter.identifier ? identifier_text(*filter.identifier) : "all"));
     lines.push_back("Name contains (case-insensitive): " + (filter.name.empty() ? string("any") : filter.name));
     lines.push_back("Origin: " + string(filter_origin(filter)) + " | payload bytes: " + filter_size(filter));
-    lines.push_back("Excluded packet types: " + (filter.excluded.empty() ? string("none") : exclusions_text()));
+    lines.push_back("Hidden Play types (Live only): " + (filter.excluded.empty() ? string("none") : exclusions_text()));
     lines.push_back("Pinned packets: " + to_string(bookmarks.size()) + "/32, " + to_string(bookmark_bytes) + "/1048576 bytes across active sessions.");
     lines.push_back("Pins are kept in memory and expire when their session closes.");
+    lines.push_back("Watched Play types: " + (watches.empty() ? string("none") : watches_text()));
+    lines.push_back("Hidden and watched type lists apply across sessions in this workbench; not saved to disk.");
     return lines;
 }
 
@@ -457,6 +603,9 @@ vector<string> TuiModel::packet_details(size_t width) const {
         if (current->state != ProtocolState::Play) {
             return {"Waiting for Play packets.", "Current phase: " + state_name(current->state) + ".", "Packet history appears after login and configuration finish."};
         }
+        if (watch_traffic) {
+            return {"No retained packets match this watched type.", "Wait for matching traffic, or press Esc to choose another type.", "Watching does not recover evicted or skipped packets. Space resumes a paused view."};
+        }
         if (!filter_summary().empty()) {
             return {"No packets match these display filters.", "Ctrl+F reviews the filters; a clears all filters.", "Filtering this view does not change traffic or file capture."};
         }
@@ -488,7 +637,7 @@ string TuiModel::filter_summary() const {
     if (filter.minimum_bytes || filter.maximum_bytes) {
         parts.push_back(filter_size(filter));
     }
-    if (!filter.excluded.empty()) {
+    if (!bookmarks_only && !filter.excluded.empty()) {
         parts.push_back(to_string(filter.excluded.size()) + " hidden types");
     }
     string summary;
@@ -508,7 +657,7 @@ vector<string> TuiModel::filter_details(size_t width) const {
     detail << "Direction: " << filter_direction(filter) << '\n';
     detail << "Source: " << filter_origin(filter) << '\n';
     detail << "Payload size: " << filter_size(filter) << '\n';
-    detail << "Hidden types: " << (filter.excluded.empty() ? "none" : exclusions_text()) << "\n\n";
+    detail << "Hidden types (Live only): " << (filter.excluded.empty() ? "none" : exclusions_text()) << "\n\n";
     detail << "Filters combine. All conditions must match.\nOnly the displayed list changes; traffic and file capture continue.\n\n";
     detail << (bookmarks_only ? "Pinned packet memory: " : "History memory: ") << history.retained << " packets / " << history.retained_bytes << " bytes.\n";
     if (bookmarks_only) {
@@ -517,13 +666,77 @@ vector<string> TuiModel::filter_details(size_t width) const {
         detail << "Evicted from history: " << history.evicted << ". Skipped by retention limits: " << history.skipped << ".\n";
     }
     detail << "The live list shows at most 100 packets / 1 MiB from the newest matching entries.\n";
-    detail << "c2s means client to server; s2c means server to client.\nHidden types accept IDs such as c2s:0x34 or s2c:0x26.\n";
+    detail << "c2s means client to server; s2c means server to client.\nHidden types affect Live only. IDs accept values such as c2s:0x34 or s2c:0x26.\n";
     detail << "Blank name, ID, size or hidden-types input clears that filter.\nUse the buttons below; Ctrl+F or Esc returns to packet details.";
     return wrap_terminal_lines(detail.str(), width);
 }
 
-TuiPage TuiModel::render(size_t columns, size_t rows) const {
+string TuiModel::type_description(const PacketHistoryExclusion& type) const {
+    const auto* current = session ? find_session(*session) : nullptr;
+    string text = type.direction ? (*type.direction == PacketDirection::ClientToServer ? "c2s " : "s2c ") : "both ";
+    text += identifier_text(type.identifier);
+    if (current && current->protocol) {
+        const MinecraftPacket packet{type.identifier, {}};
+        if (type.direction) {
+            text += " " + packet_name(packet, {*current->protocol, ProtocolState::Play, *type.direction});
+        } else {
+            text += " | c2s: " + packet_name(packet, {*current->protocol, ProtocolState::Play, PacketDirection::ClientToServer});
+            text += " | s2c: " + packet_name(packet, {*current->protocol, ProtocolState::Play, PacketDirection::ServerToClient});
+        }
+    }
+    return text;
+}
+
+vector<TuiAction> TuiModel::packet_sections() const {
+    return {{"1 Live", '1', true, packet_view == TuiPacketView::Live}, {"2 Hidden", '2', true, packet_view == TuiPacketView::Hidden}, {"3 Watchlist", '3', true, packet_view == TuiPacketView::Watchlist}};
+}
+
+TuiPage TuiModel::render_packet_types(size_t columns, size_t rows) const {
+    const bool hidden = packet_view == TuiPacketView::Hidden;
+    const auto& types = hidden ? filter.excluded : watches;
     TuiPage page;
+    page.title = hidden ? "Packets | Hidden types" : "Packets | Watchlist";
+    page.status = connection_status();
+    page.status.push_back("Play type rules | Shared across sessions | Kept until this workbench closes");
+    page.sections = packet_sections();
+    page.primary.title = string(hidden ? "Hidden types" : "Watched types") + " | " + to_string(types.size()) + "/32";
+    page.primary.wrap = false;
+    page.primary.selectable = !types.empty();
+    if (!types.empty()) {
+        page.primary.selected = selected_type;
+    }
+    for (size_t index = 0; index < types.size(); ++index) {
+        page.primary.lines.push_back(string(index == selected_type ? "> " : "  ") + type_description(types[index]));
+    }
+    if (types.empty()) {
+        page.primary.lines = {hidden ? "No hidden packet types." : "No watched packet types."};
+    }
+    page.secondary.title = hidden ? "Hidden type controls" : "Watchlist controls";
+    const size_t width = std::max(size_t{1}, columns - 2);
+    string detail;
+    if (selected_type < types.size()) {
+        detail = type_description(types[selected_type]) + "\n\n";
+    }
+    detail += hidden ? "These types are excluded from Live only. This is a rule list, not a stream of hidden packets.\n\nr restores the selected type; c restores all. Other Live filters still apply.\nHidden types remain available in Watchlist and pinned packets."
+        : "Select a type and press Enter to follow its retained traffic. Hidden types and Live filters do not restrict watched traffic.\n\nFrom Live, w adds the selected packet type. W edits the type list directly.\nr removes the selected type; c clears the watchlist.\nWatching uses the existing bounded history, not a separate capture buffer.";
+    detail += "\n\nx edits hidden types; W edits watched types. IDs can be qualified as c2s:0x34 or s2c:0x26; bare IDs match both directions.\n\nRules use Play packet IDs for the selected session's protocol. Names are unknown without a known protocol.\nNo forwarding, interception or file capture settings are changed.";
+    page.secondary.lines = wrap_terminal_lines(detail, width);
+    page.secondary.offset = detail_offset;
+    page.stacked = true;
+    page.message = message;
+    page.shortcuts = {"c2s: client to server | s2c: server to client | Tab changes session"};
+    page.actions = hidden ? vector<TuiAction>{{"r Show selected", 'r', !types.empty()}, {"c Show all", 'c', !types.empty()}, {"x Edit hidden", 'x'}}
+        : vector<TuiAction>{{"Enter Open traffic", '\r', !types.empty()}, {"r Remove type", 'r', !types.empty()}, {"c Clear watchlist", 'c', !types.empty()}, {"W Edit watchlist", 'W'}};
+    page.primary_rows = min({std::max(size_t{1}, types.size()), size_t{6}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
+    return page;
+}
+
+TuiPage TuiModel::render(size_t columns, size_t rows) const {
+    if (!packet_list_visible()) {
+        return render_packet_types(columns, rows);
+    }
+    TuiPage page;
+    page.sections = packet_sections();
     page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots" : paused ? "Packets | View paused; traffic continues" : "Packets | Following live traffic";
     if (!session) {
         page.title = "Packets | Waiting for a connection";
@@ -533,7 +746,12 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     }
     page.status = connection_status();
     const auto summary = filter_summary();
-    page.status.push_back("Filters: " + (summary.empty() ? string("none | Ctrl+F opens display filters") : summary));
+    if (watch_traffic) {
+        page.title = paused ? "Packets | Watched traffic paused" : "Packets | Following watched traffic";
+        page.status.push_back("Watching: " + type_description(watches[selected_type]));
+    } else {
+        page.status.push_back("Filters: " + (summary.empty() ? string("none | Ctrl+F opens display filters") : summary));
+    }
     page.primary.title = string(bookmarks_only ? "Pinned packets" : "Latest packets") + " | " + to_string(history.entries.size()) + " shown / " + to_string(history.retained) + " retained";
     page.primary.wrap = false;
     page.primary.selectable = true;
@@ -571,6 +789,13 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
                 action.enabled = false;
             }
         }
+    }
+    page.actions.push_back({"h Hide from Live", 'h', !history.entries.empty()});
+    page.actions.push_back({"w Watch type", 'w', !history.entries.empty()});
+    if (watch_traffic) {
+        std::erase_if(page.actions, [](const TuiAction& action) { return action.key == TERMINAL_KEY_FILTERS || action.key == 'B'; });
+        page.actions.push_back({"Enter Type list", '\r'});
+        page.shortcuts = {"Watched traffic ignores Live filters and hidden types. Esc returns to Watchlist.", "Tab changes session | [ ] scroll details | Uses existing bounded history"};
     }
     if (filters_visible) {
         page.shortcuts.front() = "Filters combine; only this list changes. Traffic and file capture continue.";

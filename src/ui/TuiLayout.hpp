@@ -37,6 +37,7 @@ struct TuiAction {
     std::string label;
     unsigned char key = 0;
     bool enabled = true;
+    bool active = false;
     bool operator==(const TuiAction&) const = default;
 };
 
@@ -85,6 +86,7 @@ struct TuiPage {
     std::string prompt;
     std::vector<std::string> shortcuts;
     std::vector<TuiAction> actions;
+    std::vector<TuiAction> sections;
 };
 
 class TuiActionBar {

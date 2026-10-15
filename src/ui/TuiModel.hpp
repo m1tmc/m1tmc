@@ -13,6 +13,8 @@ namespace m1tmc {
 
 using HistorySnapshotReader = std::function<PacketHistorySnapshot(std::uint64_t, const PacketHistoryFilter&)>;
 
+enum class TuiPacketView { Live, Hidden, Watchlist };
+
 class TuiModel {
 public:
     void refresh(std::vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history);
@@ -29,12 +31,22 @@ public:
     bool set_exclusions(std::string_view text);
     std::string exclusions_text() const;
     void clear_filters();
+    void select_packet_view(TuiPacketView view);
+    bool back_packet_view();
+    bool packet_list_visible() const;
+    void watch_selected_type();
+    bool set_watches(std::string_view text);
+    std::string watches_text() const;
+    void remove_selected_type();
+    void clear_packet_types();
+    void open_watched_type();
     void toggle_bookmark();
     void toggle_bookmarks();
     std::vector<std::string> status_lines() const;
     std::vector<std::string> connection_status() const;
     bool bookmarks_only = false;
     bool filters_visible = false;
+    TuiPacketView packet_view = TuiPacketView::Live;
     TuiPage render(std::size_t columns, std::size_t rows) const;
 
     std::vector<SessionSnapshot> sessions;
@@ -58,11 +70,18 @@ private:
     std::vector<std::string> packet_details(std::size_t width) const;
     std::string filter_summary() const;
     std::vector<std::string> filter_details(std::size_t width) const;
+    TuiPage render_packet_types(std::size_t columns, std::size_t rows) const;
+    std::vector<TuiAction> packet_sections() const;
+    std::string type_description(const PacketHistoryExclusion& type) const;
+    PacketHistoryFilter display_filter() const;
     void reset_view();
     void refresh_bookmarks();
     bool is_bookmarked(std::uint64_t sequence) const;
     std::map<BookmarkKey, PacketHistoryEntry> bookmarks;
     std::size_t bookmark_bytes = 0;
+    std::vector<PacketHistoryExclusion> watches;
+    std::size_t selected_type = 0;
+    bool watch_traffic = false;
 };
 
 

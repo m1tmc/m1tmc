@@ -368,9 +368,13 @@ void TuiActionBar::set(const vector<TuiAction>& next) {
     for (const auto& action : actions) {
         Component button;
         if (action.enabled) {
+            auto style = tui_button_style();
+            style.transform = [active = action.active](const EntryState& state) {
+                return tui_button_label(state, active);
+            };
             button = Button(action.label, [this, value = action.key] {
                 activate(value);
-            }, tui_button_style());
+            }, style);
         } else {
             button = Renderer([label = action.label] {
                 return text(' ' + label + ' ') | dim;

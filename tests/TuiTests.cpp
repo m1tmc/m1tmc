@@ -43,6 +43,7 @@ using m1tmc::ProtocolState;
 using m1tmc::SessionSnapshot;
 using m1tmc::TerminalUi;
 using m1tmc::TuiModel;
+using m1tmc::TuiPacketView;
 using m1tmc::terminal_text;
 using std::byte;
 using std::expected;
@@ -222,6 +223,85 @@ void test_packet_status_and_pane_layout() {
     require(!page.stacked && areas.primary.box.x_max < areas.secondary.box.x_min && areas.secondary.visible_rows > 0, "A wide packet view must preserve independent list and detail panes.");
 }
 
+void test_packet_type_views() {
+    PacketHistory history;
+    history.record(packet(1, PacketDirection::ClientToServer, 0x34));
+    for (uint64_t sequence = 2; sequence < 150; ++sequence) {
+        history.record(packet(sequence, PacketDirection::ServerToClient, 0x34));
+    }
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
+    auto read = [&history](auto, const auto& filter) { return history.snapshot(filter); };
+    TuiModel model;
+    model.refresh(sessions, read);
+    require(model.set_watches("c2s:0x34,c2s:0x34,s2c:0x34"), "Watchlist rules must accept directions and deduplicate identical rules.");
+    require(model.watches_text() == "c2s:0x34,s2c:0x34", "Same IDs in opposite directions must remain separate watched types.");
+    const auto previous = model.watches_text();
+    for (const auto* invalid : {"0x34,", "c2s:", "other:12", "-1", "2147483648", "1,,2"}) {
+        require(!model.set_watches(invalid) && model.watches_text() == previous, "Invalid watchlist input must preserve all previous rules.");
+    }
+    string excessive;
+    for (int id = 0; id < 33; ++id) {
+        excessive += (id == 0 ? "" : ",") + std::to_string(id);
+    }
+    require(!model.set_watches(excessive) && model.watches_text() == previous, "Watchlist rules must stay bounded without partial updates.");
+    require(model.set_exclusions("c2s:0x34") && model.set_packet_filter("0x01"), "Conflicting Live display filters must be accepted independently of watches.");
+    model.select_packet_view(TuiPacketView::Hidden);
+    model.refresh(sessions, read);
+    const auto hidden = model.render(80, 24);
+    require(contains_line(hidden.primary.lines, "c2s 0x34 held_item_slot") && hidden.primary.selected.has_value(), "Hidden must list type rules using protocol names.");
+    require(model.history.entries.empty() && !model.packet_list_visible(), "Hidden must not retain or display a second packet stream.");
+    require(contains_line(model.status_lines(), "History counters: open Live"), "Type lists must not report their empty packet snapshot as empty retained history.");
+    model.toggle_pause();
+    require(!model.paused, "Pausing a rule list must do nothing.");
+    model.select_packet_view(TuiPacketView::Watchlist);
+    model.open_watched_type();
+    model.refresh(sessions, read);
+    require(model.history.entries.size() == 1 && model.history.entries.front().sequence == 1, "Watched traffic must filter before snapshot limits, ignoring hidden rules and all Live filters.");
+    model.move_selection(0);
+    history.record(packet(150, PacketDirection::ClientToServer, 0x34));
+    model.refresh(sessions, read);
+    require(model.history.entries.size() == 1 && model.history.entries.front().sequence == 1, "Watched traffic must pause and preserve the selected packet.");
+    model.toggle_pause();
+    model.refresh(sessions, read);
+    require(model.history.entries.size() == 2 && model.history.entries.front().sequence == 150, "Resuming watched traffic must follow new matching packets.");
+    model.watch_selected_type();
+    require(model.watches_text() == previous, "Watching an already watched packet type must not duplicate the rule.");
+    model.hide_selected_type();
+    require(model.history.entries.size() == 2, "Hiding from a watched stream must affect Live only.");
+    require(model.back_packet_view() && !model.packet_list_visible(), "Back from watched traffic must restore the type list.");
+    model.move_selection(1);
+    model.open_watched_type();
+    model.refresh(sessions, read);
+    require(model.history.entries.size() == 100 && model.history.entries.front().context.direction == PacketDirection::ServerToClient, "Watched traffic must distinguish identical IDs in opposite directions and retain normal bounds.");
+    model.back_packet_view();
+    model.remove_selected_type();
+    require(model.watches_text() == "c2s:0x34" && model.render(80, 24).primary.selected == 0, "Removing the final selected row must clamp the rule selection.");
+    model.clear_packet_types();
+    model.open_watched_type();
+    require(!model.packet_list_visible() && model.watches_text().empty(), "Opening an empty watchlist must not start an unrestricted packet stream.");
+    model.select_packet_view(TuiPacketView::Hidden);
+    model.remove_selected_type();
+    require(model.filter.excluded.empty() && model.filter.identifier == 1, "Restoring a hidden type must leave other Live filters intact.");
+    model.select_packet_view(TuiPacketView::Live);
+    model.clear_filters();
+    model.refresh(sessions, read);
+    model.watch_selected_type();
+    require(model.watches_text() == "c2s:0x34", "Watching a selected live packet must record its direction and ID.");
+    model.clear_filters();
+    require(model.watches_text() == "c2s:0x34", "Clearing Live filters must not clear the watchlist.");
+    model.select_packet_view(TuiPacketView::Watchlist);
+    model.open_watched_type();
+    model.next_session();
+    model.refresh({}, read);
+    require(model.history.entries.empty(), "Closing sessions must release watched packet snapshots.");
+    require(model.back_packet_view() && contains_line(model.render(80, 24).primary.lines, "c2s 0x34"), "Type rules must remain manageable without a session.");
+    require(!contains_line(model.render(80, 24).primary.lines, "held_item_slot"), "Rule names must not be guessed when the session protocol is unknown.");
+    require(model.set_watches("0x34") && model.watches_text() == "0x34", "Bare watchlist IDs must match both directions.");
+    model.open_watched_type();
+    model.refresh(sessions, read);
+    require(model.history.entries.size() == 100, "Bare watched IDs must use the bounded matching history in both directions.");
+}
+
 void test_exclusions() {
     TuiModel model;
     require(model.set_exclusions("s2c:0x26, c2s:0x1b,52,52"), "Direction-qualified and bare exclusions must parse.");
@@ -251,7 +331,7 @@ void test_exclusions() {
     model.toggle_bookmarks();
     model.hide_selected_type();
     model.refresh(sessions, read);
-    require(model.history.entries.empty() && model.history.retained == 1, "Hiding a bookmarked type must not delete its bookmark.");
+    require(model.history.entries.size() == 1 && model.history.retained == 1, "Hidden Live types must remain visible in pinned snapshots.");
     require(model.exclusions_text() == "s2c:0x34", "Hide shortcut must capture both direction and ID.");
     model.clear_filters();
     model.refresh(sessions, read);
@@ -1235,6 +1315,7 @@ int main(int count, char** arguments) {
         test_packet_status_and_pane_layout();
         test_log_view();
         test_exclusions();
+        test_packet_type_views();
         test_byte_inspector();
         test_semantic_byte_inspector();
         test_draft_byte_inspector();

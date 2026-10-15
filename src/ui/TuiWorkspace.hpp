@@ -99,6 +99,7 @@ private:
     TuiPageAreas areas;
     std::optional<FileClick> file_click;
     TuiActionBar action_bar;
+    TuiActionBar section_bar;
     std::vector<std::string> navigation_labels;
     std::vector<ftxui::Component> navigation_buttons;
     ftxui::Component navigation_controls;

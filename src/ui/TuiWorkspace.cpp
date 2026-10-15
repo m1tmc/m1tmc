@@ -47,7 +47,7 @@ constexpr auto FILE_DOUBLE_CLICK_INTERVAL = milliseconds(500);
 TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
     InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs)
     : sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs),
-      repeater(move(drafts)), intercept(move(interception)), scripts(move(scripts)), action_bar([this](unsigned char value) { key(value); }) {
+      repeater(move(drafts)), intercept(move(interception)), scripts(move(scripts)), action_bar([this](unsigned char value) { key(value); }), section_bar([this](unsigned char value) { key(value); }) {
     build_controls();
 }
 
@@ -156,8 +156,8 @@ void TuiWorkspace::select_page(Page next) {
     if (next != Page::Packets) {
         model.paused = true;
     }
-    if (next == Page::Packets && model.bookmarks_only) {
-        model.toggle_bookmarks();
+    if (next == Page::Packets && (model.bookmarks_only || model.packet_view != TuiPacketView::Live)) {
+        model.select_packet_view(TuiPacketView::Live);
     }
     page = next;
     model.filters_visible = false;
@@ -216,9 +216,16 @@ void TuiWorkspace::back() {
         help = false;
         return;
     }
+    if (page == Page::Packets && inspector.visible) {
+        inspector.close();
+        return;
+    }
     if (page == Page::Packets && model.filters_visible) {
         model.filters_visible = false;
         model.detail_offset = 0;
+        return;
+    }
+    if (page == Page::Packets && model.back_packet_view()) {
         return;
     }
     select_page(Page::Packets);
@@ -349,7 +356,7 @@ void TuiWorkspace::paste(unsigned char value) {
         return;
     }
     if (filter_kind) {
-        text_input.append(filter_text, value, filter_kind == 'x' ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_NAME_FILTER_CHARACTERS);
+        text_input.append(filter_text, value, (filter_kind == 'x' || filter_kind == 'W') ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_NAME_FILTER_CHARACTERS);
         if (text_input.failed()) {
             model.message = text_input.error();
         }
@@ -383,7 +390,9 @@ void TuiWorkspace::begin_filter(unsigned char kind) {
     filter_kind = kind;
     text_input.reset();
     model.paused = true;
-    if (kind == 'x') {
+    if (kind == 'W') {
+        filter_text = model.watches_text();
+    } else if (kind == 'x') {
         filter_text = model.exclusions_text();
     } else if (kind == '/') {
         filter_text = model.filter.name;
@@ -406,6 +415,8 @@ void TuiWorkspace::edit_filter(unsigned char value) {
             applied = model.set_size_filter(filter_text);
         } else if (filter_kind == 'x') {
             applied = model.set_exclusions(filter_text);
+        } else if (filter_kind == 'W') {
+            applied = model.set_watches(filter_text);
         } else {
             applied = model.set_packet_filter(filter_text);
         }
@@ -437,7 +448,7 @@ void TuiWorkspace::create_draft() {
             entities.report(repeater.message);
             return;
         }
-    } else if (!model.history.entries.empty()) {
+    } else if (model.packet_list_visible() && !model.history.entries.empty()) {
         repeater.create(model.history.entries[model.selected]);
     } else {
         model.message = "No packet selected. Clear the filters or wait for Play traffic.";
@@ -464,7 +475,7 @@ void TuiWorkspace::open_inspector() {
         if (packet) {
             inspector.open(*model.session, *packet, "held #" + to_string(packet->sequence));
         }
-    } else if (page == Page::Packets && !model.history.entries.empty()) {
+    } else if (page == Page::Packets && model.packet_list_visible() && !model.history.entries.empty()) {
         const auto& packet = model.history.entries[model.selected];
         inspector.open(*model.session, packet, "sequence " + to_string(packet.sequence));
         model.paused = true;
@@ -578,7 +589,37 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
         }
         return;
     }
+    if (value >= '1' && value <= '3') {
+        model.select_packet_view(value == '1' ? TuiPacketView::Live : value == '2' ? TuiPacketView::Hidden : TuiPacketView::Watchlist);
+        return;
+    }
+    if (value == 'W' || value == 'x') {
+        begin_filter(value);
+        return;
+    }
+    if (!model.packet_list_visible()) {
+        if (value == 'r') {
+            model.remove_selected_type();
+        } else if (value == 'c') {
+            model.clear_packet_types();
+        } else if (value == '\r' || value == '\n') {
+            model.open_watched_type();
+        }
+        return;
+    }
+    if (model.packet_view == TuiPacketView::Watchlist) {
+        if (value == '\r' || value == '\n') {
+            model.back_packet_view();
+            return;
+        }
+        if (value == TERMINAL_KEY_FILTERS || value == '/' || value == 'f' || value == 'd' || value == 'o' || value == 'z' || value == 'a') {
+            return;
+        }
+    }
     switch (value) {
+        case 'w':
+            model.watch_selected_type();
+            break;
         case TERMINAL_KEY_FILTERS:
             model.filters_visible = !model.filters_visible;
             model.detail_offset = 0;
@@ -762,13 +803,16 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         } else if (filter_kind == 'z') {
             label = "Bytes min:max";
         } else if (filter_kind == 'x') {
-            label = "Exclude IDs";
+            label = "Hide Play IDs";
+        } else if (filter_kind == 'W') {
+            label = "Watch Play IDs";
         }
         const string prefix = label + ": ";
         const size_t available = columns > prefix.size() + 1 ? columns - prefix.size() - 1 : 0;
         result.prompt = prefix + tui_text_tail(filter_text, available) + '_';
         result.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel"};
         result.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        result.sections.clear();
     }
     if (!notice.empty()) {
         result.message = notice;
@@ -801,7 +845,7 @@ void TuiWorkspace::build_controls() {
         }, style));
     }
     navigation_controls = Horizontal(navigation_buttons);
-    auto controls = Vertical({navigation_controls, action_bar.component()});
+    auto controls = Vertical({navigation_controls, section_bar.component(), action_bar.component()});
     root = Renderer(controls, [this] {
         return screen_view();
     });
@@ -843,11 +887,11 @@ void TuiWorkspace::scroll_details(int amount) {
 }
 
 Element TuiWorkspace::screen_view() {
-    const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1;
+    const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
     const size_t action_rows = action_bar.rows(render_columns) + 1;
     const size_t reserved = navigation_rows + action_rows;
     const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
-    return vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator(),
+    return vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator(), section_bar.render(render_columns),
         tui_page_body(displayed, render_columns, content_rows, &areas) | flex,
         separator(), action_bar.render(render_columns)});
 }
@@ -873,17 +917,20 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     }
     if (view_dirty) {
         const auto previous_primary = move(displayed.primary);
-        const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1;
+        const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
         const size_t previous_action_rows = action_bar.rows(render_columns) + 1;
         const size_t reserved = navigation_rows + previous_action_rows;
         const size_t content_rows = rows > reserved ? rows - reserved : 1;
         displayed = active_view(content_rows, columns);
         action_bar.set(displayed.actions);
+        section_bar.set(displayed.sections);
         const size_t current_action_rows = action_bar.rows(render_columns) + 1;
-        if (current_action_rows != previous_action_rows) {
-            const size_t current_reserved = navigation_rows + current_action_rows;
+        const size_t current_navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
+        if (current_action_rows != previous_action_rows || current_navigation_rows != navigation_rows) {
+            const size_t current_reserved = current_navigation_rows + current_action_rows;
             displayed = active_view(rows > current_reserved ? rows - current_reserved : 1, columns);
             action_bar.set(displayed.actions);
+            section_bar.set(displayed.sections);
         }
         if (displayed.primary.double_click_opens && previous_primary.double_click_opens
             && displayed.primary.title == previous_primary.title && displayed.primary.lines == previous_primary.lines) {
