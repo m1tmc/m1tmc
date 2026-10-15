@@ -111,6 +111,7 @@ target_link_libraries(m1tmc_events PUBLIC m1tmc_core Threads::Threads)
 
 add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp
+    src/research/EntityObservations.cpp
     src/research/EntityTracker.cpp
     src/research/FingerprintAnalysis.cpp
     src/research/FingerprintArchive.cpp
@@ -223,6 +224,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(fingerprint_tests tests/FingerprintTests.cpp m1tmc_research)
     m1tmc_add_test(fingerprint_analysis_tests tests/FingerprintAnalysisTests.cpp m1tmc_workbench)
     m1tmc_add_test(entity_tracker_tests tests/EntityTrackerTests.cpp m1tmc_research)
+    m1tmc_add_test(entity_observation_tests tests/EntityObservationTests.cpp m1tmc_research)
     m1tmc_add_test(codec_tests tests/CodecTests.cpp m1tmc_core)
     m1tmc_add_test(handshake_tests tests/HandshakePacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(status_tests tests/StatusPacketDecoderTests.cpp m1tmc_core)

@@ -195,6 +195,8 @@ public:
             read_option(field, *parameters, symbols, depth);
         } else if (kind == "entityMetadataLoop" && parameters) {
             read_metadata(field, *parameters, symbols, depth);
+        } else if (kind == "topBitSetTerminatedArray" && parameters) {
+            read_equipment_array(field, *parameters, symbols, depth);
         } else if ((kind == "array" || kind == "buffer" || kind == "pstring") && parameters) {
             read_sized_field(field, kind, *parameters, symbols, depth);
         } else if (kind == "bitflags" && parameters) {
@@ -391,6 +393,35 @@ private:
                 fail(StructuredDecodeStatus::Partial, "Entity metadata entry consumed no bytes");
             }
             ++entries;
+        }
+        field.value = to_string(entries) + " entries";
+    }
+
+    void read_equipment_array(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
+        size_t entries = 0;
+        while (!stopped && available(1)) {
+            if (entries >= limits.entries) {
+                fail(StructuredDecodeStatus::Partial, "Equipment inspection limit reached");
+                break;
+            }
+            const size_t start = position;
+            const auto header = to_integer<unsigned int>(bytes[start]);
+            auto entry = read(parameters.at("type"), "[" + to_string(entries++) + "]", symbols, depth + 1);
+            if (!stopped) {
+                if (entry.children.empty() || entry.children.front().offset != start || entry.children.front().length != 1 || !entry.children.front().encoding) {
+                    fail(StructuredDecodeStatus::Partial, "Unsupported equipment array entry");
+                } else {
+                    auto& slot = entry.children.front();
+                    slot.integer = header & 0x7f;
+                    slot.value = to_string(*slot.integer);
+                    slot.encoding->kind = "packed_u";
+                    slot.encoding->bits = 7;
+                }
+            }
+            field.children.push_back(move(entry));
+            if ((header & 0x80) == 0) {
+                break;
+            }
         }
         field.value = to_string(entries) + " entries";
     }

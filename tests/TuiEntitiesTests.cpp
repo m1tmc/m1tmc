@@ -151,6 +151,40 @@ void test_types_positions_and_stale_views() {
     require(browser.selected_entity() && browser.selected_entity()->id == 99, "The entity browser must pass explicit type searches through to the tracker.");
 }
 
+void add_observed_state(Fixture& fixture) {
+    fixture.first.record(spawn(10, 99, 9, 145));
+    fixture.first.record(packet(11, "entity_metadata", {byte{99}, byte{9}, byte{3}, byte{0x41}, byte{0x8c}, byte{0}, byte{0}, byte{255}}));
+    fixture.first.record(packet(12, "entity_equipment", {byte{99}, byte{5}, byte{1}, byte{0x9d}, byte{7}, byte{0}, byte{0}}));
+    fixture.first.record(packet(13, "entity_effect", {byte{99}, byte{0}, byte{1}, byte{0xc8}, byte{1}, byte{3}}));
+}
+
+void test_observed_state_presentation() {
+    Fixture fixture;
+    add_observed_state(fixture);
+    TuiEntities browser(fixture.access());
+    browser.open(1);
+    browser.key('m');
+    auto screen = render_test_page(browser.render(60, 160), 160, 60);
+    require(contains(screen, "Health: 17.5") && contains(screen, "Equipment: helmet: diamond_helmet") && contains(screen, "Effect: Speed (#0): amplifier 1"), "Entity details must show received health, named equipment and effect observations.");
+    require(contains(screen, "Food/saturation: unknown") && contains(screen, "entity_equipment @ sequence 12") && contains(screen, "Other equipment slots: unknown"), "State details must retain provenance and distinguish unobserved values.");
+    browser.key(' ');
+    fixture.first.record(packet(14, "entity_metadata", {byte{99}, byte{9}, byte{3}, byte{0x40}, byte{0}, byte{0}, byte{0}, byte{255}}));
+    browser.refresh(1);
+    require(contains(render_test_page(browser.render(60, 160), 160, 60), "Health: 17.5 [snapshot]"), "Paused state observations must remain frozen.");
+    browser.key(' ');
+    require(contains(render_test_page(browser.render(60, 160), 160, 60), "Health: 2"), "Resuming must refresh observed state.");
+    fixture.first.record(packet(15, "entity_destroy", {byte{1}, byte{99}}));
+    browser.refresh(1);
+    browser.key('a');
+    screen = render_test_page(browser.render(60, 160), 160, 60);
+    require(contains(screen, "Health: 2 [stale]") && contains(screen, "diamond_helmet (#925) x1") && contains(screen, "[stale]"), "Closed lifetimes must retain state as stale observations.");
+    browser.key('m');
+    browser.key('\r');
+    browser.navigate(4);
+    screen = render_test_page(browser.render(70, 180), 180, 70);
+    require(contains(screen, "Observed fields: Health=17.5"), "Timeline event summaries must remain distinct from latest lifetime state.");
+}
+
 void type(TuiEntities& browser, string_view text) {
     for (const unsigned char value : text) {
         browser.key(value);
@@ -327,6 +361,7 @@ void test_bounds_and_terminal_text() {
 
 void run_terminal_fixture(bool disconnect) {
     Fixture fixture;
+    add_observed_state(fixture);
     boost::asio::io_context context;
     vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
@@ -368,6 +403,7 @@ int main(int count, char** arguments) {
     } else {
         test_lifetimes_and_filters();
         test_types_positions_and_stale_views();
+        test_observed_state_presentation();
         test_pause_and_session_changes();
         test_event_identity_and_eviction();
         test_bounds_and_terminal_text();

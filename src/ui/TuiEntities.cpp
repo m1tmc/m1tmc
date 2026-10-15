@@ -77,6 +77,50 @@ void position_lines(vector<string>& lines, const optional<EntityPosition>& posit
     }
 }
 
+void observation_lines(vector<string>& lines, const EntityRecord& entity, bool paused) {
+    lines.emplace_back("");
+    lines.emplace_back("Latest lifetime observations | received originals");
+    auto show = [&](const string& key) {
+        const auto found = entity.observations.find(key);
+        if (found == entity.observations.end()) {
+            lines.push_back(key + ": unknown (not observed)");
+            return;
+        }
+        const auto& value = found->second;
+        const bool closed = entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset;
+        lines.push_back(key + ": " + value.value + (closed || value.stale ? " [stale]" : "") + (paused ? " [snapshot]" : ""));
+        lines.push_back("  " + value.packet_name + " @ sequence " + to_string(value.sequence) + " | " + elapsed(value.elapsed_us));
+    };
+    show("Health");
+    if (entity.local_player) {
+        show("Food");
+        show("Food saturation");
+    } else {
+        lines.emplace_back("Food/saturation: unknown (local-player vitals only)");
+    }
+    bool equipment = false;
+    bool effects = false;
+    for (const auto& [key, value] : entity.observations) {
+        if (key == "Health" || key == "Food" || key == "Food saturation") {
+            continue;
+        }
+        equipment |= key.starts_with("Equipment:");
+        effects |= key.starts_with("Effect:");
+        show(key);
+    }
+    lines.push_back(equipment ? "Other equipment slots: unknown unless explicitly observed" : "Equipment: unknown (no slots observed)");
+    if (!effects) {
+        lines.emplace_back("Effects: unknown (no updates observed)");
+    }
+    for (const auto& [group, sequence] : entity.observation_gaps) {
+        lines.push_back("Observation gap: " + group + " update unreadable @ sequence " + to_string(sequence));
+    }
+    if (entity.omitted_observations) {
+        lines.push_back("Observation capacity reached: " + to_string(entity.omitted_observations) + " new-field updates omitted");
+    }
+    lines.emplace_back("Item summaries omit component/NBT contents; u inspects a selected event.");
+}
+
 size_t shifted(size_t index, int offset, size_t count) {
     if (!count) {
         return 0;
@@ -442,6 +486,11 @@ void TuiEntities::key(unsigned char value) {
         packet_key(value);
         return;
     }
+    if (value == 'm') {
+        observations_view = !observations_view;
+        detail_offset = 0;
+        return;
+    }
     if (value == 'j') {
         navigate(1);
     } else if (value == 'k') {
@@ -517,6 +566,11 @@ vector<string> TuiEntities::details() const {
     }
     const auto* entity = selected_entity();
     if (entity) {
+        if (observations_view) {
+            lines.push_back("Entity ID: " + to_string(entity->id) + " | " + entity_label(*entity));
+            observation_lines(lines, *entity, paused);
+            return lines;
+        }
         lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
         lines.push_back("World: " + to_string(entity->world) + " | " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
         lines.push_back("Name: " + entity->name.value_or("unknown"));
@@ -616,7 +670,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.primary.selectable = false;
         page.primary.lines = {history_id ? "No retained entity events." : "No matching entity lifetimes."};
     }
-    page.secondary.title = packet_view ? "Original packet" : "Observed details";
+    page.secondary.title = packet_view ? "Original packet" : (observations_view ? "Observed state" : "Observed details");
     page.secondary.offset = detail_offset;
     if (enabled) {
         page.secondary.lines = details();
@@ -635,6 +689,9 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.actions = {{"u Bytes", 'u'}, {"n Draft", 'n'}, {"b Timeline", 'b'}};
     } else if (history_id) {
         page.actions = {{"Enter Original packet", '\r', selection}, {"u Inspect bytes", 'u', selection}, {"n Create draft", 'n', selection}, {"[ Previous lifetime", '['}, {"] Next lifetime", ']'}, {"b Entity list", 'b'}};
+    }
+    if (!packet_view) {
+        page.actions.push_back({observations_view ? "m Identity / XYZ" : "m Observed state", 'm', selected_entity() != nullptr});
     }
     if (editing_filter) {
         const string label = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";

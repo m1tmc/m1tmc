@@ -206,6 +206,7 @@ bool is_relevant_packet(string_view name, PacketDirection direction) {
         "login",
         "respawn",
         "position",
+        "update_health",
         "entity_status",
         "sync_entity_position",
         "rel_entity_move",
@@ -620,7 +621,8 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
         entity->name_sequence = event.sequence;
     }
     record_position(*entity, event, packet_name, packet);
-    append(*entity, event, packet_name, "spawn", summarize_packet(packet));
+    const auto observations = record_observations(*entity, event, packet_name, packet);
+    append(*entity, event, packet_name, "spawn", observations.empty() ? summarize_packet(packet) : observations);
 }
 
 void EntityTracker::record_references(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
@@ -644,7 +646,8 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
             record_position(*entity, event, packet_name, packet);
             action = "position";
         }
-        append(*entity, event, packet_name, string(action), detail);
+        const auto observations = record_observations(*entity, event, packet_name, packet);
+        append(*entity, event, packet_name, string(action), observations.empty() ? detail : observations);
     }
 }
 
@@ -735,6 +738,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     if (limits.entities == 0 || event.original.payload.size() > limits.packet_bytes) {
         ++counters.skipped_packets;
         invalidate_position(event, *name, nullptr);
+        invalidate_observations(event, *name, nullptr);
         return;
     }
     const MinecraftPacket packet{event.original.identifier, event.original.payload};
@@ -742,10 +746,16 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != packet.payload.size()) {
         ++counters.skipped_packets;
         invalidate_position(event, *name, &decoded);
+        invalidate_observations(event, *name, &decoded);
         record_partial_reference(event, *name, decoded);
         return;
     }
-    if (*name == "position" || (*name == "position_look" && event.original.context.direction == PacketDirection::ClientToServer)) {
+    if (*name == "update_health") {
+        EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
+        if (entity && is_open(entity->state)) {
+            append(*entity, event, *name, "vitals", record_observations(*entity, event, *name, decoded));
+        }
+    } else if (*name == "position" || (*name == "position_look" && event.original.context.direction == PacketDirection::ClientToServer)) {
         EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
         if (entity && is_open(entity->state)) {
             record_position(*entity, event, *name, decoded);

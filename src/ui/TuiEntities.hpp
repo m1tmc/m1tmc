@@ -73,6 +73,7 @@ private:
     std::string message;
     bool include_closed = false;
     bool paused = false;
+    bool observations_view = false;
     bool editing_filter = false;
     bool input_overflow = false;
 };

@@ -36,6 +36,16 @@ struct EntityPosition {
     bool relative = false;
 };
 
+inline constexpr std::size_t MAXIMUM_ENTITY_OBSERVATIONS = 64;
+
+struct EntityObservation {
+    std::string value;
+    std::string packet_name;
+    std::uint64_t sequence = 0;
+    std::int64_t elapsed_us = 0;
+    bool stale = false;
+};
+
 struct EntityRecord {
     std::int32_t id = 0;
     std::uint64_t generation = 0;
@@ -55,6 +65,9 @@ struct EntityRecord {
     std::uint64_t type_sequence = 0;
     std::optional<EntityPosition> position;
     std::string position_issue;
+    std::map<std::string, EntityObservation> observations;
+    std::map<std::string, std::uint64_t> observation_gaps;
+    std::uint64_t omitted_observations = 0;
 };
 
 struct EntityHistoryEntry {
@@ -141,6 +154,8 @@ private:
     void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_position(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_position(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
+    std::string record_observations(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void invalidate_observations(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     EntityTrackerStats stats() const;
 
     EntityTrackerLimits limits;

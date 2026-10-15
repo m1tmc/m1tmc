@@ -395,6 +395,18 @@ void test_world_and_local_identity() {
     fixed(server_position, 1, 4);
     tracker.record(packet(8, "position", server_position));
     require(current(tracker, 17).position->x == 11 && current(tracker, 17).position->y == 70 && current(tracker, 17).position->direction == PacketDirection::ServerToClient, "Server corrections must honor relative axes and preserve their distinct provenance.");
+    vector<byte> vitals;
+    fixed(vitals, std::bit_cast<std::uint32_t>(18.5f), 4);
+    varint(vitals, 18);
+    fixed(vitals, std::bit_cast<std::uint32_t>(5.0f), 4);
+    tracker.record(packet(9, "update_health", vitals));
+    const auto state = current(tracker, 17).observations;
+    require(state.at("Health").value == "18.5" && state.at("Food").value == "18" && state.at("Food saturation").value == "5", "The observed local-player ID must receive health, food and saturation without attaching vitals to remote entities.");
+    require(!current(tracker, 42).observations.contains("Food"), "Local vitals must never populate another entity's hunger state.");
+    vitals[0] = byte{127};
+    vitals[1] = byte{192};
+    tracker.record(packet(10, "update_health", vitals));
+    require(current(tracker, 17).observations.at("Health").value == "18.5" && current(tracker, 17).observations.at("Food").stale, "Non-finite vitals must preserve prior values as stale.");
 }
 
 void test_source_policy_and_validation() {
