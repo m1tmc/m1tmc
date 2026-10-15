@@ -130,7 +130,18 @@ size_t shifted(size_t index, int offset, size_t count) {
 
 }
 
-TuiEntities::TuiEntities(EntityWorkspaceAccess access) : access(move(access)) {}
+TuiEntities::TuiEntities(EntityWorkspaceAccess access) : access(move(access)) {
+    if (!this->access.aliases_file.empty()) {
+        const auto loaded = aliases.load(this->access.aliases_file);
+        if (!loaded) {
+            alias_error = loaded.error();
+        }
+    }
+}
+
+optional<string> TuiEntities::alias(const EntityRecord& entity) const {
+    return server && entity.uuid ? aliases.find(*server, *entity.uuid) : std::nullopt;
+}
 
 void TuiEntities::clear_selection() {
     clear_packet();
@@ -217,6 +228,7 @@ void TuiEntities::open(optional<uint64_t> next_session) {
     close();
     visible = true;
     session = next_session;
+    server = session && access.server ? access.server(*session) : std::nullopt;
     reload();
 }
 
@@ -224,16 +236,18 @@ void TuiEntities::refresh(optional<uint64_t> next_session) {
     if (!visible) {
         return;
     }
-    if (session != next_session) {
+    const auto next_server = next_session && access.server ? access.server(*next_session) : std::nullopt;
+    if (session != next_session || server != next_server) {
         clear_selection();
         cancel_input();
         session = next_session;
+        server = next_server;
         paused = false;
         filter.clear();
         include_closed = false;
         message = next_session ? "Session changed; entity selection cleared." : "Session closed; entity snapshots cleared.";
     }
-    if (!paused && !editing_filter) {
+    if (!paused && !input_active()) {
         reload();
     }
 }
@@ -243,6 +257,7 @@ void TuiEntities::close() {
     paused = false;
     include_closed = false;
     session.reset();
+    server.reset();
     clear_selection();
     cancel_input();
     filter.clear();
@@ -342,7 +357,7 @@ const EntityHistoryEntry* TuiEntities::selected_event() const {
 }
 
 void TuiEntities::navigate(int offset) {
-    if (editing_filter) {
+    if (input_active()) {
         return;
     }
     if (inspector.visible) {
@@ -364,21 +379,22 @@ void TuiEntities::navigate(int offset) {
 }
 
 bool TuiEntities::input_active() const {
-    return editing_filter;
+    return editing_filter || editing_alias;
 }
 
 void TuiEntities::cancel_input() {
     editing_filter = false;
+    editing_alias = false;
     input_overflow = false;
     text_input.reset();
     input.clear();
 }
 
 void TuiEntities::paste_character(unsigned char value) {
-    if (!editing_filter) {
+    if (!input_active()) {
         return;
     }
-    text_input.append(input, value, MAXIMUM_ENTITY_FILTER_CHARACTERS);
+    text_input.append(input, value, editing_alias ? MAXIMUM_ENTITY_ALIAS_BYTES : MAXIMUM_ENTITY_FILTER_CHARACTERS);
     if (text_input.failed()) {
         input_overflow = true;
         message = text_input.error();
@@ -386,7 +402,7 @@ void TuiEntities::paste_character(unsigned char value) {
 }
 
 void TuiEntities::escape(string_view sequence) {
-    if (editing_filter) {
+    if (input_active()) {
         return;
     }
     if (inspector.visible) {
@@ -455,6 +471,56 @@ void TuiEntities::filter_key(unsigned char value) {
     }
 }
 
+void TuiEntities::edit_alias() {
+    const auto* entity = selected_entity();
+    if (!entity || !entity->uuid || !server || !entity_alias_server_key(*server)) {
+        message = "Select an entity with an observed UUID and known upstream server first.";
+        return;
+    }
+    if (!alias_error.empty() || access.aliases_file.empty()) {
+        message = alias_error.empty() ? "Entity alias storage is unavailable." : alias_error;
+        return;
+    }
+    editing_alias = true;
+    paused = true;
+    input = alias(*entity).value_or("");
+    input_overflow = false;
+    text_input.reset();
+    message = "Local label for this server + UUID; empty removes it. Server data is unchanged.";
+}
+
+void TuiEntities::alias_key(unsigned char value) {
+    if (value == '\r' || value == '\n') {
+        if (input_overflow || !text_input.ready()) {
+            message = text_input.error();
+            return;
+        }
+        const auto* entity = selected_entity();
+        const auto current_server = session && access.server ? access.server(*session) : std::nullopt;
+        if (!entity || !entity->uuid || !server || current_server != server) {
+            cancel_input();
+            message = "Entity alias cancelled because its session or server changed.";
+            return;
+        }
+        const auto saved = aliases.set(*server, *entity->uuid, input);
+        if (!saved) {
+            message = saved.error();
+            return;
+        }
+        const bool removed = !alias(*entity);
+        cancel_input();
+        message = removed ? "Local alias removed; observed identity is unchanged." : "Local alias saved for this server + UUID; restored when observed again.";
+    } else if (value == TERMINAL_KEY_CLEAR) {
+        input.clear();
+        input_overflow = false;
+        text_input.reset();
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
+        text_input.backspace(input);
+    } else {
+        paste_character(value);
+    }
+}
+
 void TuiEntities::packet_key(unsigned char value) {
     if (value == 'b') {
         clear_packet();
@@ -470,6 +536,10 @@ void TuiEntities::packet_key(unsigned char value) {
 }
 
 void TuiEntities::key(unsigned char value) {
+    if (editing_alias) {
+        alias_key(value);
+        return;
+    }
     if (editing_filter) {
         filter_key(value);
         return;
@@ -484,6 +554,10 @@ void TuiEntities::key(unsigned char value) {
     }
     if (packet_view) {
         packet_key(value);
+        return;
+    }
+    if (value == 'r') {
+        edit_alias();
         return;
     }
     if (value == 'm') {
@@ -566,6 +640,13 @@ vector<string> TuiEntities::details() const {
     }
     const auto* entity = selected_entity();
     if (entity) {
+        if (!access.aliases_file.empty()) {
+            const auto label = alias(*entity);
+            lines.push_back("Local alias: " + label.value_or("none") + " | r rename / clear");
+            if (server) {
+                lines.push_back("Alias scope: " + entity_alias_server_key(*server).value_or("unknown") + " + observed UUID");
+            }
+        }
         if (observations_view) {
             lines.push_back("Entity ID: " + to_string(entity->id) + " | " + entity_label(*entity));
             observation_lines(lines, *entity, paused);
@@ -658,7 +739,8 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         }
     } else {
         for (const auto& entity : entities.entries) {
-            string row = to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + entity_label(entity);
+            const auto label = alias(entity);
+            string row = to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + (label ? *label + " [local] | " : "") + entity_label(entity);
             if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || !entity.position_issue.empty()) {
                 row += entity.position ? " [stale]" : " [position unknown]";
             }
@@ -681,6 +763,9 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     }
     page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles));
     page.message = message;
+    if (message.empty() && !alias_error.empty()) {
+        page.message = alias_error;
+    }
     page.shortcuts = {"Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history),
         "Arrows/j/k select | { } details | Space live/pause | Tab session | Esc packets"};
     page.actions = {{"Enter Timeline", '\r', selection}, {"/ Filter", '/'}, {include_closed ? "a Open lifetimes" : "a Include closed", 'a'},
@@ -692,6 +777,14 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     }
     if (!packet_view) {
         page.actions.push_back({observations_view ? "m Identity / XYZ" : "m Observed state", 'm', selected_entity() != nullptr});
+        const auto* entity = selected_entity();
+        page.actions.push_back({"r Local alias", 'r', entity && entity->uuid && server && !access.aliases_file.empty() && alias_error.empty()});
+    }
+    if (editing_alias) {
+        const string label = "Local alias (Enter save, empty clears, Ctrl+U clear, Esc cancel): ";
+        const size_t available = columns > label.size() ? columns - label.size() : 0;
+        page.prompt = label + tui_text_tail(input, available);
+        page.actions = {{"Enter Save alias", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     if (editing_filter) {
         const string label = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";

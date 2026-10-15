@@ -124,6 +124,7 @@ target_link_libraries(m1tmc_research PUBLIC m1tmc_events)
 
 add_library(m1tmc_workbench STATIC
     src/control/DraftWorkspace.cpp
+    src/control/EntityAliases.cpp
     src/control/ExperimentFlow.cpp
     src/control/ExperimentRunner.cpp
     src/control/ExperimentScript.cpp
@@ -224,6 +225,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(fingerprint_tests tests/FingerprintTests.cpp m1tmc_research)
     m1tmc_add_test(fingerprint_analysis_tests tests/FingerprintAnalysisTests.cpp m1tmc_workbench)
     m1tmc_add_test(entity_tracker_tests tests/EntityTrackerTests.cpp m1tmc_research)
+    m1tmc_add_test(entity_alias_tests tests/EntityAliasTests.cpp m1tmc_workbench)
     m1tmc_add_test(entity_observation_tests tests/EntityObservationTests.cpp m1tmc_research)
     m1tmc_add_test(codec_tests tests/CodecTests.cpp m1tmc_core)
     m1tmc_add_test(handshake_tests tests/HandshakePacketDecoderTests.cpp m1tmc_core)

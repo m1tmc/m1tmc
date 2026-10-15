@@ -287,6 +287,10 @@ InterceptionWorkspaceAccess ProxyApplication::interception_workspace() {
 
 void ProxyApplication::configure_research_workspaces(const path& script_directory) {
     EntityWorkspaceAccess entities;
+    entities.aliases_file = default_entity_aliases_path();
+    entities.server = [this](uint64_t number) {
+        return proxy ? proxy->entity_alias_server(number) : std::nullopt;
+    };
     entities.snapshot = [this](uint64_t number, string_view filter, bool include_removed) {
         if (!proxy) {
             return EntitySnapshot{};

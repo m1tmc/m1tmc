@@ -74,6 +74,10 @@ expected<PacketHistoryEntry, string> ProxyServer::packet_snapshot(uint64_t numbe
     return session->packet_snapshot(sequence);
 }
 
+std::optional<EntityAliasServer> ProxyServer::entity_alias_server(uint64_t number) const {
+    return active_session(number) ? std::optional<EntityAliasServer>{{target.host, target.port}} : std::nullopt;
+}
+
 EntitySnapshot ProxyServer::entity_snapshot(uint64_t number, string_view filter, bool include_removed) const {
     const auto session = active_session(number);
     if (!session) {

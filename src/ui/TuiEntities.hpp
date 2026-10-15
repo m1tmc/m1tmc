@@ -5,6 +5,7 @@
 #include "ui/TuiLayout.hpp"
 
 #include "research/EntityTracker.hpp"
+#include "control/EntityAliases.hpp"
 #include "ui/TuiByteInspector.hpp"
 
 #include <expected>
@@ -16,6 +17,8 @@ struct EntityWorkspaceAccess {
     std::function<EntitySnapshot(std::uint64_t, std::string_view, bool)> snapshot = {};
     std::function<EntityHistorySnapshot(std::uint64_t, std::int32_t, std::uint64_t)> history = {};
     std::function<std::expected<PacketHistoryEntry, std::string>(std::uint64_t, std::uint64_t)> packet = {};
+    std::function<std::optional<EntityAliasServer>(std::uint64_t)> server = {};
+    std::filesystem::path aliases_file = {};
 };
 
 class TuiEntities {
@@ -41,6 +44,9 @@ public:
 private:
     TuiTextInput text_input;
     void filter_key(unsigned char value);
+    void alias_key(unsigned char value);
+    void edit_alias();
+    std::optional<std::string> alias(const EntityRecord& entity) const;
     void packet_key(unsigned char value);
     void reload();
     void reload_history();
@@ -57,6 +63,9 @@ private:
     std::vector<std::string> packet_description;
     bool packet_view = false;
     EntityWorkspaceAccess access;
+    EntityAliases aliases;
+    std::optional<EntityAliasServer> server;
+    std::string alias_error;
     std::optional<std::uint64_t> session;
     EntitySnapshot entities;
     EntityHistorySnapshot timeline;
@@ -75,6 +84,7 @@ private:
     bool paused = false;
     bool observations_view = false;
     bool editing_filter = false;
+    bool editing_alias = false;
     bool input_overflow = false;
 };
 

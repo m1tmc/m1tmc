@@ -2,6 +2,7 @@
 
 #include "agent/AgentKeyStore.hpp"
 #include "control/DraftWorkspace.hpp"
+#include "control/EntityAliases.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketMutation.hpp"
 #include "control/PacketReplacement.hpp"
@@ -52,6 +53,7 @@ public:
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter) const;
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence) const;
     EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false) const;
+    std::optional<EntityAliasServer> entity_alias_server(std::uint64_t number) const;
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0) const;
     FingerprintSnapshot fingerprint_snapshot(std::uint64_t number = 0) const;
 

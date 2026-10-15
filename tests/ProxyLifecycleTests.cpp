@@ -94,9 +94,14 @@ void test_handshake_timeout_with_partial_input() {
     write(fixture.client, buffer(array{byte{0x80}}));
     pump(fixture.context, milliseconds(90));
     require(fixture.server.session_snapshots().size() == 1, "An incomplete Handshake may wait within its deadline.");
+    const auto number = fixture.server.session_snapshots().front().number;
+    const auto alias_server = fixture.server.entity_alias_server(number);
+    require(alias_server && alias_server->host == "127.0.0.1" && alias_server->port == fixture.upstream.local_endpoint().port(), "Alias scope must use the configured upstream host and port for this active session.");
+    require(!fixture.server.entity_alias_server(number + 1), "A missing session must never receive a fallback alias scope.");
     write(fixture.client, buffer(array{byte{0x80}}));
     pump(fixture.context, milliseconds(90));
     require(fixture.server.session_snapshots().empty() && closures == 1, "More incomplete bytes must not restart the absolute Handshake deadline.");
+    require(!fixture.server.entity_alias_server(number), "A closed session must release its alias scope.");
     fixture.server.stop();
     pump(fixture.context, milliseconds(20));
     require(closures == 1, "Canceled reads and timers must not close a timed-out session twice.");

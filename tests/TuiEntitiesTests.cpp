@@ -11,6 +11,7 @@
 #include <boost/asio/steady_timer.hpp>
 #include <csignal>
 #include <fcntl.h>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <termios.h>
@@ -191,6 +192,75 @@ void type(TuiEntities& browser, string_view text) {
     }
 }
 
+void test_local_aliases() {
+    string pattern = (std::filesystem::temp_directory_path() / "m1tmc-ui-alias-tests-XXXXXX").string();
+    require(mkdtemp(pattern.data()) != nullptr, "Alias UI tests need a private directory.");
+    const std::filesystem::path directory(pattern);
+    const auto file = directory / "aliases.json";
+    Fixture fixture;
+    std::optional<m1tmc::EntityAliasServer> server = m1tmc::EntityAliasServer{"example.org", 25565};
+    auto access = fixture.access();
+    access.server = [&](uint64_t) { return server; };
+    access.aliases_file = file;
+    TuiEntities browser(access);
+    browser.open(1);
+    browser.key('r');
+    require(browser.input_active(), "An observed UUID and server must enable local rename.");
+    type(browser, "Home trader\n");
+    require(!browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]") && browser.selected_entity()->name == "Bob", "Saving must add a distinct local label without changing the observed name.");
+    require(contains(browser.render(40, 160).secondary.lines, "Alias scope: example.org:25565 + observed UUID"), "Alias details must disclose the exact upstream scope.");
+    browser.key('r'); browser.key(21); type(browser, "Cancelled"); browser.cancel_input();
+    require(contains(browser.render(40, 160).primary.lines, "Home trader [local]"), "Escape cancellation must leave the saved alias intact.");
+    browser.key('r'); browser.key(21);
+    for (const unsigned char value : string("Injected\r\nlabel\x1b[2J")) { browser.paste_character(value); }
+    require(browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]"), "Pasted controls must not save labels or run entity commands.");
+    browser.cancel_input();
+    browser.key('r'); browser.key(21); type(browser, string(97, 'x')); browser.key('\n');
+    require(browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]"), "An overflowed alias must not save a truncated label.");
+    browser.key(21); type(browser, "商人 🐈\n");
+    require(contains(browser.render(40, 160).primary.lines, "商人 🐈 [local]"), "Clearing overflow must allow a valid UTF-8 label.");
+    browser.key('\n');
+    const auto event_name = browser.selected_event()->name;
+    browser.key('r'); browser.key(21); type(browser, "Lifetime label\n");
+    require(browser.selected_event()->name == event_name && fixture.first.history(42).lifetimes.front().name == "Bob", "Timeline alias changes must not rewrite packet evidence or tracker records.");
+    browser.close();
+    fixture.first.record(packet(6, "entity_destroy", {byte{1}, byte{42}}));
+    fixture.first.record(spawn(7, 99, 2));
+    TuiEntities reconnected(access);
+    reconnected.open(1);
+    require(reconnected.selected_entity()->id == 99 && contains(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"), "Reopening with a new numeric ID and the same UUID must restore its persisted alias.");
+    fixture.first.record(spawn(8, 99, 9));
+    reconnected.refresh(1);
+    require(!contains(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"), "Numeric ID reuse with a new UUID must not reuse a local alias.");
+    fixture.first.record(spawn(9, 100, 2));
+    reconnected.refresh(1);
+    reconnected.navigate(-2147483647);
+    reconnected.key('r'); reconnected.key(21); type(reconnected, "Wrong server");
+    server = m1tmc::EntityAliasServer{"other.org", 25565};
+    reconnected.key('\n');
+    require(!reconnected.input_active() && reconnected.render(40, 160).message.contains("cancelled"), "Saving must recheck the upstream scope even before the next periodic refresh.");
+    reconnected.refresh(1);
+    require(!contains(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"), "A server change within the same selected session must clear the old alias scope.");
+    server = m1tmc::EntityAliasServer{"example.org", 25565};
+    reconnected.refresh(1);
+    require(contains(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"), "Returning to the original server must restore that scope's alias.");
+    reconnected.key('r'); reconnected.key(21); type(reconnected, "Unsaved");
+    reconnected.refresh(2);
+    require(!reconnected.input_active() && !contains(reconnected.render(40, 160).primary.lines, "Unsaved"), "Switching sessions must discard unfinished alias input.");
+    reconnected.key('r'); reconnected.refresh(std::nullopt);
+    require(!reconnected.input_active() && !reconnected.selected_entity(), "Disconnecting must cancel alias input and clear live entity data.");
+    reconnected.open(1); reconnected.key('r'); reconnected.key(21); reconnected.key('\n');
+    TuiEntities removed(access); removed.open(1);
+    require(!contains(removed.render(40, 160).primary.lines, "Lifetime label [local]"), "Clearing a local alias must persist across a fresh UI instance.");
+    fixture.first.record(packet(10, "entity_status", {byte{0}, byte{0}, byte{0}, byte{101}, byte{2}}));
+    removed.refresh(1); removed.navigate(-2147483647); removed.key('r');
+    require(removed.selected_entity()->id == 101 && !removed.input_active(), "An entity with no observed UUID must not support persistent renaming.");
+    std::ofstream(file) << "malformed";
+    TuiEntities broken(access); broken.open(1); broken.key('r');
+    require(!broken.input_active() && !broken.render(40, 160).message.empty(), "Malformed alias files must surface an error without opening a writable rename input.");
+    std::filesystem::remove_all(directory);
+}
+
 void test_lifetimes_and_filters() {
     Fixture fixture;
     TuiEntities browser(fixture.access());
@@ -359,7 +429,7 @@ void test_bounds_and_terminal_text() {
     require(!browser.selected_entity() && !browser.selected_event(), "Reopening without a session must release prior entity data.");
 }
 
-void run_terminal_fixture(bool disconnect) {
+void run_terminal_fixture(bool disconnect, std::filesystem::path aliases_file = {}) {
     Fixture fixture;
     add_observed_state(fixture);
     boost::asio::io_context context;
@@ -385,7 +455,10 @@ void run_terminal_fixture(bool disconnect) {
     }
     {
         TerminalUi ui(context, [&sessions] { return sessions; }, [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; });
-        ui.set_entity_workspace(fixture.access());
+        auto access = fixture.access();
+        access.aliases_file = std::move(aliases_file);
+        access.server = [](uint64_t) { return std::optional<m1tmc::EntityAliasServer>{{"fixture.example", 25565}}; };
+        ui.set_entity_workspace(std::move(access));
         ui.start();
         context.run();
     }
@@ -398,9 +471,10 @@ void run_terminal_fixture(bool disconnect) {
 }
 
 int main(int count, char** arguments) {
-    if (count == 2) {
-        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
+    if (count >= 2) {
+        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", count >= 3 ? arguments[2] : std::filesystem::path{});
     } else {
+        test_local_aliases();
         test_lifetimes_and_filters();
         test_types_positions_and_stale_views();
         test_observed_state_presentation();
