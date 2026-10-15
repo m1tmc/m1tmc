@@ -24,6 +24,18 @@ enum class EntityState {
     WorldReset
 };
 
+struct EntityPosition {
+    double x = 0;
+    double y = 0;
+    double z = 0;
+    std::uint64_t sequence = 0;
+    std::uint64_t anchor_sequence = 0;
+    std::int64_t elapsed_us = 0;
+    PacketDirection direction = PacketDirection::ServerToClient;
+    std::string packet_name;
+    bool relative = false;
+};
+
 struct EntityRecord {
     std::int32_t id = 0;
     std::uint64_t generation = 0;
@@ -37,6 +49,12 @@ struct EntityRecord {
     std::uint64_t first_sequence = 0;
     std::uint64_t last_sequence = 0;
     bool local_player = false;
+    std::int32_t protocol = 0;
+    std::optional<std::string> type_name;
+    std::string type_source;
+    std::uint64_t type_sequence = 0;
+    std::optional<EntityPosition> position;
+    std::string position_issue;
 };
 
 struct EntityHistoryEntry {
@@ -52,6 +70,10 @@ struct EntityHistoryEntry {
     std::string detail;
     std::optional<std::string> uuid;
     std::optional<std::string> name;
+    EntityState state = EntityState::ReferenceOnly;
+    std::optional<std::string> type_name;
+    std::optional<EntityPosition> position;
+    std::string position_issue;
 };
 
 struct EntityTrackerLimits {
@@ -117,6 +139,8 @@ private:
     void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_spawn(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void record_position(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void invalidate_position(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     EntityTrackerStats stats() const;
 
     EntityTrackerLimits limits;

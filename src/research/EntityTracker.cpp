@@ -1,9 +1,12 @@
 #include "research/EntityTracker.hpp"
+#include "protocol/EntityType.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -37,6 +40,7 @@ enum class EntitySearch {
     Any,
     Id,
     Name,
+    Type,
     Uuid
 };
 
@@ -68,6 +72,24 @@ optional<int32_t> entity_identifier(const PacketField* field) {
         return {};
     }
     return static_cast<int32_t>(value);
+}
+
+optional<double> coordinate(const PacketField* field, const vector<byte>& payload) {
+    if (!field || !field->encoding) {
+        return {};
+    }
+    if (field->encoding->kind == "i32" && field->integer) {
+        return static_cast<double>(*field->integer) / 32;
+    }
+    if (field->encoding->kind != "f64" || field->length != 8 || field->offset > payload.size() || payload.size() - field->offset < 8) {
+        return {};
+    }
+    uint64_t bits = 0;
+    for (size_t index = 0; index < 8; ++index) {
+        bits = (bits << 8) | to_integer<unsigned int>(payload[field->offset + index]);
+    }
+    const auto value = std::bit_cast<double>(bits);
+    return std::isfinite(value) ? optional<double>{value} : optional<double>{};
 }
 
 optional<string> read_profile_name(const PacketField* field, const vector<byte>& payload) {
@@ -162,9 +184,14 @@ bool is_spawn_packet(string_view name) {
         name == "spawn_entity_painting" || name == "spawn_entity_experience_orb";
 }
 
+bool is_position_packet(string_view name) {
+    return name == "position" || name == "position_look" || name == "rel_entity_move" || name == "entity_move_look" ||
+        name == "entity_teleport" || name == "sync_entity_position" || is_spawn_packet(name);
+}
+
 bool is_relevant_packet(string_view name, PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
-        return name == "use_entity" || name == "entity_action" || name == "query_entity_nbt" || name == "pick_item_from_entity";
+        return name == "use_entity" || name == "entity_action" || name == "query_entity_nbt" || name == "pick_item_from_entity" || name == "position" || name == "position_look";
     }
     static constexpr string_view names[]{
         "spawn_entity",
@@ -178,6 +205,7 @@ bool is_relevant_packet(string_view name, PacketDirection direction) {
         "destroy_entity",
         "login",
         "respawn",
+        "position",
         "entity_status",
         "sync_entity_position",
         "rel_entity_move",
@@ -257,11 +285,13 @@ bool matches_entity(const EntityRecord& entity, EntitySearch search, string_view
             return entity.id == requested_id;
         case EntitySearch::Name:
             return entity.name && ascii_lowercase(*entity.name).find(query) != string::npos;
+        case EntitySearch::Type:
+            return entity.type_name && ascii_lowercase(*entity.type_name).find(query) != string::npos;
         case EntitySearch::Uuid:
             return entity.uuid && entity.uuid->find(query) != string::npos;
         case EntitySearch::Any:
             return query.empty() || ascii_lowercase(entity.name.value_or("")).find(query) != string::npos ||
-                entity.uuid.value_or("").find(query) != string::npos;
+                entity.uuid.value_or("").find(query) != string::npos || ascii_lowercase(entity.type_name.value_or("")).find(query) != string::npos;
     }
     return false;
 }
@@ -326,6 +356,7 @@ EntityRecord* EntityTracker::create(int32_t id, const PlayPacketEvent& event) {
     record.world = world;
     record.first_sequence = event.sequence;
     record.last_sequence = event.sequence;
+    record.protocol = event.original.context.protocol_version;
     current[id] = record.generation;
     return &entities.emplace(record.generation, move(record)).first->second;
 }
@@ -360,6 +391,10 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
     entry.detail = move(detail);
     entry.uuid = entity.uuid;
     entry.name = entity.name;
+    entry.state = entity.state;
+    entry.type_name = entity.type_name;
+    entry.position = entity.position;
+    entry.position_issue = entity.position_issue;
     timeline.push_back(move(entry));
 }
 
@@ -527,6 +562,9 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     entity->state = EntityState::Spawned;
     entity->local_player = true;
     entity->uuid = local_uuid;
+    entity->type_name = "player";
+    entity->type_source = packet_name;
+    entity->type_sequence = event.sequence;
     apply_profile(*entity);
     append(*entity, event, packet_name, "local_player", summarize_packet(packet));
 }
@@ -561,12 +599,27 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     entity->state = EntityState::Spawned;
     entity->uuid = identity;
     entity->type_id = type;
+    if (type) {
+        const auto type_name = get_entity_type_name(entity->protocol, *type, packet_name == "spawn_entity");
+        if (type_name) {
+            entity->type_name = *type_name;
+        }
+    } else if (packet_name == "named_entity_spawn") {
+        entity->type_name = "player";
+    } else if (packet_name == "spawn_entity_painting") {
+        entity->type_name = "painting";
+    } else if (packet_name == "spawn_entity_experience_orb") {
+        entity->type_name = "experience_orb";
+    }
+    entity->type_source = packet_name;
+    entity->type_sequence = event.sequence;
     apply_profile(*entity);
     if (name) {
         entity->name = name;
         entity->name_source = packet_name;
         entity->name_sequence = event.sequence;
     }
+    record_position(*entity, event, packet_name, packet);
     append(*entity, event, packet_name, "spawn", summarize_packet(packet));
 }
 
@@ -587,7 +640,87 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
             entity->state = EntityState::Removed;
             action = "remove";
         }
+        if (is_position_packet(packet_name)) {
+            record_position(*entity, event, packet_name, packet);
+            action = "position";
+        }
         append(*entity, event, packet_name, string(action), detail);
+    }
+}
+
+void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    const bool delta = packet_name == "rel_entity_move" || packet_name == "entity_move_look";
+    unsigned int flags = 0;
+    if (!delta && event.original.context.direction == PacketDirection::ServerToClient && (packet_name == "position" || packet_name == "entity_teleport")) {
+        const auto field = find_field(packet.fields, "flags");
+        if (field && field->integer) {
+            flags = static_cast<unsigned int>(*field->integer) & 7;
+        }
+    }
+    const bool relative = delta || flags != 0;
+    if (relative && !entity.position) {
+        entity.position_issue = "Relative update has no trustworthy absolute baseline";
+        return;
+    }
+    if (relative && !entity.position_issue.empty()) {
+        return;
+    }
+    EntityPosition position;
+    const string_view fields[]{delta ? "dX" : "x", delta ? "dY" : "y", delta ? "dZ" : "z"};
+    double* coordinates[]{&position.x, &position.y, &position.z};
+    const double previous[]{entity.position ? entity.position->x : 0, entity.position ? entity.position->y : 0, entity.position ? entity.position->z : 0};
+    for (size_t index = 0; index < 3; ++index) {
+        const auto field = find_field(packet.fields, fields[index]);
+        if (delta) {
+            if (!field || !field->integer || !field->encoding || (field->encoding->kind != "i8" && field->encoding->kind != "i16")) {
+                entity.position_issue = "Unsupported relative position encoding";
+                return;
+            }
+            const double scale = field->encoding->kind == "i8" ? 32 : 4096;
+            *coordinates[index] = *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
+        } else {
+            const auto value = coordinate(field, event.original.payload);
+            if (!value) {
+                entity.position_issue = "Position fields unavailable or non-finite";
+                return;
+            }
+            *coordinates[index] = *value + ((flags & (1U << index)) ? previous[index] : 0);
+        }
+        if (!std::isfinite(*coordinates[index])) {
+            entity.position_issue = "Position calculation is non-finite";
+            return;
+        }
+    }
+    position.sequence = event.sequence;
+    position.anchor_sequence = relative ? entity.position->anchor_sequence : event.sequence;
+    position.elapsed_us = event.elapsed_us;
+    position.direction = event.original.context.direction;
+    position.packet_name = packet_name;
+    position.relative = relative;
+    entity.position = move(position);
+    entity.position_issue.clear();
+}
+
+void EntityTracker::invalidate_position(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket* packet) {
+    if (!is_position_packet(packet_name) && packet_name != "login" && packet_name != "respawn" && packet_name != "entity_destroy" && packet_name != "destroy_entity") {
+        return;
+    }
+    optional<int32_t> id;
+    if (packet_name == "position" || packet_name == "position_look") {
+        id = local_id;
+        if (!id) {
+            return;
+        }
+    } else if (packet && packet_name != "login" && packet_name != "respawn") {
+        const auto field = find_field(packet->fields, "entityId");
+        if (field && field->offset <= packet->consumed && field->length <= packet->consumed - field->offset) {
+            id = entity_identifier(field);
+        }
+    }
+    for (auto& [generation, entity] : entities) {
+        if (is_open(entity.state) && (!id || entity.id == *id)) {
+            entity.position_issue = "Position or lifetime update skipped @ sequence " + to_string(event.sequence);
+        }
     }
 }
 
@@ -601,16 +734,24 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     }
     if (limits.entities == 0 || event.original.payload.size() > limits.packet_bytes) {
         ++counters.skipped_packets;
+        invalidate_position(event, *name, nullptr);
         return;
     }
     const MinecraftPacket packet{event.original.identifier, event.original.payload};
     const auto decoded = decode_packet_structure(packet, event.original.context, ENTITY_PACKET_LIMITS);
     if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != packet.payload.size()) {
         ++counters.skipped_packets;
+        invalidate_position(event, *name, &decoded);
         record_partial_reference(event, *name, decoded);
         return;
     }
-    if (*name == "player_info") {
+    if (*name == "position" || (*name == "position_look" && event.original.context.direction == PacketDirection::ClientToServer)) {
+        EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
+        if (entity && is_open(entity->state)) {
+            record_position(*entity, event, *name, decoded);
+            append(*entity, event, *name, "position", summarize_packet(decoded));
+        }
+    } else if (*name == "player_info") {
         record_profiles(event, decoded);
     } else if (*name == "player_remove") {
         record_profile_removals(event, decoded);
@@ -646,6 +787,9 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed)
         query.remove_prefix(5);
     } else if (query.starts_with("uuid:")) {
         search = EntitySearch::Uuid;
+        query.remove_prefix(5);
+    } else if (query.starts_with("type:")) {
+        search = EntitySearch::Type;
         query.remove_prefix(5);
     } else if (!query.empty()) {
         auto digits = query;

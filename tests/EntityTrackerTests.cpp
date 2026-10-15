@@ -1,12 +1,15 @@
 #include "TestSupport.hpp"
 #include "research/EntityTracker.hpp"
+#include "protocol/EntityType.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using m1tmc::test::require;
@@ -125,6 +128,115 @@ EntityRecord current(const EntityTracker& tracker, int32_t id) {
     require(snapshot.entries.size() == 1, "Entity " + std::to_string(id) + " must have exactly one open lifetime; skipped packets: " + std::to_string(snapshot.stats.skipped_packets));
     return snapshot.entries.front();
 }
+
+PlayPacketEvent teleport(uint64_t sequence, int32_t id, double x, double y, double z, unsigned int flags = 0, bool sync = false, int32_t protocol = 772) {
+    vector<byte> payload;
+    varint(payload, id);
+    for (const double coordinate : {x, y, z}) {
+        if (protocol <= 47) {
+            fixed(payload, static_cast<uint64_t>(static_cast<std::int64_t>(coordinate * 32)), 4);
+        } else {
+            fixed(payload, std::bit_cast<uint64_t>(coordinate), 8);
+        }
+    }
+    if (protocol >= 768) {
+        payload.insert(payload.end(), 24 + 8, byte{0});
+        if (!sync) {
+            fixed(payload, flags, 4);
+        }
+    } else {
+        payload.insert(payload.end(), 2, byte{0});
+    }
+    payload.push_back(byte{1});
+    return packet(sequence, sync ? "sync_entity_position" : "entity_teleport", std::move(payload), PacketDirection::ServerToClient, protocol);
+}
+
+void test_types_and_positions() {
+    require(m1tmc::get_entity_type_name(772, 145) == "zombie" && m1tmc::get_entity_type_name(772, 52) == "fox", "Protocol 772 must resolve zombie and fox registry IDs.");
+    require(m1tmc::get_entity_type_name(773, 145) != "zombie" && m1tmc::get_entity_type_name(393, 87) == "zombie", "Entity IDs must use their own protocol registry rather than the reference version.");
+    require(m1tmc::get_entity_type_name(47, 50) == "Creeper" && m1tmc::get_entity_type_name(47, 50, true) == "PrimedTnt", "Legacy mob and object ID spaces must remain separate.");
+    require(!m1tmc::get_entity_type_name(772, 100000) && !m1tmc::get_entity_type_name(772, -1) && !m1tmc::get_entity_type_name(m1tmc::test::UNREGISTERED_PROTOCOL, 145), "Unknown registry IDs and protocols must never borrow another type name.");
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        std::size_t names = 0;
+        for (int32_t id = 0; id < 256; ++id) {
+            names += m1tmc::get_entity_type_name(definition.version, id).has_value();
+        }
+        require(names >= 29, "Every bundled protocol must have its own entity registry.");
+    }
+    EntityTracker tracker;
+    tracker.record(spawn(1, 42, 1, 145));
+    auto entity = current(tracker, 42);
+    require(entity.type_name == "zombie" && !entity.name && entity.protocol == 772 && entity.type_source == "spawn_entity" && entity.type_sequence == 1, "Unnamed mobs must acquire a type independently of profile names, with spawn provenance.");
+    require(entity.position && entity.position->x == 12.5 && entity.position->y == 64 && entity.position->z == -10.25 && entity.position->anchor_sequence == 1, "Complete spawns must establish absolute coordinate baselines.");
+    tracker.record(movement(2, 42));
+    entity = current(tracker, 42);
+    require(entity.position->x == 13.5 && entity.position->y == 64 && entity.position->z == -10.25 - 1.0 / 4096 && entity.position->relative && entity.position->sequence == 2 && entity.position->anchor_sequence == 1, "Modern relative deltas must use signed 1/4096 units and retain their absolute baseline.");
+    tracker.record(teleport(3, 42, -2.00001, 5, 6));
+    tracker.record(movement(4, 42));
+    require(current(tracker, 42).position->x == -1, "A nonzero relative delta must use the protocol fixed-point baseline rounding.");
+    tracker.record(teleport(5, 42, 10, 20, 30, 5));
+    entity = current(tracker, 42);
+    require(entity.position->x == 9 && entity.position->y == 20 && entity.position->z == 36 - 1.0 / 4096 && entity.position->anchor_sequence == 3, "Modern teleport flags must apply relative axes independently without treating velocity fields as coordinates.");
+    tracker.record(teleport(6, 42, 1, 2, 3, 0, true));
+    require(current(tracker, 42).position->x == 1 && current(tracker, 42).position->anchor_sequence == 6, "Position sync must establish a fresh absolute baseline.");
+    require(tracker.snapshot("ZoMbIe").matches == 1 && tracker.snapshot("type:zombie").matches == 1 && tracker.snapshot("name:zombie").matches == 0, "Type filters must be case-insensitive and remain distinct from profile-name filters.");
+    const auto history = tracker.history(42);
+    require(history.entries.back().type_name == "zombie" && history.entries.back().position->x == 12.5 && history.entries.front().position->x == 1, "History must retain type and position snapshots at each event rather than relabeling old events.");
+    tracker.record(remove(7, 42));
+    tracker.record(movement(8, 42));
+    require(!current(tracker, 42).position && !current(tracker, 42).type_name && !current(tracker, 42).position_issue.empty(), "ID reuse and reference-only relative updates must not inherit a prior lifetime's coordinates or type.");
+}
+
+void test_position_validation_and_recovery() {
+    EntityTracker tracker;
+    tracker.record(spawn(1, 42, 1));
+    auto short_move = movement(2, 42);
+    short_move.original.payload.pop_back();
+    tracker.record(short_move);
+    require(current(tracker, 42).position->sequence == 1 && !current(tracker, 42).position_issue.empty(), "Unreadable movement must preserve last-known coordinates but mark their baseline stale.");
+    tracker.record(movement(3, 42));
+    require(current(tracker, 42).position->sequence == 1 && current(tracker, 42).position_issue.find("sequence 2") != string::npos, "Relative movement must not silently repair a missing update or erase the missing packet's provenance.");
+    tracker.record(teleport(4, 42, -1, -2, -3, 0, true));
+    require(current(tracker, 42).position_issue.empty() && current(tracker, 42).position->sequence == 4, "An absolute update must restore a trustworthy baseline after a gap.");
+    tracker.record(teleport(5, 42, std::numeric_limits<double>::quiet_NaN(), 1, 2));
+    require(current(tracker, 42).position->sequence == 4 && !current(tracker, 42).position_issue.empty(), "Non-finite coordinates must never enter position snapshots.");
+    auto injected = teleport(6, 42, 100, 100, 100);
+    injected.injected = true;
+    tracker.record(injected);
+    require(current(tracker, 42).position->sequence == 4, "Injected position updates must not change original-observation state.");
+    EntityTracker missing;
+    missing.record(teleport(1, 99, 1, 2, 3, 1));
+    require(!current(missing, 99).position && !current(missing, 99).position_issue.empty(), "A mixed relative teleport without a baseline must remain unknown.");
+    for (const int32_t protocol : {5, 47, 107, 340, 404, 758}) {
+        EntityTracker legacy;
+        auto absolute = teleport(1, 42, -1.5, 64, 12.25, 0, false, protocol);
+        if (protocol == 5) {
+            absolute.original.payload.erase(absolute.original.payload.begin());
+            vector<byte> id;
+            fixed(id, 42, 4);
+            absolute.original.payload.insert(absolute.original.payload.begin(), id.begin(), id.end());
+            absolute.original.payload.pop_back();
+        }
+        legacy.record(absolute);
+        require(current(legacy, 42).position && current(legacy, 42).position->x == -1.5 && current(legacy, 42).position->z == 12.25, "Legacy fixed-point and modern double teleports must normalize to the same coordinates.");
+        vector<byte> delta;
+        if (protocol == 5) {
+            fixed(delta, 42, 4);
+        } else {
+            varint(delta, 42);
+        }
+        const std::size_t width = protocol <= 47 ? 1 : 2;
+        fixed(delta, protocol <= 47 ? 32 : 4096, width);
+        fixed(delta, 0, width);
+        fixed(delta, 0xffff, width);
+        if (protocol != 5) {
+            delta.push_back(byte{1});
+        }
+        legacy.record(packet(2, "rel_entity_move", delta, PacketDirection::ServerToClient, protocol));
+        require(current(legacy, 42).position->x == -0.5 && current(legacy, 42).position->z == 12.25 - (protocol <= 47 ? 1.0 / 32 : 1.0 / 4096), "Legacy byte and modern short deltas must retain their version-specific scale and sign.");
+    }
+}
+
 
 void world_state(vector<byte>& payload) {
     varint(payload, 0);
@@ -267,6 +379,22 @@ void test_world_and_local_identity() {
     EntityTracker other_session;
     other_session.record(spawn(1, 17, 5));
     require(!current(other_session, 17).name && !current(other_session, 17).local_player, "Identity caches must never leak across sessions.");
+    require(next_local.type_name == "player" && !next_local.position && tracker.history(42, previous_remote).lifetimes.front().position->x == 12.5, "World resets must discard the local position baseline and preserve remote coordinates only in closed lifetimes.");
+    vector<byte> client_position;
+    for (const double coordinate : {10.0, 65.0, -20.0}) {
+        fixed(client_position, std::bit_cast<uint64_t>(coordinate), 8);
+    }
+    client_position.push_back(byte{1});
+    tracker.record(packet(7, "position", client_position, PacketDirection::ClientToServer));
+    require(current(tracker, 17).position && current(tracker, 17).position->x == 10 && current(tracker, 17).position->direction == PacketDirection::ClientToServer, "Local movement must retain its client-reported provenance without assigning it to a remote entity.");
+    vector<byte> server_position{byte{1}};
+    for (const double coordinate : {1.0, 70.0, -30.0}) {
+        fixed(server_position, std::bit_cast<uint64_t>(coordinate), 8);
+    }
+    server_position.insert(server_position.end(), 32, byte{0});
+    fixed(server_position, 1, 4);
+    tracker.record(packet(8, "position", server_position));
+    require(current(tracker, 17).position->x == 11 && current(tracker, 17).position->y == 70 && current(tracker, 17).position->direction == PacketDirection::ServerToClient, "Server corrections must honor relative axes and preserve their distinct provenance.");
 }
 
 void test_source_policy_and_validation() {
@@ -482,6 +610,8 @@ void test_bounds() {
 int main() {
     try {
         test_identity_and_reuse();
+        test_types_and_positions();
+        test_position_validation_and_recovery();
         test_profiles_and_references();
         test_world_and_local_identity();
         test_source_policy_and_validation();

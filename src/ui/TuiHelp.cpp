@@ -127,7 +127,12 @@ vector<string> TuiWorkspace::help_lines() const {
                 lines.insert(lines.end(), {
                     "Entity research",
                     "Enter: timeline, then original packet. u: bytes. n: draft.",
-                    "/: name/UUID/exact numeric ID. name:42 and uuid:42 are explicit.",
+                    "/: type/name/UUID/exact numeric ID; type:zombie filters a type.",
+                    "Type names use this session's protocol registry; unknown IDs stay numeric.",
+                    "XYZ is last observed, with server/client source and packet sequence.",
+                    "Relative moves need an absolute baseline; unreadable moves mark it stale.",
+                    "XYZ describes original traffic; edits and client interpolation may differ.",
+                    "Removed/reused IDs and world resets close lifetimes; no identity is carried over.",
                     "a: open/all lifetimes. x: clear. [ ]: lifetime. { }: details.",
                     "b: previous entity view. Tab: active session. Space: live/pause.",
                     "Identity comes from received originals; injected sends are excluded."

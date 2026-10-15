@@ -44,6 +44,39 @@ string elapsed(std::int64_t microseconds) {
     return output.str();
 }
 
+string entity_label(const EntityRecord& entity) {
+    if (entity.name) {
+        return *entity.name + (entity.type_name ? " (" + *entity.type_name + ')' : "");
+    }
+    return entity.type_name.value_or(entity.type_id ? "unknown type #" + to_string(*entity.type_id) : "unknown");
+}
+
+void position_lines(vector<string>& lines, const optional<EntityPosition>& position, string_view issue, EntityState state, bool paused) {
+    if (!position) {
+        lines.emplace_back("XYZ: unknown; no absolute position observed");
+    } else {
+        ostringstream output;
+        output << std::setprecision(17) << "XYZ: x=" << position->x << " y=" << position->y << " z=" << position->z;
+        lines.push_back(output.str());
+    }
+    string status = "Position: last observed";
+    if (state == EntityState::Removed || state == EntityState::Superseded || state == EntityState::WorldReset) {
+        status = string(position ? "Position: stale; lifetime " : "Position: unknown; lifetime ") + string(entity_state_name(state));
+    } else if (!issue.empty()) {
+        status = "Position: " + string(position ? "stale; " : "unknown; ") + string(issue);
+    } else if (!position) {
+        status = "Position: unknown";
+    }
+    if (paused) {
+        status += " | paused snapshot";
+    }
+    lines.push_back(move(status));
+    if (position) {
+        lines.push_back("Position evidence: " + position->packet_name + " @ sequence " + to_string(position->sequence) + " | " + elapsed(position->elapsed_us));
+        lines.push_back(string(position->direction == PacketDirection::ClientToServer ? "Client-reported" : "Server-reported") + (position->relative ? " | relative update | absolute baseline #" + to_string(position->anchor_sequence) : " | absolute update"));
+    }
+}
+
 size_t shifted(size_t index, int offset, size_t count) {
     if (!count) {
         return 0;
@@ -474,6 +507,8 @@ vector<string> TuiEntities::details() const {
             lines.push_back("Entity " + to_string(event->id) + " | lifetime " + to_string(event->generation) + " | world " + to_string(event->world));
             lines.push_back("Name at event: " + event->name.value_or("unknown"));
             lines.push_back("UUID at event: " + event->uuid.value_or("unknown"));
+            lines.push_back("Type at event: " + event->type_name.value_or("unknown"));
+            position_lines(lines, event->position, event->position_issue, event->state, true);
         }
         lines.emplace_back("Pinned original snapshot; automatic transform results are not shown here.");
         lines.emplace_back("");
@@ -485,11 +520,15 @@ vector<string> TuiEntities::details() const {
         lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
         lines.push_back("World: " + to_string(entity->world) + " | " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
         lines.push_back("Name: " + entity->name.value_or("unknown"));
+        lines.push_back("Type: " + entity->type_name.value_or("unknown") + (entity->type_id ? " (#" + to_string(*entity->type_id) + ')' : ""));
+        position_lines(lines, entity->position, entity->position_issue, entity->state, paused);
         lines.push_back("UUID: " + entity->uuid.value_or("unknown"));
-        lines.push_back("Type: " + (entity->type_id ? "#" + to_string(*entity->type_id) : "unknown"));
         lines.push_back("First sequence: " + to_string(entity->first_sequence) + " | last: " + to_string(entity->last_sequence));
         if (entity->name) {
             lines.push_back("Name evidence: " + entity->name_source + " @ sequence " + to_string(entity->name_sequence));
+        }
+        if (!entity->type_source.empty()) {
+            lines.push_back("Type evidence: " + entity->type_source + " @ sequence " + to_string(entity->type_sequence) + " | protocol " + to_string(entity->protocol));
         }
         if (entity->state == EntityState::ReferenceOnly) {
             lines.push_back("No spawn observed; identity may be unknown.");
@@ -497,7 +536,7 @@ vector<string> TuiEntities::details() const {
     } else if (history_id) {
         lines.push_back("Lifetime metadata was evicted; remaining events retain their identity at observation time.");
     } else {
-        lines.push_back("No retained lifetimes match. / filters name, UUID or exact ID; a includes closed lifetimes.");
+        lines.push_back("No retained lifetimes match. / filters type, name, UUID or exact ID; a includes closed lifetimes.");
     }
     if (const auto* event = selected_event()) {
         lines.emplace_back("");
@@ -506,6 +545,8 @@ vector<string> TuiEntities::details() const {
         lines.push_back("Action: " + event->action + " | lifetime " + to_string(event->generation) + " | world " + to_string(event->world));
         lines.push_back("Name at event: " + event->name.value_or("unknown"));
         lines.push_back("UUID at event: " + event->uuid.value_or("unknown"));
+        lines.push_back("Type at event: " + event->type_name.value_or("unknown"));
+        position_lines(lines, event->position, event->position_issue, event->state, true);
         if (!event->detail.empty()) {
             lines.push_back("Observed fields: " + event->detail);
         }
@@ -544,7 +585,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = string(packet_view ? "Entities | original packet" : "Entities") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | paused snapshot" : " | live");
-    page.status.push_back("Received originals only | injected sends excluded");
+    page.status.push_back("Received originals only | injected sends excluded | last-observed positions");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
     if (history_id) {
@@ -563,7 +604,11 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         }
     } else {
         for (const auto& entity : entities.entries) {
-            page.primary.lines.push_back(to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + entity.name.value_or("unknown"));
+            string row = to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + entity_label(entity);
+            if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || !entity.position_issue.empty()) {
+                row += entity.position ? " [stale]" : " [position unknown]";
+            }
+            page.primary.lines.push_back(move(row));
         }
     }
     const bool selection = !page.primary.lines.empty();

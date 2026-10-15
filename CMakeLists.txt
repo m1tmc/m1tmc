@@ -55,6 +55,9 @@ foreach(M1TMC_SCHEMA_PATH IN LISTS M1TMC_PLAY_SCHEMAS)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${M1TMC_SCHEMA_PATH}")
 endforeach()
 configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/ProtocolCatalogData.hpp" @ONLY)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json" M1TMC_ENTITY_TYPES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json")
+configure_file("src/protocol/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
     src/codec/Hex.cpp
@@ -65,6 +68,7 @@ add_library(m1tmc_core STATIC
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
     src/protocol/CustomPayloadSchemas.cpp
+    src/protocol/EntityType.cpp
     src/protocol/HandshakePacketDecoder.cpp
     src/protocol/HandshakePacketEncoder.cpp
     src/protocol/MinecraftPacketDecoder.cpp

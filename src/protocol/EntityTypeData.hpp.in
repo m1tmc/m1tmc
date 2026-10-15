@@ -1,0 +1,7 @@
+#pragma once
+
+namespace m1tmc::protocol_data {
+
+inline constexpr char ENTITY_TYPES[] = R"m1tmc_entities(@M1TMC_ENTITY_TYPES@)m1tmc_entities";
+
+}

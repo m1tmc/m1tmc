@@ -67,12 +67,12 @@ PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload
     return event;
 }
 
-PlayPacketEvent spawn(uint64_t sequence, int32_t id, unsigned char uuid) {
+PlayPacketEvent spawn(uint64_t sequence, int32_t id, unsigned char uuid, int32_t type = 3) {
     vector<byte> bytes;
     varint(bytes, id);
     bytes.insert(bytes.end(), 15, byte{0});
     bytes.push_back(static_cast<byte>(uuid));
-    bytes.push_back(byte{3});
+    varint(bytes, type);
     bytes.insert(bytes.end(), 34, byte{0});
     return packet(sequence, "spawn_entity", std::move(bytes));
 }
@@ -118,6 +118,38 @@ struct Fixture {
         }};
     }
 };
+
+void test_types_positions_and_stale_views() {
+    Fixture fixture;
+    fixture.first.record(spawn(10, 99, 9, 145));
+    TuiEntities browser(fixture.access());
+    browser.open(1);
+    for (const std::size_t columns : {80, 120, 180}) {
+        const auto page = browser.render(40, columns);
+        const auto screen = render_test_page(page, columns, 40);
+        require(contains(screen, "99:") && contains(screen, "zombie") && contains(screen, "Type: zombie (#145)") && contains(screen, "XYZ: x=0 y=0 z=0"), "Unnamed mobs must display their type and observed coordinates at narrow and wide sizes.");
+        require(contains(screen, "Server-reported") && contains(screen, "Position evidence: spawn_entity"), "Coordinates must expose their packet provenance.");
+    }
+    browser.key(' ');
+    require(contains(render_test_page(browser.render(40, 160), 160, 40), "Position: last observed | paused snapshot"), "Paused coordinates must explicitly identify their snapshot scope.");
+    fixture.first.record(packet(11, "rel_entity_move", {byte{99}, byte{0}}));
+    browser.refresh(1);
+    require(browser.selected_entity()->position_issue.empty(), "Paused snapshots must remain unchanged when newer malformed movement arrives.");
+    browser.key(' ');
+    auto screen = render_test_page(browser.render(40, 160), 160, 40);
+    require(contains(screen, "Position: stale;") && contains(screen, "XYZ: x=0 y=0 z=0") && contains(screen, "[stale]"), "A skipped movement must keep the last-known coordinates visible while marking them stale.");
+    fixture.first.record(packet(12, "entity_destroy", {byte{1}, byte{99}}));
+    browser.refresh(1);
+    browser.key('a');
+    screen = render_test_page(browser.render(40, 160), 160, 40);
+    require(browser.selected_entity()->id == 99 && contains(screen, "Position: stale; lifetime removed"), "Closed lifetime coordinates must never be presented as current positions.");
+    browser.key('/');
+    browser.key(21);
+    for (const unsigned char value : string("type:zOmBiE\n")) {
+        browser.key(value);
+    }
+    require(browser.selected_entity() && browser.selected_entity()->id == 99, "The entity browser must pass explicit type searches through to the tracker.");
+}
 
 void type(TuiEntities& browser, string_view text) {
     for (const unsigned char value : text) {
@@ -335,6 +367,7 @@ int main(int count, char** arguments) {
         run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect");
     } else {
         test_lifetimes_and_filters();
+        test_types_positions_and_stale_views();
         test_pause_and_session_changes();
         test_event_identity_and_eviction();
         test_bounds_and_terminal_text();
