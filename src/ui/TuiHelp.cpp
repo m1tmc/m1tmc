@@ -95,6 +95,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Saved scripts",
                     "First line: protocol <number>. Older scripts default to 772.",
                     "n: new. e: edit. f: files. Enter: load. t: execution trace.",
+                    "Files: click selects; double-click opens without running.",
                     "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
                     "r: run the saved buffer on the selected session. x: stop.",
                     "Tab: next active session. d: discard unsaved changes (confirm).",
@@ -130,6 +131,7 @@ vector<string> TuiWorkspace::help_lines() const {
                 lines.insert(lines.end(), {
                     "Saved campaigns",
                     "Enter: open file. o: open path. D: directory. l/r: list files.",
+                    "Files: click selects; double-click opens the saved result.",
                     "b: pin the opened run as baseline; open another, then c compares.",
                     "c again: return to cases. v: responses. u: read-only bytes.",
                     "j/k: select or scroll. [ ]: details. Settings are inspectable here.",

@@ -79,7 +79,13 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     const auto& lines = panel.wrap ? wrapped : panel.lines;
     const size_t visible = std::max(size_t{1}, rows);
     size_t first = min(panel.offset, lines.size() > visible ? lines.size() - visible : 0);
-    if (panel.selected && *panel.selected >= visible) {
+    if (panel.double_click_opens && panel.selected) {
+        if (*panel.selected < first) {
+            first = *panel.selected;
+        } else if (*panel.selected - first >= visible) {
+            first = *panel.selected - visible + 1;
+        }
+    } else if (panel.selected && *panel.selected >= visible) {
         first = *panel.selected - visible + 1;
     }
     Elements content;

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <utility>
 
 namespace m1tmc {
@@ -25,6 +26,8 @@ using ftxui::flex;
 using ftxui::separator;
 using ftxui::vbox;
 using std::array;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 using std::min;
 using std::move;
 using std::size_t;
@@ -37,6 +40,7 @@ namespace {
 
 constexpr size_t MAXIMUM_HEX_FILTER_CHARACTERS = 1024;
 constexpr size_t MAXIMUM_NAME_FILTER_CHARACTERS = 64;
+constexpr auto FILE_DOUBLE_CLICK_INTERVAL = milliseconds(500);
 
 }
 
@@ -58,6 +62,7 @@ void TuiWorkspace::set_fingerprint(FingerprintWorkspaceAccess access) {
 }
 
 void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem::path directory) {
+    file_click.reset();
     view_dirty = true;
     campaigns = TuiCampaigns(directory.empty() ? std::filesystem::path("m1tmc-campaigns") : directory.parent_path() / "campaigns");
     mutations = TuiMutations(move(access), move(directory));
@@ -99,6 +104,7 @@ bool TuiWorkspace::input_active() const {
 }
 
 void TuiWorkspace::select_page(Page next) {
+    file_click.reset();
     view_dirty = true;
     if (input_active()) {
         notice = "Finish the edit or press Esc before switching workspaces.";
@@ -161,6 +167,7 @@ void TuiWorkspace::select_page(Page next) {
 }
 
 void TuiWorkspace::back() {
+    file_click.reset();
     view_dirty = true;
     notice.clear();
     if (filter_kind) {
@@ -209,6 +216,7 @@ void TuiWorkspace::back() {
 }
 
 void TuiWorkspace::navigate(int offset) {
+    file_click.reset();
     view_dirty = true;
     if (input_active()) {
         return;
@@ -256,6 +264,7 @@ void TuiWorkspace::navigate(int offset) {
 }
 
 void TuiWorkspace::escape(string_view sequence) {
+    file_click.reset();
     view_dirty = true;
     constexpr array<string_view, 9> function_keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
     constexpr array<string_view, 4> alternate_keys{"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"};
@@ -319,6 +328,7 @@ void TuiWorkspace::escape(string_view sequence) {
 }
 
 void TuiWorkspace::paste(unsigned char value) {
+    file_click.reset();
     view_dirty = true;
     if (mutations.visible) {
         mutations.paste(value);
@@ -604,6 +614,7 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
 }
 
 bool TuiWorkspace::key(unsigned char value) {
+    file_click.reset();
     view_dirty = true;
     if (value == TERMINAL_KEY_QUIT) {
         return true;
@@ -801,6 +812,7 @@ void TuiWorkspace::scroll_details_to(size_t offset) {
 }
 
 void TuiWorkspace::scroll_details(int amount) {
+    file_click.reset();
     const auto& area = displayed.secondary.title.empty() ? areas.primary : areas.secondary;
     if (input_active() || area.visible_rows == 0) {
         return;
@@ -829,20 +841,24 @@ Element TuiWorkspace::screen_view() {
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     drawable = false;
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
+        file_click.reset();
         return "m1tmc: terminal must be at least 80 columns x 24 rows.\r\nResize the terminal, or press Ctrl+D to quit.";
     }
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     rows = min(rows, MAXIMUM_TERMINAL_ROWS);
     if (top_rows >= rows) {
+        file_click.reset();
         return "Resize the terminal to show the Workbench.";
     }
     rows -= top_rows;
     if (render_columns != columns || render_rows != rows) {
+        file_click.reset();
         view_dirty = true;
         render_columns = columns;
         render_rows = rows;
     }
     if (view_dirty) {
+        const auto previous_primary = move(displayed.primary);
         const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1;
         const size_t previous_action_rows = action_bar.rows(render_columns) + 1;
         const size_t reserved = navigation_rows + previous_action_rows;
@@ -855,10 +871,21 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
             displayed = active_view(rows > current_reserved ? rows - current_reserved : 1, columns);
             action_bar.set(displayed.actions);
         }
+        if (displayed.primary.double_click_opens && previous_primary.double_click_opens
+            && displayed.primary.title == previous_primary.title && displayed.primary.lines == previous_primary.lines) {
+            displayed.primary.offset = previous_primary.offset;
+        }
         view_dirty = false;
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
+    if (displayed.primary.double_click_opens) {
+        displayed.primary.offset = areas.primary.first_row;
+    }
+    if (file_click && (!displayed.primary.double_click_opens || file_click->row >= displayed.primary.lines.size()
+        || displayed.primary.lines[file_click->row] != file_click->filename)) {
+        file_click.reset();
+    }
     if (!displayed.secondary.title.empty()) {
         scroll_details_to(areas.secondary.first_row);
         displayed.secondary.offset = areas.secondary.first_row;
@@ -889,15 +916,45 @@ std::optional<TuiTextCursor> TuiWorkspace::caret() const {
     return TuiTextCursor{row, column};
 }
 
+void TuiWorkspace::click_row(const Mouse& mouse, size_t row) {
+    const auto now = steady_clock::now();
+    const bool file = displayed.primary.double_click_opens;
+    const auto current_row = file_click ? file_click->row : *displayed.primary.selected;
+    const bool open = file && file_click && file_click->released && row == file_click->row
+        && displayed.primary.lines[row] == file_click->filename && mouse.y == file_click->y
+        && std::abs(mouse.x - file_click->x) <= 1 && now - file_click->time <= FILE_DOUBLE_CLICK_INTERVAL;
+    if (open) {
+        key('\r');
+        return;
+    }
+    navigate(static_cast<int>(row) - static_cast<int>(current_row));
+    if (file) {
+        file_click = FileClick{now, displayed.primary.lines[row], row, mouse.x, mouse.y};
+    }
+}
+
 void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (!drawable) {
         return;
     }
     auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows, top_rows);
     if (!mouse) {
+        file_click.reset();
         return;
     }
     const bool plain_click = mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->shift && !mouse->meta && !mouse->control;
+    if (file_click && mouse->motion == Mouse::Released) {
+        if (mouse->button == Mouse::Left && !mouse->shift && !mouse->meta && !mouse->control
+            && mouse->y == file_click->y && std::abs(mouse->x - file_click->x) <= 1) {
+            file_click->released = true;
+        } else {
+            file_click.reset();
+        }
+        return;
+    }
+    if (mouse->motion == Mouse::Moved && mouse->button == Mouse::Left) {
+        file_click.reset();
+    }
     if (plain_click && !view_dirty && page == Page::Repeater && displayed.primary.caret && areas.primary.box.Contain(mouse->x, mouse->y)) {
         const auto row = areas.primary.first_row + static_cast<size_t>(mouse->y - areas.primary.box.y_min);
         const auto column = displayed.primary.first_column + static_cast<size_t>(mouse->x - areas.primary.box.x_min);
@@ -905,6 +962,7 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         return;
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
+        file_click.reset();
         if (mouse->motion != Mouse::Pressed || input_active() || view_dirty) {
             return;
         }
@@ -920,12 +978,16 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         }
         return;
     }
-    if (mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !input_active() && !view_dirty && displayed.primary.selectable && displayed.primary.selected) {
+    const bool pending_file_selection = file_click && displayed.primary.double_click_opens;
+    if (plain_click && !input_active() && (!view_dirty || pending_file_selection) && displayed.primary.selectable && displayed.primary.selected) {
         const auto row = areas.primary.row_at(mouse->x, mouse->y);
         if (row) {
-            navigate(static_cast<int>(*row) - static_cast<int>(*displayed.primary.selected));
+            click_row(*mouse, *row);
             return;
         }
+    }
+    if (mouse->motion == Mouse::Pressed) {
+        file_click.reset();
     }
     root->OnEvent(Event::Mouse(sequence, *mouse));
 }

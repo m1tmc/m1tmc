@@ -510,7 +510,9 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     if (file_view) {
         page.primary.title = "Saved scripts";
         page.primary.selectable = true;
+        page.primary.double_click_opens = true;
         page.primary.lines = files;
+        page.shortcuts = {"Click selects | Double-click/Enter opens | Opening a script does not run it"};
         if (files.empty()) {
             page.primary.lines = {"No saved scripts. Press n to create one."};
         } else {

@@ -261,6 +261,7 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     page.primary.selectable = true;
     page.primary.selected = selected;
     if (view == View::Files) {
+        page.primary.double_click_opens = true;
         for (const auto& file : files) {
             page.primary.lines.push_back(file.filename().string());
         }
@@ -307,6 +308,9 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     }
     page.message = message;
     page.shortcuts = {"j/k select | [ ] details | Esc packets | Saved files cannot send packets"};
+    if (view == View::Files) {
+        page.shortcuts = {"Click selects | Double-click/Enter opens | Saved files are read-only"};
+    }
     page.actions = {{"Enter Open", '\r'}, {"o Path", 'o'}, {"D Directory", 'D'}, {"l Files", 'l'}, {"b Baseline", 'b'}, {"c Compare", 'c'}, {"v Responses", 'v'}, {"u Bytes", 'u'}};
     if (editing != Input::None) {
         const string label = editing == Input::File ? "Open path: " : "Directory: ";

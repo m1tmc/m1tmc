@@ -12,6 +12,8 @@
 #include "ui/TuiMutations.hpp"
 #include "ui/TuiCampaigns.hpp"
 
+#include <chrono>
+
 namespace m1tmc {
 
 class TuiWorkspace {
@@ -47,6 +49,14 @@ private:
         Status,
         Campaigns
     };
+    struct FileClick {
+        std::chrono::steady_clock::time_point time;
+        std::string filename;
+        std::size_t row;
+        int x;
+        int y;
+        bool released = false;
+    };
     bool input_active() const;
     void select_page(Page next);
     void create_draft();
@@ -62,6 +72,7 @@ private:
     void build_controls();
     void scroll_details(int amount);
     void scroll_details_to(std::size_t offset);
+    void click_row(const ftxui::Mouse& mouse, std::size_t row);
     ftxui::Element screen_view();
     SessionReader sessions;
     HistorySnapshotReader history;
@@ -86,6 +97,7 @@ private:
     std::string notice;
     TuiPage displayed;
     TuiPageAreas areas;
+    std::optional<FileClick> file_click;
     TuiActionBar action_bar;
     std::vector<std::string> navigation_labels;
     std::vector<ftxui::Component> navigation_buttons;

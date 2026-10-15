@@ -54,6 +54,7 @@ struct TuiPanel {
     bool selectable = false;
     std::optional<TuiTextCursor> caret;
     std::size_t first_column = 0;
+    bool double_click_opens = false;
 };
 
 struct TuiPanelArea {
