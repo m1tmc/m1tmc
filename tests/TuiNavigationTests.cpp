@@ -209,12 +209,12 @@ void test_navigation_and_help() {
     ui.back();
     ui.key('b');
     ui.key('B');
-    require(contains(screen_lines(ui.render(80, 24)), "Bookmarks |"), "The bookmark snapshot must remain accessible.");
+    require(contains(screen_lines(ui.render(80, 24)), "Pinned packets |"), "The bookmark snapshot must remain accessible.");
     ui.back();
     require(contains(screen_lines(ui.render(80, 24)), "Packets |"), "Esc must leave bookmarks for the packet list.");
     ui.escape(keys[7]);
     ui.key('\t');
-    require(contains(screen_lines(ui.render(80, 24)), "Session 1:"), "Tab on Status must update the selected session.");
+    require(contains(screen_lines(ui.render(80, 24)), "Session 1 |"), "Tab on Status must update the selected session.");
     require(ui.key('q'), "q must quit outside an editor.");
 }
 
@@ -243,7 +243,7 @@ void test_filter_cancellation() {
     require(contains(screen_lines(ui.render(80, 24)), "Log controls: ?[31m"), "Log controls must be displayed as text, not executed.");
     ui.back();
     ui.key('o');
-    require(contains(screen_lines(ui.render(80, 24)), "Origin received"), "The current origin filter must be visible.");
+    require(contains(screen_lines(ui.render(80, 24)), "received traffic"), "The current source filter must be visible.");
 }
 
 void test_editor_and_send_cancellation() {
@@ -438,6 +438,95 @@ void test_file_mouse_opening() {
     require(fixture.script_runs == 0 && fixture.sends == 0, "File selection and opening must never run scripts or send drafts.");
 }
 
+void test_packet_filter_controls_and_pins() {
+    Fixture fixture;
+    auto server_packet = packet(2, 1);
+    server_packet.original.context.direction = PacketDirection::ServerToClient;
+    server_packet.original.identifier = 0x0a;
+    fixture.history.record(server_packet);
+    auto ui = fixture.workspace();
+    ui.refresh();
+    auto frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Encryption: enabled") && contains(screen_lines(frame), "Inspecting packets") && contains(screen_lines(frame), "Sending: ready"), "Packet status must identify connection encryption, inspection and sending separately.");
+    click(ui, frame, "Ctrl+F Filters");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Display filters") && contains(screen_lines(frame), "f Packet ID") && contains(screen_lines(frame), "o Source"), "Display-filter controls must be reachable by mouse at minimum terminal size.");
+    click(ui, frame, "f Packet ID");
+    type(ui, "0x34");
+    ui.key('\r');
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "ID 0x34") && !contains(screen_lines(frame), "2 s2c"), "A mouse-opened packet-ID filter must change only the displayed packet list.");
+    click(ui, frame, "d Direction");
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "client to server"), "Direction filters must explain their routing in words.");
+    click(ui, frame, "d Direction");
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No packets in this view."), "Combining ID and direction filters must show an empty list without selecting a placeholder row.");
+    click(ui, frame, "Ctrl+F Done");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No packets match these display filters."), "A filtered empty packet view must explain how to recover.");
+    ui.key(6);
+    frame = ui.render(80, 24);
+    click(ui, frame, "a Clear filters");
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "1 c2s") && contains(screen_lines(frame), "2 s2c") && fixture.history.snapshot({}).entries.size() == 2, "Clearing display filters must restore retained packets without mutating history.");
+    click(ui, frame, "x Hidden types");
+    ui.back();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Ctrl+F Done"), "Esc must cancel filter input before closing the filter controls.");
+    ui.key('?');
+    ui.back();
+    require(contains(screen_lines(ui.render(80, 24)), "Ctrl+F Done"), "Esc from contextual help must restore the filter controls.");
+    ui.back();
+    frame = ui.render(80, 24);
+    click(ui, frame, "b Pin packet");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[pin]") && contains(screen_lines(frame), "b Unpin packet"), "The selected packet must visibly show whether it is pinned.");
+    click(ui, frame, "B Pinned packets");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Pinned packets | Temporary") && contains(screen_lines(frame), "expire") && !contains(screen_lines(frame), "Space Resume view"), "Pinned views must explain their session lifetime and omit ineffective live/pause controls.");
+    click(ui, frame, "b Unpin packet");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No matching pins.") && fixture.sends == 0 && fixture.script_runs == 0, "Unpinning the last packet must leave a usable empty view without a network action.");
+}
+
+void test_packet_and_repeater_responsive_layout() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 40U}, std::pair{200U, 70U}}) {
+        assert_layout(screen_lines(ui.render(dimensions.first, dimensions.second)), dimensions.second, dimensions.first);
+        ui.key(6);
+        assert_layout(screen_lines(ui.render(dimensions.first, dimensions.second)), dimensions.second, dimensions.first);
+        ui.back();
+    }
+    ui.escape(keys[1]);
+    auto frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Create an editable packet snapshot:") && contains(screen_lines(frame), "v Open packets"), "An empty Repeater must offer a readable first-draft workflow and a clickable packet-list action.");
+    click(ui, frame, "v Open packets");
+    ui.key('n');
+    for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 40U}, std::pair{200U, 70U}}) {
+        assert_layout(screen_lines(ui.render(dimensions.first, dimensions.second)), dimensions.second, dimensions.first);
+    }
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[original]") && contains(screen_lines(frame), "Sending: ready") && contains(screen_lines(frame), "Edits stay local"), "Repeater must distinguish source bytes, connection readiness and local editing.");
+    ui.key('e');
+    ui.key(21);
+    type(ui, "0005");
+    ui.key('\r');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[edited]") && fixture.sends == 0, "A local edit must change the draft badge without sending.");
+    ui.key('c');
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Original vs edited") && contains(screen_lines(frame), "c Show edited"), "Comparison must have a clear return action.");
+    ui.key('r');
+    require(contains(screen_lines(ui.render(80, 24)), "[original]") && fixture.sends == 0, "Resetting a draft must restore its original badge without sending.");
+}
+
 void test_scrolled_file_mouse_opening() {
     FileDirectory directory;
     for (int index = 100; index < 140; ++index) {
@@ -531,18 +620,18 @@ void test_mouse_navigation_and_actions() {
     click(ui, hovered, "F2 Repeater");
     const auto empty_repeater = ui.render(120, 30);
     require(contains(screen_lines(empty_repeater), "[F2 Repeater]"), "Mouse clicks must open the corresponding workspace.");
-    click(ui, empty_repeater, "s Send");
+    click(ui, empty_repeater, "s Send once");
     require(fixture.sends == 0, "A disabled send button must not act when there is no draft.");
     click(ui, ui.render(120, 30), "F1 Packets");
-    click(ui, ui.render(120, 30), "n Draft");
+    click(ui, ui.render(120, 30), "n New draft");
     require(fixture.drafts.snapshot().size() == 1 && fixture.sends == 0, "The Draft button must create a local draft without sending.");
-    click(ui, ui.render(120, 30), "e Hex");
+    click(ui, ui.render(120, 30), "e Edit hex");
     const auto editing = ui.render(120, 30);
     click(ui, editing, "F3 Intercept");
     const auto blocked = screen_lines(ui.render(120, 30));
     require(contains(blocked, "[F2 Repeater]") && contains(blocked, "Finish the edit"), "Mouse navigation must preserve unfinished edits and explain why the switch was blocked.");
     click(ui, ui.render(120, 30), "Esc Cancel");
-    click(ui, ui.render(120, 30), "s Send");
+    click(ui, ui.render(120, 30), "s Send once");
     auto confirmation = ui.render(120, 30);
     require(contains(screen_lines(confirmation), "SEND draft 1") && fixture.sends == 0, "The Send button must open the existing confirmation without transmitting.");
     ui.mouse(mouse_at(confirmation, "Enter Send once", 32));
@@ -553,7 +642,7 @@ void test_mouse_navigation_and_actions() {
     require(fixture.sends == 1, "An additional press before redraw must not reuse a consumed send confirmation.");
     const auto valid = ui.render(120, 30);
     ui.render(40, 10);
-    click(ui, valid, "s Send");
+    click(ui, valid, "s Send once");
     require(fixture.sends == 1, "A resize fallback must invalidate old button hit boxes.");
 }
 
@@ -565,7 +654,7 @@ void test_small_terminal_and_row_selection() {
     ui.refresh();
     const auto small = screen_lines(ui.render(80, 24, 2));
     assert_layout(small, 22, 80);
-    require(small.size() == 22 && contains(small, "F9 Runs") && contains(small, "n Draft"), "An 80x24 terminal must retain workspace navigation and actions below the two-row header.");
+    require(small.size() == 22 && contains(small, "F9 Runs") && contains(small, "n New draft"), "An 80x24 terminal must retain workspace navigation and actions below the two-row header.");
     const auto wide = ui.render(120, 30);
     require(screen_lines(wide).front().contains("F9 Runs"), "All nine tabs must fit one row in a 120-column terminal.");
     ui.mouse(mouse_at(wide, "1 c2s", 35));
@@ -573,7 +662,7 @@ void test_small_terminal_and_row_selection() {
     click(ui, ui.render(120, 30), "1 c2s");
     const auto selected = ui.render(120, 30);
     require(contains(screen_lines(selected), "#1 | c2s"), "Clicking a packet row must inspect that exact original packet.");
-    click(ui, selected, "n Draft");
+    click(ui, selected, "n New draft");
     require(fixture.drafts.snapshot().size() == 1 && fixture.drafts.find(1)->source_sequence == 1 && fixture.sends == 0, "Draft creation must use the mouse-selected packet and send nothing.");
 }
 
@@ -613,11 +702,11 @@ void test_pane_scrolling_and_boundaries() {
     require(contains(screen_lines(frame), "ASCII (. = non-printable): AAAAAAAA"), "Every byte interpretation must remain reachable below an 80x24 terminal header.");
     ui.key('u');
     frame = ui.render(80, 24);
-    click(ui, frame, "n Draft");
+    click(ui, frame, "n New draft");
     frame = ui.render(80, 24);
-    click(ui, frame, "s Send");
+    click(ui, frame, "s Send once");
     frame = ui.render(80, 24);
-    ui.mouse(mouse_at(frame, "1 c2s", 65));
+    ui.mouse(mouse_at(frame, "1 [original]", 65));
     require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"), "Mouse scrolling during confirmation must not change or consume the send action.");
 }
 
@@ -727,6 +816,8 @@ void test_document_mouse_caret() {
 int main() {
     test_navigation_and_help();
     test_mouse_navigation_and_actions();
+    test_packet_filter_controls_and_pins();
+    test_packet_and_repeater_responsive_layout();
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();
     test_campaign_file_mouse_opening();

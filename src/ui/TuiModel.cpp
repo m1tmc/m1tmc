@@ -55,23 +55,23 @@ string identifier_text(int32_t identifier) {
 
 string_view filter_direction(const PacketHistoryFilter& filter) {
     if (!filter.direction) {
-        return "both";
+        return "both directions";
     }
-    return *filter.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+    return *filter.direction == PacketDirection::ClientToServer ? "client to server" : "server to client";
 }
 
 string_view filter_origin(const PacketHistoryFilter& filter) {
     if (!filter.injected) {
-        return "any";
+        return "all traffic";
     }
-    return *filter.injected ? "injected" : "received";
+    return *filter.injected ? "injected packets" : "received traffic";
 }
 
 string filter_size(const PacketHistoryFilter& filter) {
     if (!filter.minimum_bytes && !filter.maximum_bytes) {
         return "any";
     }
-    return to_string(filter.minimum_bytes.value_or(0)) + ":" + to_string(filter.maximum_bytes.value_or(MAXIMUM_SIZE_FILTER_BYTES));
+    return to_string(filter.minimum_bytes.value_or(0)) + ".." + to_string(filter.maximum_bytes.value_or(MAXIMUM_SIZE_FILTER_BYTES)) + " bytes";
 }
 
 }
@@ -352,15 +352,15 @@ void TuiModel::toggle_bookmark() {
     if (found != bookmarks.end()) {
         bookmark_bytes -= found->second.packet.payload.size();
         bookmarks.erase(found);
-        message = "Bookmark removed.";
+        message = "Packet unpinned.";
     } else {
         if (bookmarks.size() >= MAXIMUM_BOOKMARKS || entry.packet.payload.size() > MAXIMUM_BOOKMARK_PAYLOAD_BYTES - bookmark_bytes) {
-            message = "Bookmark limit reached (32 packets / 1 MiB total); remove one first.";
+            message = "Pin limit reached (32 packets / 1 MiB total); unpin a packet first.";
             return;
         }
         bookmarks.emplace(key, entry);
         bookmark_bytes += entry.packet.payload.size();
-        message = "Bookmarked. Retained until removed or this session closes.";
+        message = "Packet pinned in memory. It expires when this session closes.";
     }
     paused = true;
     if (bookmarks_only) {
@@ -398,16 +398,24 @@ void TuiModel::refresh_bookmarks() {
     }
 }
 
-vector<string> TuiModel::status_lines() const {
+vector<string> TuiModel::connection_status() const {
     vector<string> lines;
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
-        lines.push_back("Session " + to_string(current->number) + ": " + state_name(current->state) + ", protocol " + (current->protocol ? to_string(*current->protocol) : "unknown"));
-        lines.push_back("AES: " + string(current->encrypted ? "enabled" : "disabled") + " | inspection: " + (current->inspecting ? "enabled" : "disabled") + " | injection: " + (current->ready ? "ready" : "not ready"));
-        lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
-        lines.push_back("Session byte counters: c2s=" + to_string(current->client_bytes) + " s2c=" + to_string(current->server_bytes));
+        lines.push_back("Session " + to_string(current->number) + " | " + state_name(current->state) + " | Protocol " + (current->protocol ? to_string(*current->protocol) : "unknown"));
+        lines.push_back("Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode") + " | Sending: " + (current->ready ? "ready" : "unavailable"));
     } else {
-        lines.push_back("No active session selected.");
+        lines.push_back("No active session. Join Minecraft through the proxy.");
+    }
+    return lines;
+}
+
+vector<string> TuiModel::status_lines() const {
+    auto lines = connection_status();
+    const SessionSnapshot* current = session ? find_session(*session) : nullptr;
+    if (current) {
+        lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
+        lines.push_back("Bytes to server: " + to_string(current->client_bytes) + " | bytes to client: " + to_string(current->server_bytes));
     }
     lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
     lines.push_back("Packet filters (AND):");
@@ -415,15 +423,15 @@ vector<string> TuiModel::status_lines() const {
     lines.push_back("Name contains (case-insensitive): " + (filter.name.empty() ? string("any") : filter.name));
     lines.push_back("Origin: " + string(filter_origin(filter)) + " | payload bytes: " + filter_size(filter));
     lines.push_back("Excluded packet types: " + (filter.excluded.empty() ? string("none") : exclusions_text()));
-    lines.push_back("Bookmarks: " + to_string(bookmarks.size()) + "/32, " + to_string(bookmark_bytes) + "/1048576 bytes across active sessions.");
-    lines.push_back("Bookmarks are local and expire when their session closes.");
+    lines.push_back("Pinned packets: " + to_string(bookmarks.size()) + "/32, " + to_string(bookmark_bytes) + "/1048576 bytes across active sessions.");
+    lines.push_back("Pins are kept in memory and expire when their session closes.");
     return lines;
 }
 
 string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current) const {
     string row = current ? "> " : "  ";
     row += to_string(entry.sequence);
-    row += is_bookmarked(entry.sequence) ? " B " : " ";
+    row += is_bookmarked(entry.sequence) ? " [pin] " : " ";
     row += entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
     row += " " + identifier_text(entry.packet.identifier);
     row += " " + to_string(entry.packet.payload.size()) + "B ";
@@ -436,51 +444,127 @@ string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current) const
 
 vector<string> TuiModel::packet_details(size_t width) const {
     if (history.entries.empty()) {
-        return {"No matching packets.", "a clears filters; Play starts after login."};
+        const auto* current = session ? find_session(*session) : nullptr;
+        if (!current) {
+            return {"No connection selected.", "Start the proxy from Home, then join Minecraft through it."};
+        }
+        if (bookmarks_only) {
+            return {"No pinned packets match this view.", "b pins a selected packet; B returns to all packets.", "Pins survive history eviction, but expire with their session.", "Ctrl+F reviews filters; a clears them."};
+        }
+        if (!current->inspecting) {
+            return {"This session is relaying traffic without packet inspection.", "Enable inspection in the proxy settings to browse Play packets."};
+        }
+        if (current->state != ProtocolState::Play) {
+            return {"Waiting for Play packets.", "Current phase: " + state_name(current->state) + ".", "Packet history appears after login and configuration finish."};
+        }
+        if (!filter_summary().empty()) {
+            return {"No packets match these display filters.", "Ctrl+F reviews the filters; a clears all filters.", "Filtering this view does not change traffic or file capture."};
+        }
+        return {paused ? "The view is paused with no retained packets." : "No Play packets retained yet.", "Space resumes the view; traffic continues while the view is paused.", "F8 shows history retention and file capture status."};
     }
     const auto& entry = history.entries[selected];
     vector<string> detail;
     detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
-    detail.push_back(to_string(entry.packet.payload.size()) + "B original payload");
+    detail.push_back(to_string(entry.packet.payload.size()) + " bytes | " + (entry.injected ? "Injected packet" : "Received traffic") + " | to " + (entry.context.direction == PacketDirection::ClientToServer ? "server" : "client"));
     const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), width);
     detail.insert(detail.end(), fields.begin(), fields.end());
     return detail;
 }
 
+string TuiModel::filter_summary() const {
+    vector<string> parts;
+    if (filter.identifier) {
+        parts.push_back("ID " + identifier_text(*filter.identifier));
+    }
+    if (!filter.name.empty()) {
+        parts.push_back("name \"" + filter.name + '"');
+    }
+    if (filter.direction) {
+        parts.emplace_back(filter_direction(filter));
+    }
+    if (filter.injected) {
+        parts.emplace_back(filter_origin(filter));
+    }
+    if (filter.minimum_bytes || filter.maximum_bytes) {
+        parts.push_back(filter_size(filter));
+    }
+    if (!filter.excluded.empty()) {
+        parts.push_back(to_string(filter.excluded.size()) + " hidden types");
+    }
+    string summary;
+    for (const auto& part : parts) {
+        if (!summary.empty()) {
+            summary += "; ";
+        }
+        summary += part;
+    }
+    return summary;
+}
+
+vector<string> TuiModel::filter_details(size_t width) const {
+    ostringstream detail;
+    detail << "Name contains: " << (filter.name.empty() ? "any name" : filter.name) << '\n';
+    detail << "Packet ID: " << (filter.identifier ? identifier_text(*filter.identifier) : "any ID") << '\n';
+    detail << "Direction: " << filter_direction(filter) << '\n';
+    detail << "Source: " << filter_origin(filter) << '\n';
+    detail << "Payload size: " << filter_size(filter) << '\n';
+    detail << "Hidden types: " << (filter.excluded.empty() ? "none" : exclusions_text()) << "\n\n";
+    detail << "Filters combine. All conditions must match.\nOnly the displayed list changes; traffic and file capture continue.\n\n";
+    detail << (bookmarks_only ? "Pinned packet memory: " : "History memory: ") << history.retained << " packets / " << history.retained_bytes << " bytes.\n";
+    if (bookmarks_only) {
+        detail << "Pins are not saved to disk and expire when their session closes.\n";
+    } else {
+        detail << "Evicted from history: " << history.evicted << ". Skipped by retention limits: " << history.skipped << ".\n";
+    }
+    detail << "The live list shows at most 100 packets / 1 MiB from the newest matching entries.\n";
+    detail << "c2s means client to server; s2c means server to client.\nHidden types accept IDs such as c2s:0x34 or s2c:0x26.\n";
+    detail << "Blank name, ID, size or hidden-types input clears that filter.\nUse the buttons below; Ctrl+F or Esc returns to packet details.";
+    return wrap_terminal_lines(detail.str(), width);
+}
+
 TuiPage TuiModel::render(size_t columns, size_t rows) const {
     TuiPage page;
-    string view_state = "live";
-    if (bookmarks_only) {
-        view_state = "saved snapshots";
-    } else if (paused) {
-        view_state = "paused view; traffic continues";
+    page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots" : paused ? "Packets | View paused; traffic continues" : "Packets | Following live traffic";
+    if (!session) {
+        page.title = "Packets | Waiting for a connection";
     }
-    page.title = string(bookmarks_only ? "Bookmarks" : "Packets") + " | " + view_state + " | " + to_string(history.retained) + " retained";
-    const SessionSnapshot* current = nullptr;
-    if (session) {
-        current = find_session(*session);
+    if (filters_visible) {
+        page.title += " | Display filters";
     }
-    if (current) {
-        page.status.push_back("Session " + to_string(current->number) + " | " + state_name(current->state) + " | protocol " + (current->protocol ? to_string(*current->protocol) : "unknown") + " | AES " + (current->encrypted ? "on" : "off") + " | " + (current->ready ? "ready" : "not ready"));
-    } else {
-        page.status.push_back("No active session. Join Minecraft through the proxy.");
-    }
-    page.status.push_back("Filter: " + string(filter_direction(filter)) + " | ID " + (filter.identifier ? identifier_text(*filter.identifier) : "all") + " | name " + (filter.name.empty() ? "any" : filter.name));
-    page.status.push_back("Origin " + string(filter_origin(filter)) + " | size " + filter_size(filter) + " | hidden " + to_string(filter.excluded.size()) + " | evicted " + to_string(history.evicted) + " | skipped " + to_string(history.skipped));
-    page.primary.title = bookmarks_only ? "BOOKMARKS" : "PACKETS";
+    page.status = connection_status();
+    const auto summary = filter_summary();
+    page.status.push_back("Filters: " + (summary.empty() ? string("none | Ctrl+F opens display filters") : summary));
+    page.primary.title = string(bookmarks_only ? "Pinned packets" : "Latest packets") + " | " + to_string(history.entries.size()) + " shown / " + to_string(history.retained) + " retained";
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
     for (size_t index = 0; index < history.entries.size(); ++index) {
         page.primary.lines.push_back(packet_row(history.entries[index], index == selected));
     }
-    page.secondary.title = "ORIGINAL | [ ] scroll";
-    const size_t detail_columns = std::max(size_t{1}, columns / 2 - 2);
-    page.secondary.lines = packet_details(detail_columns);
+    if (history.entries.empty()) {
+        page.primary.lines = {bookmarks_only ? "No matching pins." : "No packets in this view."};
+        page.primary.selected.reset();
+        page.primary.selectable = false;
+    }
+    page.stacked = columns < 110;
+    page.primary_columns = columns * 45 / 100;
+    const size_t detail_columns = std::max(size_t{1}, (page.stacked ? columns : columns - page.primary_columns) - 2);
+    page.secondary.title = filters_visible ? "Display filters" : "Packet details";
+    page.secondary.lines = filters_visible ? filter_details(detail_columns) : packet_details(detail_columns);
     page.secondary.offset = detail_offset;
     page.message = message;
-    page.shortcuts = {"Space live/pause | / name | f ID | d direction | h hide | b bookmark", "Tab session | [ ] details | a clear filters"};
-    page.actions = {{"Space Pause", ' '}, {"n Draft", 'n'}, {"u Bytes", 'u'}, {"/ Filter", '/'}, {"f ID", 'f'}, {"b Bookmark", 'b'}, {"B Bookmarks", 'B'}};
+    page.shortcuts = {bookmarks_only ? "Pins stay in memory until unpinned or their session closes." : "c2s: client to server | s2c: server to client | * injected packet", "Tab changes session | [ ] scroll details | F8 retention and capture status"};
+    page.actions = {{paused ? "Space Resume view" : "Space Pause view", ' '}, {"n New draft", 'n'}, {"u Inspect bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS}, {"b Pin packet", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned packets", 'B'}};
+    if (bookmarks_only) {
+        page.actions.erase(page.actions.begin());
+    }
+    if (!history.entries.empty() && is_bookmarked(history.entries[selected].sequence)) {
+        for (auto& action : page.actions) {
+            if (action.key == 'b') {
+                action.label = "b Unpin packet";
+            }
+        }
+    }
     if (history.entries.empty()) {
         for (auto& action : page.actions) {
             if (action.key == 'n' || action.key == 'u' || action.key == 'b') {
@@ -488,10 +572,12 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
             }
         }
     }
-    if (paused) {
-        page.actions.front().label = "Space Live";
+    if (filters_visible) {
+        page.shortcuts.front() = "Filters combine; only this list changes. Traffic and file capture continue.";
+        page.actions = {{"/ Name", '/'}, {"f Packet ID", 'f'}, {"d Direction", 'd'}, {"o Source", 'o'}, {"z Size range", 'z'}, {"x Hidden types", 'x'}, {"h Hide selected type", 'h', !history.entries.empty()}, {"a Clear filters", 'a'}, {"Ctrl+F Done", TERMINAL_KEY_FILTERS}};
     }
-    static_cast<void>(rows);
+    const size_t panel_rows = tui_panel_rows(page, rows);
+    page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size()), size_t{8}, std::max(size_t{1}, panel_rows / 2)});
     return page;
 }
 

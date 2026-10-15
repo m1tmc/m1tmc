@@ -7,7 +7,7 @@ using std::vector;
 
 vector<string> TuiWorkspace::help_lines() const {
     vector<string> lines{
-        "Esc cancels an edit first; otherwise it returns to packets.",
+        "Esc cancels active input; otherwise it goes back.",
         "? closes help. q or Ctrl+D quits; Ctrl+C stops the proxy.",
         "Mouse: click data rows to select; wheel scrolls the pane under the pointer.",
         "{ / } scroll details without changing the selected packet or field.",
@@ -47,31 +47,38 @@ vector<string> TuiWorkspace::help_lines() const {
         switch (page) {
             case Page::Packets:
                 lines.insert(lines.end(), {
-                    "Packet list",
-                    "Arrows/j/k: select and freeze the view. Space: live/pause.",
-                    "Tab: next active session. [ ]: scroll packet details.",
-                    "u: semantic byte inspector. n: create an unsent draft.",
-                    "/: name contains. f: packet ID. d: direction. o: origin.",
-                    "z: size min:max. h: hide this type. x: edit excluded types.",
+                    "Packets: browse traffic, then copy a packet to a local draft.",
+                    "Arrows/j/k pause this view on a packet. Space follows live again.",
+                    "Pausing the view does not pause forwarding or file capture.",
+                    "b: pin/unpin this packet. B: pinned packets / all packets.",
+                    "Pins keep bytes in memory and expire when their session closes.",
+                    "Tab: next active session. [ ]: details. u: inspect bytes.",
+                    "n: new local draft in Repeater. Creating a draft sends nothing.",
+                    "Ctrl+F: display-filter controls, also available by mouse.",
+                    "/: name contains. f: packet ID. d: direction. o: source.",
+                    "z: size min:max. h: hide this type. x: hidden packet types.",
                     "Example exclusions: s2c:0x26,c2s:0x1b; bare IDs hide both ways.",
                     "Blank input clears one filter; a clears all. Filters combine.",
                     "Filters change this list only; traffic and capture continue.",
-                    "b: bookmark/unmark. B: bookmarks. Esc: packet list.",
-                    "Bookmarks own their bytes until removed or the session closes.",
+                    "Pins survive history eviction; use file capture to save traffic to disk.",
+                    "c2s: client to server. s2c: server to client. *: injected packet.",
+                    "Encryption shows the connection state; Sending shows availability.",
                     "v/t/S/E/F also open Repeater/Intercept/Scripts/Entities/Server."
                 });
                 break;
             case Page::Repeater:
                 lines.insert(lines.end(), {
-                    "Repeater",
-                    "Arrows/j/k: draft. [ ]: details. u: semantic byte editor.",
+                    "Repeater: edit a local snapshot, then explicitly send it once.",
+                    "s then Enter: send once. Editing and resetting send nothing.",
+                    "F1 Packets, select a packet, then n creates a draft here.",
+                    "Arrows/j/k: draft. [ ]: details. u: inspect or edit bytes.",
                     "E: field path=value. e: hex. J: complete NBT/text or packet JSON.",
                     "Nested examples: location.x=-1, flags.onGround=true.",
                     "Strings use JSON quotes. Typed edits preserve the field layout.",
                     "Documents: arrows/Home/End/Delete; Enter newline; Ctrl+S apply.",
                     "Ctrl+U clears; Ctrl+R restores. Esc cancels document edits.",
                     "c: compare. r: reset. x: delete. M: mutation previews.",
-                    "s then Enter: send once. Editing and resetting send nothing.",
+                    "[original] matches source bytes; [edited] has local payload changes.",
                     "Queued/written reports transport progress, not Minecraft acceptance.",
                     "Drafts expire with their session. F1 then n creates another."
                 });

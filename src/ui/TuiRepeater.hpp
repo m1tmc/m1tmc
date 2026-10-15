@@ -18,7 +18,7 @@ public:
     void scroll(int offset);
     void key(unsigned char value);
     void scroll_to(std::size_t offset);
-    TuiPage render(std::size_t rows, std::size_t columns) const;
+    TuiPage render(std::size_t rows, std::size_t columns, const std::vector<std::string>& connection_status = {}) const;
     std::optional<PacketHistoryEntry> inspection_packet() const;
     std::optional<PacketDraft> inspection_draft() const;
     bool input_active() const;

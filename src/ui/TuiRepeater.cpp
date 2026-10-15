@@ -353,8 +353,9 @@ string TuiRepeater::describe_draft(const PacketDraft& draft) const {
     const PacketContext& context = draft.context;
     const string_view direction = context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
     ostringstream detail;
-    detail << "Draft " << draft.id << " | source " << draft.source_sequence << '\n';
-    detail << direction << " | protocol " << context.protocol_version << " | ID " << draft.packet.identifier << '\n';
+    detail << "Draft " << draft.id << " | source packet #" << draft.source_sequence << '\n';
+    detail << "Destination: " << (context.direction == PacketDirection::ClientToServer ? "server" : "client") << " (" << direction << ") | Protocol " << context.protocol_version << '\n';
+    detail << "Payload: " << draft.packet.payload.size() << " bytes | " << (draft.packet.payload == draft.original_payload ? "matches the original" : "locally edited") << '\n';
     if (comparing) {
         const MinecraftPacket original{draft.packet.identifier, draft.original_payload};
         detail << "Original:\n" << describe_packet(original, context);
@@ -380,23 +381,23 @@ string TuiRepeater::describe_send(uint64_t id) const {
         } else {
             status = "failed: " + send.error;
         }
-        return "Send " + to_string(send.sequence) + ": " + status + " | acceptance unknown";
+        return "Last send #" + to_string(send.sequence) + ": " + status + " | acceptance unknown";
     }
-    return "Send: none | s then Enter sends once";
+    return "Last send: none | s opens confirmation; Enter sends once";
 }
 
 void TuiRepeater::scroll_to(size_t offset) {
     detail_offset = offset;
 }
 
-TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
+TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& connection_status) const {
     if (document.active) {
         return document.render(rows, columns);
     }
     TuiPage page;
-    page.title = "Repeater | editing stays local";
-    page.status = {"Session " + (session ? to_string(*session) : "none"), "Drafts: " + to_string(workspace.drafts.size()) + "/32 | retained until this session closes"};
-    page.primary.title = "DRAFTS";
+    page.title = "Repeater | " + to_string(workspace.drafts.size()) + "/32 temporary drafts";
+    page.status = connection_status.empty() ? vector<string>{"Session " + (session ? to_string(*session) : "none")} : connection_status;
+    page.primary.title = "Local drafts";
     page.primary.wrap = false;
     page.primary.selectable = true;
     for (size_t index = 0; index < workspace.drafts.size(); ++index) {
@@ -405,25 +406,34 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
         if (item.context.direction == PacketDirection::ClientToServer) {
             direction = "c2s";
         }
-        page.primary.lines.push_back(to_string(item.id) + ' ' + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
+        const string state = item.packet.payload == item.original_payload ? "original" : "edited";
+        page.primary.lines.push_back(to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
         if (selected == item.id) {
             page.primary.selected = index;
         }
     }
-    page.secondary.title = comparing ? "COMPARE" : "EDITED PACKET";
+    page.stacked = columns < 110;
+    page.primary_columns = columns / 3;
+    page.secondary.title = comparing ? "Original vs edited" : "Selected draft";
     page.secondary.offset = detail_offset;
     const auto* draft = selected_draft();
     if (draft) {
         page.status.push_back(describe_send(draft->id));
-        page.secondary.lines = wrap_terminal_lines(describe_draft(*draft), std::max(size_t{1}, columns / 2 - 2));
+        const size_t detail_columns = std::max(size_t{1}, (page.stacked ? columns : columns - page.primary_columns) - 2);
+        page.secondary.lines = wrap_terminal_lines(describe_draft(*draft), detail_columns);
     } else {
-        page.secondary.lines = {"No drafts. Open packets and create a draft with n."};
+        page.primary.lines = {"No drafts in this session."};
+        page.primary.selectable = false;
+        page.secondary.lines = {"Create an editable packet snapshot:", "1. Open F1 Packets and select a packet.", "2. Choose n New draft.", "3. Edit here; s then Enter sends once.", "Drafts stay in memory and expire with their session."};
     }
     page.message = message;
-    page.shortcuts = {"j/k select | [ ] details | Tab session | Esc packets"};
-    page.actions = {{"e Hex", 'e'}, {"E Field", 'E'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {"c Compare", 'c'}, {"s Send", 's'}, {"r Reset", 'r'}, {"x Delete", 'x'}, {"M Mutations", 'M'}};
+    page.shortcuts = {"Edits stay local. Drafts expire when their session closes.", "Arrows select a draft | [ ] scroll details | Tab changes session | Esc packets"};
+    page.actions = {{"e Edit hex", 'e'}, {"E Edit field", 'E'}, {"J Edit JSON", 'J'}, {"u Inspect bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset draft", 'r'}, {"x Delete draft", 'x'}, {"M Mutations", 'M'}};
     for (auto& action : page.actions) {
         action.enabled = draft != nullptr;
+    }
+    if (!draft) {
+        page.actions.insert(page.actions.begin(), {"v Open packets", 'v'});
     }
     if (input_mode == InputMode::HexEdit || input_mode == InputMode::FieldEdit) {
         string label = "Hex (Ctrl+U clear): ";
@@ -440,6 +450,8 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
         page.shortcuts = {"Enter sends once | Esc cancels | Minecraft acceptance is not confirmed"};
         page.actions = {{"Enter Send once", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
+    const size_t panel_rows = tui_panel_rows(page, rows);
+    page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size()), size_t{8}, std::max(size_t{1}, panel_rows / 2)});
     return page;
 }
 

@@ -32,7 +32,9 @@ public:
     void toggle_bookmark();
     void toggle_bookmarks();
     std::vector<std::string> status_lines() const;
+    std::vector<std::string> connection_status() const;
     bool bookmarks_only = false;
+    bool filters_visible = false;
     TuiPage render(std::size_t columns, std::size_t rows) const;
 
     std::vector<SessionSnapshot> sessions;
@@ -54,6 +56,8 @@ private:
     const SessionSnapshot* find_session(std::uint64_t number) const;
     std::string packet_row(const PacketHistoryEntry& entry, bool current) const;
     std::vector<std::string> packet_details(std::size_t width) const;
+    std::string filter_summary() const;
+    std::vector<std::string> filter_details(std::size_t width) const;
     void reset_view();
     void refresh_bookmarks();
     bool is_bookmarked(std::uint64_t sequence) const;

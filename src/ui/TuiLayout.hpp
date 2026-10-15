@@ -19,6 +19,7 @@ inline constexpr unsigned char TERMINAL_KEY_ESCAPE = 27;
 inline constexpr unsigned char TERMINAL_KEY_INTERRUPT = 3;
 inline constexpr unsigned char TERMINAL_KEY_QUIT = 4;
 inline constexpr unsigned char TERMINAL_KEY_FINISH = 5;
+inline constexpr unsigned char TERMINAL_KEY_FILTERS = 6;
 inline constexpr unsigned char TERMINAL_KEY_BACKSPACE = 8;
 inline constexpr unsigned char TERMINAL_KEY_DELETE = 127;
 inline constexpr unsigned char TERMINAL_KEY_SAVE = 19;

@@ -61,6 +61,10 @@ PlayPacketEvent packet(std::uint64_t sequence, PacketDirection direction, std::i
     return event;
 }
 
+bool contains_line(const vector<string>& lines, string_view text) {
+    return std::any_of(lines.begin(), lines.end(), [text](const string& line) { return line.find(text) != string::npos; });
+}
+
 void test_model() {
     PacketHistory history;
     history.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -188,6 +192,34 @@ void test_analysis_filters_and_bookmarks() {
     }
     model.toggle_bookmarks();
     require(model.history.entries.size() == 16 && model.history.retained_bytes == 1048576, "Bookmark payload memory must stay bounded to 1 MiB.");
+}
+
+void test_packet_status_and_pane_layout() {
+    TuiModel model;
+    const auto empty = [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; };
+    model.refresh({}, empty);
+    require(contains_line(model.render(80, 24).secondary.lines, "No connection selected."), "The empty packet view must distinguish a missing connection from filters.");
+    SessionSnapshot session{1, ProtocolState::Login, {}, false, false};
+    model.refresh({session}, empty);
+    auto page = model.render(79, 24);
+    require(contains_line(page.status, "Encryption: not enabled") && contains_line(page.status, "Sending: unavailable") && contains_line(page.secondary.lines, "Waiting for Play packets."), "Login status must not imply encrypted or send-ready traffic.");
+    session.state = ProtocolState::Play;
+    session.inspecting = false;
+    model.refresh({session}, empty);
+    page = model.render(79, 24);
+    require(contains_line(page.status, "Relay mode") && contains_line(page.secondary.lines, "without packet inspection"), "Relay sessions must explain why packet history is unavailable.");
+    session.inspecting = true;
+    session.encrypted = true;
+    session.ready = true;
+    session.protocol = 772;
+    model.refresh({session}, empty);
+    m1tmc::TuiPageAreas areas;
+    page = model.render(79, 24);
+    m1tmc::render_tui_page(page, 79, 24, &areas);
+    require(page.stacked && areas.primary.box.y_max < areas.secondary.box.y_min && areas.secondary.visible_rows > 0, "A narrow packet view must stack a readable full-width details pane below its list.");
+    page = model.render(119, 40);
+    m1tmc::render_tui_page(page, 119, 40, &areas);
+    require(!page.stacked && areas.primary.box.x_max < areas.secondary.box.x_min && areas.secondary.visible_rows > 0, "A wide packet view must preserve independent list and detail panes.");
 }
 
 void test_exclusions() {
@@ -376,10 +408,6 @@ void test_repeater() {
     delivery.delivery->send_sequence = 1;
     m1tmc::track_draft_send(statuses, delivery);
     require(!statuses.back().written.has_value(), "An evicted completion must not update another send.");
-}
-
-bool contains_line(const vector<string>& lines, string_view text) {
-    return std::any_of(lines.begin(), lines.end(), [&](const string& line) { return line.find(text) != string::npos; });
 }
 
 void test_rejected_unchanged_edits() {
@@ -1204,6 +1232,7 @@ int main(int count, char** arguments) {
         test_model();
         test_repeater();
         test_analysis_filters_and_bookmarks();
+        test_packet_status_and_pane_layout();
         test_log_view();
         test_exclusions();
         test_byte_inspector();

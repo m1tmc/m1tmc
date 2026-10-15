@@ -160,6 +160,7 @@ void TuiWorkspace::select_page(Page next) {
         model.toggle_bookmarks();
     }
     page = next;
+    model.filters_visible = false;
     navigation_buttons[static_cast<size_t>(page)]->TakeFocus();
     help = false;
     info_offset = 0;
@@ -209,6 +210,15 @@ void TuiWorkspace::back() {
     }
     if (page == Page::Campaigns && campaigns.input_active()) {
         campaigns.cancel_input();
+        return;
+    }
+    if (help) {
+        help = false;
+        return;
+    }
+    if (page == Page::Packets && model.filters_visible) {
+        model.filters_visible = false;
+        model.detail_offset = 0;
         return;
     }
     select_page(Page::Packets);
@@ -569,6 +579,10 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
         return;
     }
     switch (value) {
+        case TERMINAL_KEY_FILTERS:
+            model.filters_visible = !model.filters_visible;
+            model.detail_offset = 0;
+            break;
         case ' ':
             model.toggle_pause();
             break;
@@ -731,7 +745,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     } else {
         switch (page) {
             case Page::Packets: result = model.render(columns, rows); break;
-            case Page::Repeater: result = repeater.render(rows, columns); break;
+            case Page::Repeater: result = repeater.render(rows, columns, model.connection_status()); break;
             case Page::Intercept: result = intercept.render(rows, columns); break;
             case Page::Scripts: result = scripts.render(rows, columns); break;
             case Page::Entities: result = entities.render(rows, columns); break;
