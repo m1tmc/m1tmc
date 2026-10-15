@@ -579,7 +579,7 @@ unsigned int TuiByteInspector::selection_mask(size_t index, size_t selected_byte
     return 0;
 }
 
-string TuiByteInspector::hex_row(size_t start, size_t selected_bytes) const {
+string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<TuiTextRange>& highlights) const {
     const auto& bytes = entry.packet.payload;
     ostringstream line;
     line << std::hex << std::setfill('0') << std::setw(comparing ? 6 : 8) << start << (comparing ? " O " : "  ");
@@ -593,6 +593,9 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes) const {
             const bool changed = index >= original.size() || index >= bytes.size() || original[index] != bytes[index];
             line << (changed ? '*' : ' ');
             if (index < original.size()) {
+                if (selection_mask(index, selected_bytes)) {
+                    highlights.push_back({static_cast<size_t>(line.tellp()), 2});
+                }
                 line << std::setw(2) << to_integer<unsigned int>(original[index]);
             } else {
                 line << "--";
@@ -625,11 +628,22 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes) const {
             opening = '{';
             closing = '}';
         }
-        line << opening << std::setw(2) << value << closing;
+        line << opening;
+        if (mask) {
+            highlights.push_back({static_cast<size_t>(line.tellp()), 2});
+        }
+        line << std::setw(2) << value << closing;
         ascii += value >= ' ' && value <= '~' ? static_cast<char>(value) : '.';
     }
     if (!comparing) {
-        line << " |" << ascii << '|';
+        line << " |";
+        const auto first_ascii = static_cast<size_t>(line.tellp());
+        for (size_t index = 0; index < ascii.size(); ++index) {
+            if (selection_mask(start + index, selected_bytes)) {
+                highlights.push_back({first_ascii + index, 1});
+            }
+        }
+        line << ascii << '|';
     }
     return line.str();
 }
@@ -693,6 +707,7 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
     }
     page.primary.title = comparing ? "Original and edited bytes" : "Hex and ASCII";
     page.primary.wrap = false;
+    page.primary.highlight_selected_row = false;
     page.secondary.title = field_mode ? "Decoded field" : "Selection details";
     page.secondary.offset = detail_offset;
     page.primary_columns = columns / 2;
@@ -726,7 +741,8 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
         if (start >= extent) {
             break;
         }
-        page.primary.lines.push_back(hex_row(start, selected_bytes));
+        auto& highlights = page.primary.highlights.emplace_back();
+        page.primary.lines.push_back(hex_row(start, selected_bytes, highlights));
     }
     if (!page.primary.lines.empty()) {
         page.primary.selected = current_row - first_row;

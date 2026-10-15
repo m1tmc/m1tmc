@@ -35,6 +35,7 @@ vector<string> TuiWorkspace::help_lines() const {
         lines.insert(lines.end(), {
             "Byte inspector",
             "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
+            "Highlighted hex digits and ASCII cells identify the selected bytes.",
             "n/p: overlapping fields. 0/$: start/end. PgUp/PgDn: page.",
             "[xx]: full bytes. {xx}: shared packed bits; Masks shows ownership.",
             "i: numeric candidates. t: candidate endian, not protocol endian.",

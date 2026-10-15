@@ -74,22 +74,63 @@ Color packet_color(TuiPacketFamily family) {
     }
 }
 
+Element highlighted_line(const string& contents, vector<TuiTextRange> ranges) {
+    std::ranges::sort(ranges, {}, &TuiTextRange::offset);
+    Elements fragments;
+    size_t position = 0;
+    for (const auto& range : ranges) {
+        const size_t start = min(range.offset, contents.size());
+        const size_t end = start + min(range.length, contents.size() - start);
+        if (end <= position) {
+            continue;
+        }
+        if (start > position) {
+            fragments.push_back(text(contents.substr(position, start - position)));
+        }
+        const size_t selected = std::max(start, position);
+        fragments.push_back(text(contents.substr(selected, end - selected)) | bold | inverted);
+        position = end;
+    }
+    fragments.push_back(text(contents.substr(position)));
+    return hbox(fragments);
+}
+
 Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area) {
     const bool text_area = panel.text_area || panel.caret.has_value();
     const size_t width = text_area ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
+    vector<vector<TuiTextRange>> wrapped_highlights;
     if (panel.wrap) {
-        for (const auto& line : panel.lines) {
+        for (size_t row = 0; row < panel.lines.size(); ++row) {
+            const auto& line = panel.lines[row];
             const auto safe = terminal_text(line, MAXIMUM_PANEL_LINE_CHARACTERS);
             if (safe.empty()) {
                 wrapped.emplace_back();
+                wrapped_highlights.emplace_back();
             } else {
                 const auto parts = wrap_terminal_lines(safe, width);
-                wrapped.insert(wrapped.end(), parts.begin(), parts.end());
+                size_t first = 0;
+                for (const auto& part : parts) {
+                    wrapped.push_back(part);
+                    auto& highlights = wrapped_highlights.emplace_back();
+                    if (row < panel.highlights.size()) {
+                        for (const auto& range : panel.highlights[row]) {
+                            const size_t start = min(range.offset, safe.size());
+                            const size_t end = start + min(range.length, safe.size() - start);
+                            const size_t selected = std::max(start, first);
+                            const size_t last = min(end, first + part.size());
+                            if (selected < last) {
+                                highlights.push_back({selected - first, last - selected});
+                            }
+                        }
+                    }
+                    first += part.size();
+                }
             }
         }
     }
     const auto& lines = panel.wrap ? wrapped : panel.lines;
+    const auto& highlights = panel.wrap ? wrapped_highlights : panel.highlights;
     const size_t visible = std::max(size_t{1}, rows);
     size_t first = min(panel.offset, lines.size() > visible ? lines.size() - visible : 0);
     if (panel.double_click_opens && panel.selected) {
@@ -112,7 +153,10 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
                 line = hbox({text(contents.substr(0, label.offset)), text(contents.substr(label.offset, length)) | color(packet_color(label.family)), text(contents.substr(label.offset + length))});
             }
         }
-        if (panel.selected && row == *panel.selected && !text_area) {
+        if (row < highlights.size() && !highlights[row].empty()) {
+            line = highlighted_line(contents, highlights[row]);
+        }
+        if (panel.highlight_selected_row && panel.selected && row == *panel.selected && !text_area) {
             line = line | bold | inverted;
         }
         content.push_back(line);

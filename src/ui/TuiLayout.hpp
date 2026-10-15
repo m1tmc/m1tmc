@@ -56,6 +56,12 @@ struct TuiPacketLabel {
     TuiPacketFamily family;
 };
 
+struct TuiTextRange {
+    std::size_t offset;
+    std::size_t length;
+    bool operator==(const TuiTextRange&) const = default;
+};
+
 TuiPacketFamily tui_packet_family(std::string_view name);
 
 struct TuiPanel {
@@ -71,6 +77,8 @@ struct TuiPanel {
     bool text_area = false;
     bool packet_colors = false;
     std::vector<std::optional<TuiPacketLabel>> packet_labels;
+    std::vector<std::vector<TuiTextRange>> highlights;
+    bool highlight_selected_row = true;
 };
 
 struct TuiPanelArea {

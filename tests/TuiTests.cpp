@@ -1112,7 +1112,7 @@ struct InterceptFixture {
     }
 };
 
-void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
+void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, bool byte_preview = false) {
     boost::asio::io_context context;
     PacketHistory history;
     history.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -1120,6 +1120,14 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations) {
     auto document = packet(3, PacketDirection::ServerToClient, 0x1c);
     document.original.payload = {byte{8}, byte{0}, byte{6}, byte{'b'}, byte{'e'}, byte{'f'}, byte{'o'}, byte{'r'}, byte{'e'}};
     history.record(document);
+    if (byte_preview) {
+        auto raw = packet(4, PacketDirection::ClientToServer, 32767);
+        raw.original.payload.clear();
+        for (size_t index = 0; index < 64; ++index) {
+            raw.original.payload.push_back(static_cast<byte>(index % 26 + 'A'));
+        }
+        history.record(raw);
+    }
     if (packet_json) {
         auto digging = packet(4, PacketDirection::ClientToServer, m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig"));
         digging.original.payload = {byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
@@ -1310,7 +1318,7 @@ void test_script_workspace() {
 
 int main(int count, char** arguments) {
     if (count == 2) {
-        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations");
+        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json", string_view(arguments[1]) == "--terminal-mutations", string_view(arguments[1]) == "--terminal-bytes");
     } else {
         test_script_workspace();
         test_script_page_navigation();
