@@ -248,6 +248,7 @@ void CaptureBrowser::back() {
         editing = Input::None;
         input.clear();
         input_overflow = false;
+        text_input.reset();
         message = "Filter edit cancelled.";
         return;
     }
@@ -314,20 +315,20 @@ void CaptureBrowser::escape(string_view sequence) {
 
 void CaptureBrowser::paste(unsigned char value) {
     view_dirty = true;
-    if (editing == Input::None || value < ' ' || value > '~') {
+    if (editing == Input::None) {
         return;
     }
-    if (input.size() >= (editing == Input::Hex ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_TEXT_FILTER_CHARACTERS) || input_overflow) {
+    const size_t limit = editing == Input::Hex ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_TEXT_FILTER_CHARACTERS;
+    text_input.append(input, value, limit, editing == Input::Hex ? TuiTextLines::Whitespace : TuiTextLines::Single);
+    if (text_input.failed()) {
         input_overflow = true;
-        message = "Filter input too long. Ctrl+U clears; Esc cancels.";
-        return;
+        message = text_input.error();
     }
-    view_dirty = true;
-    input += static_cast<char>(value);
 }
 
 void CaptureBrowser::apply_input() {
-    if (input_overflow) {
+    if (input_overflow || !text_input.ready()) {
+        message = text_input.error();
         return;
     }
     if (editing == Input::Hex) {
@@ -459,11 +460,10 @@ bool CaptureBrowser::key(unsigned char value) {
         } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
             input_overflow = false;
+            text_input.reset();
             message.clear();
         } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-            if (!input.empty()) {
-                input.pop_back();
-            }
+            text_input.backspace(input);
         } else {
             paste(value);
         }
@@ -517,6 +517,7 @@ bool CaptureBrowser::key(unsigned char value) {
         }
         input.clear();
         input_overflow = false;
+        text_input.reset();
         message.clear();
     } else if (value == 'd') {
         if (!options.direction) {
@@ -711,8 +712,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     if (editing != Input::None) {
         const string label = input_label() + ": ";
         const size_t available = width > label.size() + 1 ? width - label.size() - 1 : 0;
-        const size_t first = input.size() > available ? input.size() - available : 0;
-        page.prompt = label + input.substr(first) + '_';
+        page.prompt = label + tui_text_tail(input, available) + '_';
         page.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel"};
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }

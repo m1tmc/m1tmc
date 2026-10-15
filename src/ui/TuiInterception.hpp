@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "control/InterceptionWorkspace.hpp"
@@ -26,6 +28,7 @@ public:
     std::string message;
 
 private:
+    TuiTextInput text_input;
     void reload();
     void confirm(InterceptionAction action);
     void apply_confirmation();

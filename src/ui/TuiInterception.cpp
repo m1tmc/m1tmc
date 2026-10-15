@@ -109,6 +109,7 @@ void TuiInterception::cancel_input() {
     confirmation.reset();
     input.clear();
     input_overflow = false;
+    text_input.reset();
 }
 
 void TuiInterception::close() {
@@ -134,15 +135,14 @@ void TuiInterception::paste_character(unsigned char value) {
     } else if (editing == InterceptionAction::EditField) {
         limit = MAXIMUM_FIELD_EDIT_CHARACTERS;
     }
-    if (!editing || value < ' ' || value > '~') {
+    if (!editing) {
         return;
     }
-    if (input.size() == limit || input_overflow) {
+    text_input.append(input, value, limit, TuiTextLines::Whitespace);
+    if (text_input.failed()) {
         input_overflow = true;
-        message = "Input exceeds its limit. Ctrl+U clears it; Esc cancels. Nothing will be saved.";
-        return;
+        message = text_input.error();
     }
-    input.push_back(static_cast<char>(value));
 }
 
 void TuiInterception::confirm(InterceptionAction action) {
@@ -178,6 +178,10 @@ void TuiInterception::apply_confirmation() {
 
 void TuiInterception::apply_edit() {
     reload();
+    if (!text_input.ready()) {
+        message = text_input.error();
+        return;
+    }
     if (!editing || !session || !access.command || input_overflow) {
         return;
     }
@@ -216,11 +220,10 @@ void TuiInterception::edit_key(unsigned char value) {
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         input_overflow = false;
+        text_input.reset();
         message.clear();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (!input.empty()) {
-            input.pop_back();
-        }
+        text_input.backspace(input);
     } else {
         paste_character(value);
     }
@@ -245,6 +248,7 @@ void TuiInterception::held_packet_key(unsigned char value) {
         return;
     }
     input_overflow = false;
+    text_input.reset();
     input_sequence = workspace.held->sequence;
     input_revision = workspace.edit_revision;
     if (value == 'e') {
@@ -287,6 +291,7 @@ void TuiInterception::key(unsigned char value) {
             message = "Resolve the held packet before arming another rule.";
         } else {
             input_overflow = false;
+            text_input.reset();
             input = rule;
             editing = InterceptionAction::Arm;
             message = "Enter direction, packet ID, and optional timeout in milliseconds (" + to_string(MINIMUM_INTERCEPTION_TIMEOUT_MS) + ".." + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS) + ").";

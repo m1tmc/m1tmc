@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "control/PacketCampaignWorkspace.hpp"
@@ -22,6 +24,7 @@ public:
     TuiPage render(std::size_t rows, std::size_t columns = 120);
 
 private:
+    TuiTextInput text_input;
     enum class View { Files, Run, Settings, Comparison };
     enum class Input { None, File, Directory };
     void refresh_files();

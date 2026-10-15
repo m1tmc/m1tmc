@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include <cstdint>
@@ -42,6 +44,8 @@ public:
     bool visible = false;
 
 private:
+    TuiTextInput text_input;
+    TuiTextInput name_input;
     void list();
     void load(const std::string& filename);
     void save();

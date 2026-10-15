@@ -164,7 +164,7 @@ void test_lifetimes_and_filters() {
     browser.key(21);
     type(browser, string(129, 'q'));
     browser.key('\n');
-    require(browser.input_active() && fixture.reads == reads && contains(render_test_page(browser.render(30, 160), 160, 30), "exceeds 128 characters"), "Overlong filters must not silently become a truncated query.");
+    require(browser.input_active() && fixture.reads == reads && contains(render_test_page(browser.render(30, 160), 160, 30), "Input exceeds"), "Overlong filters must not silently become a truncated query.");
     browser.cancel_input();
     require(browser.selected_entity()->name == "Bob", "Cancelling a filter must preserve the displayed entity.");
     browser.key('/');

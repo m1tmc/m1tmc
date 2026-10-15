@@ -96,6 +96,7 @@ void TuiMutations::cancel_input() {
     editing = Input::None;
     saving_run = 0;
     input.clear();
+    text_input.reset();
     inspector.cancel_input();
 }
 
@@ -111,6 +112,10 @@ void TuiMutations::describe_selection() {
 }
 
 void TuiMutations::apply_input() {
+    if (!text_input.ready()) {
+        message = text_input.error();
+        return;
+    }
     if (editing == Input::Recipe) {
         generate_cases();
     } else if (editing == Input::Campaign) {
@@ -321,8 +326,12 @@ void TuiMutations::paste(unsigned char value) {
     } else if (editing == Input::Campaign || editing == Input::Timing) {
         limit = MAXIMUM_CAMPAIGN_INPUT_CHARACTERS;
     }
-    if (editing != Input::None && value >= ' ' && value < 127 && input.size() < limit) {
-        input.push_back(static_cast<char>(value));
+    if (editing != Input::None) {
+        const bool expression = editing == Input::Recipe || editing == Input::Campaign || editing == Input::Timing;
+        text_input.append(input, value, limit, expression ? TuiTextLines::Whitespace : TuiTextLines::Single);
+        if (text_input.failed()) {
+            message = text_input.error();
+        }
     }
 }
 
@@ -391,10 +400,9 @@ void TuiMutations::key(unsigned char value) {
             apply_input();
         } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
+            text_input.reset();
         } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-            if (!input.empty()) {
-                input.pop_back();
-            }
+            text_input.backspace(input);
         } else {
             paste(value);
         }
@@ -613,7 +621,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
             default: break;
         }
         const size_t available = columns > label.size() ? columns - label.size() : 0;
-        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0);
+        page.prompt = label + tui_text_tail(input, available);
         page.shortcuts = {"Enter applies locally | Ctrl+U clears | Esc cancels | Existing files are never overwritten"};
         string action = "Enter Apply";
         if (editing == Input::Campaign) {

@@ -178,6 +178,7 @@ add_library(m1tmc_ui STATIC
     src/ui/TuiMutations.cpp
     src/ui/TuiRepeater.cpp
     src/ui/TuiScripts.cpp
+    src/ui/TuiTextInput.cpp
     src/ui/TuiWorkspace.cpp
 )
 target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
@@ -234,6 +235,7 @@ if(BUILD_TESTING)
     m1tmc_add_test(packet_history_tests tests/PacketHistoryTests.cpp m1tmc_workbench)
     m1tmc_add_test(packet_draft_tests tests/PacketDraftTests.cpp m1tmc_workbench)
     m1tmc_add_test(tui_tests tests/TuiTests.cpp m1tmc_ui)
+    m1tmc_add_test(tui_text_input_tests tests/TuiTextInputTests.cpp m1tmc_ui)
     m1tmc_add_test(tui_navigation_tests tests/TuiNavigationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_structure_tests tests/StructuredPacketTests.cpp m1tmc_core)
     m1tmc_add_test(packet_field_tests tests/PacketFieldEditorTests.cpp m1tmc_core)

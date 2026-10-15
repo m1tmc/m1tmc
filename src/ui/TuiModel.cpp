@@ -202,7 +202,7 @@ bool TuiModel::set_packet_filter(string_view text) {
 
 bool TuiModel::set_name_filter(string_view text) {
     if (text.size() > MAXIMUM_NAME_FILTER_CHARACTERS || terminal_text(text, text.size()) != text) {
-        message = "Name filter must contain at most 64 printable ASCII characters.";
+        message = "Name filter must contain printable UTF-8 text within 64 bytes.";
         return false;
     }
     filter.name = text;

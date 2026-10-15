@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "control/DraftWorkspace.hpp"
@@ -30,6 +32,7 @@ public:
     bool field_mode = false;
 
 private:
+    TuiTextInput text_input;
     void select_field(std::size_t index);
     void move_field(int amount);
     void follow_bytes();

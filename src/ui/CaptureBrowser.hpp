@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "capture/CaptureIndex.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "capture/CaptureComparison.hpp"
@@ -24,6 +26,7 @@ public:
     }
 
 private:
+    TuiTextInput text_input;
     enum class Input { None, PacketId, Name, Hex };
     std::string input_label() const;
     std::string search_status() const;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiModel.hpp"
 #include "ui/TuiRepeater.hpp"
@@ -32,6 +34,7 @@ public:
     std::string render(std::size_t columns, std::size_t rows, std::size_t top_rows = 0);
 
 private:
+    TuiTextInput text_input;
     enum class Page {
         Packets,
         Repeater,

@@ -101,8 +101,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     void configure_terminal_input() {
         auto settings = original;
-        settings.c_lflag &= ~(ICANON | ECHO | IEXTEN);
-        settings.c_iflag &= ~(IXON | ICRNL);
+        settings.c_lflag &= ~(ICANON | ECHO | IEXTEN | ISIG);
+        settings.c_iflag &= ~(IXON | ICRNL | INLCR | IGNCR | ISTRIP);
         settings.c_cc[VMIN] = 1;
         settings.c_cc[VTIME] = 0;
         settings.c_cc[VSUSP] = _POSIX_VDISABLE;
@@ -259,6 +259,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void key(unsigned char value) {
+        if (pasting) {
+            paste_byte(value);
+            return;
+        }
         if (!escape_sequence.empty()) {
             read_escape_byte(value);
             return;
@@ -268,14 +272,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             escape_deadline = steady_clock::now() + ESCAPE_SEQUENCE_TIMEOUT;
             return;
         }
-        if (pasting) {
-            if (connection && !connection->workspace_visible()) {
-                connection->paste(value);
-            } else if (view.paste) {
-                view.paste(value);
-            } else if (workspace) {
-                workspace->paste(value);
-            }
+        if (value == TERMINAL_KEY_INTERRUPT) {
+            context.stop();
             return;
         }
         if (connection && !connection->workspace_visible()) {
@@ -296,6 +294,29 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             } else {
                 context.stop();
             }
+        }
+    }
+
+    void paste_character(unsigned char value) {
+        if (connection && !connection->workspace_visible()) {
+            connection->paste(value);
+        } else if (view.paste) {
+            view.paste(value);
+        } else if (workspace) {
+            workspace->paste(value);
+        }
+    }
+
+    void paste_byte(unsigned char value) {
+        constexpr string_view END_PASTE = "\x1b[201~";
+        paste_sequence.push_back(static_cast<char>(value));
+        while (!END_PASTE.starts_with(paste_sequence)) {
+            paste_character(static_cast<unsigned char>(paste_sequence.front()));
+            paste_sequence.erase(0, 1);
+        }
+        if (paste_sequence == END_PASTE) {
+            paste_sequence.clear();
+            pasting = false;
         }
     }
 
@@ -403,6 +424,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     unique_ptr<TuiConnection> connection;
     steady_clock::time_point workspace_refresh{};
     bool pasting = false;
+    string paste_sequence;
     streambuf* previous_output = nullptr;
     streambuf* previous_error = nullptr;
     termios original{};

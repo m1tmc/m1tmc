@@ -407,7 +407,7 @@ void test_filters_and_live_updates() {
     browser.key('/');
     type(browser, string(129, 'q'));
     browser.key('\n');
-    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "exceeds 128"), "Overlong filter input must not silently apply a truncated search.");
+    require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "Input exceeds"), "Overlong filter input must not silently apply a truncated search.");
     browser.key(21);
     browser.paste_character(27);
     browser.paste_character('\n');

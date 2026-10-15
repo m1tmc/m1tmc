@@ -275,7 +275,7 @@ void test_input_and_limits() {
         browser.paste(' ');
     }
     browser.key('\n');
-    require(contains(screen_lines(browser.render(120, 40)), "Filter input too long"), "Oversized paste must not apply its truncated prefix.");
+    require(contains(screen_lines(browser.render(120, 40)), "Input exceeds"), "Oversized paste must not apply its truncated prefix.");
     browser.key(21);
     type(browser, "0x26\n");
     require(browser.match_count() == 0, "Ctrl+U must recover from overflow.");

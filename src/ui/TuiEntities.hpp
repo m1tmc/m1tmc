@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "research/EntityTracker.hpp"
@@ -37,6 +39,7 @@ public:
     bool visible = false;
 
 private:
+    TuiTextInput text_input;
     void filter_key(unsigned char value);
     void packet_key(unsigned char value);
     void reload();

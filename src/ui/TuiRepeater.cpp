@@ -37,11 +37,11 @@ expected<vector<byte>, string> parse_draft_hex(string_view text) {
     if (text == "-") {
         return vector<byte>{};
     }
-    if (text.empty() || text.size() % 2 != 0 || text.size() > MAXIMUM_HEX_INPUT_CHARACTERS) {
+    if (text.empty() || text.size() > MAXIMUM_HEX_INPUT_CHARACTERS) {
         return unexpected("Use complete hex byte pairs (max 64 KiB), or - for an empty payload.");
     }
 
-    return decode_hex(text, MAXIMUM_HEX_INPUT_CHARACTERS / 2);
+    return decode_hex(text, MAXIMUM_HEX_INPUT_CHARACTERS / 2, true);
 }
 
 TuiRepeater::TuiRepeater(DraftWorkspaceAccess access) : access(move(access)) {}
@@ -62,6 +62,7 @@ void TuiRepeater::cancel_input() {
     document.cancel();
     input_mode = InputMode::None;
     input.clear();
+    text_input.reset();
 }
 
 optional<PacketHistoryEntry> TuiRepeater::inspection_packet() const {
@@ -236,48 +237,46 @@ void TuiRepeater::paste_character(unsigned char value) {
         document.paste(value);
         return;
     }
-    const bool editing = input_mode == InputMode::HexEdit || input_mode == InputMode::FieldEdit;
-    if (editing && value >= ' ' && value <= '~') {
-        key(value);
+    if (input_mode != InputMode::HexEdit && input_mode != InputMode::FieldEdit) {
+        return;
+    }
+    const size_t limit = input_mode == InputMode::FieldEdit ? MAXIMUM_FIELD_EDIT_CHARACTERS : MAXIMUM_HEX_INPUT_CHARACTERS;
+    text_input.append(input, value, limit, TuiTextLines::Whitespace);
+    if (text_input.failed()) {
+        message = text_input.error();
     }
 }
 
 void TuiRepeater::edit_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
+        if (!text_input.ready()) {
+            message = text_input.error();
+            return;
+        }
         if (input_mode == InputMode::FieldEdit) {
-            change_selected(DraftAction::EditField, {}, input);
+            if (!change_selected(DraftAction::EditField, {}, input)) {
+                return;
+            }
         } else {
             const auto payload = parse_draft_hex(input);
             if (!payload) {
                 message = payload.error();
-            } else {
-                change_selected(DraftAction::Edit, *payload);
+                return;
+            }
+            if (!change_selected(DraftAction::Edit, *payload)) {
+                return;
             }
         }
         cancel_input();
-        return;
-    }
-    if (value == TERMINAL_KEY_CLEAR) {
+    } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
-        return;
+        text_input.reset();
+        message.clear();
+    } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
+        text_input.backspace(input);
+    } else {
+        paste_character(value);
     }
-    if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (!input.empty()) {
-            input.pop_back();
-        }
-        return;
-    }
-    if (value < ' ' || value > '~') {
-        return;
-    }
-
-    const bool field_edit = input_mode == InputMode::FieldEdit;
-    const size_t limit = field_edit ? MAXIMUM_FIELD_EDIT_CHARACTERS : MAXIMUM_HEX_INPUT_CHARACTERS;
-    if (input.size() >= limit) {
-        message = field_edit ? "Field edit limit reached (8192 characters)." : "Hex editor limit reached (64 KiB).";
-        return;
-    }
-    input.push_back(static_cast<char>(value));
 }
 
 void TuiRepeater::key(unsigned char value) {
@@ -320,10 +319,12 @@ void TuiRepeater::key(unsigned char value) {
             break;
         case 'E':
             input.clear();
+            text_input.reset();
             input_mode = InputMode::FieldEdit;
             break;
         case 'e':
             input = draft->packet.payload.empty() ? "-" : encode_packet_hex(draft->packet.payload);
+            text_input.reset();
             input_mode = InputMode::HexEdit;
             break;
         case 's':
@@ -426,8 +427,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns) const {
             label = "Field path=value: ";
         }
         const size_t available = columns > label.size() ? columns - label.size() : 0;
-        const size_t first = input.size() > available ? input.size() - available : 0;
-        page.prompt = label + input.substr(first);
+        page.prompt = label + tui_text_tail(input, available);
         page.shortcuts = {"Enter saves locally | Esc cancels | Ctrl+U clears | Strings use JSON quotes"};
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (input_mode == InputMode::SendConfirmation && draft) {

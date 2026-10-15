@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "control/PacketDraftStore.hpp"
@@ -22,6 +24,7 @@ public:
     std::string message;
 
 private:
+    TuiTextInput text_input;
     void insert(unsigned char value);
     void load();
     void move_cursor_up();

@@ -166,6 +166,7 @@ void TuiWorkspace::back() {
     if (filter_kind) {
         filter_kind = 0;
         filter_text.clear();
+        text_input.reset();
         model.message = "Filter edit cancelled.";
         return;
     }
@@ -328,8 +329,9 @@ void TuiWorkspace::paste(unsigned char value) {
         return;
     }
     if (filter_kind) {
-        if (value >= ' ' && value <= '~') {
-            edit_filter(value);
+        text_input.append(filter_text, value, filter_kind == 'x' ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_NAME_FILTER_CHARACTERS);
+        if (text_input.failed()) {
+            model.message = text_input.error();
         }
         return;
     }
@@ -359,6 +361,7 @@ void TuiWorkspace::paste(unsigned char value) {
 
 void TuiWorkspace::begin_filter(unsigned char kind) {
     filter_kind = kind;
+    text_input.reset();
     model.paused = true;
     if (kind == 'x') {
         filter_text = model.exclusions_text();
@@ -366,11 +369,16 @@ void TuiWorkspace::begin_filter(unsigned char kind) {
         filter_text = model.filter.name;
     } else {
         filter_text.clear();
+        text_input.reset();
     }
 }
 
 void TuiWorkspace::edit_filter(unsigned char value) {
     if (value == '\r' || value == '\n') {
+        if (!text_input.ready()) {
+            model.message = text_input.error();
+            return;
+        }
         bool applied = false;
         if (filter_kind == '/') {
             applied = model.set_name_filter(filter_text);
@@ -386,12 +394,11 @@ void TuiWorkspace::edit_filter(unsigned char value) {
         }
     } else if (value == TERMINAL_KEY_CLEAR) {
         filter_text.clear();
+        text_input.reset();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (!filter_text.empty()) {
-            filter_text.pop_back();
-        }
-    } else if (value >= ' ' && value <= '~' && filter_text.size() < (filter_kind == 'x' ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_NAME_FILTER_CHARACTERS)) {
-        filter_text.push_back(static_cast<char>(value));
+        text_input.backspace(filter_text);
+    } else {
+        paste(value);
     }
 }
 
@@ -734,8 +741,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         }
         const string prefix = label + ": ";
         const size_t available = columns > prefix.size() + 1 ? columns - prefix.size() - 1 : 0;
-        const size_t first = filter_text.size() > available ? filter_text.size() - available : 0;
-        result.prompt = prefix + filter_text.substr(first) + '_';
+        result.prompt = prefix + tui_text_tail(filter_text, available) + '_';
         result.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel"};
         result.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }

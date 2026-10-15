@@ -1,11 +1,14 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "control/ProxyConnection.hpp"
 
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace m1tmc {
@@ -33,6 +36,8 @@ private:
     enum Payload { FullPayload, MetadataOnly };
     enum Direction { BothDirections, ClientToServer, ServerToClient };
 
+    bool input_event(const ftxui::Component& component, std::string& contents, TuiTextInput& state, ftxui::Event event);
+    bool inputs_ready();
     void build_components();
     void build_navigation();
     void build_home();
@@ -66,6 +71,7 @@ private:
     std::vector<std::string> payloads{"Full bytes", "Metadata only"};
     std::vector<std::string> directions{"Both", "Client to server", "Server to client"};
     std::vector<ftxui::Component> inputs;
+    std::vector<std::shared_ptr<TuiTextInput>> input_states;
     ftxui::Component navigation;
     ftxui::Component home_controls;
     ftxui::Component settings_controls;

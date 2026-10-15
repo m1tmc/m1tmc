@@ -1,7 +1,9 @@
 #include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/screen/screen.hpp>
+#include <ftxui/screen/string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,6 +25,7 @@ using ftxui::Mouse;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
+using ftxui::string_width;
 using ftxui::bold;
 using ftxui::color;
 using ftxui::dim;
@@ -121,11 +124,20 @@ size_t TuiPanelArea::scroll_offset(int amount) const {
 string terminal_text(string_view text, size_t maximum) {
     string result;
     result.reserve(min(text.size(), maximum));
-    for (const unsigned char character : text) {
-        if (result.size() == maximum) {
+    size_t columns = 0;
+    for (size_t index = 0; index < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[index]);
+        const size_t next = lead < 0x80 ? index + 1 : tui_next_character(text, index);
+        const auto character = text.substr(index, next - index);
+        const bool control = lead < ' ' || lead == 0x7f || (lead == 0xc2 && character.size() == 2 && static_cast<unsigned char>(character[1]) < 0xa0);
+        const auto safe = control || !valid_tui_utf8(character) ? string_view("?") : character;
+        const size_t width = static_cast<size_t>(std::max(0, string_width(safe)));
+        if (width > maximum - columns) {
             break;
         }
-        result.push_back(character >= ' ' && character <= '~' ? static_cast<char>(character) : '?');
+        result += safe;
+        columns += width;
+        index = next;
     }
     return result;
 }
@@ -137,7 +149,11 @@ vector<string> wrap_terminal_lines(string_view text, size_t width) {
     }
     while (!text.empty()) {
         const auto newline = text.find('\n');
-        const auto count = min(width, newline == string_view::npos ? text.size() : newline);
+        const auto line = text.substr(0, newline);
+        auto count = tui_character_at_column(line, width);
+        if (count == 0 && !line.empty()) {
+            count = tui_next_character(line, 0);
+        }
         lines.emplace_back(text.substr(0, count));
         text.remove_prefix(count);
         if (!text.empty() && text.front() == '\n') {

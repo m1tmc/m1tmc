@@ -407,6 +407,7 @@ bool TuiFingerprint::input_active() const {
 void TuiFingerprint::cancel_input() {
     input_purpose = Input::None;
     input_overflow = false;
+    text_input.reset();
     input.clear();
     pending_current.reset();
     pending_baseline.reset();
@@ -414,16 +415,15 @@ void TuiFingerprint::cancel_input() {
 }
 
 void TuiFingerprint::paste_character(unsigned char value) {
-    if (!input_active() || value < ' ' || value > '~') {
+    if (!input_active()) {
         return;
     }
     const size_t limit = input_purpose == Input::Filter ? MAXIMUM_FILTER_CHARACTERS : MAXIMUM_ARCHIVE_PATH_CHARACTERS;
-    if (input_overflow || input.size() >= limit) {
+    text_input.append(input, value, limit);
+    if (text_input.failed()) {
         input_overflow = true;
-        message = "Input exceeds " + to_string(limit) + " characters; Ctrl+U clears or Esc cancels.";
-        return;
+        message = text_input.error();
     }
-    input.push_back(static_cast<char>(value));
 }
 
 void TuiFingerprint::escape(string_view sequence) {
@@ -468,6 +468,7 @@ void TuiFingerprint::begin_file(Input purpose) {
     input_purpose = purpose;
     input.clear();
     input_overflow = false;
+    text_input.reset();
     paused = true;
     message.clear();
 }
@@ -584,7 +585,8 @@ void TuiFingerprint::change_comparison_side() {
 
 void TuiFingerprint::input_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
-        if (input_overflow) {
+        if (input_overflow || !text_input.ready()) {
+            message = text_input.error();
             return;
         }
         if (input_purpose != Input::Filter) {
@@ -601,11 +603,10 @@ void TuiFingerprint::input_key(unsigned char value) {
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         input_overflow = false;
+        text_input.reset();
         message.clear();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (!input.empty()) {
-            input.pop_back();
-        }
+        text_input.backspace(input);
     } else {
         paste_character(value);
     }
@@ -667,6 +668,7 @@ void TuiFingerprint::page_key(unsigned char value) {
         input = filter;
         paused = true;
         input_overflow = false;
+        text_input.reset();
         message.clear();
     } else if (value == 'e' && view != View::Packet && !comparison_evidence) {
         parent.reset();
@@ -882,8 +884,7 @@ void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
     }
     const string label = input_prompt() + ": ";
     const size_t available = width > label.size() ? width - label.size() : 0;
-    const size_t first = input.size() > available ? input.size() - available : 0;
-    page.prompt = label + input.substr(first);
+    page.prompt = label + tui_text_tail(input, available);
     page.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel | File paths accept spaces"};
     page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
 }

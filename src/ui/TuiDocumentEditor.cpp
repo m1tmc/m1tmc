@@ -5,13 +5,9 @@
 
 #include <algorithm>
 #include <sstream>
-#include <iomanip>
 
 namespace m1tmc {
 
-using std::min;
-using std::ostringstream;
-using std::uint32_t;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -30,47 +26,13 @@ size_t line_start(string_view text, size_t cursor) {
     return newline == string_view::npos ? 0 : newline + 1;
 }
 
-void write_unicode_escape(ostringstream& output, uint32_t value) {
-    output << "\\u" << std::hex << std::setfill('0') << std::setw(4) << value;
-}
-
-string editor_text(string_view input) {
-    ostringstream output;
-    for (size_t index = 0; index < input.size();) {
-        const auto lead = static_cast<unsigned char>(input[index]);
-        ++index;
-        if (lead < 128) {
-            output << static_cast<char>(lead);
-            continue;
-        }
-        size_t extra = 3;
-        if (lead < 224) {
-            extra = 1;
-        } else if (lead < 240) {
-            extra = 2;
-        }
-        uint32_t value = lead & (0x7f >> extra);
-        for (size_t part = 0; part < extra; ++part) {
-            value = (value << 6) | (static_cast<unsigned char>(input[index]) & 63);
-            ++index;
-        }
-        if (value <= 0xffff) {
-            write_unicode_escape(output, value);
-        } else {
-            value -= 0x10000;
-            write_unicode_escape(output, 0xd800 | (value >> 10));
-            write_unicode_escape(output, 0xdc00 | (value & 1023));
-        }
-    }
-    return output.str();
-}
-
 }
 
 void TuiDocumentEditor::open(const PacketDraft& draft) {
     source = draft;
     path.clear();
     text.clear();
+    text_input.reset();
     original.clear();
     message.clear();
     paths.clear();
@@ -109,8 +71,9 @@ void TuiDocumentEditor::load() {
         }
         whole_packet = true;
         path = "packet";
-        original = editor_text(*document);
+        original = *document;
         text = original;
+        text_input.reset();
         format = PacketDocumentFormat::Json;
         editing = true;
         cursor = 0;
@@ -123,7 +86,7 @@ void TuiDocumentEditor::load() {
         message = document.error();
         return;
     }
-    original = editor_text(document->text);
+    original = document->text;
     text = original;
     format = document->format;
     editing = true;
@@ -136,6 +99,7 @@ void TuiDocumentEditor::cancel() {
     editing = false;
     whole_packet = false;
     text.clear();
+    text_input.reset();
     original.clear();
     source = {};
     paths.clear();
@@ -147,18 +111,10 @@ bool TuiDocumentEditor::matches(const PacketDraft& draft) const {
 }
 
 void TuiDocumentEditor::insert(unsigned char value) {
-    if (value == '\r') {
-        value = '\n';
+    text_input.insert(text, cursor, value, MAXIMUM_EDITOR_DOCUMENT_BYTES, TuiTextLines::Multiple);
+    if (text_input.failed()) {
+        message = text_input.error();
     }
-    if (value != '\n' && value != '\t' && value < ' ') {
-        return;
-    }
-    if (text.size() == MAXIMUM_EDITOR_DOCUMENT_BYTES) {
-        message = "Document editor limit reached (4 MiB).";
-        return;
-    }
-    text.insert(cursor, 1, static_cast<char>(value));
-    ++cursor;
 }
 
 void TuiDocumentEditor::paste(unsigned char value) {
@@ -193,17 +149,16 @@ void TuiDocumentEditor::key(unsigned char value) {
     }
     if (value == TERMINAL_KEY_CLEAR) {
         text.clear();
+        text_input.reset();
         cursor = 0;
         message = "Buffer cleared. Draft unchanged.";
     } else if (value == TERMINAL_KEY_RELOAD) {
         text = original;
+        text_input.reset();
         cursor = 0;
         message = "Original document restored in the editor. Draft unchanged.";
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (cursor) {
-            --cursor;
-            text.erase(cursor, 1);
-        }
+        text_input.backspace(text, cursor);
     } else {
         insert(value);
     }
@@ -217,8 +172,8 @@ void TuiDocumentEditor::move_cursor_up() {
     const auto previous = begin >= 2 ? text.rfind('\n', begin - 2) : string::npos;
     const size_t previous_start = previous == string::npos ? 0 : previous + 1;
     const size_t previous_length = begin - 1 - previous_start;
-    const size_t column = cursor - begin;
-    cursor = previous_start + min(column, previous_length);
+    const size_t column = tui_character_column(string_view(text).substr(begin), cursor - begin);
+    cursor = previous_start + tui_character_at_column(string_view(text).substr(previous_start, previous_length), column);
 }
 
 void TuiDocumentEditor::move_cursor_down() {
@@ -229,8 +184,9 @@ void TuiDocumentEditor::move_cursor_down() {
     const auto next = text.find('\n', end + 1);
     const size_t next_end = next == string::npos ? text.size() : next;
     const size_t next_length = next_end - end - 1;
-    const size_t column = cursor - line_start(text, cursor);
-    cursor = end + 1 + min(column, next_length);
+    const size_t begin = line_start(text, cursor);
+    const size_t column = tui_character_column(string_view(text).substr(begin), cursor - begin);
+    cursor = end + 1 + tui_character_at_column(string_view(text).substr(end + 1, next_length), column);
 }
 
 void TuiDocumentEditor::escape(string_view sequence) {
@@ -246,13 +202,9 @@ void TuiDocumentEditor::escape(string_view sequence) {
         return;
     }
     if (sequence == "\x1b[D" || sequence == "\x1bOD") {
-        if (cursor > 0) {
-            --cursor;
-        }
+        cursor = tui_previous_character(text, cursor);
     } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
-        if (cursor < text.size()) {
-            ++cursor;
-        }
+        cursor = tui_next_character(text, cursor);
     } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
         cursor = line_start(text, cursor);
     } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
@@ -260,7 +212,7 @@ void TuiDocumentEditor::escape(string_view sequence) {
         cursor = end == string::npos ? text.size() : end;
     } else if (sequence == "\x1b[3~") {
         if (cursor < text.size()) {
-            text.erase(cursor, 1);
+            text.erase(cursor, tui_next_character(text, cursor) - cursor);
         }
     } else if (sequence == "\x1b[A" || sequence == "\x1bOA") {
         move_cursor_up();
@@ -277,6 +229,9 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
     if (!active || !editing) {
         return std::unexpected("Open a document before applying edits.");
     }
+    if (!text_input.ready()) {
+        return std::unexpected(text_input.error());
+    }
     if (text == original) {
         return source.packet.payload;
     }
@@ -292,12 +247,14 @@ void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
     std::istringstream input(displayed);
     string line;
     const auto position = static_cast<size_t>(std::count(text.begin(), text.begin() + cursor, '\n'));
-    const auto column = cursor - line_start(text, cursor);
+    const auto begin = line_start(text, cursor);
+    const auto column = tui_character_column(string_view(text).substr(begin), cursor - begin);
     constexpr size_t CURSOR_SCROLL_MARGIN = 12;
     const auto skip = column + CURSOR_SCROLL_MARGIN > width ? column + CURSOR_SCROLL_MARGIN - width : 0;
     size_t number = 1;
     while (std::getline(input, line)) {
-        page.primary.lines.push_back(to_string(number++) + ' ' + (skip ? "..." : "") + line.substr(min(skip, line.size())));
+        line = tui_editor_line(line);
+        page.primary.lines.push_back(to_string(number++) + ' ' + (skip ? "..." : "") + line.substr(tui_character_at_column(line, skip)));
     }
     page.primary.wrap = false;
     page.primary.selected = position;

@@ -48,6 +48,8 @@ using ftxui::vbox;
 using ftxui::yframe;
 using std::array;
 using std::move;
+using std::make_shared;
+using std::min;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -107,11 +109,56 @@ Component TuiConnection::input(string& contents, string placeholder) {
     auto style = InputOption::Default();
     style.multiline = false;
     auto component = Input(&contents, move(placeholder), style);
-    component = CatchEvent(component, [&contents](Event event) {
-        return event.is_character() && contents.size() + event.character().size() > MAXIMUM_INPUT_CHARACTERS;
+    auto state = make_shared<TuiTextInput>();
+    input_states.push_back(state);
+    auto control = CatchEvent(component, [this, &contents, component, state](Event event) {
+        return input_event(component, contents, *state, event);
     });
-    inputs.push_back(component);
-    return component;
+    inputs.push_back(control);
+    return control;
+}
+
+bool TuiConnection::input_event(const Component& component, string& contents, TuiTextInput& state, Event event) {
+    if (event == Event::Special(string(1, TERMINAL_KEY_CLEAR))) {
+        contents.clear();
+        state.reset();
+        notice.clear();
+        notice_error = false;
+        return true;
+    }
+    if (event == Event::Backspace && !state.ready() && !state.failed()) {
+        state.reset();
+        return true;
+    }
+    if (!event.is_character()) {
+        return false;
+    }
+    for (const unsigned char value : event.character()) {
+        const auto decoded = state.character(value);
+        if (decoded.size() > MAXIMUM_INPUT_CHARACTERS - min(contents.size(), MAXIMUM_INPUT_CHARACTERS)) {
+            state.reject_overflow();
+        } else if (!decoded.empty()) {
+            component->OnEvent(Event::Character(decoded));
+        }
+    }
+    if (state.failed()) {
+        notice = state.error();
+        notice_error = true;
+    }
+    return true;
+}
+
+bool TuiConnection::inputs_ready() {
+    for (size_t index = 0; index < input_states.size(); ++index) {
+        if (!input_states[index]->ready()) {
+            notice = input_states[index]->error();
+            notice_error = true;
+            configure();
+            inputs[index]->TakeFocus();
+            return false;
+        }
+    }
+    return true;
 }
 
 Component TuiConnection::navigation_button(string label, Page destination) {
@@ -331,6 +378,9 @@ void TuiConnection::update_choices() {
 }
 
 void TuiConnection::start() {
+    if (!inputs_ready()) {
+        return;
+    }
     update_choices();
     const auto started = access.start(settings);
     notice_error = !started;
@@ -344,6 +394,9 @@ void TuiConnection::start() {
 }
 
 void TuiConnection::save() {
+    if (!inputs_ready()) {
+        return;
+    }
     update_choices();
     const auto saved = access.save(settings);
     notice_error = !saved;
@@ -421,7 +474,7 @@ bool TuiConnection::key(unsigned char value) {
         move_focus(false);
     } else if (value == TERMINAL_KEY_BACKSPACE || value == TERMINAL_KEY_DELETE) {
         root->OnEvent(Event::Backspace);
-    } else if (value >= ' ' && value < 127) {
+    } else if (value >= ' ' && value != 127) {
         root->OnEvent(Event::Character(static_cast<char>(value)));
     } else {
         root->OnEvent(Event::Special(string(1, static_cast<char>(value))));
@@ -475,9 +528,6 @@ void TuiConnection::move_focus(bool reverse) {
 }
 
 void TuiConnection::paste(unsigned char value) {
-    if (value < ' ' || value >= 127) {
-        return;
-    }
     for (const auto& component : inputs) {
         if (component->Focused()) {
             component->OnEvent(Event::Character(static_cast<char>(value)));

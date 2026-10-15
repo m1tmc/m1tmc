@@ -481,8 +481,8 @@ void test_document_unicode_display() {
     for (const auto& line : render_test_page(editor.render(24, 120), 120, 24)) {
         screen += line;
     }
-    require(screen.contains("\\u00e9") && screen.contains("\\ud83d\\ude00"), "Unicode values must remain readable as complete JSON escapes in the terminal.");
-    require(editor.apply() == bytes, "Display escaping must not change an untouched document's wire bytes.");
+    require(screen.contains("é") && screen.contains("😀"), "Unicode values must remain readable as their original UTF-8 text in the terminal.");
+    require(editor.apply() == bytes, "Displaying Unicode must not change an untouched document's wire bytes.");
 }
 
 void test_document_selection() {

@@ -225,7 +225,7 @@ void test_oversized_input_and_write_status() {
     }
     view.key('\n');
     require(fixture.commands.empty() && !fixture.queue.edited() && view.input_active(), "An oversized paste must not save its valid but truncated prefix.");
-    require(contains(render_test_page(view.render(24, 120), 120, 24), "Input exceeds its limit"), "Input overflow must be visible.");
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "Input exceeds"), "Input overflow must be visible.");
     view.key(21);
     for (const auto value : string("0008")) {
         view.paste_character(value);

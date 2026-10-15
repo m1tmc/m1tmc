@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "control/MutationWorkspace.hpp"
@@ -26,6 +28,7 @@ public:
     bool visible = false;
 
 private:
+    TuiTextInput text_input;
     enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign, EvidencePath, Timing, SettingsSave, SettingsLoad };
     void apply_input();
     void generate_cases();

@@ -116,6 +116,7 @@ void TuiScripts::cancel_input() {
     naming = false;
     discarding = false;
     input.clear();
+    name_input.reset();
     message = text != saved ? "Unsaved buffer retained. Save before running." : "Cancelled.";
 }
 
@@ -169,8 +170,13 @@ void TuiScripts::load(const string& filename) {
         return;
     }
     contents.resize(static_cast<size_t>(stream.gcount()));
+    if (!valid_tui_utf8(contents)) {
+        message = "Script file contains invalid UTF-8. Buffer unchanged.";
+        return;
+    }
     saved = move(contents);
     text = saved;
+    text_input.reset();
     name = std::filesystem::path(filename).stem().string();
     cursor = 0;
     file_view = false;
@@ -179,6 +185,10 @@ void TuiScripts::load(const string& filename) {
 }
 
 void TuiScripts::save() {
+    if (!text_input.ready() || !name_input.ready()) {
+        message = !text_input.ready() ? text_input.error() : name_input.error();
+        return;
+    }
     if (!valid_name(input)) {
         message = "Name: 1..64 ASCII letters, digits, underscores or hyphens; no extension.";
         return;
@@ -221,28 +231,20 @@ void TuiScripts::save() {
 }
 
 void TuiScripts::insert(unsigned char value) {
-    if (value == '\r') {
-        value = '\n';
+    text_input.insert(text, cursor, value, MAXIMUM_SCRIPT_BYTES, TuiTextLines::Multiple);
+    if (text_input.failed()) {
+        message = text_input.error();
     }
-    if (value != '\n' && value != '\t' && value < ' ') {
-        return;
-    }
-    if (value == TERMINAL_KEY_DELETE) {
-        return;
-    }
-    if (text.size() == MAXIMUM_SCRIPT_BYTES) {
-        message = "Script exceeds 64 KiB.";
-        return;
-    }
-    text.insert(cursor, 1, static_cast<char>(value));
-    ++cursor;
 }
 
 void TuiScripts::paste(unsigned char value) {
-    if (editing && !naming) {
+    if (naming) {
+        name_input.append(input, value, MAXIMUM_SCRIPT_NAME_CHARACTERS);
+        if (name_input.failed()) {
+            message = name_input.error();
+        }
+    } else if (editing) {
         insert(value);
-    } else if (naming && value >= ' ' && value <= '~' && input.size() < MAXIMUM_SCRIPT_NAME_CHARACTERS) {
-        input.push_back(static_cast<char>(value));
     }
 }
 
@@ -250,11 +252,10 @@ void TuiScripts::name_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
         save();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (!input.empty()) {
-            input.pop_back();
-        }
+        name_input.backspace(input);
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
+        name_input.reset();
     } else {
         paste(value);
     }
@@ -267,15 +268,14 @@ void TuiScripts::edit_key(unsigned char value) {
     }
     if (value == TERMINAL_KEY_CLEAR) {
         text.clear();
+        text_input.reset();
         cursor = 0;
     } else if (value == TERMINAL_KEY_RELOAD) {
         text = saved;
+        text_input.reset();
         cursor = 0;
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (cursor > 0) {
-            --cursor;
-            text.erase(cursor, 1);
-        }
+        text_input.backspace(text, cursor);
     } else {
         insert(value);
     }
@@ -286,6 +286,7 @@ void TuiScripts::key(unsigned char value) {
         discarding = false;
         if (value == 'y' || value == 'Y') {
             text = saved;
+            text_input.reset();
             cursor = 0;
             message = "Unsaved edits discarded.";
         }
@@ -296,6 +297,7 @@ void TuiScripts::key(unsigned char value) {
         return;
     }
     if (value == TERMINAL_KEY_SAVE) {
+        name_input.reset();
         naming = true;
         input = name;
         return;
@@ -312,6 +314,7 @@ void TuiScripts::key(unsigned char value) {
             }
             name.clear();
             text.clear();
+            text_input.reset();
             saved.clear();
             cursor = 0;
             file_view = false;
@@ -324,6 +327,7 @@ void TuiScripts::key(unsigned char value) {
             editing = true;
             break;
         case 's':
+            name_input.reset();
             naming = true;
             input = name;
             break;
@@ -384,8 +388,8 @@ void TuiScripts::move_cursor_up() {
     const auto previous = begin < 2 ? string::npos : text.rfind('\n', begin - 2);
     const size_t previous_start = previous == string::npos ? 0 : previous + 1;
     const size_t previous_length = begin - 1 - previous_start;
-    const size_t column = cursor - begin;
-    cursor = previous_start + std::min(column, previous_length);
+    const size_t column = tui_character_column(string_view(text).substr(begin), cursor - begin);
+    cursor = previous_start + tui_character_at_column(string_view(text).substr(previous_start, previous_length), column);
 }
 
 void TuiScripts::move_cursor_down() {
@@ -396,8 +400,9 @@ void TuiScripts::move_cursor_down() {
     const auto next = text.find('\n', end + 1);
     const size_t next_end = next == string::npos ? text.size() : next;
     const size_t next_length = next_end - end - 1;
-    const size_t column = cursor - line_start(text, cursor);
-    cursor = end + 1 + std::min(column, next_length);
+    const size_t begin = line_start(text, cursor);
+    const size_t column = tui_character_column(string_view(text).substr(begin), cursor - begin);
+    cursor = end + 1 + tui_character_at_column(string_view(text).substr(end + 1, next_length), column);
 }
 
 void TuiScripts::navigate(int amount) {
@@ -444,21 +449,17 @@ void TuiScripts::escape(string_view sequence) {
         return;
     }
     if (sequence == "\x1b[D" || sequence == "\x1bOD") {
-        if (cursor > 0) {
-            --cursor;
-        }
+        cursor = tui_previous_character(text, cursor);
     } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
-        if (cursor < text.size()) {
-            ++cursor;
-        }
-    } else if (sequence == "\x1b[H" || sequence == "\x1b[1~") {
+        cursor = tui_next_character(text, cursor);
+    } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
         cursor = line_start(text, cursor);
-    } else if (sequence == "\x1b[F" || sequence == "\x1b[4~") {
+    } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
         const auto end = text.find('\n', cursor);
         cursor = end == string::npos ? text.size() : end;
     } else if (sequence == "\x1b[3~") {
         if (cursor < text.size()) {
-            text.erase(cursor, 1);
+            text.erase(cursor, tui_next_character(text, cursor) - cursor);
         }
     } else if (up) {
         move_cursor_up();
@@ -477,18 +478,20 @@ size_t TuiScripts::render_buffer(vector<string>& body, size_t columns) const {
     string line;
     size_t number = 1;
     while (std::getline(lines, line)) {
-        body.push_back(std::to_string(number++) + " " + line);
+        body.push_back(std::to_string(number++) + " " + tui_editor_line(line));
     }
     if (body.empty()) {
         body.push_back("1 |");
     }
     position = std::count(text.begin(), text.begin() + cursor, '\n');
     const auto beginning = line_start(text, cursor);
-    const auto column = cursor - beginning;
+    const auto column = tui_character_column(string_view(text).substr(beginning), cursor - beginning);
     if (editing && position < body.size() && columns > 16 && column + 8 >= columns) {
         const auto skip = column + 12 - columns;
         const auto prefix = std::to_string(position + 1) + " ";
-        body[position] = prefix + "..." + body[position].substr(prefix.size() + skip);
+        const auto line = string_view(body[position]).substr(prefix.size());
+        const auto first = tui_character_at_column(line, skip);
+        body[position] = prefix + "..." + string(line.substr(first));
     }
     return position;
 }

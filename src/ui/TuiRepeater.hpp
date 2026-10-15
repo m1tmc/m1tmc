@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "control/DraftWorkspace.hpp"
@@ -29,6 +31,7 @@ public:
     std::string message;
 
 private:
+    TuiTextInput text_input;
     enum class InputMode {
         None,
         HexEdit,

@@ -41,6 +41,7 @@ void TuiCampaigns::close() {
 void TuiCampaigns::cancel_input() {
     editing = Input::None;
     input.clear();
+    text_input.reset();
     inspector.cancel_input();
 }
 
@@ -101,8 +102,11 @@ void TuiCampaigns::load_file(const path& file) {
 }
 
 void TuiCampaigns::paste(unsigned char value) {
-    if (editing != Input::None && value >= ' ' && value < 127 && input.size() < MAXIMUM_CAMPAIGN_PATH_CHARACTERS) {
-        input.push_back(static_cast<char>(value));
+    if (editing != Input::None) {
+        text_input.append(input, value, MAXIMUM_CAMPAIGN_PATH_CHARACTERS);
+        if (text_input.failed()) {
+            message = text_input.error();
+        }
     }
 }
 
@@ -181,6 +185,10 @@ void TuiCampaigns::key(unsigned char value) {
     }
     if (editing != Input::None) {
         if (value == '\r' || value == '\n') {
+            if (!text_input.ready()) {
+                message = text_input.error();
+                return;
+            }
             if (editing == Input::Directory) {
                 if (!input.empty()) {
                     directory = input;
@@ -193,10 +201,9 @@ void TuiCampaigns::key(unsigned char value) {
             cancel_input();
         } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
+            text_input.reset();
         } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-            if (!input.empty()) {
-                input.pop_back();
-            }
+            text_input.backspace(input);
         } else {
             paste(value);
         }
@@ -304,7 +311,7 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     if (editing != Input::None) {
         const string label = editing == Input::File ? "Open path: " : "Directory: ";
         const size_t available = columns > label.size() ? columns - label.size() : 0;
-        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0);
+        page.prompt = label + tui_text_tail(input, available);
         page.actions = {{"Enter Open", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     return page;

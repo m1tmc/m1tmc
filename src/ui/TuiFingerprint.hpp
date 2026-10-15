@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/TuiTextInput.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include "research/FingerprintComparison.hpp"
@@ -33,6 +35,7 @@ public:
     bool visible = false;
 
 private:
+    TuiTextInput text_input;
     enum class View { Findings, Evidence, Packet };
     enum class Input { None, Filter, Export, Open, Compare, BaselineSession };
     void reload();

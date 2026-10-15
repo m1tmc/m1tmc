@@ -134,6 +134,7 @@ bool TuiByteInspector::input_active() const {
 void TuiByteInspector::cancel_input() {
     editing = false;
     input.clear();
+    text_input.reset();
     initial_input.clear();
     cursor = 0;
 }
@@ -181,6 +182,7 @@ void TuiByteInspector::begin_edit() {
     initial_input = input;
     cursor = input.size();
     editing = true;
+    text_input.reset();
     message.clear();
 }
 
@@ -210,6 +212,10 @@ expected<vector<byte>, string> TuiByteInspector::edited_payload(vector<byte> rep
 }
 
 void TuiByteInspector::apply_edit() {
+    if (!text_input.ready()) {
+        message = text_input.error();
+        return;
+    }
     const auto current = current_draft();
     if (!current) {
         message = "Draft deleted or session closed. Nothing saved.";
@@ -271,14 +277,11 @@ void TuiByteInspector::apply_edit() {
 }
 
 void TuiByteInspector::paste_character(unsigned char value) {
-    if (!editing) {
-        return;
-    }
-    if (value == '\r' || value == '\n' || value == '\t') {
-        value = ' ';
-    }
-    if (value >= ' ' && value <= '~') {
-        key(value);
+    if (editing) {
+        text_input.insert(input, cursor, value, MAXIMUM_INSPECTOR_INPUT_CHARACTERS, TuiTextLines::Whitespace);
+        if (text_input.failed()) {
+            message = text_input.error();
+        }
     }
 }
 
@@ -324,22 +327,16 @@ void TuiByteInspector::edit_key(unsigned char value) {
         apply_edit();
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
+        text_input.reset();
         cursor = 0;
     } else if (value == TERMINAL_KEY_RELOAD) {
         input = initial_input;
+        text_input.reset();
         cursor = input.size();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (cursor) {
-            --cursor;
-            input.erase(cursor, 1);
-        }
-    } else if (value >= ' ' && value <= '~') {
-        if (input.size() < MAXIMUM_INSPECTOR_INPUT_CHARACTERS) {
-            input.insert(cursor, 1, static_cast<char>(value));
-            ++cursor;
-        } else {
-            message = "Hex input limit reached.";
-        }
+        text_input.backspace(input, cursor);
+    } else {
+        paste_character(value);
     }
 }
 
@@ -470,17 +467,15 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
 void TuiByteInspector::escape(string_view sequence) {
     if (editing) {
         if (sequence == "\x1b[C" || sequence == "\x1bOC") {
-            cursor = min(cursor + 1, input.size());
+            cursor = tui_next_character(input, cursor);
         } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
-            if (cursor) {
-                --cursor;
-            }
+            cursor = tui_previous_character(input, cursor);
         } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
             cursor = 0;
         } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
             cursor = input.size();
         } else if (sequence == "\x1b[3~" && cursor < input.size()) {
-            input.erase(cursor, 1);
+            input.erase(cursor, tui_next_character(input, cursor) - cursor);
         }
         return;
     }

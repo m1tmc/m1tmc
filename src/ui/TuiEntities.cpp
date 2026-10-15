@@ -293,19 +293,19 @@ bool TuiEntities::input_active() const {
 void TuiEntities::cancel_input() {
     editing_filter = false;
     input_overflow = false;
+    text_input.reset();
     input.clear();
 }
 
 void TuiEntities::paste_character(unsigned char value) {
-    if (!editing_filter || value < ' ' || value > '~') {
+    if (!editing_filter) {
         return;
     }
-    if (input.size() == MAXIMUM_ENTITY_FILTER_CHARACTERS || input_overflow) {
+    text_input.append(input, value, MAXIMUM_ENTITY_FILTER_CHARACTERS);
+    if (text_input.failed()) {
         input_overflow = true;
-        message = "Filter exceeds 128 characters; Ctrl+U clears or Esc cancels.";
-        return;
+        message = text_input.error();
     }
-    input.push_back(static_cast<char>(value));
 }
 
 void TuiEntities::escape(string_view sequence) {
@@ -356,7 +356,8 @@ void TuiEntities::escape(string_view sequence) {
 
 void TuiEntities::filter_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
-        if (input_overflow) {
+        if (input_overflow || !text_input.ready()) {
+            message = text_input.error();
             return;
         }
         filter = input;
@@ -368,11 +369,10 @@ void TuiEntities::filter_key(unsigned char value) {
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         input_overflow = false;
+        text_input.reset();
         message.clear();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        if (!input.empty()) {
-            input.pop_back();
-        }
+        text_input.backspace(input);
     } else {
         paste_character(value);
     }
@@ -445,6 +445,7 @@ void TuiEntities::key(unsigned char value) {
         editing_filter = true;
         input = filter;
         input_overflow = false;
+        text_input.reset();
         paused = true;
         message.clear();
     } else if (value == 'a') {
@@ -585,7 +586,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     if (editing_filter) {
         const string label = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";
         const size_t available = columns > label.size() ? columns - label.size() : 0;
-        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0);
+        page.prompt = label + tui_text_tail(input, available);
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     return page;
