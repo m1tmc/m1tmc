@@ -293,7 +293,7 @@ void test_browser(const path& directory) {
     type(ui, (directory / "after-evidence.json").string());
     ui.key('\r');
     ui.key('c');
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "SAVED CAMPAIGN COMPARISON"), "Pinned and opened runs must be comparable in the TUI.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | comparison"), "Pinned and opened runs must be comparable in the TUI.");
     ui.key('c');
     ui.key('u');
     ui.key('s');
@@ -312,7 +312,7 @@ void test_browser(const path& directory) {
     ui.key('o');
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "SAVED CAMPAIGN SETTINGS"), "The saved-file browser must also inspect recipe and timing settings.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | campaign settings"), "The saved-file browser must also inspect recipe and timing settings.");
     for (const auto& line : render_test_page(ui.render(22, 80), 80, 22)) {
         require(screen_width(line) < 80 && line.find('\x1b') == string::npos, "Saved-file pages must fit the minimum terminal and sanitize file content.");
     }

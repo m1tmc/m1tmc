@@ -91,7 +91,7 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log) {
     }
     TuiPage page;
     page.title = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
-    page.status = {to_string(frozen.lines.size()) + " lines retained | " + to_string(frozen.discarded) + " older lines discarded | " + to_string(frozen.truncated) + " lines truncated"};
+    page.status = {"Application-wide output | includes all sessions", to_string(frozen.lines.size()) + " lines in this view | " + to_string(frozen.discarded) + " older lines discarded | " + to_string(frozen.truncated) + " lines truncated"};
     page.primary.title = "Application output";
     page.primary.wrap = false;
     page.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets"};
@@ -101,8 +101,11 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log) {
     const size_t end = frozen.lines.size() - std::min(offset, frozen.lines.size());
     const size_t first = end > count ? end - count : 0;
     page.primary.lines.assign(frozen.lines.begin() + first, frozen.lines.begin() + end);
+    if (frozen.lines.empty()) {
+        page.primary.lines = {"No application output retained yet.", "New log lines appear here while the proxy runs. Space resumes a paused view."};
+    }
     page.message = "Displaying lines " + to_string(end == 0 ? 0 : first + 1) + '-' + to_string(end) + " of this view.";
-    page.actions = {{paused ? "Space Live" : "Space Pause", ' '}};
+    page.actions = {{paused ? "Space Resume live" : "Space Pause view", ' '}};
     return page;
 }
 

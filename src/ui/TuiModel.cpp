@@ -551,12 +551,15 @@ vector<string> TuiModel::connection_status() const {
 }
 
 vector<string> TuiModel::status_lines() const {
-    auto lines = connection_status();
+    vector<string> lines{"Selected connection"};
+    const auto connection = connection_status();
+    lines.insert(lines.end(), connection.begin(), connection.end());
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
         lines.push_back("Bytes to server: " + to_string(current->client_bytes) + " | bytes to client: " + to_string(current->server_bytes));
     }
+    lines.insert(lines.end(), {"", "Packet retention and display"});
     if (packet_list_visible()) {
         lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
     } else {

@@ -362,6 +362,18 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     }
     page.primary.title = workspace.edited ? "EDITED locally" : "Outgoing held packet";
     page.primary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - 2));
+    if (!workspace.held) {
+        page.primary.title = "One-shot interception";
+        if (!session) {
+            page.primary.lines = {"No active session selected.", "Start the proxy and connect Minecraft, then choose a session with Tab."};
+        } else if (!workspace.ready) {
+            page.primary.lines = {"Interception is unavailable for this session.", "The session must support inspected Play traffic before a rule can be armed."};
+        } else {
+            page.primary.lines = {workspace.armed ? "Rule armed; no matching packet held yet." : "No packet is held.",
+                "a sets a one-shot rule, for example: c2s 0x34 5000.",
+                "Opening this view does not arm a rule. Esc leaves an armed rule active."};
+        }
+    }
     if (workspace.last_decision) {
         page.primary.lines.insert(page.primary.lines.begin(), "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence));
     }
@@ -377,7 +389,10 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     page.primary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {"Timeout/overflow/disable: discard edits and forward originals.", "[ ] details | Tab session | Esc packets"};
-    page.actions = {{"a Rule", 'a'}, {"e Hex", 'e'}, {"E Field", 'E'}, {"u Bytes", 'u'}, {"c Compare", 'c'}, {"f Forward", 'f'}, {"d Drop", 'd'}, {"x Disable", 'x'}, {"r Reset", 'r'}};
+    const bool held = workspace.ready && workspace.held.has_value();
+    page.actions = {{"a Set rule", 'a', session.has_value() && workspace.ready}, {"e Edit hex", 'e', held}, {"E Edit field", 'E', held},
+        {"u Inspect bytes", 'u', held}, {comparing ? "c Show edited" : "c Compare", 'c', held}, {"f Forward", 'f', held},
+        {"d Drop", 'd', held}, {"x Disable rule", 'x', workspace.ready && (workspace.armed || held)}, {"r Reset edits", 'r', held}};
     if (editing) {
         const string label = input_label();
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;

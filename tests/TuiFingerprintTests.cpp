@@ -323,14 +323,14 @@ void test_findings_and_closed_sessions() {
     TuiFingerprint browser(fixture.access());
     browser.open();
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
-    require(contains(screen, "FINGERPRINT FINDINGS") && contains(screen, "All retained sessions"), "The browser must include retained closed Status and active Play sessions by default.");
+    require(contains(screen, "Server | Findings") && contains(screen, "All retained sessions"), "The browser must include retained closed Status and active Play sessions by default.");
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
     require(contains(render_test_page(browser.render(40, 180), 180, 40), "Confidence: low"), "Status-only software inference must remain visibly low confidence.");
     browser.key('\r');
     require(browser.selected_evidence() && browser.selected_evidence()->id == 1 && browser.selected_evidence()->first.session == 1, "Finding evidence must resolve exact global IDs in its own source session.");
     browser.key('\r');
     screen = render_test_page(browser.render(40, 180), 180, 40);
-    require(contains(screen, "FINGERPRINT PACKET") && contains(screen, "Original Status JSON") && contains(screen, "original description"), "Closed-session Status inspection must show the original response body.");
+    require(contains(screen, "Server | Original reply") && contains(screen, "Original Status JSON") && contains(screen, "original description"), "Closed-session Status inspection must show the original response body.");
     require(!contains(screen, "play-sequence="), "Status evidence must not invent a Play sequence.");
     fixture.sessions.clear();
     browser.refresh();
@@ -514,7 +514,7 @@ void test_saved_snapshots_and_comparison() {
     browser.key('o');
     type(browser, baseline + '\n');
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
-    require(contains(screen, "SAVED SNAPSHOT") && !browser.input_active(), "TUI import must show a frozen saved snapshot.");
+    require(contains(screen, "saved snapshot") && !browser.input_active(), "TUI import must show a frozen saved snapshot.");
     const auto reads = fixture.reads;
     fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
     browser.refresh();
@@ -539,29 +539,29 @@ void test_saved_snapshots_and_comparison() {
     browser.key(21);
     type(browser, "2\n");
     screen = render_test_page(browser.render(40, 180), 180, 40);
-    require(!browser.input_active() && contains(screen, "FINGERPRINT COMPARISON") && contains(screen, "changed"), "Choosing a baseline session must open a frozen comparison against current evidence.");
+    require(!browser.input_active() && contains(screen, "Server | comparison") && contains(screen, "changed"), "Choosing a baseline session must open a frozen comparison against current evidence.");
     browser.key('\r');
     const auto* after = browser.selected_evidence();
     require(after && after->first.session == 2, "Comparison Enter must expose supporting originals from the selected side.");
     browser.key('\r');
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "AFTER SNAPSHOT"), "Comparison packet detail must identify its source side.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "after snapshot"), "Comparison packet detail must identify its source side.");
     browser.key('\t');
     const auto* before = browser.selected_evidence();
-    require(before && before->first.session == 2 && contains(render_test_page(browser.render(40, 180), 180, 40), "BEFORE SNAPSHOT"), "Tab must select independent before-side samples, not the live session list.");
+    require(before && before->first.session == 2 && contains(render_test_page(browser.render(40, 180), 180, 40), "before snapshot"), "Tab must select independent before-side samples, not the live session list.");
     browser.key('u');
     browser.key('e');
     require(contains(render_test_page(browser.render(40, 180), 180, 40), "Read-only snapshot"), "Comparison evidence bytes must reject editing.");
     browser.key('b');
     browser.key('b');
     browser.key('b');
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "FINGERPRINT COMPARISON"), "Back must return from comparison evidence to its finding groups.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Server | comparison"), "Back must return from comparison evidence to its finding groups.");
     browser.key('o');
     type(browser, (directory / "missing.json").string() + '\n');
     require(browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "readable regular file"), "Import errors must preserve the current comparison and allow retry.");
     browser.cancel_input();
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "FINGERPRINT COMPARISON"), "Cancelling import must return to the existing comparison.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Server | comparison"), "Cancelling import must return to the existing comparison.");
     browser.key('l');
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "FINGERPRINT FINDINGS"), "Live action must discard saved/comparison overlays and restore current collection.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Server | Findings"), "Live action must discard saved/comparison overlays and restore current collection.");
 }
 
 void run_terminal_fixture(bool disconnect, bool commands, bool completion = false) {

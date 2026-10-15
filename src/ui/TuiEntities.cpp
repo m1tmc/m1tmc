@@ -542,7 +542,8 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     }
     TuiPage page;
     page.resizable = true;
-    page.title = string(packet_view ? "ENTITY PACKET" : "ENTITIES") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | PAUSED SNAPSHOT" : " | LIVE");
+    page.stacked = columns < 110;
+    page.title = string(packet_view ? "Entities | original packet" : "Entities") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | paused snapshot" : " | live");
     page.status.push_back("Received originals only | injected sends excluded");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
@@ -565,6 +566,11 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
             page.primary.lines.push_back(to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + entity.name.value_or("unknown"));
         }
     }
+    const bool selection = !page.primary.lines.empty();
+    if (!selection) {
+        page.primary.selectable = false;
+        page.primary.lines = {history_id ? "No retained entity events." : "No matching entity lifetimes."};
+    }
     page.secondary.title = packet_view ? "Original packet" : "Observed details";
     page.secondary.offset = detail_offset;
     if (enabled) {
@@ -578,11 +584,12 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     page.message = message;
     page.shortcuts = {"Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history),
         "Arrows/j/k select | { } details | Space live/pause | Tab session | Esc packets"};
-    page.actions = {{"Enter Timeline", '\r'}, {"/ Filter", '/'}, {"a Open/all", 'a'}, {"x Clear", 'x'}, {"Space Pause", ' '}};
+    page.actions = {{"Enter Timeline", '\r', selection}, {"/ Filter", '/'}, {include_closed ? "a Open lifetimes" : "a Include closed", 'a'},
+        {"x Clear filter", 'x'}, {paused ? "Space Resume live" : "Space Pause view", ' '}};
     if (packet_view) {
         page.actions = {{"u Bytes", 'u'}, {"n Draft", 'n'}, {"b Timeline", 'b'}};
     } else if (history_id) {
-        page.actions = {{"Enter Packet", '\r'}, {"u Bytes", 'u'}, {"n Draft", 'n'}, {"[ Previous", '['}, {"] Next", ']'}, {"b Entities", 'b'}};
+        page.actions = {{"Enter Original packet", '\r', selection}, {"u Inspect bytes", 'u', selection}, {"n Create draft", 'n', selection}, {"[ Previous lifetime", '['}, {"] Next lifetime", ']'}, {"b Entity list", 'b'}};
     }
     if (editing_filter) {
         const string label = "Filter (Enter apply, Ctrl+U clear, Esc cancel): ";
@@ -590,6 +597,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.prompt = label + tui_text_tail(input, available);
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
+    page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{5}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }
 

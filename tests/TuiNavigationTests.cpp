@@ -704,6 +704,46 @@ string pointer(int flags, int x, int y, bool released = false) {
     return "\x1b[<" + std::to_string(flags) + ';' + std::to_string(x + 1) + ';' + std::to_string(y + 1) + (released ? 'm' : 'M');
 }
 
+void test_remaining_workspace_layouts() {
+    FileDirectory directory;
+    Fixture fixture;
+    auto ui = fixture.workspace(directory.root / "scripts");
+    ui.refresh();
+    for (const size_t columns : {80, 100, 120, 180}) {
+        for (size_t index = 2; index < keys.size(); ++index) {
+            ui.escape(keys[index]);
+            ui.refresh();
+            const auto frame = ui.render(columns, 24);
+            const auto screen = screen_lines(frame);
+            assert_layout(screen, 24, columns);
+            require(contains(screen, "? Help"), "Every remaining workspace must retain a visible help action at minimum height.");
+            if (index == 4 || index == 5 || index == 8) {
+                require(pane_divider(frame).stacked == (columns < 110), "Entity, Server and Runs lists must stack at narrow widths and split at wide widths.");
+            }
+        }
+    }
+    ui.escape(keys[2]);
+    auto frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No packet is held."), "An idle Intercept view must explain how to begin rather than display a blank packet pane.");
+    click(ui, frame, "f Forward");
+    require(fixture.interception_commands == 0, "An unavailable Forward action must not issue an interception command.");
+    ui.escape(keys[3]);
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No saved scripts."), "An empty Scripts directory must explain how to create a script.");
+    click(ui, frame, "r Run script");
+    require(fixture.script_runs == 0, "The file browser must never execute an unopened script.");
+    ui.key('t');
+    require(contains(screen_lines(ui.render(80, 24)), "No execution trace retained."), "An empty run trace must explain its state.");
+    ui.escape(keys[6]);
+    require(contains(screen_lines(ui.render(80, 24)), "Application-wide output"), "Logs must identify their scope independently of the selected session.");
+    ui.escape(keys[4]);
+    fixture.sessions.clear();
+    ui.refresh();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "No matching entity lifetimes.") && contains(screen_lines(frame), "No active session."), "A disconnected Entity view must show both an empty list and the reason.");
+    require(fixture.sends == 0 && fixture.script_runs == 0 && fixture.interception_commands == 0, "Layout and empty-state navigation must remain passive.");
+}
+
 void drag_divider(TuiWorkspace& ui, const PaneDivider& divider, int distance, bool release = true) {
     ui.mouse(pointer(0, divider.x, divider.y));
     ui.mouse(pointer(32, divider.x + (divider.stacked ? 0 : distance), divider.y + (divider.stacked ? distance : 0)));
@@ -898,10 +938,10 @@ void test_campaign_file_mouse_opening() {
     auto frame = ui.render(120, 40);
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
-    require(contains(screen_lines(frame), "Saved files") && !contains(screen_lines(frame), "SAVED CAMPAIGN SETTINGS"), "A single click in Runs must only select a saved file.");
+    require(contains(screen_lines(frame), "Saved files") && !contains(screen_lines(frame), "Runs | campaign settings"), "A single click in Runs must only select a saved file.");
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
-    require(contains(screen_lines(frame), "SAVED CAMPAIGN SETTINGS") && contains(screen_lines(frame), "field slotId 0,1"), "Double-clicking Runs settings must open the saved content read-only.");
+    require(contains(screen_lines(frame), "Runs | campaign settings") && contains(screen_lines(frame), "field slotId 0,1"), "Double-clicking Runs settings must open the saved content read-only.");
     ui.key('l');
     frame = ui.render(120, 40);
     click(ui, frame, "run.json");
@@ -1127,6 +1167,7 @@ void test_document_mouse_caret() {
 
 int main() {
     test_navigation_and_help();
+    test_remaining_workspace_layouts();
     test_mouse_navigation_and_actions();
     test_packet_filter_controls_and_pins();
     test_packet_subsections();

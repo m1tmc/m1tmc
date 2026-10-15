@@ -495,7 +495,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.title += " *unsaved*";
     }
     page.title += " | selected session " + (session ? std::to_string(*session) : "none");
-    page.status = {access.status ? access.status() : "Script runner unavailable", "Directory: " + access.directory.string()};
+    page.status = {"Runner: " + (access.status ? access.status() : "unavailable"), "Directory: " + access.directory.string()};
     page.message = message;
     page.shortcuts = {"Tab session | Esc packets | Buffer retained; a running script continues"};
     page.primary.wrap = false;
@@ -506,6 +506,8 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.primary.lines = files;
         page.shortcuts = {"Click selects | Double-click/Enter opens | Opening a script does not run it"};
         if (files.empty()) {
+            page.primary.selectable = false;
+            page.primary.double_click_opens = false;
             page.primary.lines = {"No saved scripts. Press n to create one."};
         } else {
             page.primary.selected = selected;
@@ -514,6 +516,9 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.primary.title = "Execution trace";
         if (access.trace) {
             page.primary.lines = access.trace();
+        }
+        if (page.primary.lines.empty()) {
+            page.primary.lines = {"No execution trace retained.", "Open a script, save and validate it, then r runs it on the selected session."};
         }
         const size_t count = page.primary.lines.size();
         const size_t visible = tui_panel_rows(page, rows);
@@ -524,7 +529,14 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.primary.title = editing ? "EDIT | script buffer" : "Script buffer";
         render_buffer(page, columns);
     }
-    page.actions = {{"n New", 'n'}, {"e Edit", 'e'}, {"s Save", 's'}, {"f Files", 'f'}, {"Enter Load", '\r'}, {"d Discard", 'd'}, {"v Validate", 'v'}, {"r Run", 'r'}, {"x Stop", 'x'}, {"t Trace", 't'}};
+    page.actions = {{"n New script", 'n', text == saved}, {"e Edit buffer", 'e'}, {"s Save script", 's'},
+        {file_view ? "f Script buffer" : "f Saved scripts", 'f'}, {"d Discard edits", 'd', text != saved},
+        {"v Validate", 'v', static_cast<bool>(access.check)},
+        {"r Run script", 'r', !file_view && !trace_view && session.has_value() && text == saved && !name.empty() && static_cast<bool>(access.run)},
+        {"x Stop run", 'x', static_cast<bool>(access.stop)}, {trace_view ? "t Script buffer" : "t Run trace", 't'}};
+    if (file_view) {
+        page.actions.insert(page.actions.begin(), {"Enter Open script", '\r', !files.empty()});
+    }
     if (naming) {
         page.prompt = "Save name (without .m1t): " + input;
         page.actions = {{"Enter Save", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};

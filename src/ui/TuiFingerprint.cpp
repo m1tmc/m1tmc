@@ -775,11 +775,13 @@ vector<string> TuiFingerprint::details() const {
     }
     if (view == View::Evidence) {
         const auto* evidence = selected_evidence();
-        return evidence ? lines(describe_fingerprint_packet(*evidence)) : vector<string>{"No retained evidence matches this selection."};
+        return evidence ? lines(describe_fingerprint_packet(*evidence)) : vector<string>{"No retained evidence matches this selection.", "x clears the filter; b returns to findings; o opens a saved snapshot."};
     }
     const auto* finding = selected_finding();
     if (!finding) {
-        return {snapshot.enabled ? "No retained findings match. A server-list ping through this proxy supplies Status evidence." : "Fingerprint collection is unavailable. Start with --tui on before connecting."};
+        return {archive ? "No findings match in this saved snapshot." : (snapshot.enabled ? "No retained findings match. A server-list ping through this proxy supplies Status evidence." : "Fingerprint collection is unavailable. Start with --tui on before connecting."),
+            "x clears the filter; e opens all retained evidence; o opens a saved snapshot.",
+            "This view is passive; it sends no probes."};
     }
     vector<string> result{"Session: " + to_string(finding->session), "Kind: " + string(fingerprint_finding_kind_name(finding->kind)), "Key: " + finding->key, "Value: " + escaped_value(finding->value)};
     if (finding->confidence) {
@@ -806,23 +808,23 @@ vector<string> TuiFingerprint::details() const {
 string TuiFingerprint::view_name() const {
     switch (view) {
         case View::Findings:
-            return "FINDINGS";
+            return "Findings";
         case View::Evidence:
-            return "EVIDENCE";
+            return "Evidence";
         case View::Packet:
-            return "PACKET";
+            return "Original reply";
     }
     return {};
 }
 
 string TuiFingerprint::snapshot_label() const {
     if (comparison_evidence) {
-        return comparison_after ? " | AFTER SNAPSHOT" : " | BEFORE SNAPSHOT";
+        return comparison_after ? " | after snapshot" : " | before snapshot";
     }
     if (archive) {
-        return " | SAVED SNAPSHOT";
+        return " | saved snapshot";
     }
-    return paused ? " | PAUSED SNAPSHOT" : " | LIVE";
+    return paused ? " | paused snapshot" : " | live";
 }
 
 string TuiFingerprint::source_label() const {
@@ -869,17 +871,20 @@ string TuiFingerprint::input_prompt() const {
 void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
     page.message = message;
     page.shortcuts = {"j/k arrows | [ ] details | Space live/pause | Tab session | Esc packets"};
-    page.actions = {{"Enter Evidence", '\r'}, {"e Findings/evidence", 'e'}, {"/ Filter", '/'}, {"x Clear", 'x'}, {"s Export", 's'}, {"o Saved", 'o'}, {"c Compare", 'c'}, {"l Live", 'l'}};
+    page.actions = {{"Enter Evidence", '\r', selected_finding() != nullptr}, {"e All evidence", 'e'}, {"/ Filter", '/'}, {"x Clear filter", 'x'}, {"s Export snapshot", 's'}, {"o Open saved", 'o'}, {"c Compare", 'c'}, {"l Live data", 'l'}};
     if (view == View::Packet) {
         page.actions = {{"u Reply bytes", 'u'}, {"r Request bytes", 'r'}, {"b Evidence", 'b'}, {"l Live", 'l'}};
     } else if (view == View::Evidence) {
-        page.actions = {{"Enter Packet", '\r'}, {"u Reply bytes", 'u'}, {"r Request bytes", 'r'}, {"b Findings", 'b'}, {"/ Filter", '/'}, {"s Export", 's'}, {"o Saved", 'o'}, {"l Live", 'l'}};
+        page.actions = {{"Enter Original reply", '\r', selected_evidence() != nullptr}, {"u Reply bytes", 'u', selected_evidence() != nullptr}, {"r Request bytes", 'r', selected_evidence() != nullptr}, {"b Findings", 'b'}, {"/ Filter", '/'}, {"x Clear filter", 'x'}, {"s Export snapshot", 's'}, {"o Open saved", 'o'}, {"l Live data", 'l'}};
     }
     if (comparison_evidence) {
         page.actions = {{"Enter Packet", '\r'}, {"u Reply", 'u'}, {"r Request", 'r'}, {"b Comparison", 'b'}};
         page.shortcuts = {"j/k arrows | Tab before/after | b previous view | Esc packets"};
     }
     if (!input_active()) {
+        if (!archive && !comparison_evidence && view != View::Packet) {
+            page.actions.push_back({paused ? "Space Resume live" : "Space Pause view", ' '});
+        }
         return;
     }
     const string label = input_prompt() + ": ";
@@ -916,7 +921,8 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     }
     TuiPage page;
     page.resizable = true;
-    page.title = "FINGERPRINT " + view_name() + snapshot_label();
+    page.stacked = columns < 110;
+    page.title = "Server | " + view_name() + snapshot_label();
     page.status.push_back("Passive evidence | channels alone do not prove plugin installation");
     string source = "All retained sessions";
     if (session) {
@@ -944,6 +950,10 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
             page.primary.lines.push_back('#' + to_string(evidence.id) + " s" + to_string(evidence.first.session) + ' ' + evidence.value);
         }
     }
+    if (page.primary.lines.empty()) {
+        page.primary.selectable = false;
+        page.primary.lines = {view == View::Findings ? "No matching findings." : "No matching evidence."};
+    }
     page.secondary.title = "Original evidence and interpretation";
     page.secondary.lines = details();
     page.secondary.offset = detail_offset;
@@ -956,13 +966,15 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
         page.secondary = {};
     }
     render_footer(page, columns);
+    page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{5}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }
 
 TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     TuiPage page;
     page.resizable = true;
-    page.title = "FINGERPRINT COMPARISON | READ-ONLY SNAPSHOTS";
+    page.stacked = columns < 110;
+    page.title = "Server | comparison | read-only snapshots";
     page.status.push_back("Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) + " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence");
     page.status.push_back("Before target: " + escaped_value(comparison->before.target) + " | After target: " + escaped_value(comparison->after.target));
     page.status.push_back("Not observed means absent from this retained sample; it does not prove removal.");
@@ -976,6 +988,8 @@ TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     }
     page.secondary.title = "Before and after evidence";
     if (comparison->changes.empty()) {
+        page.primary.selectable = false;
+        page.primary.lines = {"No retained finding groups."};
         page.secondary.lines = {"No retained finding groups on either side."};
     } else {
         page.secondary.lines = lines(describe_fingerprint_change(*comparison, comparison->changes[comparison_selected]));
@@ -991,7 +1005,8 @@ TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     }
     page.message = message;
     page.shortcuts = {"j/k arrows | PgUp/Dn | [ ] details | Tab/< > before-after | Esc packets"};
-    page.actions = {{"Enter Evidence", '\r'}, {"u Bytes", 'u'}, {"b Findings", 'b'}};
+    page.actions = {{"Enter Evidence", '\r', !comparison->changes.empty()}, {"u Inspect bytes", 'u', !comparison->changes.empty()}, {"b Findings", 'b'}};
+    page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{5}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     static_cast<void>(rows);
     return page;
 }

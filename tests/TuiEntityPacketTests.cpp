@@ -199,7 +199,7 @@ void test_packet_and_byte_views() {
     timeline(browser);
     browser.key('\r');
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
-    require(contains(screen, "ENTITY PACKET") && contains(screen, "entityId: 42"), "Opening a timeline event must use the ordinary decoded packet inspection.");
+    require(contains(screen, "Entities | original packet") && contains(screen, "entityId: 42"), "Opening a timeline event must use the ordinary decoded packet inspection.");
     require(contains(screen, "Hex: 2a0064ff38012c") && contains(screen, "Name at event: Alice"), "Packet details must retain exact original bytes and identity at observation time.");
     require(fixture.packet_reads == 1 && fixture.last_session == 1, "Raw lookup must target the selected session and sequence once.");
     browser.key('u');
@@ -209,9 +209,9 @@ void test_packet_and_byte_views() {
     browser.key('t');
     require(contains(render_test_page(browser.render(40, 180), 180, 40), "Payload offset 1"), "Byte navigation must be routed to the read-only inspector.");
     browser.key('u');
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "ENTITY PACKET"), "Leaving bytes must return to the pinned packet details.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Entities | original packet"), "Leaving bytes must return to the pinned packet details.");
     browser.key('b');
-    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "ENTITY PACKET") && browser.selected_event()->sequence == 900, "Back must preserve the selected event in the timeline.");
+    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "Entities | original packet") && browser.selected_event()->sequence == 900, "Back must preserve the selected event in the timeline.");
     browser.key('u');
     require(contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"), "A timeline event must also open directly in the byte inspector.");
     require(fixture.send_commands == 0, "Inspecting an event must never send traffic.");

@@ -254,7 +254,8 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     }
     TuiPage page;
     page.resizable = true;
-    page.title = "SAVED CAMPAIGNS | read-only";
+    page.stacked = columns < 110;
+    page.title = "Runs | saved campaigns | read-only";
     page.status.push_back(view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string());
     string detail = "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
     page.primary.title = "Saved files";
@@ -266,11 +267,17 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
         for (const auto& file : files) {
             page.primary.lines.push_back(file.filename().string());
         }
+        if (files.empty()) {
+            page.primary.selectable = false;
+            page.primary.double_click_opens = false;
+            page.primary.lines = {"No saved campaign files."};
+            detail += "\nSave run evidence from a mutation preview with E.\no opens a file by path; D chooses a directory; l refreshes this list.\n";
+        }
     } else if (view == View::Run && current) {
         const auto& item = current->cases[selected_case];
         page.primary.selected = selected_case;
         if (responses) {
-            page.title = "SAVED SERVER OBSERVATIONS | case " + to_string(item.index) + " | read-only";
+            page.title = "Runs | server observations | case " + to_string(item.index) + " | read-only";
             page.primary.title = "Server observations";
             page.primary.selected = selected_response;
             for (const auto& response : item.responses.packets) {
@@ -288,11 +295,11 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
             detail = describe_packet_campaign(*current, item.index);
         }
     } else if (view == View::Comparison && current && baseline) {
-        page.title = "SAVED CAMPAIGN COMPARISON | read-only";
+        page.title = "Runs | comparison | read-only";
         page.status.front() = "Before: " + baseline_file.string() + " | after: " + current_file.string();
         detail = describe_packet_campaign_comparison(*baseline, *current);
     } else if (view == View::Settings && settings) {
-        page.title = "SAVED CAMPAIGN SETTINGS | read-only";
+        page.title = "Runs | campaign settings | read-only";
         const auto& options = settings->options;
         detail = "Recipe: " + packet_mutation_recipe_text(settings->recipe) + "\nRange: " + to_string(options.first_case) + ".." + to_string(options.last_case)
             + "\nDelay: " + to_string(options.delay_ms) + " ms\nResponse: " + to_string(options.response_ms) + " ms\nWrite timeout: " + to_string(options.write_timeout_ms)
@@ -311,13 +318,24 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     if (view == View::Files) {
         page.shortcuts = {"Click selects | Double-click/Enter opens | Saved files are read-only"};
     }
-    page.actions = {{"Enter Open", '\r'}, {"o Path", 'o'}, {"D Directory", 'D'}, {"l Files", 'l'}, {"b Baseline", 'b'}, {"c Compare", 'c'}, {"v Responses", 'v'}, {"u Bytes", 'u'}};
+    page.actions = {{"o Open path", 'o'}, {"D Choose directory", 'D'}, {view == View::Files ? "l Refresh files" : "l Saved files", 'l'}};
+    if (view == View::Files) {
+        page.actions.insert(page.actions.begin(), {"Enter Open file", '\r', !files.empty()});
+    } else if (current) {
+        page.actions.push_back({"b Set baseline", 'b'});
+        page.actions.push_back({view == View::Comparison ? "c Campaign cases" : "c Compare runs", 'c', baseline.has_value()});
+        if (view == View::Run) {
+            page.actions.push_back({responses ? "v Campaign cases" : "v Server responses", 'v'});
+            page.actions.push_back({"u Inspect bytes", 'u'});
+        }
+    }
     if (editing != Input::None) {
         const string label = editing == Input::File ? "Open path: " : "Directory: ";
         const size_t available = columns > label.size() ? columns - label.size() : 0;
         page.prompt = label + tui_text_tail(input, available);
         page.actions = {{"Enter Open", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
+    page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{5}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }
 

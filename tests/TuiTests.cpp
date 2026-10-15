@@ -342,6 +342,9 @@ void test_exclusions() {
 void test_log_view() {
     m1tmc::TerminalLog log;
     std::ostream output(&log);
+    m1tmc::TerminalLogView empty_view;
+    const auto empty = render_test_page(empty_view.render(24, log), 80, 24);
+    require(std::ranges::any_of(empty, [](const auto& line) { return line.contains("No application output retained yet."); }) && std::ranges::any_of(empty, [](const auto& line) { return line.contains("Application-wide output"); }), "Empty logs must explain their state and application-wide scope.");
     for (int index = 0; index < 300; ++index) {
         output << "Line " << index << '\n';
     }
@@ -351,7 +354,9 @@ void test_log_view() {
     m1tmc::TerminalLogView view;
     view.reset();
     view.navigate(-20, log);
-    const auto frozen = render_test_page(view.render(24, log), 120, 24);
+    const auto paused_page = view.render(24, log);
+    const auto frozen = render_test_page(paused_page, 120, 24);
+    require(std::ranges::any_of(paused_page.actions, [](const auto& action) { return action.label == "Space Resume live" && action.enabled; }), "Paused logs must offer a visible action to resume live output.");
     output << "NEW LOG LINE\n";
     require(render_test_page(view.render(24, log), 120, 24) == frozen, "Scrolled log views must remain stable while logging continues.");
     view.toggle_pause(log);

@@ -115,7 +115,8 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Files: click selects; double-click opens without running.",
                     "Editor: click places the blinking caret; Shift+drag selects code.",
                     "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
-                    "r: run the saved buffer on the selected session. x: stop.",
+                    "r: run the saved buffer on the selected session; it may send packets.",
+                    "x: stop future script steps. The runner is shared across sessions.",
                     "Tab: next active session. d: discard unsaved changes (confirm).",
                     "Esc leaves editing; a second Esc returns to packets.",
                     "The unsaved buffer is retained. Leaving the tab does not stop a run.",
@@ -160,9 +161,10 @@ vector<string> TuiWorkspace::help_lines() const {
                 break;
             case Page::Logs:
                 lines.insert(lines.end(), {
-                    "Proxy logs",
+                    "Application-wide proxy logs; includes all sessions.",
                     "Up/k: older lines. Down/j: newer. PgUp/PgDn: page.",
                     "Space: live/pause. g or Esc: packets.",
+                    "Pausing freezes this view; logging and forwarding continue.",
                     "The buffer keeps 256 completed lines, up to 512 characters each."
                 });
                 break;

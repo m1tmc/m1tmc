@@ -1015,6 +1015,7 @@ TuiPage TuiWorkspace::render_info(size_t rows, size_t columns) {
     page_view.primary.lines = help ? help_lines() : model.status_lines();
     if (!help) {
         page_view.primary.lines.push_back("");
+        page_view.primary.lines.push_back("File capture");
         const auto extra = status ? status() : vector<string>{"Capture: off"};
         page_view.primary.lines.insert(page_view.primary.lines.end(), extra.begin(), extra.end());
     }
