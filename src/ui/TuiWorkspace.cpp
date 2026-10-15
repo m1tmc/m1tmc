@@ -873,12 +873,35 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     return screen.ToString();
 }
 
+std::optional<TuiTextCursor> TuiWorkspace::caret() const {
+    if (!drawable || view_dirty || !displayed.primary.caret || areas.primary.visible_rows == 0) {
+        return {};
+    }
+    const auto& position = *displayed.primary.caret;
+    if (position.row < areas.primary.first_row || position.row - areas.primary.first_row >= areas.primary.visible_rows) {
+        return {};
+    }
+    const auto row = static_cast<size_t>(areas.primary.box.y_min) + position.row - areas.primary.first_row;
+    const auto column = static_cast<size_t>(areas.primary.box.x_min) + position.column;
+    if (row >= render_rows || column >= render_columns) {
+        return {};
+    }
+    return TuiTextCursor{row, column};
+}
+
 void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (!drawable) {
         return;
     }
     auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows, top_rows);
     if (!mouse) {
+        return;
+    }
+    const bool plain_click = mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->shift && !mouse->meta && !mouse->control;
+    if (plain_click && !view_dirty && page == Page::Repeater && displayed.primary.caret && areas.primary.box.Contain(mouse->x, mouse->y)) {
+        const auto row = areas.primary.first_row + static_cast<size_t>(mouse->y - areas.primary.box.y_min);
+        const auto column = displayed.primary.first_column + static_cast<size_t>(mouse->x - areas.primary.box.x_min);
+        view_dirty = repeater.place_document_cursor(row, column);
         return;
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {

@@ -31,6 +31,7 @@ using m1tmc::TuiDocumentEditor;
 using m1tmc::TuiScripts;
 using m1tmc::TuiTextInput;
 using m1tmc::TuiTextLines;
+using m1tmc::TuiTextCursor;
 using m1tmc::read_packet_document;
 using m1tmc::terminal_text;
 using m1tmc::tui_character_at_column;
@@ -166,19 +167,75 @@ void test_document_unicode_editing() {
     editor.escape("\x1b[D");
     editor.escape("\x1b[3~");
     auto page = editor.render(24, 80);
-    require(page.primary.lines.front() == "1 é狐|", "Delete at a Unicode boundary must remove a complete character.");
+    require(page.primary.lines.front() == "é狐" && page.primary.caret == TuiTextCursor{0, 3}, "Delete must remove a complete character without drawing a copyable caret into the text.");
     editor.key(8);
     page = editor.render(24, 80);
-    require(page.primary.lines.front() == "1 é|", "Backspace in a document must keep the remaining UTF-8 valid.");
+    require(page.primary.lines.front() == "é" && page.primary.caret == TuiTextCursor{0, 1}, "Backspace in a document must keep the remaining UTF-8 valid.");
     editor.key(21);
     for (const unsigned char value : string("é狐😀\nabc")) {
         editor.paste(value);
     }
     editor.escape("\x1b[A");
     page = editor.render(24, 80);
-    require(page.primary.lines.front() == "1 é狐|😀", "Up must preserve the visual column without entering a UTF-8 character.");
+    require(page.primary.lines.front() == "é狐😀" && page.primary.caret == TuiTextCursor{0, 3}, "Up must preserve the visual column without entering a UTF-8 character.");
     editor.escape("\x1b[B");
-    require(editor.render(24, 80).primary.lines[1] == "2 abc|", "Down must use the same terminal column across Unicode and ASCII lines.");
+    page = editor.render(24, 80);
+    require(page.primary.lines[1] == "abc" && page.primary.caret == TuiTextCursor{1, 3}, "Down must use the same terminal column across Unicode and ASCII lines.");
+}
+
+void test_copyable_document_and_cursor_placement() {
+    const PacketContext context{772, ProtocolState::Play, PacketDirection::ClientToServer};
+    const vector<byte> bytes{byte{0}, byte{5}};
+    TuiDocumentEditor editor;
+    editor.open({1, 7, context, {0x34, bytes}, bytes});
+    auto page = editor.render(24, 80);
+    string copied;
+    for (const auto& line : page.primary.lines) {
+        copied += line + '\n';
+    }
+    require(json::parse(copied).at("slotId") == 5 && !copied.contains('|'), "The displayed document must be valid copyable JSON without line numbers or an inserted caret.");
+    m1tmc::TuiPageAreas areas;
+    const auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
+    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].front() == '{', "The JSON area must start at the left edge without a border or gutter in copied rows.");
+    const auto line = page.primary.lines[1];
+    const auto value_column = line.find('5');
+    require(editor.place_cursor(1, value_column), "Click positioning must be available in an active document.");
+    editor.escape("\x1b[3~");
+    editor.key('6');
+    require(editor.apply() == vector<byte>{byte{0}, byte{6}}, "Typing at a clicked position must change that value in the actual packet JSON.");
+    editor.key(21);
+    page = editor.render(24, 80);
+    require(page.primary.lines == vector<string>{""} && page.primary.caret == TuiTextCursor{0, 0}, "An empty editor must retain an editable first line.");
+    editor.key('\r');
+    page = editor.render(24, 80);
+    require(page.primary.lines == vector<string>{"", ""} && page.primary.caret == TuiTextCursor{1, 0}, "A trailing newline must expose its empty editable line.");
+    editor.key(21);
+    for (const unsigned char value : string("é\t狐😀\nlast")) {
+        editor.paste(value);
+    }
+    editor.place_cursor(0, 5);
+    page = editor.render(24, 80);
+    require(page.primary.caret == TuiTextCursor{0, 4}, "Clicks inside a wide glyph must land at a complete character boundary after tab indentation.");
+    editor.key('x');
+    require(editor.render(24, 80).primary.lines.front() == "é   x狐😀", "Click placement must map visible tab spacing back into the original UTF-8 buffer.");
+    editor.place_cursor(50, 0);
+    page = editor.render(24, 80);
+    require(page.primary.caret == TuiTextCursor{1, 4}, "Clicking below the last document line must place the caret at its end.");
+    editor.key(21);
+    const string long_line = string(150, 'a') + "é狐😀";
+    for (const unsigned char value : long_line) {
+        editor.paste(value);
+    }
+    page = editor.render(24, 80);
+    require(page.primary.first_column > 0 && page.primary.caret->column < 80 && !page.primary.lines.front().starts_with("..."), "Horizontal scrolling must keep the caret visible without adding copyable ellipsis text.");
+    const auto first_column = page.primary.first_column;
+    editor.place_cursor(0, first_column + 2);
+    page = editor.render(24, 80);
+    require(page.primary.first_column == first_column && page.primary.caret->column == 2, "Clicking a visible column must keep the horizontal viewport stable.");
+    page = editor.render(24, 20);
+    require(page.primary.caret->column < 20, "Resizing must keep the caret inside the editor width.");
+    editor.cancel();
+    require(!editor.place_cursor(0, 0), "A closed editor must ignore old click positions.");
 }
 
 void test_script_unicode_persistence_and_overflow() {
@@ -318,6 +375,7 @@ int main() {
     test_streaming_utf8_and_limits();
     test_newlines_controls_and_display();
     test_document_unicode_editing();
+    test_copyable_document_and_cursor_placement();
     test_script_unicode_persistence_and_overflow();
     test_settings_unicode_and_guards();
     test_unicode_paths_and_live_filters();

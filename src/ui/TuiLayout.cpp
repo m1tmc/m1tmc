@@ -34,6 +34,7 @@ using ftxui::filler;
 using ftxui::hbox;
 using ftxui::inverted;
 using ftxui::reflect;
+using ftxui::separator;
 using ftxui::size;
 using ftxui::text;
 using ftxui::vbox;
@@ -62,7 +63,7 @@ constexpr int MOUSE_WHEEL_DIRECTION_FLAG = 0x01;
 const auto ACCENT = Color::CyanLight;
 
 Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area) {
-    const size_t width = std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
+    const size_t width = panel.caret ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
     if (panel.wrap) {
         for (const auto& line : panel.lines) {
@@ -84,7 +85,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     Elements content;
     for (size_t row = first; row < lines.size() && row - first < visible; ++row) {
         auto line = text(terminal_text(lines[row], width));
-        if (panel.selected && row == *panel.selected) {
+        if (panel.selected && row == *panel.selected && !panel.caret) {
             line = line | bold | inverted;
         }
         content.push_back(line);
@@ -101,6 +102,9 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
         body = body | reflect(area->box);
     }
     auto title = text(terminal_text(panel.title, width)) | bold | color(ACCENT);
+    if (panel.caret) {
+        return vbox({title, separator(), body | flex}) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
+    }
     return window(title, body) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
 }
 

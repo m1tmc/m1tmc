@@ -39,6 +39,12 @@ struct TuiAction {
     bool operator==(const TuiAction&) const = default;
 };
 
+struct TuiTextCursor {
+    std::size_t row = 0;
+    std::size_t column = 0;
+    bool operator==(const TuiTextCursor&) const = default;
+};
+
 struct TuiPanel {
     std::string title;
     std::vector<std::string> lines;
@@ -46,6 +52,8 @@ struct TuiPanel {
     std::size_t offset = 0;
     bool wrap = true;
     bool selectable = false;
+    std::optional<TuiTextCursor> caret;
+    std::size_t first_column = 0;
 };
 
 struct TuiPanelArea {

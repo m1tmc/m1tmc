@@ -40,10 +40,12 @@ using std::enable_shared_from_this;
 using std::make_shared;
 using std::make_unique;
 using std::move;
+using std::optional;
 using std::size_t;
 using std::streambuf;
 using std::string;
 using std::string_view;
+using std::to_string;
 using std::unique_ptr;
 
 namespace {
@@ -150,7 +152,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             fcntl(STDOUT_FILENO, F_SETFL, output_flags);
         }
         if (entered) {
-            constexpr string_view restore = "\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
+            constexpr string_view restore = "\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l";
             const auto ignored_write = ::write(STDOUT_FILENO, restore.data(), restore.size());
             static_cast<void>(ignored_write);
         }
@@ -336,6 +338,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             context.stop();
             return false;
         }
+        const bool entering = !entered;
+        optional<TuiTextCursor> caret;
         string contents = "\x1b[H";
         if (!entered) {
             contents = "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J";
@@ -356,9 +360,27 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 contents += "Workbench needs at least 80 columns x 24 rows.\r\nResize the terminal or press F10 for Home.";
             } else {
                 contents += workspace_frame;
+                caret = workspace->caret();
+                if (caret) {
+                    caret->row += top_rows;
+                }
             }
         }
         contents += "\x1b[0m\x1b[J";
+        if (!entering && contents == last_frame && caret == last_caret && size.ws_col == last_columns && size.ws_row == last_rows) {
+            return true;
+        }
+        const bool hide_caret = last_caret.has_value() && !caret;
+        last_frame = contents;
+        last_caret = caret;
+        last_columns = size.ws_col;
+        last_rows = size.ws_row;
+        contents.insert(0, "\x1b[?25l");
+        if (caret) {
+            contents += "\x1b[5 q\x1b[" + to_string(caret->row + 1) + ';' + to_string(caret->column + 1) + "H\x1b[?25h";
+        } else if (hide_caret) {
+            contents += "\x1b[0 q";
+        }
         auto frame = make_shared<string>(move(contents));
         writing = true;
         async_write(output, buffer(*frame), [self = shared_from_this(), frame](const error_code& error, size_t) {
@@ -437,6 +459,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     bool entered = false;
     bool stopped = false;
     bool writing = false;
+    string last_frame;
+    optional<TuiTextCursor> last_caret;
+    size_t last_columns = 0;
+    size_t last_rows = 0;
 };
 
 bool TerminalUi::supported() {

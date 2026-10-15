@@ -32,6 +32,7 @@ public:
     void back();
     void navigate(int offset);
     std::string render(std::size_t columns, std::size_t rows, std::size_t top_rows = 0);
+    std::optional<TuiTextCursor> caret() const;
 
 private:
     TuiTextInput text_input;

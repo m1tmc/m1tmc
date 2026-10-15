@@ -25,6 +25,7 @@ public:
     void cancel_input();
     void paste_character(unsigned char value);
     void escape(std::string_view sequence);
+    bool place_document_cursor(std::size_t line, std::size_t column);
     void close();
 
     bool visible = false;

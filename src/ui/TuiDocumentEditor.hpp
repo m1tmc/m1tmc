@@ -16,6 +16,7 @@ public:
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);
+    bool place_cursor(std::size_t line, std::size_t column);
     std::expected<std::vector<std::byte>, std::string> apply() const;
     bool matches(const PacketDraft& draft) const;
     TuiPage render(std::size_t rows, std::size_t columns) const;
@@ -38,6 +39,7 @@ private:
     std::string text;
     std::string original;
     std::size_t cursor = 0;
+    mutable std::size_t first_column = 0;
     bool whole_packet = false;
     PacketDocumentFormat format = PacketDocumentFormat::Nbt;
 };

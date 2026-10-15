@@ -39,6 +39,7 @@ void TuiDocumentEditor::open(const PacketDraft& draft) {
     details.clear();
     selected = 0;
     cursor = 0;
+    first_column = 0;
     active = true;
     editing = false;
     whole_packet = false;
@@ -151,17 +152,38 @@ void TuiDocumentEditor::key(unsigned char value) {
         text.clear();
         text_input.reset();
         cursor = 0;
+        first_column = 0;
         message = "Buffer cleared. Draft unchanged.";
     } else if (value == TERMINAL_KEY_RELOAD) {
         text = original;
         text_input.reset();
         cursor = 0;
+        first_column = 0;
         message = "Original document restored in the editor. Draft unchanged.";
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         text_input.backspace(text, cursor);
     } else {
         insert(value);
     }
+}
+
+bool TuiDocumentEditor::place_cursor(size_t line, size_t column) {
+    if (!active || !editing) {
+        return false;
+    }
+    size_t begin = 0;
+    for (size_t row = 0; row < line; ++row) {
+        const auto end = text.find('\n', begin);
+        if (end == string::npos) {
+            cursor = text.size();
+            return true;
+        }
+        begin = end + 1;
+    }
+    const auto end = text.find('\n', begin);
+    const auto value = string_view(text).substr(begin, end == string::npos ? text.size() - begin : end - begin);
+    cursor = begin + tui_character_at_column(value, column);
+    return true;
 }
 
 void TuiDocumentEditor::move_cursor_up() {
@@ -242,23 +264,41 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
 }
 
 void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
-    string displayed = text;
-    displayed.insert(cursor, "|");
-    std::istringstream input(displayed);
-    string line;
     const auto position = static_cast<size_t>(std::count(text.begin(), text.begin() + cursor, '\n'));
     const auto begin = line_start(text, cursor);
     const auto column = tui_character_column(string_view(text).substr(begin), cursor - begin);
-    constexpr size_t CURSOR_SCROLL_MARGIN = 12;
-    const auto skip = column + CURSOR_SCROLL_MARGIN > width ? column + CURSOR_SCROLL_MARGIN - width : 0;
-    size_t number = 1;
-    while (std::getline(input, line)) {
-        line = tui_editor_line(line);
-        page.primary.lines.push_back(to_string(number++) + ' ' + (skip ? "..." : "") + line.substr(tui_character_at_column(line, skip)));
+    width = std::max(size_t{1}, width);
+    if (column < first_column) {
+        first_column = column;
+    } else if (column - first_column >= width) {
+        first_column = column - width + 1;
+    }
+    size_t start = 0;
+    while (true) {
+        const auto end = text.find('\n', start);
+        const auto value = string_view(text).substr(start, end == string::npos ? text.size() - start : end - start);
+        const auto line = tui_editor_line(value);
+        auto first = tui_character_at_column(line, first_column);
+        auto skipped = tui_character_column(line, first);
+        if (skipped < first_column && first < line.size()) {
+            first = tui_next_character(line, first);
+            skipped = tui_character_column(line, first);
+        }
+        const size_t padding = skipped > first_column ? skipped - first_column : 0;
+        page.primary.lines.push_back(string(padding, ' ') + line.substr(first));
+        if (end == string::npos) {
+            break;
+        }
+        start = end + 1;
     }
     page.primary.wrap = false;
     page.primary.selected = position;
+    page.primary.caret = TuiTextCursor{position, column - first_column};
+    page.primary.first_column = first_column;
     page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position + 1) + ", column " + to_string(column + 1));
+    if (first_column) {
+        page.status.back() += " | view from column " + to_string(first_column + 1);
+    }
 }
 
 TuiPage TuiDocumentEditor::render(size_t rows, size_t columns) const {
@@ -282,8 +322,8 @@ TuiPage TuiDocumentEditor::render(size_t rows, size_t columns) const {
     page.primary.title = "Document values";
     if (editing) {
         page.primary.title = kind + " | local edits";
-        render_editor(page, columns > 2 ? columns - 2 : 1);
-        page.shortcuts = {"Arrows/Home/End/Delete | Enter newline | Ctrl+U clear | Ctrl+R restore", "Ctrl+S validates and applies to draft | Esc cancels | Nothing sent"};
+        render_editor(page, columns);
+        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear", "Ctrl+S apply | Ctrl+R restore | Esc cancel | Shift+drag selects text"};
         page.actions = {{"Ctrl+S Apply", TERMINAL_KEY_SAVE}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (paths.empty()) {
         page.status.push_back("Packet JSON requires a fully decoded layout. NBT and text values open as complete documents.");

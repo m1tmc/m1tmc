@@ -232,6 +232,10 @@ void TuiRepeater::escape(string_view sequence) {
     document.escape(sequence);
 }
 
+bool TuiRepeater::place_document_cursor(size_t line, size_t column) {
+    return document.place_cursor(line, column);
+}
+
 void TuiRepeater::paste_character(unsigned char value) {
     if (document.active) {
         document.paste(value);

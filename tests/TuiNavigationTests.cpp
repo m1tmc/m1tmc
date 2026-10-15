@@ -440,6 +440,55 @@ void test_pane_scrolling_and_boundaries() {
     require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"), "Mouse scrolling during confirmation must not change or consume the send action.");
 }
 
+void test_document_mouse_caret() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('n');
+    ui.key('J');
+    auto frame = ui.render(80, 24);
+    require(ui.caret().has_value(), "Opening packet JSON must expose a terminal caret.");
+    const auto initial = *ui.caret();
+    const auto lines = screen_lines(frame);
+    size_t row = 0;
+    size_t column = 0;
+    for (; row < lines.size(); ++row) {
+        const auto field = lines[row].find("\"slotId\": 0");
+        if (field != string::npos) {
+            column = field + string("\"slotId\": ").size();
+            break;
+        }
+    }
+    require(row < lines.size(), "The JSON value must be visible for mouse editing.");
+    const string position = ';' + std::to_string(column + 1) + ';' + std::to_string(row + 1);
+    ui.mouse("\x1b[<4" + position + 'M');
+    ui.render(80, 24);
+    require(ui.caret() == initial, "Shift-click must preserve terminal selection instead of moving the editor caret.");
+    ui.mouse("\x1b[<32" + position + 'M');
+    ui.mouse("\x1b[<0" + position + 'm');
+    require(ui.caret() == initial, "Mouse movement and releases must not move the caret.");
+    ui.mouse("\x1b[<0" + position + 'M');
+    ui.render(80, 24);
+    require(ui.caret() == m1tmc::TuiTextCursor{row, column}, "A plain left click must move the caret to the displayed JSON character.");
+    ui.escape("\x1b[3~");
+    ui.key('5');
+    ui.key(19);
+    ui.render(80, 24);
+    require(!ui.caret() && fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0, "Applying a mouse-positioned edit must update the draft, hide the caret, and send nothing.");
+    ui.key('J');
+    frame = ui.render(120, 40, 2);
+    const auto before = ui.caret();
+    const auto click = mouse_at("\n\n" + frame, "\"slotId\": 5", 0);
+    ui.mouse(click, 2);
+    ui.render(120, 40, 2);
+    require(ui.caret() && ui.caret()->row != before->row, "Editor clicks below the application header must account for its row offset.");
+    ui.render(40, 10);
+    require(!ui.caret(), "An undersized terminal must invalidate the editor caret and click areas.");
+    ui.mouse(click, 2);
+    ui.render(120, 40, 2);
+    require(fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0, "Old click areas after resizing must not modify or send a packet.");
+}
+
 }
 
 int main() {
@@ -447,6 +496,7 @@ int main() {
     test_mouse_navigation_and_actions();
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();
+    test_document_mouse_caret();
     test_filter_cancellation();
     test_editor_and_send_cancellation();
     test_interception_cancellation();
