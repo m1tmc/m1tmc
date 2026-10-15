@@ -32,6 +32,7 @@ std::size_t tui_previous_character(std::string_view text, std::size_t cursor);
 std::size_t tui_next_character(std::string_view text, std::size_t cursor);
 std::size_t tui_character_column(std::string_view text, std::size_t cursor);
 std::size_t tui_character_at_column(std::string_view text, std::size_t column);
+std::size_t tui_text_position(std::string_view text, std::size_t row, std::size_t column);
 std::string tui_text_tail(std::string_view text, std::size_t columns);
 std::string tui_editor_line(std::string_view text);
 bool valid_tui_utf8(std::string_view text);

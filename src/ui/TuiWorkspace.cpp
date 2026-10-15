@@ -955,10 +955,14 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (mouse->motion == Mouse::Moved && mouse->button == Mouse::Left) {
         file_click.reset();
     }
-    if (plain_click && !view_dirty && page == Page::Repeater && displayed.primary.caret && areas.primary.box.Contain(mouse->x, mouse->y)) {
+    if (plain_click && !view_dirty && displayed.primary.caret && areas.primary.box.Contain(mouse->x, mouse->y)) {
         const auto row = areas.primary.first_row + static_cast<size_t>(mouse->y - areas.primary.box.y_min);
         const auto column = displayed.primary.first_column + static_cast<size_t>(mouse->x - areas.primary.box.x_min);
-        view_dirty = repeater.place_document_cursor(row, column);
+        if (page == Page::Repeater) {
+            view_dirty = repeater.place_document_cursor(row, column);
+        } else if (page == Page::Scripts) {
+            view_dirty = scripts.place_cursor(row, column);
+        }
         return;
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {

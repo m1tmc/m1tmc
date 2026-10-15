@@ -48,11 +48,15 @@ inline size_t screen_width(const string& line) {
     return static_cast<size_t>(ftxui::string_width(line));
 }
 
-inline string mouse_at(const string& frame, string_view label, int flags) {
+inline string mouse_at(const string& frame, string_view label, int flags, size_t occurrence = 0) {
     const auto lines = screen_lines(frame);
     for (size_t row = 0; row < lines.size(); ++row) {
         const auto column = lines[row].find(label);
         if (column != string::npos) {
+            if (occurrence) {
+                --occurrence;
+                continue;
+            }
             const size_t x = screen_width(lines[row].substr(0, column)) + 1;
             return "\x1b[<" + to_string(flags) + ';' + to_string(x) + ';' + to_string(row + 1) + 'M';
         }

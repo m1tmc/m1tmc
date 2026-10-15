@@ -9,7 +9,6 @@
 #include <expected>
 #include <utility>
 #include <fcntl.h>
-#include <sstream>
 #include <unistd.h>
 
 namespace m1tmc {
@@ -23,7 +22,7 @@ using std::uint64_t;
 using std::unexpected;
 using std::string;
 using std::string_view;
-using std::vector;
+using std::to_string;
 
 namespace {
 
@@ -179,6 +178,7 @@ void TuiScripts::load(const string& filename) {
     text_input.reset();
     name = std::filesystem::path(filename).stem().string();
     cursor = 0;
+    first_column = 0;
     file_view = false;
     trace_view = false;
     message = "Loaded. Nothing executed.";
@@ -270,10 +270,12 @@ void TuiScripts::edit_key(unsigned char value) {
         text.clear();
         text_input.reset();
         cursor = 0;
+        first_column = 0;
     } else if (value == TERMINAL_KEY_RELOAD) {
         text = saved;
         text_input.reset();
         cursor = 0;
+        first_column = 0;
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         text_input.backspace(text, cursor);
     } else {
@@ -288,6 +290,7 @@ void TuiScripts::key(unsigned char value) {
             text = saved;
             text_input.reset();
             cursor = 0;
+            first_column = 0;
             message = "Unsaved edits discarded.";
         }
         return;
@@ -317,6 +320,7 @@ void TuiScripts::key(unsigned char value) {
             text_input.reset();
             saved.clear();
             cursor = 0;
+            first_column = 0;
             file_view = false;
             trace_view = false;
             editing = true;
@@ -468,32 +472,20 @@ void TuiScripts::escape(string_view sequence) {
     }
 }
 
-size_t TuiScripts::render_buffer(vector<string>& body, size_t columns) const {
-    size_t position = 0;
-    string displayed = text;
-    if (editing) {
-        displayed.insert(cursor, "|");
+bool TuiScripts::place_cursor(size_t line, size_t column) {
+    if (!visible || !editing || naming || discarding || file_view || trace_view) {
+        return false;
     }
-    std::istringstream lines(displayed);
-    string line;
-    size_t number = 1;
-    while (std::getline(lines, line)) {
-        body.push_back(std::to_string(number++) + " " + tui_editor_line(line));
+    cursor = tui_text_position(text, line, column);
+    return true;
+}
+
+void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
+    const auto position = tui_editor_panel(page.primary, text, cursor, columns, first_column, editing && !naming && !discarding);
+    page.status.push_back("line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
+    if (first_column) {
+        page.status.back() += " | view from column " + to_string(first_column + 1);
     }
-    if (body.empty()) {
-        body.push_back("1 |");
-    }
-    position = std::count(text.begin(), text.begin() + cursor, '\n');
-    const auto beginning = line_start(text, cursor);
-    const auto column = tui_character_column(string_view(text).substr(beginning), cursor - beginning);
-    if (editing && position < body.size() && columns > 16 && column + 8 >= columns) {
-        const auto skip = column + 12 - columns;
-        const auto prefix = std::to_string(position + 1) + " ";
-        const auto line = string_view(body[position]).substr(prefix.size());
-        const auto first = tui_character_at_column(line, skip);
-        body[position] = prefix + "..." + string(line.substr(first));
-    }
-    return position;
 }
 
 TuiPage TuiScripts::render(size_t rows, size_t columns) {
@@ -530,7 +522,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.primary.offset = end > visible ? end - visible : 0;
     } else {
         page.primary.title = editing ? "EDIT | script buffer" : "Script buffer";
-        page.primary.selected = render_buffer(page.primary.lines, columns - 2);
+        render_buffer(page, columns);
     }
     page.actions = {{"n New", 'n'}, {"e Edit", 'e'}, {"s Save", 's'}, {"f Files", 'f'}, {"Enter Load", '\r'}, {"d Discard", 'd'}, {"v Validate", 'v'}, {"r Run", 'r'}, {"x Stop", 'x'}, {"t Trace", 't'}};
     if (naming) {
@@ -540,7 +532,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.prompt = "Discard unsaved edits? y/N";
         page.actions = {{"y Discard", 'y'}, {"n Keep", 'n'}};
     } else if (editing) {
-        page.shortcuts = {"Arrows/Home/End/Delete | Enter newline | Ctrl+U clear | Ctrl+R restore"};
+        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear", "Ctrl+E finish | Ctrl+S save | Ctrl+R restore | Shift+drag selects text"};
         page.actions = {{"Ctrl+E Finish", TERMINAL_KEY_FINISH}, {"Ctrl+S Save", TERMINAL_KEY_SAVE}, {"Esc Finish", TERMINAL_KEY_ESCAPE}};
     }
     return page;

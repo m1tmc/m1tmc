@@ -63,7 +63,8 @@ constexpr int MOUSE_WHEEL_DIRECTION_FLAG = 0x01;
 const auto ACCENT = Color::CyanLight;
 
 Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area) {
-    const size_t width = panel.caret ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
+    const bool text_area = panel.text_area || panel.caret.has_value();
+    const size_t width = text_area ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
     if (panel.wrap) {
         for (const auto& line : panel.lines) {
@@ -91,7 +92,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     Elements content;
     for (size_t row = first; row < lines.size() && row - first < visible; ++row) {
         auto line = text(terminal_text(lines[row], width));
-        if (panel.selected && row == *panel.selected && !panel.caret) {
+        if (panel.selected && row == *panel.selected && !text_area) {
             line = line | bold | inverted;
         }
         content.push_back(line);
@@ -108,7 +109,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
         body = body | reflect(area->box);
     }
     auto title = text(terminal_text(panel.title, width)) | bold | color(ACCENT);
-    if (panel.caret) {
+    if (text_area) {
         return vbox({title, separator(), body | flex}) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
     }
     return window(title, body) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
@@ -171,6 +172,48 @@ vector<string> wrap_terminal_lines(string_view text, size_t width) {
         }
     }
     return lines;
+}
+
+TuiTextCursor tui_editor_panel(TuiPanel& panel, string_view text, size_t cursor, size_t columns, size_t& first_column, bool show_caret) {
+    cursor = min(cursor, text.size());
+    const auto row = static_cast<size_t>(std::count(text.begin(), text.begin() + cursor, '\n'));
+    const auto newline = cursor ? text.rfind('\n', cursor - 1) : string_view::npos;
+    const auto begin = newline == string_view::npos ? 0 : newline + 1;
+    const auto column = tui_character_column(text.substr(begin), cursor - begin);
+    columns = std::max(size_t{1}, columns);
+    if (column < first_column) {
+        first_column = column;
+    } else if (column - first_column >= columns) {
+        first_column = column - columns + 1;
+    }
+    panel.lines.clear();
+    size_t start = 0;
+    while (true) {
+        const auto end = text.find('\n', start);
+        const auto value = text.substr(start, end == string_view::npos ? text.size() - start : end - start);
+        const auto line = tui_editor_line(value);
+        auto first = tui_character_at_column(line, first_column);
+        auto skipped = tui_character_column(line, first);
+        if (skipped < first_column && first < line.size()) {
+            first = tui_next_character(line, first);
+            skipped = tui_character_column(line, first);
+        }
+        const size_t padding = skipped > first_column ? skipped - first_column : 0;
+        panel.lines.push_back(string(padding, ' ') + line.substr(first));
+        if (end == string_view::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    panel.wrap = false;
+    panel.text_area = true;
+    panel.selected = row;
+    panel.first_column = first_column;
+    panel.caret.reset();
+    if (show_caret) {
+        panel.caret = TuiTextCursor{row, column - first_column};
+    }
+    return {row, column};
 }
 
 size_t tui_panel_rows(const TuiPage& page, size_t rows) {

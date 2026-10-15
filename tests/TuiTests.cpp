@@ -1180,8 +1180,8 @@ void test_script_workspace() {
         scripts.escape("\x1b[3~");
         scripts.paste('b');
         scripts.escape("\x1b[F");
-        const auto screen = render_test_page(scripts.render(24, 80), 80, 24);
-        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("1 ...") != std::string::npos && line.find('|') != std::string::npos; }), "Long-line editing must keep the cursor visible.");
+        const auto page = scripts.render(24, 80);
+        require(page.primary.caret && page.primary.caret->column < 80 && page.primary.first_column > 0 && !page.primary.lines.front().starts_with("..."), "Long-line editing must keep a terminal caret visible without adding copyable markers.");
         scripts.key(19);
         for (const auto value : std::string("example")) {
             scripts.paste(value);

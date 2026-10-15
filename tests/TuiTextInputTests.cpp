@@ -238,6 +238,70 @@ void test_copyable_document_and_cursor_placement() {
     require(!editor.place_cursor(0, 0), "A closed editor must ignore old click positions.");
 }
 
+void test_copyable_script_and_cursor_placement() {
+    Directory directory;
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory.root;
+    TuiScripts scripts(access);
+    scripts.open(1);
+    scripts.key('n');
+    auto page = scripts.render(24, 80);
+    require(page.primary.lines == vector<string>{""} && page.primary.caret == TuiTextCursor{0, 0}, "An empty script must expose a real caret without a printed line number or bar.");
+    const string source = "# café 狐😀\nwait 1\n";
+    for (const unsigned char value : source) {
+        scripts.paste(value);
+    }
+    page = scripts.render(24, 80);
+    require(page.primary.lines == vector<string>{"# café 狐😀", "wait 1", ""} && page.primary.caret == TuiTextCursor{2, 0}, "Script display must preserve all code lines and the editable trailing newline without a gutter.");
+    m1tmc::TuiPageAreas areas;
+    auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
+    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].starts_with("# café 狐😀"), "Copied script rows must start at the terminal edge without a border or line number.");
+    require(scripts.place_cursor(1, 5), "An active script editor must support click positioning.");
+    scripts.escape("\x1b[3~");
+    scripts.key('2');
+    page = scripts.render(24, 80);
+    require(page.primary.lines[1] == "wait 2" && page.primary.caret == TuiTextCursor{1, 6}, "Mouse placement must edit the script character at the requested column.");
+    scripts.key(19);
+    page = scripts.render(24, 80);
+    require(!page.primary.caret && page.primary.text_area && !scripts.place_cursor(0, 0), "A save-name prompt must hide the code caret and reject stale editor clicks.");
+    for (const unsigned char value : string("copyable")) {
+        scripts.paste(value);
+    }
+    scripts.key('\r');
+    require(file_text(directory.root / "copyable.m1t") == "# café 狐😀\nwait 2\n", "Saving a mouse edit must preserve code bytes without a gutter or caret marker.");
+    page = scripts.render(24, 80);
+    screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
+    require(!page.primary.caret && page.primary.text_area && areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].starts_with("# café 狐😀"), "The finished script view must remain borderless and copyable while hiding its edit caret.");
+    scripts.key('e');
+    scripts.key(21);
+    for (const unsigned char value : string("é\t狐😀\nlast")) {
+        scripts.paste(value);
+    }
+    scripts.place_cursor(0, 5);
+    page = scripts.render(24, 80);
+    require(page.primary.caret == TuiTextCursor{0, 4}, "Script clicks inside a wide glyph must map to a full UTF-8 boundary after tab indentation.");
+    scripts.key('x');
+    require(scripts.render(24, 80).primary.lines.front() == "é   x狐😀", "Script mouse edits must preserve the underlying Unicode and tab characters.");
+    scripts.place_cursor(50, 0);
+    require(scripts.render(24, 80).primary.caret == TuiTextCursor{1, 4}, "Clicks below the last script line must clamp to its end.");
+    scripts.key(21);
+    for (const unsigned char value : string(150, 'a') + "é狐😀") {
+        scripts.paste(value);
+    }
+    page = scripts.render(24, 80);
+    require(page.primary.first_column > 0 && page.primary.caret->column < 80 && !page.primary.lines.front().starts_with("..."), "Long script lines must scroll without adding copyable ellipses.");
+    const auto first_column = page.primary.first_column;
+    scripts.place_cursor(0, first_column + 2);
+    page = scripts.render(24, 80);
+    require(page.primary.first_column == first_column && page.primary.caret->column == 2, "A script click must preserve the horizontal viewport.");
+    require(scripts.render(24, 20).primary.caret->column < 20, "Resizing a script editor must keep its caret in view.");
+    scripts.key(18);
+    page = scripts.render(24, 80);
+    require(page.primary.first_column == 0 && page.primary.lines.front() == "# café 狐😀", "Restoring a saved script must reset horizontal scrolling.");
+    scripts.close();
+    require(!scripts.place_cursor(0, 0), "A closed script workspace must reject old editor clicks.");
+}
+
 void test_script_unicode_persistence_and_overflow() {
     Directory directory;
     unsigned runs = 0;
@@ -376,6 +440,7 @@ int main() {
     test_newlines_controls_and_display();
     test_document_unicode_editing();
     test_copyable_document_and_cursor_placement();
+    test_copyable_script_and_cursor_placement();
     test_script_unicode_persistence_and_overflow();
     test_settings_unicode_and_guards();
     test_unicode_paths_and_live_filters();

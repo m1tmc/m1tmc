@@ -55,6 +55,7 @@ struct TuiPanel {
     std::optional<TuiTextCursor> caret;
     std::size_t first_column = 0;
     bool double_click_opens = false;
+    bool text_area = false;
 };
 
 struct TuiPanelArea {
@@ -105,6 +106,7 @@ private:
 
 std::string terminal_text(std::string_view text, std::size_t maximum);
 std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);
+TuiTextCursor tui_editor_panel(TuiPanel& panel, std::string_view text, std::size_t cursor, std::size_t columns, std::size_t& first_column, bool show_caret);
 
 std::size_t tui_panel_rows(const TuiPage& page, std::size_t rows);
 ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);

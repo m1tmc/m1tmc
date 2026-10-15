@@ -40,6 +40,7 @@ public:
     void paste(unsigned char value);
     void escape(std::string_view sequence);
     void navigate(int amount);
+    bool place_cursor(std::size_t line, std::size_t column);
     TuiPage render(std::size_t rows, std::size_t columns = 120);
     bool visible = false;
 
@@ -54,12 +55,13 @@ private:
     void name_key(unsigned char value);
     void move_cursor_up();
     void move_cursor_down();
-    std::size_t render_buffer(std::vector<std::string>& body, std::size_t columns) const;
+    void render_buffer(TuiPage& page, std::size_t columns);
     ScriptWorkspaceAccess access;
     std::optional<std::uint64_t> session;
     std::vector<std::string> files;
     std::size_t selected = 0;
     std::size_t cursor = 0;
+    std::size_t first_column = 0;
     std::size_t trace_offset = 0;
     std::string name;
     std::string text;

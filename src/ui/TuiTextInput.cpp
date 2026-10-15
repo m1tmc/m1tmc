@@ -229,6 +229,20 @@ size_t tui_character_at_column(string_view text, size_t column) {
     return cursor;
 }
 
+size_t tui_text_position(string_view text, size_t row, size_t column) {
+    size_t begin = 0;
+    for (size_t line = 0; line < row; ++line) {
+        const auto end = text.find('\n', begin);
+        if (end == string_view::npos) {
+            return text.size();
+        }
+        begin = end + 1;
+    }
+    const auto end = text.find('\n', begin);
+    const auto value = text.substr(begin, end == string_view::npos ? text.size() - begin : end - begin);
+    return begin + tui_character_at_column(value, column);
+}
+
 string tui_text_tail(string_view text, size_t columns) {
     size_t first = text.size();
     size_t width = 0;

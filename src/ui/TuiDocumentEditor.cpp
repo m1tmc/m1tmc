@@ -3,7 +3,6 @@
 #include "control/PacketInspection.hpp"
 #include "protocol/PacketJsonEditor.hpp"
 
-#include <algorithm>
 #include <sstream>
 
 namespace m1tmc {
@@ -171,18 +170,7 @@ bool TuiDocumentEditor::place_cursor(size_t line, size_t column) {
     if (!active || !editing) {
         return false;
     }
-    size_t begin = 0;
-    for (size_t row = 0; row < line; ++row) {
-        const auto end = text.find('\n', begin);
-        if (end == string::npos) {
-            cursor = text.size();
-            return true;
-        }
-        begin = end + 1;
-    }
-    const auto end = text.find('\n', begin);
-    const auto value = string_view(text).substr(begin, end == string::npos ? text.size() - begin : end - begin);
-    cursor = begin + tui_character_at_column(value, column);
+    cursor = tui_text_position(text, line, column);
     return true;
 }
 
@@ -264,38 +252,8 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
 }
 
 void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
-    const auto position = static_cast<size_t>(std::count(text.begin(), text.begin() + cursor, '\n'));
-    const auto begin = line_start(text, cursor);
-    const auto column = tui_character_column(string_view(text).substr(begin), cursor - begin);
-    width = std::max(size_t{1}, width);
-    if (column < first_column) {
-        first_column = column;
-    } else if (column - first_column >= width) {
-        first_column = column - width + 1;
-    }
-    size_t start = 0;
-    while (true) {
-        const auto end = text.find('\n', start);
-        const auto value = string_view(text).substr(start, end == string::npos ? text.size() - start : end - start);
-        const auto line = tui_editor_line(value);
-        auto first = tui_character_at_column(line, first_column);
-        auto skipped = tui_character_column(line, first);
-        if (skipped < first_column && first < line.size()) {
-            first = tui_next_character(line, first);
-            skipped = tui_character_column(line, first);
-        }
-        const size_t padding = skipped > first_column ? skipped - first_column : 0;
-        page.primary.lines.push_back(string(padding, ' ') + line.substr(first));
-        if (end == string::npos) {
-            break;
-        }
-        start = end + 1;
-    }
-    page.primary.wrap = false;
-    page.primary.selected = position;
-    page.primary.caret = TuiTextCursor{position, column - first_column};
-    page.primary.first_column = first_column;
-    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position + 1) + ", column " + to_string(column + 1));
+    const auto position = tui_editor_panel(page.primary, text, cursor, width, first_column, true);
+    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
     if (first_column) {
         page.status.back() += " | view from column " + to_string(first_column + 1);
     }

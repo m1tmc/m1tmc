@@ -96,6 +96,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "First line: protocol <number>. Older scripts default to 772.",
                     "n: new. e: edit. f: files. Enter: load. t: execution trace.",
                     "Files: click selects; double-click opens without running.",
+                    "Editor: click places the blinking caret; Shift+drag selects code.",
                     "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
                     "r: run the saved buffer on the selected session. x: stop.",
                     "Tab: next active session. d: discard unsaved changes (confirm).",

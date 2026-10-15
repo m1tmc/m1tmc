@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -347,8 +348,8 @@ void test_script_buffer_and_resize() {
     require(contains(screen_lines(ui.render(80, 24)), "No active session"), "Session closure must release the displayed packet snapshot.");
 }
 
-void click(TuiWorkspace& ui, const string& frame, string_view label) {
-    const auto pressed = mouse_at(frame, label, 0);
+void click(TuiWorkspace& ui, const string& frame, string_view label, size_t occurrence = 0) {
+    const auto pressed = mouse_at(frame, label, 0, occurrence);
     auto released = pressed;
     released.back() = 'm';
     ui.mouse(pressed);
@@ -620,6 +621,58 @@ void test_pane_scrolling_and_boundaries() {
     require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"), "Mouse scrolling during confirmation must not change or consume the send action.");
 }
 
+void test_script_mouse_caret() {
+    FileDirectory directory;
+    Fixture fixture;
+    auto ui = fixture.workspace(directory.root / "scripts");
+    ui.refresh();
+    ui.escape(keys[3]);
+    ui.key('n');
+    type(ui, "# café 狐😀\nwait 1\n");
+    auto frame = ui.render(80, 24);
+    const auto initial = ui.caret();
+    require(initial.has_value(), "Script editing must expose a real terminal caret.");
+    auto pressed = mouse_at(frame, "wait 1", 0);
+    ui.mouse(mouse_at(frame, "wait 1", 4));
+    ui.mouse(mouse_at(frame, "wait 1", 32));
+    auto released = pressed;
+    released.back() = 'm';
+    ui.mouse(released);
+    require(ui.caret() == initial, "Shift-selection, dragging and releases must not reposition the script caret.");
+    ui.mouse(pressed);
+    ui.render(80, 24);
+    require(ui.caret() && ui.caret()->row + 1 == initial->row && ui.caret()->column == 0, "A script click must position the caret on the clicked code line.");
+    ui.escape("\x1b[F");
+    ui.key(8);
+    ui.key('2');
+    ui.key(19);
+    frame = ui.render(80, 24);
+    require(!ui.caret(), "Opening Save As must hide the code caret.");
+    type(ui, "mouse-edited");
+    ui.key('\r');
+    require(!ui.caret() && contains(screen_lines(ui.render(80, 24)), "wait 2") && fixture.script_runs == 0, "Saving a mouse-positioned script edit must not run it.");
+    std::ifstream saved(directory.root / "scripts/mouse-edited.m1t");
+    const string contents{std::istreambuf_iterator<char>(saved), std::istreambuf_iterator<char>()};
+    require(contents == "# café 狐😀\nwait 2\n", "The saved script must contain only the edited code.");
+    ui.key('e');
+    frame = ui.render(120, 40, 2);
+    pressed = mouse_at("\n\n" + frame, "wait 2", 0);
+    ui.mouse(pressed, 2);
+    ui.render(120, 40, 2);
+    require(ui.caret() && ui.caret()->column == 0, "Script clicks must account for the application header offset.");
+    ui.render(40, 10);
+    require(!ui.caret(), "An undersized terminal must invalidate the script caret.");
+    ui.mouse(pressed, 2);
+    ui.render(120, 40, 2);
+    ui.key(5);
+    ui.key('f');
+    frame = ui.render(120, 40);
+    require(!ui.caret() && contains(screen_lines(frame), "Saved scripts"), "A script file list must keep normal row selection and hide the edit caret.");
+    click(ui, frame, "mouse-edited.m1t", 1);
+    click(ui, frame, "mouse-edited.m1t", 1);
+    require(contains(screen_lines(ui.render(120, 40)), "wait 2") && fixture.script_runs == 0 && fixture.sends == 0, "Double-click file opening must still work after script caret editing.");
+}
+
 void test_document_mouse_caret() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -680,6 +733,7 @@ int main() {
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();
     test_document_mouse_caret();
+    test_script_mouse_caret();
     test_filter_cancellation();
     test_editor_and_send_cancellation();
     test_interception_cancellation();
