@@ -133,6 +133,21 @@ expected<uint64_t, string> ProxyServer::send_draft(uint64_t number, uint64_t id)
     return session->send_draft(id);
 }
 
+expected<uint64_t, string> ProxyServer::send_packet_draft(uint64_t number, const PacketHistoryEntry& source, const vector<std::byte>& payload) {
+    const auto session = active_session(number);
+    if (!session) {
+        return unexpected("Session is no longer active.");
+    }
+    const auto created = session->create_draft(source);
+    if (!created) {
+        return unexpected(created.error());
+    }
+    const auto changed = session->change_draft({DraftAction::Edit, *created, payload});
+    const auto sent = changed ? session->send_draft(*created) : expected<uint64_t, string>(unexpected(changed.error()));
+    static_cast<void>(session->change_draft({DraftAction::Delete, *created, {}}));
+    return sent;
+}
+
 expected<PacketMutationBatch, string> ProxyServer::generate_mutations(uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
     const auto session = active_session(number);
     if (!session) {

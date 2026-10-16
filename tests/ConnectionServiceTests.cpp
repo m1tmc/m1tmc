@@ -183,6 +183,35 @@ void test_live_observer() {
     require(observed.size() == 1 && service.session_snapshots().size() == 1, "An observer must be able to unregister itself without disrupting forwarding or session lifetime.");
 }
 
+void test_agent_socket_error_context() {
+    ConnectionService service;
+    auto settings = relay_settings(service.io_context(), 25565);
+    const auto file = std::filesystem::temp_directory_path() / ("m1tmc-existing-agent-" + to_string(steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        path file;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove(file, error);
+        }
+    } cleanup{file};
+    {
+        std::ofstream output(file);
+        output << "keep this file";
+    }
+    settings.mode = "agent-intercept";
+    settings.agent_socket = file.string();
+
+    require(service.begin_start(settings).has_value(), "Agent socket startup must use asynchronous connection setup.");
+
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    std::ifstream input(file);
+    const string content{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+
+    require(service.snapshot().state == ProxyConnectionState::Stopped && service.snapshot().message.contains("Java-agent socket") && service.snapshot().message.contains(file.string()),
+        "Agent socket startup errors must identify the failing endpoint rather than reporting an ambiguous bind error.");
+    require(content == "keep this file", "Socket startup must never delete or overwrite an existing path.");
+}
+
 void test_capture_cannot_be_overwritten() {
     ConnectionService service;
     auto settings = relay_settings(service.io_context(), 25565);
@@ -220,4 +249,5 @@ int main() {
     test_errors_and_cancelled_startup();
     test_capture_cannot_be_overwritten();
     test_live_observer();
+    test_agent_socket_error_context();
 }

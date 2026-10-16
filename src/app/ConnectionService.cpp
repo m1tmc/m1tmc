@@ -72,6 +72,17 @@ void ConnectionService::set_packet_observer(ProxyServer::PacketObserver observer
     packet_observer = move(observer);
 }
 
+expected<uint64_t, string> ConnectionService::send_packet_draft(uint64_t session, const PacketHistoryEntry& source, const vector<std::byte>& payload) {
+    if (!proxy) {
+        return unexpected("Proxy stopped.");
+    }
+    return proxy->send_packet_draft(session, source, payload);
+}
+
+DraftWorkspaceSnapshot ConnectionService::draft_snapshot(uint64_t session) const {
+    return proxy ? proxy->draft_snapshot(session) : DraftWorkspaceSnapshot{};
+}
+
 vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
@@ -96,19 +107,27 @@ void ConnectionService::start_agent() {
     }
     keys = make_shared<AgentKeyStore>();
     agent_key_deadline = make_shared<steady_timer>(context);
-    agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys, deadline = agent_key_deadline](AgentKey key) {
-        const auto process_identifier = key.process_identifier;
-        const bool accepted = store->store(move(key));
-        key.clear_secret();
-        schedule_agent_key_expiry(store, deadline);
-        if (accepted) {
-            osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
-        } else {
-            osyncstream(cout) << "Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+    try {
+        agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys, deadline = agent_key_deadline](AgentKey key) {
+            const auto process_identifier = key.process_identifier;
+            const bool accepted = store->store(move(key));
+            key.clear_secret();
+            schedule_agent_key_expiry(store, deadline);
+            if (accepted) {
+                osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
+            } else {
+                osyncstream(cout) << "Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+            }
+            return accepted;
+        });
+        agent->start();
+    } catch (const system_error& failure) {
+        string message = "Java-agent socket '" + options.agent_socket->string() + "': " + failure.code().message() + '.';
+        if (failure.code() == address_in_use) {
+            message += " Another proxy may be using this path, or a socket file remains from an earlier run. Stop other proxies and check that the path is unused before removing a leftover socket.";
         }
-        return accepted;
-    });
-    agent->start();
+        throw runtime_error(message);
+    }
 }
 
 void ConnectionService::start_events() {
