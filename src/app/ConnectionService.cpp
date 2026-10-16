@@ -68,6 +68,10 @@ ConnectionService::~ConnectionService() {
     stop_proxy();
 }
 
+void ConnectionService::set_packet_observer(ProxyServer::PacketObserver observer) {
+    packet_observer = move(observer);
+}
+
 vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
@@ -160,9 +164,13 @@ void ConnectionService::start_experiments() {
         return {};
     };
     campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
-    proxy->set_packet_observer([script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+    proxy->set_packet_observer([this, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
         script(number, event);
         cases(number, event);
+        const auto observer = packet_observer;
+        if (observer) {
+            observer(number, event);
+        }
     });
     proxy->set_session_closed_observer([script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
         script(number);

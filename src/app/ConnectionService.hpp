@@ -20,6 +20,7 @@ public:
     boost::asio::io_context& io_context() { return context; }
     std::expected<void, std::string> begin_start(const ProxySettings& settings, PlayLogMode log = PlayLogMode::All);
     void stop_proxy();
+    void set_packet_observer(ProxyServer::PacketObserver observer);
     ProxyConnectionSnapshot snapshot() const { return connection_status; }
     std::vector<SessionSnapshot> session_snapshots() const;
     std::vector<std::string> status_lines() const;
@@ -45,6 +46,7 @@ protected:
     ProxyConnectionSnapshot connection_status;
 
 private:
+    ProxyServer::PacketObserver packet_observer;
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);
     void cancel_startup();

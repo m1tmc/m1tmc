@@ -2,6 +2,7 @@
 #include "app/ConnectionService.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
@@ -22,6 +23,11 @@ using boost::asio::write;
 using boost::system::error_code;
 using m1tmc::ConnectionService;
 using m1tmc::HandshakeIntent;
+using m1tmc::MinecraftPacket;
+using m1tmc::PlayPacketEvent;
+using m1tmc::ProtocolState;
+using m1tmc::encode_minecraft_packet;
+using m1tmc::test::encode_minecraft_string;
 using m1tmc::ProxyConnectionState;
 using m1tmc::ProxySettings;
 using m1tmc::encode_handshake_packet;
@@ -126,6 +132,57 @@ void test_errors_and_cancelled_startup() {
     require(service.snapshot().state == ProxyConnectionState::Stopped && service.snapshot().message.contains("already in use"), "Listener failures must leave the service stopped with an actionable error.");
 }
 
+void test_live_observer() {
+    ConnectionService service;
+    auto& context = service.io_context();
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    auto settings = relay_settings(context, upstream.local_endpoint().port());
+    settings.mode = "offline-intercept";
+    std::vector<PlayPacketEvent> observed;
+    service.set_packet_observer([&](std::uint64_t session, const PlayPacketEvent& event) {
+        require(session == 1, "The service observer must preserve the session number.");
+
+        observed.push_back(event);
+        service.set_packet_observer({});
+    });
+
+    require(service.begin_start(settings).has_value(), "The live observer fixture must start.");
+
+    wait_until(service, [&] { return service.snapshot().state == ProxyConnectionState::Listening; });
+    tcp::socket client(context), peer(context);
+    bool connected = false;
+    upstream.async_accept(peer, [&](const error_code& error) {
+        require(!error, "The live observer fixture must accept its upstream connection.");
+
+        connected = true;
+    });
+    client.connect({address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
+    wait_until(service, [&] { return connected; });
+    const auto handshake = encode_minecraft_frame(encode_handshake_packet({47, "local.invalid", 25565, HandshakeIntent::Login}).value()).value();
+    write(client, buffer(handshake));
+    const auto send = [](tcp::socket& socket, const MinecraftPacket& packet) {
+        const auto data = encode_minecraft_frame(encode_minecraft_packet(packet).value()).value();
+        write(socket, buffer(data));
+    };
+    send(client, {0, encode_minecraft_string("Tester")});
+    wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Login; });
+    auto success = encode_minecraft_string("00000000-0000-0000-0000-000000000000");
+    const auto name = encode_minecraft_string("Tester");
+    success.insert(success.end(), name.begin(), name.end());
+    send(peer, {2, success});
+    wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Play; });
+    send(peer, {32767, {std::byte{0x41}}});
+    wait_until(service, [&] { return observed.size() == 1; });
+
+    require(observed.front().original.identifier == 32767 && observed.front().original.payload == std::vector{std::byte{0x41}}, "Live observers must receive unknown packet bytes without a file capture.");
+
+    send(peer, {32766, {std::byte{0x42}}});
+    context.restart();
+    context.run_for(milliseconds(20));
+
+    require(observed.size() == 1 && service.session_snapshots().size() == 1, "An observer must be able to unregister itself without disrupting forwarding or session lifetime.");
+}
+
 void test_capture_cannot_be_overwritten() {
     ConnectionService service;
     auto settings = relay_settings(service.io_context(), 25565);
@@ -162,4 +219,5 @@ int main() {
     test_start_stop_and_sessions();
     test_errors_and_cancelled_startup();
     test_capture_cannot_be_overwritten();
+    test_live_observer();
 }
