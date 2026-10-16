@@ -421,6 +421,9 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
     if (!can_inject()) {
         return "Interception requires an active encrypted Play session with a supported protocol.";
     }
+    if (command.expected_revision && (!interception.head() || interception.head()->sequence != command.sequence || interception.revision() != *command.expected_revision)) {
+        return "Held packet changed or expired. Review the current hold; nothing was applied.";
+    }
 
     expected<void, string> result;
     switch (command.action) {
@@ -443,6 +446,14 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
             return "Interception disabled.";
         case InterceptionAction::Forward:
             return release_interception(command.sequence, InterceptionRelease::Forward);
+        case InterceptionAction::ForwardEdited: {
+            const auto edited = interception.edit(command.sequence, command.payload);
+            if (!edited) {
+                return edited.error();
+            }
+            expire_interception();
+            return release_interception(command.sequence, InterceptionRelease::Forward);
+        }
         case InterceptionAction::Drop:
             return release_interception(command.sequence, InterceptionRelease::Drop);
         case InterceptionAction::Edit:

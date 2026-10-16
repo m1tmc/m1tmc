@@ -84,6 +84,9 @@ void test_start_stop_and_sessions() {
     });
     client.connect({address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
     wait_until(service, [&] { return accepted && service.session_snapshots().size() == 1; });
+    require(!service.interception_snapshot(1).ready && service.interception_command(1, {m1tmc::InterceptionAction::Arm}).contains("encrypted Play"),
+        "The shared service must preserve interception restrictions for a relay connection.");
+
     const auto handshake = encode_handshake_packet({772, "original.invalid", 25565, HandshakeIntent::Status}).value();
     const auto framed = encode_minecraft_frame(handshake).value();
     write(client, buffer(framed));

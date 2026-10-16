@@ -23,6 +23,8 @@ public:
     void set_packet_observer(ProxyServer::PacketObserver observer);
     std::expected<std::uint64_t, std::string> send_packet_draft(std::uint64_t session, const PacketHistoryEntry& source, const std::vector<std::byte>& payload);
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t session) const;
+    InterceptionSnapshot interception_snapshot(std::uint64_t session);
+    std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
     ProxyConnectionSnapshot snapshot() const { return connection_status; }
     std::vector<SessionSnapshot> session_snapshots() const;
     std::vector<std::string> status_lines() const;

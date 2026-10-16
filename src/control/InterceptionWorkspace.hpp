@@ -17,7 +17,8 @@ enum class InterceptionAction {
     Disable,
     Edit,
     EditField,
-    Reset
+    Reset,
+    ForwardEdited
 };
 
 struct InterceptionCommand {
@@ -28,6 +29,7 @@ struct InterceptionCommand {
     std::uint64_t timeout_ms = DEFAULT_INTERCEPTION_TIMEOUT_MS;
     std::vector<std::byte> payload = {};
     std::string expression = {};
+    std::optional<std::uint64_t> expected_revision = {};
 };
 
 std::expected<InterceptionCommand, std::string> parse_interception_rule(std::string_view text);

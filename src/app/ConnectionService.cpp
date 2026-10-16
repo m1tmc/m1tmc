@@ -83,6 +83,14 @@ DraftWorkspaceSnapshot ConnectionService::draft_snapshot(uint64_t session) const
     return proxy ? proxy->draft_snapshot(session) : DraftWorkspaceSnapshot{};
 }
 
+InterceptionSnapshot ConnectionService::interception_snapshot(uint64_t session) {
+    return proxy ? proxy->interception_snapshot(session) : InterceptionSnapshot{};
+}
+
+string ConnectionService::interception_command(uint64_t session, const InterceptionCommand& command) {
+    return proxy ? proxy->interception_command(session, command) : "Proxy stopped.";
+}
+
 vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
