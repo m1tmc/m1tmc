@@ -95,6 +95,14 @@ vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
 
+EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed) const {
+    return proxy ? proxy->entity_snapshot(number, filter, include_removed) : EntitySnapshot{};
+}
+
+EntityHistorySnapshot ConnectionService::entity_history_snapshot(uint64_t number, std::int32_t id, uint64_t generation) const {
+    return proxy ? proxy->entity_history_snapshot(number, id, generation) : EntityHistorySnapshot{};
+}
+
 expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source) {
     if (!proxy || !experiment) {
         return unexpected("Start the proxy before running a script.");

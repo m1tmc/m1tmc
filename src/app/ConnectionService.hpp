@@ -24,6 +24,8 @@ public:
     std::expected<std::uint64_t, std::string> send_packet_draft(std::uint64_t session, const PacketHistoryEntry& source, const std::vector<std::byte>& payload);
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t session) const;
     InterceptionSnapshot interception_snapshot(std::uint64_t session);
+    EntitySnapshot entity_snapshot(std::uint64_t session, std::string_view filter = {}, bool include_removed = false) const;
+    EntityHistorySnapshot entity_history_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t generation) const;
     std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
     std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source);
     std::string stop_script(std::uint64_t run_id = 0);

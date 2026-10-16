@@ -112,6 +112,7 @@ struct EntitySnapshot {
     EntityTrackerStats stats;
     std::size_t matches = 0;
     std::vector<EntityRecord> entries;
+    std::optional<EntityRecord> local_player;
 };
 
 struct EntityHistorySnapshot {

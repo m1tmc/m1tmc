@@ -457,6 +457,18 @@ void test_world_and_local_identity() {
 
     require(local.local_player && local.name == "Local" && local.name_source == "client_login", "Local identity must come from the observed Login Start and Play login ID.");
 
+    auto crowded = tracker;
+    for (int32_t id = 100; id < 160; ++id) {
+        crowded.record(spawn(static_cast<uint64_t>(id), id, 8));
+    }
+    const auto bounded = crowded.snapshot();
+    const auto filtered = crowded.snapshot("id:100");
+
+    require(bounded.entries.size() == 50 && bounded.local_player && bounded.local_player->id == 17,
+        "A bounded recent entity list must retain the independent local-player distance baseline.");
+    require(filtered.entries.size() == 1 && filtered.local_player && filtered.local_player->generation == local.generation,
+        "Entity filters must not remove or retarget the local-player baseline.");
+
     tracker.record(profiles(2, {{5, "ServerName"}}));
     tracker.record(spawn(3, 42, 8));
     vector<byte> respawn;
@@ -467,6 +479,8 @@ void test_world_and_local_identity() {
 
     require(next_local.generation != local.generation && next_local.world != local.world && next_local.name == "ServerName",
         "Respawn must start a new world lifetime while preserving observed UUID-profile associations.");
+    require(tracker.snapshot("id:invalid", true).local_player->generation == next_local.generation,
+        "Even a malformed filter or historical query must expose only the current world local-player baseline.");
     require(tracker.snapshot().matches == 1 && tracker.history(42).lifetimes.front().state == EntityState::WorldReset, "World reset must close remote entity mappings.");
 
     const auto previous_remote = tracker.history(42).lifetimes.front().generation;

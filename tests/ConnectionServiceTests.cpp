@@ -69,6 +69,8 @@ public:
 
 void test_script_results_survive_stop() {
     ScriptServiceHarness service;
+    require(!service.entity_snapshot(7).enabled && !service.entity_history_snapshot(7, 42, 1).enabled,
+        "A stopped shared service must not fabricate entity snapshots or history.");
     service.prepare_run();
     const auto run = service.script_snapshot().run_id;
 

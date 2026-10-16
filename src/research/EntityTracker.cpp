@@ -786,6 +786,15 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed)
     EntitySnapshot result;
     result.enabled = true;
     result.stats = stats();
+    if (local_id) {
+        const auto lifetime = current.find(*local_id);
+        if (lifetime != current.end()) {
+            const auto found = entities.find(lifetime->second);
+            if (found != entities.end() && found->second.local_player && found->second.world == world && is_open(found->second.state)) {
+                result.local_player = found->second;
+            }
+        }
+    }
     const string folded_filter = ascii_lowercase(filter);
     string_view query = folded_filter;
     EntitySearch search = EntitySearch::Any;
