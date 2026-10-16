@@ -173,6 +173,14 @@ add_library(m1tmc_transport STATIC
 )
 target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
+add_library(m1tmc_connection STATIC
+    src/app/ConnectionService.cpp
+    src/app/PacketLogging.cpp
+    src/app/ProxyOptions.cpp
+    src/app/ProxySettings.cpp
+)
+target_link_libraries(m1tmc_connection PUBLIC m1tmc_transport)
+
 if(M1TMC_BUILD_TUI)
     add_library(m1tmc_ui STATIC
         src/ui/CaptureBrowser.cpp
@@ -201,13 +209,10 @@ if(M1TMC_BUILD_TUI)
     target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
 
     add_library(m1tmc_app STATIC
-        src/app/PacketLogging.cpp
         src/app/ProxyApplication.cpp
         src/app/ProxyApplicationConnection.cpp
-        src/app/ProxyOptions.cpp
-        src/app/ProxySettings.cpp
     )
-    target_link_libraries(m1tmc_app PUBLIC m1tmc_transport m1tmc_ui)
+    target_link_libraries(m1tmc_app PUBLIC m1tmc_connection m1tmc_ui)
 
     add_executable(m1tmc src/main.cpp)
     target_link_libraries(m1tmc PRIVATE m1tmc_app)
@@ -247,7 +252,8 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     m1tmc_add_test(compression_tests tests/MinecraftCompressionTests.cpp m1tmc_core)
     m1tmc_add_test(configuration_tests tests/ConfigurationPacketDecoderTests.cpp m1tmc_core)
     m1tmc_add_test(packet_tests tests/MinecraftPacketDecoderTests.cpp m1tmc_core)
-    m1tmc_add_test(packet_logging_tests tests/PacketLoggingTests.cpp m1tmc_app)
+    m1tmc_add_test(packet_logging_tests tests/PacketLoggingTests.cpp m1tmc_connection)
+    m1tmc_add_test(connection_service_tests tests/ConnectionServiceTests.cpp m1tmc_connection)
     m1tmc_add_test(connection_tests tests/ConnectionTests.cpp m1tmc_app)
     m1tmc_add_test(play_packet_event_tests tests/PlayPacketEventTests.cpp m1tmc_transport)
     m1tmc_add_test(play_packet_capture_serializer_tests tests/PlayPacketCaptureSerializerTests.cpp m1tmc_workbench)
@@ -283,7 +289,7 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     m1tmc_add_test(nbt_field_tests tests/NbtFieldEditorTests.cpp m1tmc_core)
     m1tmc_add_test(custom_payload_tests tests/CustomPayloadTests.cpp m1tmc_core)
     m1tmc_add_test(experiment_tests tests/ExperimentTests.cpp m1tmc_workbench)
-    m1tmc_add_test(application_tests tests/ApplicationTests.cpp m1tmc_app)
+    m1tmc_add_test(application_tests tests/ApplicationTests.cpp m1tmc_connection)
     m1tmc_add_test(proxy_stream_tests tests/ProxyStreamTests.cpp m1tmc_transport)
     m1tmc_add_test(proxy_lifecycle_tests tests/ProxyLifecycleTests.cpp m1tmc_transport)
     m1tmc_add_test(concurrent_session_tests tests/ConcurrentSessionTests.cpp m1tmc_transport)
@@ -294,5 +300,6 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
             set_tests_properties(${name} PROPERTIES TIMEOUT 15)
         endif()
     endforeach()
+    set_tests_properties(connection_service_tests PROPERTIES TIMEOUT 15)
     set_tests_properties(proxy_lifecycle_tests PROPERTIES TIMEOUT 30)
 endif()

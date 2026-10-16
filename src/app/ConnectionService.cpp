@@ -1,0 +1,381 @@
+#include "app/ConnectionService.hpp"
+
+#include <boost/asio/error.hpp>
+#include <boost/system/system_error.hpp>
+
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+#include <syncstream>
+#include <utility>
+
+namespace m1tmc {
+
+using boost::asio::ip::tcp;
+using boost::asio::error::address_in_use;
+using boost::asio::steady_timer;
+using boost::system::error_code;
+using boost::system::system_error;
+using std::cout;
+using std::expected;
+using std::make_shared;
+using std::make_unique;
+using std::move;
+using std::optional;
+using std::osyncstream;
+using std::runtime_error;
+using std::shared_ptr;
+using std::size_t;
+using std::string;
+using std::to_string;
+using std::uint64_t;
+using std::unexpected;
+using std::vector;
+
+namespace {
+
+constexpr size_t MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS = 160;
+constexpr size_t MAXIMUM_SCRIPT_TRACE_LINES = 128;
+constexpr size_t MAXIMUM_SCRIPT_TRACE_CHARACTERS = 1024;
+
+void cancel_agent_key_deadline(steady_timer& deadline) {
+    try {
+        deadline.cancel();
+    } catch (const system_error&) {
+    }
+}
+
+void schedule_agent_key_expiry(const shared_ptr<AgentKeyStore>& store, const shared_ptr<steady_timer>& deadline) {
+    const auto next_expiry = store->purge_expired();
+    if (!next_expiry) {
+        cancel_agent_key_deadline(*deadline);
+        return;
+    }
+    deadline->expires_at(*next_expiry);
+    deadline->async_wait([store, deadline](const error_code& error) {
+        if (!error) {
+            schedule_agent_key_expiry(store, deadline);
+        }
+    });
+}
+
+}
+
+ConnectionService::ConnectionService(ProxyOptions initial) : options(move(initial)) {}
+
+ConnectionService::~ConnectionService() {
+    context.stop();
+    stop_proxy();
+}
+
+vector<SessionSnapshot> ConnectionService::session_snapshots() const {
+    return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
+}
+
+void ConnectionService::start_capture(bool exclusive) {
+    if (!options.capture_path) {
+        return;
+    }
+    const auto opened = create_play_packet_capture_writer(*options.capture_path, options.capture, exclusive);
+    if (!opened) {
+        throw runtime_error("Could not open Play packet capture file: " + options.capture_path->string());
+    }
+    capture = *opened;
+    const auto payload = options.capture.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
+    cout << "Capturing Play packets to " << options.capture_path->string() << ".\n";
+    cout << "Capture schema 3, payload=" << payload << ", max bytes=" << options.capture.maximum_bytes << " (0=unlimited).\n";
+}
+
+void ConnectionService::start_agent() {
+    if (!options.agent_socket) {
+        return;
+    }
+    keys = make_shared<AgentKeyStore>();
+    agent_key_deadline = make_shared<steady_timer>(context);
+    agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys, deadline = agent_key_deadline](AgentKey key) {
+        const auto process_identifier = key.process_identifier;
+        const bool accepted = store->store(move(key));
+        key.clear_secret();
+        schedule_agent_key_expiry(store, deadline);
+        if (accepted) {
+            osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
+        } else {
+            osyncstream(cout) << "Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+        }
+        return accepted;
+    });
+    agent->start();
+}
+
+void ConnectionService::start_events() {
+    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture](const PlayPacketEvent& event) mutable {
+        if (event.dropped_events_before) {
+            osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+        }
+        log_play_packet_event(event, log);
+        if (!writer) {
+            return;
+        }
+        const auto written = writer->write(event);
+        if (written) {
+            return;
+        }
+        if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
+            osyncstream(cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
+        } else {
+            osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
+        }
+        writer.reset();
+    });
+}
+
+void ConnectionService::start_experiments() {
+    ProxyServer* server = proxy.get();
+    const auto send_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) {
+        return server->script_send(session, packet, direction);
+    };
+    const auto record_trace = [this](const string& line) {
+        if (script_trace.size() == MAXIMUM_SCRIPT_TRACE_LINES) {
+            script_trace.erase(script_trace.begin());
+        }
+        script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
+        osyncstream(cout) << line << '\n';
+    };
+    const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
+        return server->script_replace(session, packet, direction, timeout, move(completion));
+    };
+    const auto cancel_replacement = [server](uint64_t session) {
+        server->cancel_script_replacement(session);
+    };
+    experiment = make_unique<ExperimentRunner>(context, send_packet, record_trace, replace_packet, cancel_replacement);
+    const auto send_case = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
+        return server->script_send(session, packet, direction, source_sequence);
+    };
+    const auto read_session = [server](uint64_t number) -> optional<SessionSnapshot> {
+        for (const auto& session : server->session_snapshots()) {
+            if (session.number == number) {
+                return session;
+            }
+        }
+        return {};
+    };
+    campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
+    proxy->set_packet_observer([script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+        script(number, event);
+        cases(number, event);
+    });
+    proxy->set_session_closed_observer([script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
+        script(number);
+        cases(number);
+    });
+}
+
+vector<string> ConnectionService::status_lines() const {
+    vector<string> lines;
+    if (!capture) {
+        lines.push_back("Capture: off | output drops " + to_string(events ? events->dropped_events() : 0));
+    } else {
+        const auto status = capture->status();
+        string state;
+        switch (status.state) {
+            case CaptureState::Active:
+                state = "active";
+                break;
+            case CaptureState::LimitReached:
+                state = "stopped (size limit)";
+                break;
+            case CaptureState::Failed:
+                state = "FAILED";
+                break;
+        }
+        const auto limit = status.options.maximum_bytes ? to_string(status.options.maximum_bytes) : "unlimited";
+        lines.push_back("Capture: " + state + " | " + to_string(status.bytes) + "/" + limit + " bytes");
+        lines.push_back("File: " + options.capture_path->string());
+        lines.push_back("Records: " + to_string(status.records) + " | filtered events: " + to_string(status.filtered));
+        const auto payload = status.options.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
+        string direction = "both";
+        if (status.options.direction) {
+            direction = *status.options.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+        }
+        lines.push_back("Payload: " + string(payload) + " | direction: " + direction);
+        string identifiers = "Packet IDs: ";
+        if (status.options.packet_ids.empty()) {
+            identifiers += "all";
+        } else {
+            for (const auto id : status.options.packet_ids) {
+                if (identifiers.size() > MAXIMUM_CAPTURE_FILTER_DISPLAY_CHARACTERS) {
+                    identifiers += " ...";
+                    break;
+                }
+                identifiers += to_string(id) + " ";
+            }
+        }
+        lines.push_back(move(identifiers));
+        lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
+    }
+    lines.push_back("Output events dropped: " + to_string(events ? events->dropped_events() : 0) + " | sink failures: " + to_string(events ? events->sink_failures() : 0));
+    lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
+    if (campaign) {
+        const auto current = campaign->snapshot();
+        if (current.run_id) {
+            lines.push_back("Campaign: " + string(packet_campaign_status_name(current.status)) + " | session " + to_string(current.session));
+        } else {
+            lines.push_back("Campaign: idle");
+        }
+        if (!current.message.empty()) {
+            lines.push_back(current.message);
+        }
+    }
+    return lines;
+}
+
+void ConnectionService::stop_proxy() {
+    string summary;
+    cancel_startup();
+    if (experiment) {
+        experiment->stop();
+    }
+    if (campaign) {
+        campaign->stop();
+    }
+    if (proxy) {
+        proxy->stop();
+    }
+    if (agent) {
+        agent->stop();
+    }
+    if (agent_key_deadline) {
+        cancel_agent_key_deadline(*agent_key_deadline);
+    }
+    if (keys) {
+        keys->clear();
+    }
+    if (events) {
+        events->close();
+    }
+    if (capture && !capture->flush()) {
+        osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+        summary = "Capture flush failed; the capture may be incomplete.";
+    }
+    if (events && (events->dropped_events() || events->sink_failures())) {
+        osyncstream(cout) << "Event output summary: " << events->dropped_events() << " dropped, " << events->sink_failures() << " sink failures.\n";
+        summary += " Output events dropped: " + to_string(events->dropped_events()) + "; sink failures: " + to_string(events->sink_failures()) + '.';
+    }
+    campaign.reset();
+    experiment.reset();
+    proxy.reset();
+    agent.reset();
+    agent_key_deadline.reset();
+    keys.reset();
+    events.reset();
+    capture.reset();
+    script_trace.clear();
+    connection_status = {};
+    connection_status.message = summary.empty() ? "Proxy stopped." : move(summary);
+    on_stopped();
+}
+
+expected<void, string> ConnectionService::begin_start(const ProxySettings& settings, PlayLogMode log) {
+    if (connection_status.state != ProxyConnectionState::Stopped) {
+        return unexpected("Stop the current proxy before starting another.");
+    }
+    auto parsed = parse_proxy_settings(settings);
+    if (!parsed) {
+        return unexpected(parsed.error());
+    }
+    if (parsed->capture_path) {
+        std::error_code error;
+        const bool exists = std::filesystem::exists(*parsed->capture_path, error);
+        if (error || exists) {
+            return unexpected("Choose a new capture file path; an existing capture will not be overwritten.");
+        }
+    }
+    options = move(*parsed);
+    options.play_log = log;
+    const auto listen_address = options.listen.address().to_string();
+    const auto listen_host = options.listen.address().is_v6() ? '[' + listen_address + ']' : listen_address;
+    connection_status = {};
+    connection_status.state = ProxyConnectionState::Starting;
+    connection_status.server = options.target_host + ':' + to_string(options.target_port);
+    connection_status.listen = listen_host + ':' + to_string(options.listen.port());
+    connection_status.message = "Resolving server address...";
+    connection_status.mode = settings.mode;
+    connection_status.agent_socket = settings.agent_socket;
+    connection_status.capture = "Off";
+    if (settings.capture_enabled) {
+        connection_status.capture = settings.capture_path;
+    }
+    const auto generation = ++startup_generation;
+    resolver = make_unique<tcp::resolver>(context);
+    startup_deadline = make_unique<steady_timer>(context);
+    startup_deadline->expires_after(ProxyTimeouts{}.connect);
+    startup_deadline->async_wait([this, generation](const error_code& error) {
+        if (!error && generation == startup_generation) {
+            stop_proxy();
+            connection_status.message = "Server address lookup timed out. Check the address and try again.";
+        }
+    });
+    resolver->async_resolve(options.target_host, to_string(options.target_port), [this, generation](const error_code& error, const tcp::resolver::results_type& targets) {
+        handle_resolved_target(error, targets, generation);
+    });
+    return {};
+}
+
+void ConnectionService::handle_resolved_target(const error_code& error, const tcp::resolver::results_type& targets, uint64_t generation) {
+    if (generation != startup_generation) {
+        return;
+    }
+    if (error || targets.empty()) {
+        stop_proxy();
+        connection_status.message = "Could not resolve the server address. Check Settings and try again.";
+        return;
+    }
+    cancel_startup();
+    try {
+        const UpstreamTarget target{options.target_host, options.target_port, targets.begin()->endpoint()};
+        finish_start(target);
+        const auto endpoint = proxy->listen_endpoint();
+        const auto address = endpoint.address().to_string();
+        connection_status.listen = (endpoint.address().is_v6() ? '[' + address + ']' : address) + ':' + to_string(endpoint.port());
+        connection_status.state = ProxyConnectionState::Listening;
+        connection_status.message = "Proxy listening. Connect Minecraft to " + connection_status.listen + '.';
+    } catch (const std::exception& failure) {
+        stop_proxy();
+        connection_status.message = "Could not start proxy: " + string(failure.what());
+    }
+}
+
+void ConnectionService::finish_start(const UpstreamTarget& target) {
+    start_capture(true);
+    start_agent();
+    start_events();
+    try {
+        proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, events, keys);
+    } catch (const system_error& error) {
+        if (error.code() == address_in_use) {
+            throw runtime_error("Local proxy port " + to_string(options.listen.port()) + " is already in use. Choose another Listen port in Settings.");
+        }
+        throw;
+    }
+    proxy->enable_history();
+    start_experiments();
+    on_started();
+    proxy->start();
+}
+
+void ConnectionService::cancel_startup() {
+    ++startup_generation;
+    if (resolver) {
+        resolver->cancel();
+        resolver.reset();
+    }
+    if (startup_deadline) {
+        try {
+            startup_deadline->cancel();
+        } catch (const system_error&) {
+        }
+        startup_deadline.reset();
+    }
+}
+
+}

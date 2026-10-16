@@ -94,8 +94,8 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush() {
     return flush_locked();
 }
 
-expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(const std::filesystem::path& path, PlayPacketCaptureOptions options) {
-    ofstream output_stream(path, std::ios::out | std::ios::trunc | std::ios::binary);
+expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(const std::filesystem::path& path, PlayPacketCaptureOptions options, bool exclusive) {
+    ofstream output_stream(path, std::ios::out | std::ios::binary | (exclusive ? std::ios::noreplace : std::ios::trunc));
     if (!output_stream) {
         return unexpected(PlayPacketCaptureError::OpenFailed);
     }

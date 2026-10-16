@@ -1,0 +1,165 @@
+#include "TestSupport.hpp"
+#include "app/ConnectionService.hpp"
+#include "codec/MinecraftFrameEncoder.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
+
+#include <boost/asio/buffer.hpp>
+#include <boost/asio/write.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+
+namespace {
+
+using boost::asio::buffer;
+using boost::asio::io_context;
+using boost::asio::ip::address_v4;
+using boost::asio::ip::tcp;
+using boost::asio::write;
+using boost::system::error_code;
+using m1tmc::ConnectionService;
+using m1tmc::HandshakeIntent;
+using m1tmc::ProxyConnectionState;
+using m1tmc::ProxySettings;
+using m1tmc::encode_handshake_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::test::require;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::filesystem::path;
+using std::string;
+using std::to_string;
+
+void wait_until(ConnectionService& service, const std::function<bool()>& done) {
+    const auto deadline = steady_clock::now() + std::chrono::seconds(3);
+    while (!done() && steady_clock::now() < deadline) {
+        service.io_context().restart();
+        service.io_context().run_for(milliseconds(10));
+    }
+
+    require(done(), "Connection service operation must complete within its test deadline.");
+}
+
+ProxySettings relay_settings(io_context& context, unsigned short target) {
+    tcp::acceptor available(context, {address_v4::loopback(), 0});
+    ProxySettings settings;
+    settings.server_address = "127.0.0.1";
+    settings.server_port = to_string(target);
+    settings.listen_port = to_string(available.local_endpoint().port());
+    settings.mode = "relay";
+    return settings;
+}
+
+void test_start_stop_and_sessions() {
+    ConnectionService service;
+    auto& context = service.io_context();
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    const auto settings = relay_settings(context, upstream.local_endpoint().port());
+
+    require(service.snapshot().state == ProxyConnectionState::Stopped, "Constructing the shared service must not listen or contact a server.");
+    require(service.begin_start(settings).has_value(), "Valid settings must begin asynchronous startup.");
+    require(service.snapshot().state == ProxyConnectionState::Starting, "Startup must expose address resolution before a listener exists.");
+    require(!service.begin_start(settings), "Duplicate starts must leave the current startup intact.");
+
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+
+    require(service.snapshot().state == ProxyConnectionState::Listening, "Successful resolution must create a listener without a terminal interface.");
+    require(service.session_snapshots().empty(), "Listening must not create an upstream session before a local client connects.");
+
+    tcp::socket client(context), peer(context);
+    bool accepted = false;
+    upstream.async_accept(peer, [&](const error_code& error) {
+        require(!error, "The local upstream fixture must accept the proxy session.");
+
+        accepted = true;
+    });
+    client.connect({address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
+    wait_until(service, [&] { return accepted && service.session_snapshots().size() == 1; });
+    const auto handshake = encode_handshake_packet({772, "original.invalid", 25565, HandshakeIntent::Status}).value();
+    const auto framed = encode_minecraft_frame(handshake).value();
+    write(client, buffer(framed));
+    wait_until(service, [&] { return service.session_snapshots().front().client_bytes > 0; });
+
+    require(service.session_snapshots().front().protocol == 772, "Live snapshots must expose the protocol reported by Minecraft.");
+
+    service.stop_proxy();
+
+    require(service.snapshot().state == ProxyConnectionState::Stopped && service.session_snapshots().empty(), "Stop must close all sessions and clear the listener state.");
+
+    tcp::acceptor reused(context, {address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
+    reused.close();
+    service.stop_proxy();
+
+    require(service.begin_start(settings).has_value(), "A stopped service must support restarting in the same process.");
+
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+
+    require(service.snapshot().state == ProxyConnectionState::Listening, "Restart must not be affected by callbacks from the previous listener.");
+}
+
+void test_errors_and_cancelled_startup() {
+    ConnectionService service;
+    auto& context = service.io_context();
+    tcp::acceptor occupied(context, {address_v4::loopback(), 0});
+    auto settings = relay_settings(context, occupied.local_endpoint().port());
+    auto invalid = settings;
+    invalid.server_address.clear();
+
+    require(!service.begin_start(invalid) && service.snapshot().state == ProxyConnectionState::Stopped, "Validation errors must not start networking.");
+    require(service.begin_start(settings).has_value(), "Cancellation fixture must begin startup.");
+
+    service.stop_proxy();
+    context.restart();
+    context.run_for(milliseconds(30));
+
+    require(service.snapshot().state == ProxyConnectionState::Stopped, "Cancelled DNS callbacks must not resurrect a stopped proxy.");
+
+    settings.listen_port = to_string(occupied.local_endpoint().port());
+
+    require(service.begin_start(settings).has_value(), "Occupied ports must be reported by asynchronous startup.");
+
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+
+    require(service.snapshot().state == ProxyConnectionState::Stopped && service.snapshot().message.contains("already in use"), "Listener failures must leave the service stopped with an actionable error.");
+}
+
+void test_capture_cannot_be_overwritten() {
+    ConnectionService service;
+    auto settings = relay_settings(service.io_context(), 25565);
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-service-" + to_string(steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(directory);
+    struct Cleanup {
+        path directory;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+        }
+    } cleanup{directory};
+    const auto file = directory / "capture.jsonl";
+    settings.capture_enabled = true;
+    settings.capture_path = file.string();
+
+    require(service.begin_start(settings).has_value(), "A new capture path must be accepted before resolution.");
+
+    {
+        std::ofstream output(file);
+        output << "keep this file";
+    }
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    std::ifstream input(file);
+    const string contents{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+
+    require(service.snapshot().state == ProxyConnectionState::Stopped && contents == "keep this file", "A capture created during DNS resolution must never be truncated.");
+    require(!service.begin_start(settings), "An existing capture must also be rejected before starting DNS.");
+}
+
+}
+
+int main() {
+    test_start_stop_and_sessions();
+    test_errors_and_cancelled_startup();
+    test_capture_cannot_be_overwritten();
+}
