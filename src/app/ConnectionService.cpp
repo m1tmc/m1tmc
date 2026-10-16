@@ -103,6 +103,10 @@ EntityHistorySnapshot ConnectionService::entity_history_snapshot(uint64_t number
     return proxy ? proxy->entity_history_snapshot(number, id, generation) : EntityHistorySnapshot{};
 }
 
+optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t number) const {
+    return proxy ? proxy->entity_alias_server(number) : std::nullopt;
+}
+
 expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source) {
     if (!proxy || !experiment) {
         return unexpected("Start the proxy before running a script.");

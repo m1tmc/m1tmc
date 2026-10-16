@@ -105,6 +105,7 @@ void test_start_stop_and_sessions() {
 
     require(service.snapshot().state == ProxyConnectionState::Listening, "Successful resolution must create a listener without a terminal interface.");
     require(service.session_snapshots().empty(), "Listening must not create an upstream session before a local client connects.");
+    require(!service.entity_alias_server(1), "A listener without a session must not fabricate an alias scope.");
 
     tcp::socket client(context), peer(context);
     bool accepted = false;
@@ -115,6 +116,9 @@ void test_start_stop_and_sessions() {
     });
     client.connect({address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
     wait_until(service, [&] { return accepted && service.session_snapshots().size() == 1; });
+    const auto alias_server = service.entity_alias_server(1);
+    require(alias_server && alias_server->host == settings.server_address && to_string(alias_server->port) == settings.server_port && !service.entity_alias_server(99),
+        "Alias scope must come from the actual active session's upstream target, and missing sessions must have no scope.");
     require(!service.interception_snapshot(1).ready && service.interception_command(1, {m1tmc::InterceptionAction::Arm}).contains("encrypted Play"),
         "The shared service must preserve interception restrictions for a relay connection.");
     require(!service.start_script(1, "send c2s 0x34 0000") && !service.script_snapshot().run_id,
@@ -130,6 +134,7 @@ void test_start_stop_and_sessions() {
     service.stop_proxy();
 
     require(service.snapshot().state == ProxyConnectionState::Stopped && service.session_snapshots().empty(), "Stop must close all sessions and clear the listener state.");
+    require(!service.entity_alias_server(1), "A stopped service must not assign its prior server to a new alias request.");
 
     tcp::acceptor reused(context, {address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
     reused.close();

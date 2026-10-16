@@ -24,11 +24,22 @@ struct CaptureIndexEntry {
     CaptureObservation observation() const { return {context, identifier, payload_size, event, has_payload, outcome, written}; }
 };
 
+class CaptureIndexReader {
+public:
+    std::expected<CaptureRecord, std::string> load(const CaptureIndexEntry& entry);
+
+private:
+    friend class CaptureIndex;
+    explicit CaptureIndexReader(const std::filesystem::path& path);
+    std::ifstream input;
+};
+
 class CaptureIndex {
 public:
     explicit CaptureIndex(std::filesystem::path path, std::size_t maximum_records = 250000);
     std::expected<void, std::string> open(std::stop_token cancellation = {});
     std::expected<CaptureRecord, std::string> load(std::size_t index);
+    std::expected<CaptureIndexReader, std::string> reader() const;
     const std::vector<CaptureIndexEntry>& entries() const { return records; }
     const std::vector<std::string>& sessions() const { return session_ids; }
     const CaptureReadStats& stats() const { return read_stats; }

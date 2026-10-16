@@ -320,16 +320,48 @@ bool matches_entity(const EntityRecord& entity, EntitySearch search, string_view
 
 string_view entity_state_name(EntityState state) {
     switch (state) {
-        case EntityState::ReferenceOnly: return "reference_only";
-        case EntityState::Spawned: return "spawned";
-        case EntityState::Removed: return "removed";
-        case EntityState::Superseded: return "superseded";
-        case EntityState::WorldReset: return "world_reset";
+        case EntityState::ReferenceOnly:
+            return "reference_only";
+        case EntityState::Spawned:
+            return "spawned";
+        case EntityState::Removed:
+            return "removed";
+        case EntityState::Superseded:
+            return "superseded";
+        case EntityState::WorldReset:
+            return "world_reset";
+        case EntityState::EvidenceGap:
+            return "evidence_gap";
     }
     return "unknown";
 }
 
 EntityTracker::EntityTracker(EntityTrackerLimits limits) : limits(limits) {}
+
+void EntityTracker::record_gap(uint64_t sequence, string_view reason) {
+    ++counters.skipped_packets;
+    for (auto& [generation, entity] : entities) {
+        if (!is_open(entity.state)) {
+            continue;
+        }
+        entity.state = EntityState::EvidenceGap;
+        entity.position_issue = "Capture evidence gap before #" + to_string(sequence) + ": " + string(reason.substr(0, 160));
+        entity.observation_gaps["capture"] = sequence;
+        for (auto& [name, observation] : entity.observations) {
+            observation.stale = true;
+        }
+        if (entity.skin) {
+            entity.skin->stale = true;
+        }
+    }
+    current.clear();
+    profiles.clear();
+    profile_order.clear();
+    local_id.reset();
+    local_uuid.reset();
+    local_name.reset();
+    ++world;
+}
 
 void EntityTracker::set_local_profile(string name, const std::array<byte, 16>& uuid) {
     if (name.empty() || name.size() > MAXIMUM_PROFILE_NAME_BYTES) {

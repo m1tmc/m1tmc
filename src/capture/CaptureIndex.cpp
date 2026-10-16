@@ -61,6 +61,25 @@ CaptureIndexEntry make_index_entry(const CaptureRecord& record, const CaptureRec
     return entry;
 }
 
+expected<CaptureRecord, string> load_indexed_record(std::istream& input, const CaptureIndexEntry& entry) {
+    const auto& location = entry.location;
+    if (location.length > CAPTURE_LINE_LIMIT + 1
+        || location.offset > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max())) {
+        return unexpected("Record offset or length is invalid");
+    }
+    input.clear();
+    input.seekg(static_cast<std::streamoff>(location.offset));
+    string bytes(static_cast<size_t>(location.length), '\0');
+    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!input || capture_fingerprint(bytes) != location.fingerprint) {
+        return unexpected("Capture changed or could not be read; reload it before browsing further.");
+    }
+    if (!bytes.empty() && bytes.back() == '\n') {
+        bytes.pop_back();
+    }
+    return parse_capture_record(bytes);
+}
+
 }
 
 CaptureIndex::CaptureIndex(std::filesystem::path path, size_t maximum_records)
@@ -134,22 +153,25 @@ expected<CaptureRecord, string> CaptureIndex::load(size_t index) {
     if (index >= records.size()) {
         return unexpected("No record selected");
     }
-    const auto& location = records[index].location;
-    if (location.length > CAPTURE_LINE_LIMIT + 1
-        || location.offset > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max())) {
-        return unexpected("Record offset or length is invalid");
+    return load_indexed_record(input, records[index]);
+}
+
+CaptureIndexReader::CaptureIndexReader(const std::filesystem::path& path) : input(path, std::ios::binary) {}
+
+expected<CaptureRecord, string> CaptureIndexReader::load(const CaptureIndexEntry& entry) {
+    return load_indexed_record(input, entry);
+}
+
+expected<CaptureIndexReader, string> CaptureIndex::reader() const {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) {
+        return unexpected("Capture source is no longer a readable regular file. Reload the capture.");
     }
-    input.clear();
-    input.seekg(static_cast<std::streamoff>(location.offset));
-    string bytes(static_cast<size_t>(location.length), '\0');
-    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!input || capture_fingerprint(bytes) != location.fingerprint) {
-        return unexpected("Capture changed or could not be read; reload it before browsing further.");
+    CaptureIndexReader result(path);
+    if (!result.input) {
+        return unexpected("Capture source could not be opened for reconstruction. Reload the capture.");
     }
-    if (!bytes.empty() && bytes.back() == '\n') {
-        bytes.pop_back();
-    }
-    return parse_capture_record(bytes);
+    return result;
 }
 
 }

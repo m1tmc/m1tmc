@@ -128,6 +128,7 @@ add_library(m1tmc_research STATIC
 target_link_libraries(m1tmc_research PUBLIC m1tmc_events)
 
 add_library(m1tmc_workbench STATIC
+    src/capture/CaptureEntities.cpp
     src/control/DraftWorkspace.cpp
     src/control/EntityAliases.cpp
     src/control/ExperimentFlow.cpp
@@ -279,6 +280,7 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     m1tmc_add_test(packet_interception_tests tests/PacketInterceptionTests.cpp m1tmc_workbench)
     m1tmc_add_test(tui_interception_tests tests/TuiInterceptionTests.cpp m1tmc_ui)
     m1tmc_add_test(capture_reader_tests tests/CaptureReaderTests.cpp m1tmc_workbench)
+    m1tmc_add_test(capture_entity_tests tests/CaptureEntityTests.cpp m1tmc_workbench)
     m1tmc_add_test(capture_browser_tests tests/CaptureBrowserTests.cpp m1tmc_ui)
     m1tmc_add_test(entity_browser_tests tests/TuiEntitiesTests.cpp m1tmc_ui)
     m1tmc_add_test(entity_packet_tests tests/TuiEntityPacketTests.cpp m1tmc_ui)

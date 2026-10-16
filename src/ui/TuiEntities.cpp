@@ -60,7 +60,7 @@ void position_lines(vector<string>& lines, const optional<EntityPosition>& posit
         lines.push_back(output.str());
     }
     string status = "Position: last observed";
-    if (state == EntityState::Removed || state == EntityState::Superseded || state == EntityState::WorldReset) {
+    if (state == EntityState::Removed || state == EntityState::Superseded || state == EntityState::WorldReset || state == EntityState::EvidenceGap) {
         status = string(position ? "Position: stale; lifetime " : "Position: unknown; lifetime ") + string(entity_state_name(state));
     } else if (!issue.empty()) {
         status = "Position: " + string(position ? "stale; " : "unknown; ") + string(issue);
@@ -87,7 +87,7 @@ void observation_lines(vector<string>& lines, const EntityRecord& entity, bool p
             return;
         }
         const auto& value = found->second;
-        const bool closed = entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset;
+        const bool closed = entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || entity.state == EntityState::EvidenceGap;
         lines.push_back(key + ": " + value.value + (closed || value.stale ? " [stale]" : "") + (paused ? " [snapshot]" : ""));
         lines.push_back("  " + value.packet_name + " @ sequence " + to_string(value.sequence) + " | " + elapsed(value.elapsed_us));
     };
@@ -741,7 +741,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         for (const auto& entity : entities.entries) {
             const auto label = alias(entity);
             string row = to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + (label ? *label + " [local] | " : "") + entity_label(entity);
-            if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || !entity.position_issue.empty()) {
+            if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || entity.state == EntityState::EvidenceGap || !entity.position_issue.empty()) {
                 row += entity.position ? " [stale]" : " [position unknown]";
             }
             page.primary.lines.push_back(move(row));
