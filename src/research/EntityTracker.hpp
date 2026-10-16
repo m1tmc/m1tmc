@@ -37,6 +37,15 @@ struct EntityPosition {
 };
 
 inline constexpr std::size_t MAXIMUM_ENTITY_OBSERVATIONS = 64;
+inline constexpr std::size_t MAXIMUM_ENTITY_TEXTURE_BYTES = 4096;
+
+struct EntitySkin {
+    std::string value;
+    std::uint64_t sequence = 0;
+    bool stale = false;
+    std::string issue;
+    bool operator==(const EntitySkin&) const = default;
+};
 
 struct EntityObservation {
     std::string value;
@@ -68,6 +77,7 @@ struct EntityRecord {
     std::map<std::string, EntityObservation> observations;
     std::map<std::string, std::uint64_t> observation_gaps;
     std::uint64_t omitted_observations = 0;
+    std::optional<EntitySkin> skin;
 };
 
 struct EntityHistoryEntry {
@@ -138,6 +148,7 @@ private:
     struct Profile {
         std::string name;
         std::uint64_t sequence = 0;
+        std::optional<EntitySkin> skin;
     };
 
     EntityRecord* find_current(std::int32_t id);
@@ -145,7 +156,8 @@ private:
     EntityRecord* reference(std::int32_t id, const PlayPacketEvent& event);
     void append(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, std::string action, std::string detail);
     void apply_profile(EntityRecord& entity);
-    void remember_profile(const std::string& uuid, const std::string& name, const PlayPacketEvent& event);
+    void remember_profile(const std::string& uuid, const std::string& name, const std::optional<EntitySkin>& skin, const PlayPacketEvent& event);
+    void invalidate_skins();
     void reset_world(const PlayPacketEvent& event, std::string_view packet_name);
     void record_partial_reference(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet);

@@ -766,6 +766,59 @@ void test_relationships_and_snapshot_limits() {
     require(history.matching_events > 40 && history.entries.size() == 40, "History must disclose the full event count and return the newest forty events.");
 }
 
+void test_observed_skin_properties() {
+    const auto profile = [](uint64_t sequence, const vector<string>& values) {
+        vector<byte> data{byte{1}, byte{1}};
+        const auto identifier = uuid(5);
+        data.insert(data.end(), identifier.begin(), identifier.end());
+        text(data, "SkinOwner");
+        varint(data, static_cast<int32_t>(values.size()));
+        for (const auto& value : values) {
+            text(data, "textures");
+            text(data, value);
+            data.push_back(byte{0});
+        }
+        return packet(sequence, "player_info", data);
+    };
+    EntityTracker tracker;
+    tracker.record(profile(1, {"observed-base64-property"}));
+    tracker.record(spawn(2, 42, 5));
+    tracker.record(spawn(3, 43, 6));
+
+    require(current(tracker, 42).skin && current(tracker, 42).skin->value == "observed-base64-property" && current(tracker, 42).skin->sequence == 1,
+        "An observed profile texture must bind by UUID even when the profile arrives before spawning.");
+    require(!current(tracker, 43).skin, "A different UUID must never inherit a cached texture property.");
+
+    auto truncated = profile(4, {"replacement"});
+    truncated.original.payload.pop_back();
+    tracker.record(truncated);
+
+    require(current(tracker, 42).skin->stale && current(tracker, 42).skin->value == "observed-base64-property",
+        "A skipped profile update must retain prior texture data only as stale evidence.");
+
+    tracker.record(profile(5, {"new-property"}));
+
+    require(!current(tracker, 42).skin->stale && current(tracker, 42).skin->value == "new-property", "A complete profile update must replace prior texture evidence.");
+
+    tracker.record(profile(6, {}));
+
+    require(!current(tracker, 42).skin, "An explicit profile without textures must clear prior texture evidence.");
+
+    tracker.record(profile(7, {string(m1tmc::MAXIMUM_ENTITY_TEXTURE_BYTES + 1, 'A')}));
+
+    require(current(tracker, 42).skin->value.empty() && !current(tracker, 42).skin->issue.empty(), "Oversized properties must expose an issue without retaining the oversized value or an older skin.");
+
+    tracker.record(profile(8, {"first", "second"}));
+
+    require(current(tracker, 42).skin->value.empty() && current(tracker, 42).skin->issue.find("Duplicate") != string::npos,
+        "Ambiguous duplicate texture properties must not select an arbitrary skin.");
+
+    tracker.record(profile(9, {"final"}));
+    tracker.record(spawn(10, 42, 6));
+
+    require(!current(tracker, 42).skin && tracker.history(42).lifetimes.back().skin->value == "final", "A reused entity ID must retain the old lifetime separately without transferring its skin.");
+}
+
 void test_bounds() {
     EntityTracker tracker(EntityTrackerLimits{2, 2, 3, 1024});
     tracker.record(profiles(1, {{1, "Alice"}, {2, "Bob"}, {3, "Charlie"}}));
@@ -807,6 +860,7 @@ int main() {
         test_source_policy_and_validation();
         test_versioned_profiles_and_spawns();
         test_bounds();
+        test_observed_skin_properties();
         test_relationships_and_snapshot_limits();
         std::cout << "Entity tracker tests passed.\n";
     } catch (const std::exception& error) {

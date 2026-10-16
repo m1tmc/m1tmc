@@ -92,7 +92,7 @@ optional<double> coordinate(const PacketField* field, const vector<byte>& payloa
     return std::isfinite(value) ? optional<double>{value} : optional<double>{};
 }
 
-optional<string> read_profile_name(const PacketField* field, const vector<byte>& payload) {
+optional<string> read_profile_name(const PacketField* field, const vector<byte>& payload, size_t maximum = MAXIMUM_PROFILE_NAME_BYTES) {
     if (!field || !field->encoding || field->encoding->kind != "string") {
         return {};
     }
@@ -106,7 +106,7 @@ optional<string> read_profile_name(const PacketField* field, const vector<byte>&
         if (part & 0x80) {
             continue;
         }
-        if (length == 0 || length > MAXIMUM_PROFILE_NAME_BYTES || length != field->length - prefix - 1) {
+        if (length == 0 || length > maximum || length != field->length - prefix - 1) {
             return {};
         }
         string result;
@@ -116,6 +116,25 @@ optional<string> read_profile_name(const PacketField* field, const vector<byte>&
         return result;
     }
     return {};
+}
+
+optional<EntitySkin> read_skin(const vector<PacketField>& fields, const vector<byte>& payload, uint64_t sequence) {
+    const auto* properties = find_field(fields, "properties");
+    if (!properties) {
+        return {};
+    }
+    optional<EntitySkin> result;
+    for (const auto& property : properties->children) {
+        if (!property.name.starts_with('[') || read_profile_name(find_field(property.children, "name"), payload) != "textures") {
+            continue;
+        }
+        if (result) {
+            return EntitySkin{{}, sequence, false, "Duplicate texture properties"};
+        }
+        const auto value = read_profile_name(find_field(property.children, "value"), payload, MAXIMUM_ENTITY_TEXTURE_BYTES);
+        result = EntitySkin{value.value_or(""), sequence, false, value ? "" : "Texture property unavailable or exceeds 4096 bytes"};
+    }
+    return result;
 }
 
 string summarize_packet(const StructuredPacket& packet) {
@@ -408,6 +427,7 @@ void EntityTracker::apply_profile(EntityRecord& entity) {
         entity.name = found->second.name;
         entity.name_source = "player_info";
         entity.name_sequence = found->second.sequence;
+        entity.skin = found->second.skin;
     } else if (entity.local_player && local_uuid == entity.uuid && local_name) {
         entity.name = local_name;
         entity.name_source = "client_login";
@@ -415,7 +435,7 @@ void EntityTracker::apply_profile(EntityRecord& entity) {
     }
 }
 
-void EntityTracker::remember_profile(const string& uuid, const string& name, const PlayPacketEvent& event) {
+void EntityTracker::remember_profile(const string& uuid, const string& name, const optional<EntitySkin>& skin, const PlayPacketEvent& event) {
     if (limits.profiles > 0) {
         if (!profiles.contains(uuid)) {
             while (profiles.size() >= limits.profiles) {
@@ -425,7 +445,7 @@ void EntityTracker::remember_profile(const string& uuid, const string& name, con
             }
             profile_order.push_back(uuid);
         }
-        profiles[uuid] = {name, event.sequence};
+        profiles[uuid] = {name, event.sequence, skin};
     }
     for (auto& [generation, entity] : entities) {
         if (!is_open(entity.state) || entity.uuid != uuid) {
@@ -434,7 +454,21 @@ void EntityTracker::remember_profile(const string& uuid, const string& name, con
         entity.name = name;
         entity.name_source = "player_info";
         entity.name_sequence = event.sequence;
+        entity.skin = skin;
         append(entity, event, "player_info", "profile", "UUID matched profile name");
+    }
+}
+
+void EntityTracker::invalidate_skins() {
+    for (auto& [uuid, profile] : profiles) {
+        if (profile.skin) {
+            profile.skin->stale = true;
+        }
+    }
+    for (auto& [generation, entity] : entities) {
+        if (is_open(entity.state) && entity.skin) {
+            entity.skin->stale = true;
+        }
     }
 }
 
@@ -493,9 +527,10 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
     const PacketField* data = find_field(packet.fields, "data");
     if (!data) {
         ++counters.skipped_packets;
+        invalidate_skins();
         return;
     }
-    vector<std::pair<string, string>> updates;
+    vector<std::pair<string, Profile>> updates;
     for (const PacketField& item : data->children) {
         if (!item.name.starts_with('[')) {
             continue;
@@ -505,12 +540,13 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
         const auto name = read_profile_name(find_field(profile ? profile->children : item.children, "name"), event.original.payload);
         if (!uuid || uuid->length != 16 || !name) {
             ++counters.skipped_packets;
+            invalidate_skins();
             return;
         }
-        updates.emplace_back(uuid->value, *name);
+        updates.emplace_back(uuid->value, Profile{*name, event.sequence, read_skin(profile ? profile->children : item.children, event.original.payload, event.sequence)});
     }
-    for (const auto& [uuid, name] : updates) {
-        remember_profile(uuid, name, event);
+    for (const auto& [uuid, profile] : updates) {
+        remember_profile(uuid, profile.name, profile.skin, event);
     }
 }
 
@@ -737,6 +773,9 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     }
     if (limits.entities == 0 || event.original.payload.size() > limits.packet_bytes) {
         ++counters.skipped_packets;
+        if (*name == "player_info") {
+            invalidate_skins();
+        }
         invalidate_position(event, *name, nullptr);
         invalidate_observations(event, *name, nullptr);
         return;
@@ -745,6 +784,9 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     const auto decoded = decode_packet_structure(packet, event.original.context, ENTITY_PACKET_LIMITS);
     if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != packet.payload.size()) {
         ++counters.skipped_packets;
+        if (*name == "player_info") {
+            invalidate_skins();
+        }
         invalidate_position(event, *name, &decoded);
         invalidate_observations(event, *name, &decoded);
         record_partial_reference(event, *name, decoded);
