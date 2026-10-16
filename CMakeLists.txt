@@ -11,25 +11,30 @@ find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(ZLIB REQUIRED)
 
-find_package(ftxui 7.0.3 EXACT CONFIG QUIET)
-if(NOT ftxui_FOUND)
-    include(FetchContent)
-    if(POLICY CMP0135)
-        cmake_policy(SET CMP0135 NEW)
+option(M1TMC_BUILD_TUI "Build the Community CLI and terminal interface" ON)
+
+if(M1TMC_BUILD_TUI)
+    find_package(ftxui 7.0.3 EXACT CONFIG QUIET)
+    if(NOT ftxui_FOUND)
+        include(FetchContent)
+        if(POLICY CMP0135)
+            cmake_policy(SET CMP0135 NEW)
+        endif()
+        set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+        set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(ftxui
+            URL https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v7.0.3.tar.gz
+            URL_HASH SHA256=e7c62ffe19009759821b4f0f8df7f2a6fb83784c3a9f1477d81f56d3ee723c88
+        )
+        FetchContent_MakeAvailable(ftxui)
     endif()
-    set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-    set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(ftxui
-        URL https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v7.0.3.tar.gz
-        URL_HASH SHA256=e7c62ffe19009759821b4f0f8df7f2a6fb83784c3a9f1477d81f56d3ee723c88
-    )
-    FetchContent_MakeAvailable(ftxui)
 endif()
 
 option(M1TMC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 include(CTest)
+option(M1TMC_BUILD_TESTS "Build Community test suites" ${BUILD_TESTING})
 
 add_library(m1tmc_build_options INTERFACE)
 target_compile_definitions(m1tmc_build_options INTERFACE BOOST_ASIO_NO_DEPRECATED)
@@ -168,46 +173,51 @@ add_library(m1tmc_transport STATIC
 )
 target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
-add_library(m1tmc_ui STATIC
-    src/ui/CaptureBrowser.cpp
-    src/ui/TuiCaptureFiles.cpp
-    src/ui/TerminalLog.cpp
-    src/ui/TerminalUi.cpp
-    src/ui/TuiConnection.cpp
-    src/ui/TuiLayout.cpp
-    src/ui/TuiByteInspector.cpp
-    src/ui/TuiCampaigns.cpp
-    src/ui/TuiDocumentEditor.cpp
-    src/ui/TuiEntities.cpp
-    src/ui/TuiFingerprint.cpp
-    src/ui/TuiHelp.cpp
-    src/ui/TuiInterception.cpp
-    src/ui/TuiModel.cpp
-    src/ui/TuiMutations.cpp
-    src/ui/TuiPacketStyle.cpp
-    src/ui/TuiPreferences.cpp
-    src/ui/TuiPacketCatalog.cpp
-    src/ui/TuiRepeater.cpp
-    src/ui/TuiScripts.cpp
-    src/ui/TuiTextInput.cpp
-    src/ui/TuiWorkspace.cpp
-)
-target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
+if(M1TMC_BUILD_TUI)
+    add_library(m1tmc_ui STATIC
+        src/ui/CaptureBrowser.cpp
+        src/ui/TuiCaptureFiles.cpp
+        src/ui/TerminalLog.cpp
+        src/ui/TerminalUi.cpp
+        src/ui/TuiConnection.cpp
+        src/ui/TuiLayout.cpp
+        src/ui/TuiByteInspector.cpp
+        src/ui/TuiCampaigns.cpp
+        src/ui/TuiDocumentEditor.cpp
+        src/ui/TuiEntities.cpp
+        src/ui/TuiFingerprint.cpp
+        src/ui/TuiHelp.cpp
+        src/ui/TuiInterception.cpp
+        src/ui/TuiModel.cpp
+        src/ui/TuiMutations.cpp
+        src/ui/TuiPacketStyle.cpp
+        src/ui/TuiPreferences.cpp
+        src/ui/TuiPacketCatalog.cpp
+        src/ui/TuiRepeater.cpp
+        src/ui/TuiScripts.cpp
+        src/ui/TuiTextInput.cpp
+        src/ui/TuiWorkspace.cpp
+    )
+    target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
 
-add_library(m1tmc_app STATIC
-    src/app/PacketLogging.cpp
-    src/app/ProxyApplication.cpp
-    src/app/ProxyApplicationConnection.cpp
-    src/app/ProxyOptions.cpp
-    src/app/ProxySettings.cpp
-)
-target_link_libraries(m1tmc_app PUBLIC m1tmc_transport m1tmc_ui)
+    add_library(m1tmc_app STATIC
+        src/app/PacketLogging.cpp
+        src/app/ProxyApplication.cpp
+        src/app/ProxyApplicationConnection.cpp
+        src/app/ProxyOptions.cpp
+        src/app/ProxySettings.cpp
+    )
+    target_link_libraries(m1tmc_app PUBLIC m1tmc_transport m1tmc_ui)
 
-add_executable(m1tmc src/main.cpp)
-target_link_libraries(m1tmc PRIVATE m1tmc_app)
+    add_executable(m1tmc src/main.cpp)
+    target_link_libraries(m1tmc PRIVATE m1tmc_app)
+endif()
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     function(m1tmc_add_test name source library)
+        if(NOT TARGET ${library})
+            return()
+        endif()
         add_executable(m1tmc_${name} ${source} tests/TestSupport.hpp)
         target_link_libraries(m1tmc_${name} PRIVATE ${library})
         add_test(NAME ${name} COMMAND m1tmc_${name})
@@ -279,6 +289,10 @@ if(BUILD_TESTING)
     m1tmc_add_test(concurrent_session_tests tests/ConcurrentSessionTests.cpp m1tmc_transport)
     m1tmc_add_test(version_session_tests tests/VersionSessionTests.cpp m1tmc_transport)
 
-    set_tests_properties(play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests proxy_stream_tests packet_campaign_tests packet_campaign_analysis_tests PROPERTIES TIMEOUT 15)
+    foreach(name play_packet_event_tests agent_key_receiver_tests agent_session_tests application_tests proxy_stream_tests packet_campaign_tests packet_campaign_analysis_tests)
+        if(TEST ${name})
+            set_tests_properties(${name} PROPERTIES TIMEOUT 15)
+        endif()
+    endforeach()
     set_tests_properties(proxy_lifecycle_tests PROPERTIES TIMEOUT 30)
 endif()
