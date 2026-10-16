@@ -38,11 +38,13 @@ void test_pass_capture_and_context() {
     auto event = source.make_event(MinecraftPacket{0x7FFF, {byte{0}, byte{0x7F}, byte{0x80}, byte{0xFF}}}, SERVERBOUND);
     event.dropped_events_before = 2;
     const json record = json::parse(serialize_play_packet_event_json(event));
+
     require(record["schema_version"] == 3 && record["event"] == "play_packet_processed", "Capture must identify its schema and processing stage.");
     require(record["session_id"] == event.session_id && record["sequence"] == 1, "Capture must identify session and packet order.");
     require(record["timestamp_unix_us"] == event.timestamp_unix_us && record["elapsed_us"] == event.elapsed_us, "Capture must retain both clock values.");
     require(record["dropped_events_before"] == 2, "Capture must expose queue losses.");
-    require(record["protocol"] == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && record["state"] == "play" && record["direction"] == "client_to_server", "Capture must preserve interpretation context.");
+    require(record["protocol"] == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && record["state"] == "play" && record["direction"] == "client_to_server",
+        "Capture must preserve interpretation context.");
     require(record["original"]["id"] == 0x7FFF && record["original"]["name"].is_null(), "Unknown packet must retain its ID without a fabricated name.");
     require(record["original"]["payload_hex"] == "007f80ff" && record["original"]["payload_size"] == 4, "All binary bytes must be preserved in hexadecimal.");
     require(record["original"]["decoded"].is_null() && record["result"] == json{{"ref", "original"}}, "Opaque Pass must reference the original representation.");
@@ -63,16 +65,17 @@ void test_large_payload_and_escaped_metadata() {
     auto event = source.make_event(MinecraftPacket{0x7FFF, move(payload)}, CLIENTBOUND);
     event.session_id = "session\"\\\n";
     const json record = json::parse(serialize_play_packet_event_json(event));
+
     require(record["session_id"] == event.session_id, "Metadata must remain JSON escaped.");
     require(record["original"]["payload_hex"] == expected_hex, "Large captures must preserve every byte value.");
     require(record["result"] == json{{"ref", "original"}}, "Large Pass records must not duplicate the original payload.");
-
 }
 
 void test_known_packet_capture() {
     PlayPacketEventSource source;
     const auto event = source.make_event(MinecraftPacket{0x0A, {byte{1}, byte{1}}}, CLIENTBOUND);
     const json record = json::parse(serialize_play_packet_event_json(event));
+
     require(record["original"]["payload_hex"] == "0101" && record["result"]["ref"] == "original", "Known packets must be captured without implicit rewriting.");
     require(record["original"]["decoded"].is_null(), "Field interpretation must remain in the shared inspector rather than a second capture decoder.");
 }
@@ -81,23 +84,30 @@ void test_error_capture() {
     PlayPacketEventSource source;
     const auto malformed = source.make_event(MinecraftPacket{0x0A, {byte{4}}}, CLIENTBOUND);
     const json error = json::parse(serialize_play_packet_event_json(malformed));
+
     require(error["processing_status"] == "decode_error" && error["decode_error"] == "invalid_packet_data", "Validation errors must remain descriptive.");
-    require(error["original"]["payload_hex"] == "04" && error["result"].is_null() && error["transform"].is_null(), "Validation failure must retain evidence without claiming forwarding.");
+    require(error["original"]["payload_hex"] == "04" && error["result"].is_null() && error["transform"].is_null(),
+        "Validation failure must retain evidence without claiming forwarding.");
 }
 
 void test_compact_and_metadata_records() {
     PlayPacketEventSource source;
     auto event = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{5}}}, SERVERBOUND);
     const json metadata = json::parse(serialize_play_packet_event_json(event, CapturePayloadMode::Metadata));
+
     require(metadata["payload_mode"] == "metadata" && metadata["original"]["payload_size"] == 2, "Metadata capture must retain packet size and declare its mode.");
     require(!metadata["original"].contains("payload_hex") && !metadata["original"].contains("decoded"), "Metadata capture must omit raw payloads and typed values.");
+
     auto large = source.make_event(MinecraftPacket{0x7FFF, vector<byte>(256 * 1024, byte{0xAB})}, CLIENTBOUND);
     const auto full = serialize_play_packet_event_json(large);
     const auto compact = serialize_play_packet_event_json(large, CapturePayloadMode::Metadata);
+
     require(full.size() < 256 * 1024 * 2 + 2048, "Unchanged full capture must contain only one hex payload.");
     require(compact.size() < 2048, "Metadata capture size must not scale with payload size.");
+
     event.dropped_events_before = 3;
     const json losses = json::parse(serialize_play_packet_event_json(event, CapturePayloadMode::Full, 5));
+
     require(losses["dropped_events_before"] == 8, "Losses carried from filtered events must be preserved.");
 }
 
@@ -115,37 +125,60 @@ int main() {
     injected.replay_of = 42;
     injected.draft_id = 7;
     const json record = json::parse(serialize_play_packet_event_json(injected));
-    require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["original"]["payload_hex"] == "0300" && record["result"]["ref"] == "original", "Injected packets must be distinguishable from received traffic.");
+
+    require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["original"]["payload_hex"] == "0300" &&
+                record["result"]["ref"] == "original",
+        "Injected packets must be distinguishable from received traffic.");
+
     const auto written = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, true, "");
     const json written_record = json::parse(serialize_play_packet_event_json(written));
+
     require(written.sequence > injected.sequence && written.session_id == injected.session_id, "Delivery must have its own event sequence in the same session.");
-    require(written_record["event"] == "play_packet_delivery" && written_record["delivery_status"] == "written" && written_record["send_sequence"] == injected.sequence, "Successful writes must correlate with the original queued event.");
-    require(!written_record.contains("original") && !written_record.contains("result") && written_record["error"].is_null(), "Delivery metadata must not duplicate packet payloads or claim another packet was sent.");
+    require(written_record["event"] == "play_packet_delivery" && written_record["delivery_status"] == "written" && written_record["send_sequence"] == injected.sequence,
+        "Successful writes must correlate with the original queued event.");
+    require(!written_record.contains("original") && !written_record.contains("result") && written_record["error"].is_null(),
+        "Delivery metadata must not duplicate packet payloads or claim another packet was sent.");
+
     const auto failed = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, false, "Connection closed");
     const json failed_record = json::parse(serialize_play_packet_event_json(failed));
+
     require(failed_record["delivery_status"] == "failed" && failed_record["error"] == "Connection closed", "Failed writes must record their error.");
+
     const auto held = source.make_interception_event(SERVERBOUND, 52, 42, "held", 1, 4);
     const json held_record = json::parse(serialize_play_packet_event_json(held));
-    require(held_record["event"] == "play_packet_interception" && held_record["held_sequence"] == 42 && held_record["action"] == "held", "Interception must correlate a separate decision event with the held packet.");
-    require(held_record["buffered_frames"] == 1 && held_record["buffered_bytes"] == 4 && held_record["packet_id"] == 52 && held_record["direction"] == "client_to_server", "Interception capture must describe its selector and queue.");
-    require(!held_record.contains("original") && !held_record.contains("result") && !held_record.contains("delivery_status"), "A hold decision must not claim packet delivery or duplicate payloads.");
+
+    require(held_record["event"] == "play_packet_interception" && held_record["held_sequence"] == 42 && held_record["action"] == "held",
+        "Interception must correlate a separate decision event with the held packet.");
+    require(held_record["buffered_frames"] == 1 && held_record["buffered_bytes"] == 4 && held_record["packet_id"] == 52 && held_record["direction"] == "client_to_server",
+        "Interception capture must describe its selector and queue.");
+    require(!held_record.contains("original") && !held_record.contains("result") && !held_record.contains("delivery_status"),
+        "A hold decision must not claim packet delivery or duplicate payloads.");
+
     const auto released = source.make_interception_event(SERVERBOUND, 52, 42, "timeout_forward", 3, 24);
+
     require(released.sequence > held.sequence && released.session_id == held.session_id, "Interception decisions must retain session identity and distinct event sequences.");
 
     auto edited_forward = source.make_interception_event(SERVERBOUND, 52, 42, "forward_edited", 2, 10);
     edited_forward.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
     const json edited_full = json::parse(serialize_play_packet_event_json(edited_forward));
     const json edited_metadata = json::parse(serialize_play_packet_event_json(edited_forward, CapturePayloadMode::Metadata));
+
     require(edited_full["action"] == "forward_edited" && edited_full["replacement"]["payload_hex"] == "0008", "Capture must preserve the explicitly forwarded edited payload.");
     require(edited_metadata["replacement"]["payload_size"] == 2 && !edited_metadata["replacement"].contains("payload_hex"), "Metadata capture must still omit edited bytes.");
     require(!edited_full.contains("delivery_status"), "Forwarding decisions must not claim delivery or Minecraft acceptance.");
 
     const auto release_written = source.make_delivery_event(edited_forward.sequence, SERVERBOUND, 52, true, "", 42);
     const json release_record = json::parse(serialize_play_packet_event_json(release_written));
-    require(release_record["event"] == "play_packet_interception_delivery" && release_record["release_sequence"] == edited_forward.sequence && release_record["held_sequence"] == 42 && release_record["delivery_status"] == "written", "Interception receipt must correlate the write with both the release and held packet.");
-    require(!release_record.contains("send_sequence") && !release_record.contains("original") && !release_record.contains("replacement"), "Release receipt must not masquerade as an injection or duplicate payloads.");
+
+    require(release_record["event"] == "play_packet_interception_delivery" && release_record["release_sequence"] == edited_forward.sequence &&
+                release_record["held_sequence"] == 42 && release_record["delivery_status"] == "written",
+        "Interception receipt must correlate the write with both the release and held packet.");
+    require(!release_record.contains("send_sequence") && !release_record.contains("original") && !release_record.contains("replacement"),
+        "Release receipt must not masquerade as an injection or duplicate payloads.");
+
     const auto release_failed = source.make_delivery_event(edited_forward.sequence, SERVERBOUND, 52, false, "Operation cancelled", 42);
     const json failed_release_record = json::parse(serialize_play_packet_event_json(release_failed));
-    require(failed_release_record["delivery_status"] == "failed" && failed_release_record["error"] == "Operation cancelled", "Failed release receipts must preserve the failure reason.");
 
+    require(failed_release_record["delivery_status"] == "failed" && failed_release_record["error"] == "Operation cancelled",
+        "Failed release receipts must preserve the failure reason.");
 }

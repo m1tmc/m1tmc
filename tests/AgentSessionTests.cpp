@@ -46,7 +46,7 @@ using std::uint64_t;
 using std::vector;
 
 class SocketDirectory {
-public:
+  public:
     SocketDirectory() : directory(std::filesystem::temp_directory_path() / ("m1tmc-session-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
         require(std::filesystem::create_directory(directory), "Test socket directory must be unique.");
     }
@@ -60,7 +60,7 @@ public:
         return directory / "agent.sock";
     }
 
-private:
+  private:
     path directory;
 };
 
@@ -73,7 +73,9 @@ struct Registration {
 Registration registration(uint64_t pid, byte marker) {
     Registration result{vector<byte>(128, marker), AgentKey{pid, {}, {}}, {byte{'M'}, byte{'1'}, byte{'K'}, byte{'2'}}};
     const auto fingerprint = fingerprint_agent_secret(result.encrypted_secret);
+
     require(fingerprint.has_value(), "Registration fingerprint must be available.");
+
     result.key.fingerprint = *fingerprint;
     result.key.shared_secret.fill(marker);
     for (size_t index = 0; index < 8; ++index) {
@@ -98,21 +100,29 @@ void require_acknowledgement(stream_protocol::socket& client, byte expected) {
     array<byte, 1> response{};
     error_code error;
     const auto count = client.read_some(buffer(response), error);
+
     require(!error && count == 1 && response[0] == expected, "Agent must receive the correct registration acknowledgement.");
 }
 
 void verify_login_secret(AgentKeyStore& store, const Registration& expected) {
     const auto fingerprint = fingerprint_agent_secret(expected.encrypted_secret);
     const auto key = store.take(*fingerprint);
+
     require(key && key->process_identifier == expected.key.process_identifier && key->shared_secret == expected.key.shared_secret, "Login must consume its own registered secret.");
     require(!store.take(*fingerprint), "A registered secret must not be consumed twice.");
+
     auto encryptor = AesCfb8Cipher::create_encryptor(expected.key.shared_secret);
     auto decryptor = AesCfb8Cipher::create_decryptor(key->shared_secret);
+
     require(encryptor && decryptor, "Matched secret must initialize AES state.");
+
     const vector<byte> plaintext{byte{3}, byte{1}, byte{2}, byte{3}, byte{4}, byte{5}};
     const auto ciphertext = encryptor->process(plaintext);
+
     require(ciphertext.has_value(), "Synthetic client encryption must succeed.");
+
     const auto decoded = decryptor->process(*ciphertext);
+
     require(decoded && *decoded == plaintext, "Matched AES state must decrypt the correct client's bytes.");
 }
 
@@ -139,7 +149,9 @@ void test_overlapping_registrations() {
         require_acknowledgement(clients[index], byte{1});
     }
     const auto unknown = registration(999, byte{99});
+
     require(!store.take(unknown.key.fingerprint), "Unknown login must not steal any pending key.");
+
     for (const size_t index : {size_t{1}, size_t{2}, size_t{0}}) {
         verify_login_secret(store, registrations[index]);
     }
@@ -159,7 +171,9 @@ void test_abandoned_registration_and_capacity_recovery() {
         write(partial, buffer(abandoned.message.data(), 59));
     }
     pump(context);
+
     require(!store.take(abandoned.key.fingerprint), "Disconnect before completing registration must not store a key.");
+
     {
         stream_protocol::socket client(context);
         client.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -173,14 +187,18 @@ void test_abandoned_registration_and_capacity_recovery() {
     write(rejected, buffer(next.message));
     pump(context);
     require_acknowledgement(rejected, byte{0});
+
     require(!store.take(next.key.fingerprint), "Rejected registration must not enter the key store.");
+
     now += milliseconds(100);
     stream_protocol::socket retried(context);
     retried.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(retried, buffer(next.message));
     pump(context);
     require_acknowledgement(retried, byte{1});
+
     require(!store.take(abandoned.key.fingerprint), "An abandoned login must expire before reuse.");
+
     verify_login_secret(store, next);
 }
 
@@ -205,10 +223,14 @@ void test_retry_acknowledgements_and_clear() {
     auto conflict = original;
     conflict.message.back() = byte{99};
     exchange(conflict, byte{0});
+
     require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(100), "Acknowledged retries must not extend retention of an unused login key.");
+
     receiver.stop();
     store.clear();
+
     require(!store.take(original.key.fingerprint), "Proxy shutdown must make an accepted but unused key unavailable.");
+
     AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey key) { return store.store(move(key)); });
     replacement.start();
     exchange(original, byte{1});
@@ -226,15 +248,19 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     old_client.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(old_client, buffer(previous.message));
     context.restart();
+
     require(context.run_one() == 1, "Receiver must accept the connection.");
     require(context.run_one() == 1, "Receiver must read the registration before acknowledgement completion.");
+
     old_receiver.reset();
     AgentKeyStore fresh_store;
     AgentKeyReceiver fresh_receiver(context, directory.socket_path(), [&](AgentKey key) { return fresh_store.store(move(key)); });
     fresh_receiver.start();
     pump(context);
+
     require(!fresh_store.take(previous.key.fingerprint), "Restarted proxy must not inherit the previous store's registration.");
     require(std::filesystem::exists(directory.socket_path()), "Cancelled callbacks must not remove the replacement socket.");
+
     const auto current = registration(100, byte{2});
     stream_protocol::socket current_client(context);
     current_client.connect(stream_protocol::endpoint(directory.socket_path().string()));

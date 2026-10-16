@@ -47,15 +47,19 @@ void test_writer_writes_json_lines() {
     const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-play-packet-capture-writer-test.jsonl";
     std::filesystem::remove(capture_path);
     auto writer = create_play_packet_capture_writer(capture_path);
+
     require(writer.has_value(), "Capture writer should open a writable file.");
+
     PlayPacketEventSource source;
     const auto first_observation = source.make_event(MinecraftPacket{0x2B, {byte{0x01}}}, CLIENTBOUND);
     const auto second_observation = source.make_event(MinecraftPacket{0x1F, {byte{0x02}, byte{0x03}}}, SERVERBOUND);
+
     require((*writer)->write(first_observation).has_value(), "First capture record should be written.");
     require((*writer)->write(second_observation).has_value(), "Second capture record should be written.");
 
     require((*writer)->flush().has_value(), "Capture flush should make buffered records readable.");
     require((*writer)->flush().has_value(), "Repeated capture flush should succeed.");
+
     ifstream capture_file(capture_path);
 
     string first_line;
@@ -82,9 +86,12 @@ void test_writer_reports_stream_failures() {
     PlayPacketEventSource source;
     const auto event = source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND);
     const auto written = writer.write(event);
+
     require(!written && written.error() == PlayPacketCaptureError::WriteFailed, "Failed writes must be reported.");
     require(writer.status().state == m1tmc::CaptureState::Failed, "Capture status must retain stream failures.");
+
     const auto flushed = writer.flush();
+
     require(!flushed && flushed.error() == PlayPacketCaptureError::WriteFailed, "Failed flushes must be reported.");
 }
 
@@ -92,30 +99,40 @@ void test_writer_rejects_unopenable_path() {
     const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-nonexistent-directory" / "capture.jsonl";
     std::filesystem::remove_all(capture_path.parent_path());
     const auto writer = create_play_packet_capture_writer(capture_path);
+
     require(!writer.has_value(), "Capture writer should reject an unopenable path.");
     require(writer.error() == PlayPacketCaptureError::OpenFailed, "Unopenable path should report OpenFailed.");
 }
 
 void test_capture_options() {
     PlayPacketCaptureOptions options;
+
     require(options.maximum_bytes == 64 * 1024 * 1024, "Capture must have a bounded default size.");
-    require(apply_capture_option(options, "--capture-packets", "0x34,10,0X34").has_value() && options.packet_ids.size() == 2, "Packet filters must parse decimal and hexadecimal IDs and remove duplicates.");
+    require(apply_capture_option(options, "--capture-packets", "0x34,10,0X34").has_value() && options.packet_ids.size() == 2,
+        "Packet filters must parse decimal and hexadecimal IDs and remove duplicates.");
     require(apply_capture_option(options, "--capture-direction", "c2s").has_value(), "Clientbound/serverbound filters must parse.");
     require(apply_capture_option(options, "--capture-payload", "metadata").has_value() && options.payload_mode == CapturePayloadMode::Metadata, "Metadata option must parse.");
     require(apply_capture_option(options, "--capture-max-bytes", "0").has_value() && options.maximum_bytes == 0, "Zero must explicitly disable the file limit.");
+
     for (const auto* invalid : {"", "0x", "1,", ",1", "1,,2", "-1", "0x80000000", "2147483648", "1,gg"}) {
-        require(!apply_capture_option(options, "--capture-packets", invalid) && options.packet_ids.size() == 2, "Invalid packet lists must be rejected without partial configuration changes.");
+        require(!apply_capture_option(options, "--capture-packets", invalid) && options.packet_ids.size() == 2,
+            "Invalid packet lists must be rejected without partial configuration changes.");
     }
     for (const auto* invalid : {"", "-1", "+1", "1MB", "18446744073709551616"}) {
         require(!apply_capture_option(options, "--capture-max-bytes", invalid), "Invalid byte limits must be rejected.");
     }
+
     require(!apply_capture_option(options, "--capture-direction", "up") && !apply_capture_option(options, "--capture-payload", "hex"), "Invalid capture modes must be rejected.");
     require(!apply_capture_option(options, "--capture-typo", "1"), "Unknown capture options must be rejected.");
+
     PlayPacketEventSource source;
     const auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{2}}}, SERVERBOUND);
     const auto opposite = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND);
+
     require(matches_capture_filter(selected, options) && !matches_capture_filter(opposite, options), "Direction and ID filters must combine with AND semantics.");
+
     const auto delivery = source.make_delivery_event(selected.sequence, SERVERBOUND, 0x34, true, "");
+
     require(matches_capture_filter(delivery, options), "Delivery events must follow the same filter as their injection.");
     require(apply_capture_option(options, "--capture-packets", "all").has_value(), "All packet IDs should be accepted.");
     require(apply_capture_option(options, "--capture-direction", "both").has_value(), "Both directions should be accepted.");
@@ -129,31 +146,49 @@ void test_filtering_and_metadata_output() {
     options.packet_ids = {0x34};
     options.payload_mode = CapturePayloadMode::Metadata;
     auto writer = create_play_packet_capture_writer(capture_path, options);
+
     require(writer.has_value(), "Filtered capture should open.");
+
     PlayPacketEventSource source;
     auto excluded = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND);
     excluded.dropped_events_before = 5;
+
     require((*writer)->write(excluded).has_value(), "Excluded events must not be write errors.");
+
     const auto wrong_id = source.make_event(MinecraftPacket{0x7FFF, {}}, SERVERBOUND);
+
     require((*writer)->write(wrong_id).has_value(), "Nonmatching IDs should be skipped.");
+
     auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{5}}}, SERVERBOUND);
     selected.injected = true;
     selected.dropped_events_before = 2;
+
     require((*writer)->write(selected).has_value(), "Matching injection should be captured.");
+
     const auto completion = source.make_delivery_event(selected.sequence, SERVERBOUND, 0x34, true, "");
+
     require((*writer)->write(completion).has_value() && (*writer)->flush().has_value(), "Matching completion should be captured.");
+
     const auto status = (*writer)->status();
-    require(status.state == m1tmc::CaptureState::Active && status.records == 2 && status.filtered == 2 && status.bytes > 0, "Capture status must report active records, filtered events and accepted bytes.");
+
+    require(status.state == m1tmc::CaptureState::Active && status.records == 2 && status.filtered == 2 && status.bytes > 0,
+        "Capture status must report active records, filtered events and accepted bytes.");
+
     ifstream input(capture_path);
     string line;
     std::getline(input, line);
     const json packet = json::parse(line);
+
     require(packet["sequence"] == selected.sequence && packet["dropped_events_before"] == 7, "Filtering must retain selected sequence and preserve queue loss markers.");
     require(packet["payload_mode"] == "metadata" && !packet["original"].contains("payload_hex"), "Writer must apply metadata mode.");
+
     std::getline(input, line);
     const json delivered = json::parse(line);
-    require(delivered["event"] == "play_packet_delivery" && delivered["send_sequence"] == selected.sequence && delivered["dropped_events_before"] == 0, "Completion must correlate and not repeat prior loss markers.");
+
+    require(delivered["event"] == "play_packet_delivery" && delivered["send_sequence"] == selected.sequence && delivered["dropped_events_before"] == 0,
+        "Completion must correlate and not repeat prior loss markers.");
     require(!std::getline(input, line), "Only the selected injection and completion should be written.");
+
     input.close();
     writer->reset();
     std::filesystem::remove(capture_path);
@@ -167,26 +202,37 @@ void test_file_limit() {
     PlayPacketCaptureOptions options;
     options.maximum_bytes = record.size() + 1;
     auto writer = create_play_packet_capture_writer(capture_path, options);
+
     require(writer && (*writer)->write(event), "A record exactly filling the limit, including newline, must fit.");
+
     const auto stopped = (*writer)->write(event);
+
     require(!stopped && stopped.error() == PlayPacketCaptureError::SizeLimitReached, "Next record must stop capture before exceeding the budget.");
     require(std::filesystem::file_size(capture_path) == options.maximum_bytes, "Size-limit stop must flush the complete prefix without exceeding the limit.");
-    require((*writer)->status().state == m1tmc::CaptureState::LimitReached && (*writer)->status().records == 1 && (*writer)->status().bytes == options.maximum_bytes, "Capture status must preserve its stopped state and exact completed prefix.");
+    require((*writer)->status().state == m1tmc::CaptureState::LimitReached && (*writer)->status().records == 1 && (*writer)->status().bytes == options.maximum_bytes,
+        "Capture status must preserve its stopped state and exact completed prefix.");
     require(!(*writer)->write(event), "A stopped capture must not resume writing smaller records.");
+
     ifstream input(capture_path);
     string line;
     std::getline(input, line);
+
     require(line == record && !std::getline(input, line), "Limit must preserve valid JSONL without a partial final record.");
+
     input.close();
     writer->reset();
     options.maximum_bytes = record.size();
     writer = create_play_packet_capture_writer(capture_path, options);
+
     require(writer && !(*writer)->write(event) && std::filesystem::file_size(capture_path) == 0, "An oversized first record must leave an empty file.");
+
     writer->reset();
     options.maximum_bytes = 0;
     writer = create_play_packet_capture_writer(capture_path, options);
+
     require(writer && (*writer)->write(event) && (*writer)->write(event) && (*writer)->flush(), "Explicit unlimited mode must allow multiple records.");
     require(std::filesystem::file_size(capture_path) == 2 * (record.size() + 1), "Unlimited mode must preserve complete records.");
+
     writer->reset();
     std::filesystem::remove(capture_path);
 }
@@ -199,7 +245,9 @@ void test_concurrent_file_limit() {
     PlayPacketCaptureOptions options;
     options.maximum_bytes = 17 * (record.size() + 1);
     auto opened = create_play_packet_capture_writer(capture_path, options);
+
     require(opened.has_value(), "Concurrent capture fixture must open.");
+
     std::atomic<unsigned int> accepted{0};
     std::atomic<unsigned int> limited{0};
     std::atomic<unsigned int> failed{0};
@@ -221,19 +269,26 @@ void test_concurrent_file_limit() {
     for (auto& thread : threads) {
         thread.join();
     }
+
     require(accepted == 17 && limited == 47 && failed == 0, "Concurrent writes must consume the file budget exactly once per complete record.");
     require((*opened)->flush().has_value(), "The completed prefix must remain flushable after the limit.");
+
     const auto status = (*opened)->status();
-    require(status.state == m1tmc::CaptureState::LimitReached && status.records == 17
-        && status.bytes == options.maximum_bytes, "Published status must retain the exact accepted prefix.");
+
+    require(status.state == m1tmc::CaptureState::LimitReached && status.records == 17 && status.bytes == options.maximum_bytes,
+        "Published status must retain the exact accepted prefix.");
+
     ifstream input(capture_path);
     string line;
     unsigned int lines = 0;
     while (std::getline(input, line)) {
         require(line == record, "Concurrent writes must not interleave or truncate JSONL records.");
+
         ++lines;
     }
+
     require(lines == 17 && std::filesystem::file_size(capture_path) == options.maximum_bytes, "Concurrent capture must stay within its file limit.");
+
     input.close();
     opened->reset();
     std::filesystem::remove(capture_path);

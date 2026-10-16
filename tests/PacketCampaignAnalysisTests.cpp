@@ -65,11 +65,15 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 PacketMutationBatch generated() {
-    const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+    const PacketMutationSource source{1,
+        81,
+        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
         {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     const auto recipe = parse_packet_mutation_recipe("field slotId 0,1");
     const auto batch = generate_packet_mutations(source, *recipe);
+
     require(batch.has_value(), "Analysis fixture must generate.");
+
     return *batch;
 }
 
@@ -87,7 +91,9 @@ PlayPacketEvent response(string_view name, vector<byte> payload, uint64_t sequen
         }
     }
     event.original.payload = move(payload);
+
     require(event.original.identifier >= 0, "Fixture packet name must be bundled.");
+
     return event;
 }
 
@@ -97,12 +103,14 @@ struct Fixture {
     vector<MinecraftPacket> sent;
     PacketCampaignRunner runner;
 
-    Fixture() : runner(context, [this](uint64_t, const MinecraftPacket& packet, PacketDirection, uint64_t) -> expected<uint64_t, string> {
-        sent.push_back(packet);
-        return 100 + sent.size();
-    }, [](uint64_t number) -> optional<SessionSnapshot> {
-        return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true};
-    }) {}
+    Fixture()
+        : runner(
+              context,
+              [this](uint64_t, const MinecraftPacket& packet, PacketDirection, uint64_t) -> expected<uint64_t, string> {
+                  sent.push_back(packet);
+                  return 100 + sent.size();
+              },
+              [](uint64_t number) -> optional<SessionSnapshot> { return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}; }) {}
 
     void pump(milliseconds duration = milliseconds(1)) {
         context.restart();
@@ -113,7 +121,9 @@ struct Fixture {
         PacketCampaignOptions options{1, last, delay};
         options.response_ms = window;
         const auto result = runner.start(1, batch, options);
+
         require(result.has_value(), result ? "" : result.error());
+
         pump();
     }
 
@@ -132,8 +142,10 @@ struct Fixture {
 void test_window_settings() {
     const auto old = parse_packet_campaign_options("1 2 250");
     const auto current = parse_packet_campaign_options("1 2 250 500");
+
     require(old && old->response_ms == 0 && current && current->response_ms == 500, "Legacy settings must remain write-only and explicit response timing must be retained.");
     require(parse_packet_campaign_options("1 2 0 0").has_value(), "Explicit zero must disable response observation.");
+
     for (string_view text : {"1 2 0 -1", "1 2 0 10001", "1 64 0 1000", "1 2 0 500 extra", "1 2 0 999999999999999999999"}) {
         require(!parse_packet_campaign_options(text), "Response timing and total scheduled duration must be bounded.");
     }
@@ -144,7 +156,9 @@ void test_observation_boundaries() {
     const auto inventory = response("set_slot", {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}});
     fixture.start(30);
     fixture.observe(inventory);
+
     require(fixture.runner.snapshot().cases[0].responses.observed_packets == 0, "Packets before write confirmation must remain outside the response window.");
+
     fixture.written();
     fixture.observe(inventory, 2);
     auto injected = inventory;
@@ -164,19 +178,30 @@ void test_observation_boundaries() {
     fixture.observe(intercepted);
     fixture.observe(inventory);
     auto result = fixture.runner.snapshot();
-    require(result.cases[0].responses.observed_packets == 1 && result.cases[0].responses.inventory_updates == 1, "Only original server packets from the selected context must enter the window.");
-    require(result.cases[0].responses.packets[0].packet.payload == inventory.original.payload && result.cases[0].packet->payload == vector<byte>{byte{0}, byte{0}}, "Evidence must retain both candidate and original response bytes.");
+
+    require(result.cases[0].responses.observed_packets == 1 && result.cases[0].responses.inventory_updates == 1,
+        "Only original server packets from the selected context must enter the window.");
+    require(result.cases[0].responses.packets[0].packet.payload == inventory.original.payload && result.cases[0].packet->payload == vector<byte>{byte{0}, byte{0}},
+        "Evidence must retain both candidate and original response bytes.");
+
     fixture.pump(milliseconds(10));
+
     require(fixture.sent.size() == 1, "Another case must wait until the response window closes.");
+
     fixture.pump(milliseconds(30));
+
     require(fixture.sent.size() == 2, "The next case must run after the completed window.");
+
     fixture.observe(inventory);
     fixture.written(102);
     fixture.observe(response("window_items", {byte{0}, byte{1}, byte{0}, byte{0}}, 202));
     fixture.pump(milliseconds(40));
     result = fixture.runner.snapshot();
-    require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 1 && result.cases[1].responses.observed_packets == 1, "Windows must remain separate across case boundaries and include the last case.");
-    require(result.cases[0].responses.status == PacketCampaignWindowStatus::Completed && result.cases[1].responses.status == PacketCampaignWindowStatus::Completed, "Completed windows must be retained independently of write status.");
+
+    require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 1 && result.cases[1].responses.observed_packets == 1,
+        "Windows must remain separate across case boundaries and include the last case.");
+    require(result.cases[0].responses.status == PacketCampaignWindowStatus::Completed && result.cases[1].responses.status == PacketCampaignWindowStatus::Completed,
+        "Completed windows must be retained independently of write status.");
 }
 
 void test_quiet_stopped_and_closed_windows() {
@@ -185,28 +210,39 @@ void test_quiet_stopped_and_closed_windows() {
     quiet.written();
     quiet.pump(milliseconds(15));
     const auto result = quiet.runner.snapshot();
-    require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 0
-        && m1tmc::describe_campaign_responses(result.cases[0].responses).contains("No server packets observed"), "Quiet windows must report missing observations without inventing an outcome.");
+
+    require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 0 &&
+                m1tmc::describe_campaign_responses(result.cases[0].responses).contains("No server packets observed"),
+        "Quiet windows must report missing observations without inventing an outcome.");
+
     Fixture stopped;
     stopped.start(100);
     stopped.written();
     stopped.observe(response("set_player_inventory", {byte{1}, byte{0}}));
     stopped.runner.stop();
     stopped.pump(milliseconds(5));
-    require(stopped.sent.size() == 1 && stopped.runner.snapshot().cases[0].responses.status == PacketCampaignWindowStatus::Interrupted, "Stop during observation must keep evidence and prevent later cases.");
+
+    require(stopped.sent.size() == 1 && stopped.runner.snapshot().cases[0].responses.status == PacketCampaignWindowStatus::Interrupted,
+        "Stop during observation must keep evidence and prevent later cases.");
+
     Fixture closed;
     closed.start(100);
     closed.written();
     closed.runner.closed_observer()(1);
-    require(closed.runner.snapshot().status == PacketCampaignStatus::Failed && closed.runner.snapshot().session_closed
-        && closed.runner.snapshot().cases[0].responses.session_closed, "Closure during the window must be recorded as transport evidence for that window.");
+
+    require(closed.runner.snapshot().status == PacketCampaignStatus::Failed && closed.runner.snapshot().session_closed &&
+                closed.runner.snapshot().cases[0].responses.session_closed,
+        "Closure during the window must be recorded as transport evidence for that window.");
+
     Fixture later;
     later.start(5, 1);
     later.written();
     later.pump(milliseconds(15));
     later.runner.closed_observer()(1);
-    require(later.runner.snapshot().status == PacketCampaignStatus::Completed && later.runner.snapshot().session_closed
-        && !later.runner.snapshot().cases[0].responses.session_closed, "Later closure must stay separate from an already completed observation window.");
+
+    require(later.runner.snapshot().status == PacketCampaignStatus::Completed && later.runner.snapshot().session_closed &&
+                !later.runner.snapshot().cases[0].responses.session_closed,
+        "Later closure must stay separate from an already completed observation window.");
 }
 
 void test_disconnect_and_retention() {
@@ -215,8 +251,11 @@ void test_disconnect_and_retention() {
     disconnect.written();
     disconnect.observe(response("kick_disconnect", {byte{8}, byte{0}, byte{3}, byte{'b'}, byte{'y'}, byte{'e'}}));
     disconnect.pump(milliseconds(5));
-    require(disconnect.runner.snapshot().status == PacketCampaignStatus::Failed && disconnect.sent.size() == 1
-        && disconnect.runner.snapshot().cases[0].responses.disconnect_packets == 1, "A server disconnect packet must preserve evidence and cancel future sends.");
+
+    require(disconnect.runner.snapshot().status == PacketCampaignStatus::Failed && disconnect.sent.size() == 1 &&
+                disconnect.runner.snapshot().cases[0].responses.disconnect_packets == 1,
+        "A server disconnect packet must preserve evidence and cancel future sends.");
+
     Fixture bounded;
     bounded.start(500, 1);
     bounded.written();
@@ -227,11 +266,17 @@ void test_disconnect_and_retention() {
     }
     auto result = bounded.runner.snapshot();
     const auto& observed = result.cases[0].responses;
-    require(observed.observed_packets == 40 && observed.player_corrections == 40 && observed.omitted_packets == 8 && observed.packets.size() == 32, "Retention limits must not silently lose observed packet counts or packet-type summaries.");
-    require(observed.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES && observed.packets[0].packet.payload.size() == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD
-        && observed.packets[0].payload_truncated && observed.packets[0].validation_failed && observed.packets.back().packet.payload.empty(), "Byte retention must be bounded and incomplete evidence clearly marked.");
+
+    require(observed.observed_packets == 40 && observed.player_corrections == 40 && observed.omitted_packets == 8 && observed.packets.size() == 32,
+        "Retention limits must not silently lose observed packet counts or packet-type summaries.");
+    require(observed.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES && observed.packets[0].packet.payload.size() == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD &&
+                observed.packets[0].payload_truncated && observed.packets[0].validation_failed && observed.packets.back().packet.payload.empty(),
+        "Byte retention must be bounded and incomplete evidence clearly marked.");
+
     bounded.observe(response("kick_disconnect", {byte{0}}, 300));
-    require(bounded.runner.snapshot().status == PacketCampaignStatus::Failed && bounded.runner.snapshot().cases[0].responses.disconnect_packets == 1, "A disconnect must remain detectable after evidence retention fills up.");
+
+    require(bounded.runner.snapshot().status == PacketCampaignStatus::Failed && bounded.runner.snapshot().cases[0].responses.disconnect_packets == 1,
+        "A disconnect must remain detectable after evidence retention fills up.");
 }
 
 void test_export(const path& directory) {
@@ -242,22 +287,37 @@ void test_export(const path& directory) {
     fixture.runner.stop();
     const auto snapshot = fixture.runner.snapshot();
     const auto saved = serialize_packet_campaign_evidence(snapshot);
+
     require(saved.has_value(), "An interrupted run with observed packets must be exportable.");
+
     const auto document = json::parse(*saved);
-    require(document["schema_version"] == 1 && document["causal_attribution"] == false && document["minecraft_acceptance_confirmed"] == false
-        && document["capture_session_id"] == "capture-session-fixture", "Export must record its evidence scope and stable capture session explicitly.");
-    require(document["cases"][0]["candidate_payload_hex"] == "0000" && document["cases"][0]["send_sequence"] == 101
-        && document["cases"][0]["responses"]["packets"][0]["retained_payload_hex"] == "0001000500", "Export must retain replayable candidate bytes, actual response bytes and capture sequence references.");
+
+    require(document["schema_version"] == 1 && document["causal_attribution"] == false && document["minecraft_acceptance_confirmed"] == false &&
+                document["capture_session_id"] == "capture-session-fixture",
+        "Export must record its evidence scope and stable capture session explicitly.");
+    require(document["cases"][0]["candidate_payload_hex"] == "0000" && document["cases"][0]["send_sequence"] == 101 &&
+                document["cases"][0]["responses"]["packets"][0]["retained_payload_hex"] == "0001000500",
+        "Export must retain replayable candidate bytes, actual response bytes and capture sequence references.");
+
     const auto file = directory / "evidence.json";
-    require(save_packet_campaign_evidence(file, snapshot).has_value() && !save_packet_campaign_evidence(file, snapshot), "Evidence export must create a file without overwriting an existing one.");
+
+    require(save_packet_campaign_evidence(file, snapshot).has_value() && !save_packet_campaign_evidence(file, snapshot),
+        "Evidence export must create a file without overwriting an existing one.");
+
     const auto reopened = load_packet_campaign_evidence(file);
-    require(reopened && serialize_packet_campaign_evidence(*reopened) == saved, "Evidence from an interrupted live runner must reopen without losing observation timing or write status.");
+
+    require(reopened && serialize_packet_campaign_evidence(*reopened) == saved,
+        "Evidence from an interrupted live runner must reopen without losing observation timing or write status.");
+
     ifstream input(file);
     json read;
     input >> read;
+
     require(read == document, "File export must preserve the complete serialized snapshot.");
+
     auto invalid = snapshot;
     ++invalid.cases[0].responses.retained_bytes;
+
     require(!serialize_packet_campaign_evidence(invalid), "Inconsistent byte-retention claims must not be exported.");
     require(!save_packet_campaign_evidence(directory / "missing" / "evidence.json", snapshot), "Unwritable destinations must fail without claiming a save.");
 }
@@ -275,17 +335,27 @@ void type(TuiMutations& ui, string_view text) {
 void test_tui(const path& directory) {
     Fixture fixture;
     MutationWorkspaceAccess access;
-    access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> { return fixture.batch; };
-    access.run = [&](uint64_t session, string_view, const PacketCampaignOptions& options) { return fixture.runner.start(session, fixture.batch, options); };
-    access.stop = [&](uint64_t) { return fixture.runner.stop(); };
-    access.campaign = [&] { return fixture.runner.snapshot(); };
+    access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> {
+        return fixture.batch;
+    };
+    access.run = [&](uint64_t session, string_view, const PacketCampaignOptions& options) {
+        return fixture.runner.start(session, fixture.batch, options);
+    };
+    access.stop = [&](uint64_t) {
+        return fixture.runner.stop();
+    };
+    access.campaign = [&] {
+        return fixture.runner.snapshot();
+    };
     TuiMutations ui(move(access));
     const auto& source = fixture.batch.source;
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     ui.key('g');
     ui.key('\r');
     ui.key('r');
+
     require(contains(render_test_page(ui.render(24, 80), 80, 24), "500"), "The run dialog must offer an explicit response window.");
+
     ui.key(21);
     type(ui, "1 2 0 1000");
     ui.key('\r');
@@ -294,28 +364,44 @@ void test_tui(const path& directory) {
     fixture.observe(response("set_slot", {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}}));
     ui.key('v');
     auto screen = render_test_page(ui.render(30, 160), 160, 30);
-    require(contains(screen, "SERVER OBSERVATIONS") && contains(screen, "#201") && contains(screen, "set_slot"), "The response view must show original server packet identities for the selected case.");
+
+    require(contains(screen, "SERVER OBSERVATIONS") && contains(screen, "#201") && contains(screen, "set_slot"),
+        "The response view must show original server packet identities for the selected case.");
+
     ui.key('r');
-    require(!ui.input_active() && contains(render_test_page(ui.render(30, 160), 160, 30), "return to cases"), "A response selection must not accidentally become a campaign send selection.");
+
+    require(!ui.input_active() && contains(render_test_page(ui.render(30, 160), 160, 30), "return to cases"),
+        "A response selection must not accidentally become a campaign send selection.");
+
     ui.key('u');
+
     require(contains(render_test_page(ui.render(30, 160), 160, 30), "BYTE INSPECTOR"), "Complete response evidence must open the existing read-only inspector.");
+
     ui.key('u');
     fixture.observe(response("position", vector<byte>(6000, byte{0}), 202));
     ui.key('j');
     ui.key('u');
+
     require(contains(render_test_page(ui.render(30, 160), 160, 30), "payload is incomplete"), "Truncated evidence must not masquerade as a complete inspectable packet.");
+
     ui.key('E');
     ui.key(21);
     type(ui, (directory / "tui-evidence.json").string());
     ui.key('\r');
+
     require(exists(directory / "tui-evidence.json"), "The TUI must save current-run evidence through its explicit file dialog.");
+
     const auto page = ui.render(24, 80);
     screen = render_test_page(page, 80, 24);
-    require(contains(screen, "Esc packets") && std::ranges::any_of(page.actions, [](const auto& action) { return action.key == 'E' && action.enabled; }), "The evidence action and exit control must remain available in a minimum-size terminal.");
+
+    require(contains(screen, "Esc packets") && std::ranges::any_of(page.actions, [](const auto& action) { return action.key == 'E' && action.enabled; }),
+        "The evidence action and exit control must remain available in a minimum-size terminal.");
+
     for (const auto& line : screen) {
         require(screen_width(line) <= 79 && line.find('\x1b') == string::npos, "Response view must fit without terminal control injection.");
     }
     ui.key('x');
+
     require(fixture.runner.snapshot().status == PacketCampaignStatus::Stopped, "The response view must preserve campaign cancellation controls.");
 }
 

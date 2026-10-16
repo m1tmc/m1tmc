@@ -79,20 +79,28 @@ inline vector<byte> joined(span<const byte> first, span<const byte> second) {
 
 inline vector<byte> framed(const MinecraftPacket& packet, optional<int32_t> compression = nullopt) {
     auto data = encode_minecraft_packet(packet);
+
     require(data.has_value(), "Fixture packet must encode.");
+
     if (compression) {
         auto compressed = encode_compressed_packet(*data, *compression);
+
         require(compressed.has_value(), "Fixture packet must compress.");
+
         data = move(*compressed);
     }
     auto frame = encode_minecraft_frame(*data);
+
     require(frame.has_value(), "Fixture packet must frame.");
+
     return move(*frame);
 }
 
 inline vector<byte> encrypted(AesCfb8Cipher& cipher, span<const byte> data) {
     auto output = cipher.process(data);
+
     require(output.has_value(), "Fixture encryption/decryption must succeed.");
+
     return move(*output);
 }
 
@@ -130,13 +138,14 @@ struct Fixture {
         : Fixture(make_shared<Network>(mode, move(events), timeouts), version, SECRET, byte{44}) {}
 
     Fixture(shared_ptr<Network> network, int32_t version, MinecraftSharedSecret secret, byte ciphertext_byte)
-        : network(move(network)), protocol_version(version), shared_secret(secret), ciphertext_byte(ciphertext_byte),
-          context(this->network->context), upstream(this->network->upstream), keys(this->network->keys), server(this->network->server),
-          client(context), peer(context), client_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), peer_decryptor(AesCfb8Cipher::create_decryptor(secret).value()),
+        : network(move(network)), protocol_version(version), shared_secret(secret), ciphertext_byte(ciphertext_byte), context(this->network->context),
+          upstream(this->network->upstream), keys(this->network->keys), server(this->network->server), client(context), peer(context),
+          client_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), peer_decryptor(AesCfb8Cipher::create_decryptor(secret).value()),
           peer_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), client_decryptor(AesCfb8Cipher::create_decryptor(secret).value()) {
         bool connected = false;
         upstream.async_accept(peer, [&](const error_code& error) {
             require(!error, "Fixture upstream must accept the proxy.");
+
             connected = true;
         });
         client.connect(server.listen_endpoint());
@@ -159,6 +168,7 @@ struct Fixture {
             context.restart();
             context.run_for(milliseconds(5));
         }
+
         require(ready(), "Proxy stream operation did not complete.");
     }
 
@@ -167,6 +177,7 @@ struct Fixture {
         bool complete = false;
         async_read(socket, buffer(data), [&](const error_code& error, size_t size) {
             require(!error && size == count, "Proxy must forward the complete expected byte stream.");
+
             complete = true;
         });
         until([&] { return complete; });
@@ -182,16 +193,20 @@ struct Fixture {
     }
 
     void expect_upstream(span<const byte> plaintext) {
-        require(encrypted(peer_decryptor, receive(peer, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()), "Upstream plaintext must preserve frame boundaries, bytes and ordering.");
+        require(encrypted(peer_decryptor, receive(peer, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()),
+            "Upstream plaintext must preserve frame boundaries, bytes and ordering.");
     }
 
     void expect_client(span<const byte> plaintext) {
-        require(encrypted(client_decryptor, receive(client, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()), "Client plaintext must preserve frame boundaries, bytes and ordering.");
+        require(encrypted(client_decryptor, receive(client, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()),
+            "Client plaintext must preserve frame boundaries, bytes and ordering.");
     }
 
     void begin_login() {
         const auto handshake = encode_handshake_packet({protocol_version, "local.invalid", 25565, HandshakeIntent::Login});
+
         require(handshake.has_value(), "Fixture handshake must encode.");
+
         const auto frame = encode_minecraft_frame(*handshake).value();
         const auto rewritten = encode_handshake_packet({protocol_version, "127.0.0.1", upstream.local_endpoint().port(), HandshakeIntent::Login});
         const auto expected = encode_minecraft_frame(*rewritten).value();
@@ -210,6 +225,7 @@ struct Fixture {
         }
         const auto login = framed({0, move(login_payload)});
         write(client, buffer(joined(span<const byte>(frame).subspan(1), login)));
+
         require(receive(peer, expected.size() + login.size()) == joined(expected, login), "Fragmented handshake and trailing Login Start must be rewritten and forwarded once.");
     }
 
@@ -227,10 +243,14 @@ struct Fixture {
         }
         const auto request = framed({1, move(request_payload)});
         write(peer, buffer(request));
+
         require(receive(client, request.size()) == request, "Encryption Request must remain unchanged.");
+
         const vector<byte> encrypted_secret{ciphertext_byte};
         const auto fingerprint = fingerprint_agent_secret(encrypted_secret);
+
         require(fingerprint && keys->store({1, *fingerprint, shared_secret}), "The fixture must register exactly one matching agent secret.");
+
         vector<byte> response_payload;
         if (layout.short_byte_arrays) {
             response_payload = {byte{0}, byte{1}, ciphertext_byte, byte{0}, byte{1}, byte{45}};
@@ -245,8 +265,10 @@ struct Fixture {
         const auto trailing = framed({127, {byte{46}}});
         write(client, buffer(joined(response, encrypted(client_encryptor, trailing))));
         const auto forwarded = receive(peer, response.size() + trailing.size());
+
         require(equal(response.begin(), response.end(), forwarded.begin()), "Encryption Response must retain its plaintext prefix.");
-        require(encrypted(peer_decryptor, span<const byte>(forwarded).subspan(response.size())) == trailing, "Coalesced encrypted trailing bytes must be consumed and forwarded once.");
+        require(encrypted(peer_decryptor, span<const byte>(forwarded).subspan(response.size())) == trailing,
+            "Coalesced encrypted trailing bytes must be consumed and forwarded once.");
     }
 
     vector<byte> success_payload() const {
@@ -307,10 +329,11 @@ struct Fixture {
         }
         const auto snapshots = server.session_snapshots();
         const auto snapshot = std::ranges::find(snapshots, session_number, &m1tmc::SessionSnapshot::number);
-        require(snapshot != snapshots.end() && snapshot->state == ProtocolState::Play && snapshot->ready && snapshot->compression_threshold == compression && snapshot->protocol == protocol_version,
+
+        require(snapshot != snapshots.end() && snapshot->state == ProtocolState::Play && snapshot->ready && snapshot->compression_threshold == compression &&
+                    snapshot->protocol == protocol_version,
             "Encryption, compression and family-specific transitions must reach the selected Play session.");
     }
-
 };
 
 }

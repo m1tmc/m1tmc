@@ -86,13 +86,16 @@ struct Fixture {
 
     string command(uint64_t number, const InterceptionCommand& command) {
         require(number == 2 && active, "TUI must target only the active session.");
+
         commands.push_back(command);
         if (command.action == InterceptionAction::Arm) {
             const auto result = queue.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
             return result ? "Armed" : result.error();
         }
         if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
-            const auto result = command.action == InterceptionAction::Edit ? queue.edit(command.sequence, command.payload) : command.action == InterceptionAction::EditField ? queue.edit_field(command.sequence, command.expression) : queue.reset(command.sequence);
+            const auto result = command.action == InterceptionAction::Edit        ? queue.edit(command.sequence, command.payload)
+                                : command.action == InterceptionAction::EditField ? queue.edit_field(command.sequence, command.expression)
+                                                                                  : queue.reset(command.sequence);
             return result ? "Edit saved locally" : result.error();
         }
         if (command.action == InterceptionAction::Disable) {
@@ -108,11 +111,15 @@ struct Fixture {
     }
 
     InterceptionWorkspaceAccess access() {
-        return {[this](auto number) { return snapshot(number); }, [this](auto number, const auto& request) { return command(number, request); }};
+        return {[this](auto number) { return snapshot(number); },
+            [this](auto number, const auto& request) {
+                return command(number, request);
+            }};
     }
 
     void hold(uint64_t sequence) {
         require(queue.arm(C2S.direction, 0x34, milliseconds(30000)).has_value(), "Fixture should arm.");
+
         queue.offer(SELECTED.packet, C2S, sequence, {byte{1}}, now);
         queue.offer(MinecraftPacket{99, {}}, C2S, sequence + 1, {byte{2}}, now);
     }
@@ -123,25 +130,41 @@ void test_arm_and_inspect() {
     TuiInterception view(fixture.access());
     view.refresh(2);
     view.open(&SELECTED);
+
     require(fixture.commands.empty() && !fixture.queue.armed(), "Opening Intercept must not change traffic.");
+
     view.key('a');
+
     require(view.input_active() && contains(render_test_page(view.render(24, 120), 120, 24), "c2s 0x34 30000"), "Selected packet must prefill a reviewable rule.");
+
     view.key(27);
+
     require(!view.input_active() && fixture.commands.empty(), "Cancelling the rule must not arm it.");
+
     view.key('a');
     view.key('\n');
+
     require(fixture.commands.size() == 1 && fixture.queue.armed(), "Enter should arm exactly once.");
-    require(fixture.commands.back().identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction, "Rule must preserve selector and timeout.");
+    require(fixture.commands.back().identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction,
+        "Rule must preserve selector and timeout.");
+
     fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}, byte{2}}, fixture.now);
     view.refresh(2);
     const auto screen = render_test_page(view.render(24, 120), 120, 24);
+
     require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId: 7"), "Panel must show the held outgoing packet and decoded fields.");
     require(contains(screen, "1/4096 frames") && contains(screen, "30000 ms"), "Panel must expose real limits and deadline.");
+
     auto inspected = view.inspection_packet();
+
     require(inspected && inspected->sequence == 42, "Byte inspection must use the held packet, not the live list selection.");
+
     inspected->packet.payload[1] = byte{1};
+
     require(view.inspection_packet()->packet.payload[1] == byte{7}, "Inspection snapshots must own their bytes.");
+
     view.close();
+
     require(!view.visible && fixture.queue.head(), "Leaving the panel must not release the hold.");
 }
 
@@ -153,16 +176,22 @@ void test_confirmations() {
         view.refresh(2);
         view.open();
         view.key(key);
+
         require(view.input_active() && fixture.commands.empty(), "Release must require explicit confirmation.");
         require(contains(render_test_page(view.render(24, 160), 160, 24), "session 2 sequence 42"), "Confirmation must show both session and held sequence.");
+
         view.key(27);
+
         require(fixture.queue.head() && fixture.commands.empty(), "Esc must cancel without releasing or dropping.");
+
         view.key(key);
         view.key('\r');
         view.key('\n');
+
         require(fixture.commands.size() == 1 && !fixture.queue.head(), "Enter must execute exactly one action.");
         require(fixture.commands.front().sequence == 42, "Release must use the displayed held sequence automatically.");
-        require(fixture.output == (key == 'd' ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}), "Drop must remove only the head; forwarding and disable must preserve all frames.");
+        require(fixture.output == (key == 'd' ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}),
+            "Drop must remove only the head; forwarding and disable must preserve all frames.");
     }
 }
 
@@ -188,8 +217,10 @@ void test_stale_confirmations() {
             view.refresh(3);
         }
         view.key('\n');
+
         require(fixture.commands.empty(), "Timeout, replacement, closure, or session switch must cancel a stale confirmation even before a render tick.");
         require(!view.input_active(), "Stale confirmation must leave input mode.");
+
         if (change == 1) {
             require(fixture.queue.head()->sequence == 99, "Stale drop must not affect a newer held packet.");
         }
@@ -198,14 +229,19 @@ void test_stale_confirmations() {
 
 void test_disable_confirmation_during_match() {
     Fixture fixture;
+
     require(fixture.queue.arm(C2S.direction, 52, milliseconds(30000)).has_value(), "Fixture should arm.");
+
     TuiInterception view(fixture.access());
     view.refresh(2);
     view.open();
     view.key('x');
+
     require(view.input_active(), "Disarming a waiting rule requires confirmation.");
+
     fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}}, fixture.now);
     view.key('\n');
+
     require(fixture.commands.empty() && fixture.queue.head(), "A hold arriving during disable confirmation must not be silently released.");
 }
 
@@ -224,19 +260,27 @@ void test_oversized_input_and_write_status() {
         view.paste_character(' ');
     }
     view.key('\n');
+
     require(fixture.commands.empty() && !fixture.queue.edited() && view.input_active(), "An oversized paste must not save its valid but truncated prefix.");
     require(contains(render_test_page(view.render(24, 120), 120, 24), "Input exceeds"), "Input overflow must be visible.");
+
     view.key(21);
     for (const auto value : string("0008")) {
         view.paste_character(value);
     }
     view.key('\n');
+
     require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{8}, "Explicit clearing must allow a fresh edit after overflow.");
+
     fixture.last_write = m1tmc::PlayPacketDelivery{100, true, "", 41};
     view.refresh(2);
-    require(contains(render_test_page(view.render(24, 120), 120, 24), "held #41: written to socket (not Minecraft acceptance)"), "Write status must distinguish a prior held packet from the current one and avoid claiming acceptance.");
+
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "held #41: written to socket (not Minecraft acceptance)"),
+        "Write status must distinguish a prior held packet from the current one and avoid claiming acceptance.");
+
     fixture.last_write = m1tmc::PlayPacketDelivery{101, false, "Operation cancelled", 41};
     view.refresh(2);
+
     require(contains(render_test_page(view.render(24, 120), 120, 24), "FAILED: Operation cancelled"), "The TUI must expose failed release writes.");
 }
 
@@ -251,32 +295,48 @@ void test_held_editing() {
         view.paste_character(value);
     }
     view.key('\n');
+
     require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{5} && fixture.output.empty(), "Saving a typed edit must not send traffic.");
-    require(contains(render_test_page(view.render(30, 120), 120, 30), "EDITED locally") && view.inspection_packet()->packet.payload[1] == byte{5}, "Both field view and byte inspector must expose the working copy.");
+    require(contains(render_test_page(view.render(30, 120), 120, 30), "EDITED locally") && view.inspection_packet()->packet.payload[1] == byte{5},
+        "Both field view and byte inspector must expose the working copy.");
+
     view.key('c');
-    require(contains(render_test_page(view.render(40, 120), 120, 40), "Original held packet:") && contains(render_test_page(view.render(40, 120), 120, 40), "Working copy:"), "Compare must show original and edited values.");
+
+    require(contains(render_test_page(view.render(40, 120), 120, 40), "Original held packet:") && contains(render_test_page(view.render(40, 120), 120, 40), "Working copy:"),
+        "Compare must show original and edited values.");
+
     view.key('r');
+
     require(!fixture.queue.edited(), "Reset must restore the original without forwarding.");
+
     view.key('e');
     view.key(21);
     for (const auto value : string("00 08")) {
         view.paste_character(value);
     }
     view.key('\n');
+
     require(fixture.queue.edited()->payload[1] == byte{8}, "Hex editor must accept byte pairs separated by spaces.");
+
     view.key('f');
+
     require(contains(render_test_page(view.render(24, 120), 120, 24), "FORWARD EDITED"), "Forward confirmation must explicitly identify edited traffic.");
     require(fixture.queue.edit_field(42, "slotId=6").has_value(), "External edit fixture must change revision.");
+
     const auto before = fixture.commands.size();
     view.key('\n');
+
     require(fixture.commands.size() == before && fixture.queue.head(), "Changed edits must invalidate pending forwarding confirmation.");
+
     view.key('E');
     for (const auto value : string("slotId=4")) {
         view.paste_character(value);
     }
     fixture.now += milliseconds(30000);
     view.key('\n');
-    require(!view.input_active() && !fixture.queue.head() && fixture.output == vector<byte>{byte{1}, byte{2}}, "Expiry during editing must cancel input and release the original bytes.");
+
+    require(!view.input_active() && !fixture.queue.head() && fixture.output == vector<byte>{byte{1}, byte{2}},
+        "Expiry during editing must cancel input and release the original bytes.");
 }
 
 void test_rule_input_and_missing_sessions() {
@@ -286,7 +346,9 @@ void test_rule_input_and_missing_sessions() {
     view.open();
     view.key('a');
     view.key('f');
+
     require(!view.input_active() && fixture.commands.empty(), "Unavailable sessions must reject actions.");
+
     view.refresh(2);
     view.key('a');
     view.key(21);
@@ -294,22 +356,33 @@ void test_rule_input_and_missing_sessions() {
         view.paste_character(value);
     }
     view.key('\n');
+
     require(view.input_active() && fixture.commands.empty(), "Invalid rules must stay editable without backend calls.");
+
     view.key(21);
     for (const auto value : string("s2c 0x0a 5000")) {
         view.paste_character(value);
     }
     view.paste_character('\n');
+
     require(fixture.commands.empty(), "Pasted newline must not arm a rule.");
+
     view.key('\n');
+
     require(fixture.queue.armed() && fixture.queue.direction() == PacketDirection::ServerToClient, "Manual rule must support the opposite direction.");
+
     view.key('x');
     const auto calls = fixture.commands.size();
     view.paste_character('\n');
+
     require(fixture.commands.size() == calls, "Pasting must never confirm a release or disable.");
+
     view.key('\n');
+
     require(!fixture.queue.armed(), "Explicit disable should disarm a waiting rule.");
+
     view.scroll(10000);
+
     require(render_test_page(view.render(10, 40), 40, 10).size() == 1, "Small terminals must show the shared resize message.");
 }
 
@@ -317,9 +390,12 @@ void test_rule_input_and_missing_sessions() {
 
 int main() {
     const vector<byte> bytes{byte{0}, byte{0xAF}, byte{0xFF}};
+
     require(m1tmc::encode_packet_hex(bytes) == "00afff" && *m1tmc::parse_packet_hex("00 Af FF") == bytes, "Hex editing must round-trip mixed-case byte pairs.");
     require(m1tmc::parse_packet_hex("-")->empty() && m1tmc::parse_packet_hex("")->empty(), "Empty payloads must be representable.");
-    require(!m1tmc::parse_packet_hex("0") && !m1tmc::parse_packet_hex("zz") && !m1tmc::parse_packet_hex(string(131074, '0')), "Hex editing must reject malformed and oversized payloads.");
+    require(!m1tmc::parse_packet_hex("0") && !m1tmc::parse_packet_hex("zz") && !m1tmc::parse_packet_hex(string(131074, '0')),
+        "Hex editing must reject malformed and oversized payloads.");
+
     test_oversized_input_and_write_status();
     test_held_editing();
     test_arm_and_inspect();

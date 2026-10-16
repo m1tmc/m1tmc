@@ -281,7 +281,9 @@ void TuiFingerprint::rebuild() {
         if (comparison_evidence && comparison) {
             const auto& change = comparison->changes[comparison_selected];
             const auto& side = comparison_after ? change.after : change.before;
-            if (std::ranges::none_of(side, [&](const auto& finding) { return std::ranges::find(finding.evidence_ids, evidence.id) != finding.evidence_ids.end(); })) {
+            if (std::ranges::none_of(side, [&](const auto& finding) {
+                return std::ranges::find(finding.evidence_ids, evidence.id) != finding.evidence_ids.end();
+            })) {
                 continue;
             }
             evidence_rows.push_back(index);

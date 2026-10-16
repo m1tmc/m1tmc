@@ -34,65 +34,99 @@ void test_scalars_and_flags() {
     MinecraftPacket position{0x1d, vector<byte>(25)};
     position.payload[24] = byte{0x82};
     auto edited = edit_packet_field(position, C2S, "x=101.5");
+
     require(edited.has_value(), "Coordinate edits must work.");
     require((*edited)[0] == byte{0x40} && (*edited)[1] == byte{0x59} && (*edited)[2] == byte{0x60}, "Coordinate editing must encode big-endian IEEE doubles.");
     require(std::equal(edited->begin() + 8, edited->end(), position.payload.begin() + 8), "Unrelated bytes must remain exact.");
+
     auto decoded = decode_packet_structure({0x1d, *edited}, C2S);
+
     require(decoded.fields[0].value == "101.5", "Edited coordinates must round-trip.");
+
     for (const auto text : {"x=nan", "x=inf", "x=1e9999", "x=1junk", "missing=3", "x", "=1", "x="}) {
         require(!edit_packet_field(position, C2S, text), "Invalid scalar input must be rejected.");
     }
     edited = edit_packet_field(position, C2S, "flags.onGround=true");
+
     require(edited && edited->back() == byte{0x83}, "Bit edits must preserve other known and unknown bits.");
+
     edited = edit_packet_field(position, C2S, "flags.hasHorizontalCollision=false");
+
     require(edited && edited->back() == byte{0x80}, "Clearing a bit must preserve reserved bits.");
     require(!edit_packet_field(position, C2S, "flags.onGround=2"), "Boolean bit edits must be explicit.");
+
     MinecraftPacket slot{0x34, {byte{0}, byte{2}}};
+
     require(edit_packet_field(slot, C2S, "slotId=5") == vector<byte>{byte{0}, byte{5}}, "Signed short edits must encode the schema field.");
     require(!edit_packet_field(slot, C2S, "slotId=32768") && !edit_packet_field(slot, C2S, "slotId=-32769"), "Signed integer overflow must be rejected.");
     require(edit_packet_field(slot, C2S, "slotId=-32768") == vector<byte>{byte{0x80}, byte{0}}, "Signed short lower bound must encode correctly.");
+
     MinecraftPacket keep_alive{0x1b, vector<byte>(8)};
     edited = edit_packet_field(keep_alive, C2S, "keepAliveId=-9223372036854775808");
+
     require(edited && edited->front() == byte{0x80} && edited->back() == byte{0}, "Signed 64-bit minimum must encode without overflow.");
     require(!edit_packet_field(keep_alive, C2S, "keepAliveId=9223372036854775808"), "Signed 64-bit overflow must be rejected.");
+
     MinecraftPacket correction{0x41, vector<byte>(61)};
     edited = edit_packet_field(correction, S2C, "flags.raw=4294967295");
+
     require(edited && edited->back() == byte{0xff}, "Unsigned 32-bit maximum must remain editable.");
-    require(!edit_packet_field(correction, S2C, "flags.raw=-1") && !edit_packet_field(correction, S2C, "flags.raw=4294967296"), "Unsigned fields must reject negative values and overflow.");
+    require(!edit_packet_field(correction, S2C, "flags.raw=-1") && !edit_packet_field(correction, S2C, "flags.raw=4294967296"),
+        "Unsigned fields must reject negative values and overflow.");
+
     MinecraftPacket difficulty{0x0a, {byte{1}, byte{0}}};
+
     require(edit_packet_field(difficulty, S2C, "difficulty=hard") == vector<byte>{byte{3}, byte{0}}, "Enum labels must resolve to encoded values.");
     require(!edit_packet_field(difficulty, S2C, "difficulty=4"), "Unknown enum values must be rejected.");
     require(edit_packet_field(difficulty, S2C, "difficultyLocked=true") == vector<byte>{byte{1}, byte{1}}, "Boolean fields must encode one byte.");
+
     MinecraftPacket packed{8, vector<byte>(9)};
     packed.payload[7] = byte{10};
     packed.payload[8] = byte{7};
     edited = edit_packet_field(packed, S2C, "location.x=-1");
-    require(edited && (*edited)[0] == byte{0xff} && (*edited)[3] == byte{0xc0} && (*edited)[7] == byte{10} && (*edited)[8] == byte{7}, "Packed coordinates must preserve adjacent coordinates and trailing fields.");
+
+    require(edited && (*edited)[0] == byte{0xff} && (*edited)[3] == byte{0xc0} && (*edited)[7] == byte{10} && (*edited)[8] == byte{7},
+        "Packed coordinates must preserve adjacent coordinates and trailing fields.");
     require(!edit_packet_field(packed, S2C, "location.x=33554432"), "Packed signed coordinate width must be enforced.");
 }
 
 void test_variable_width_and_structure() {
     MinecraftPacket teleport{0, {byte{1}}};
+
     require(edit_packet_field(teleport, C2S, "teleportId=300") == vector<byte>{byte{0xac}, byte{2}}, "VarInt edits must rebuild variable-width encodings.");
-    require(edit_packet_field(teleport, C2S, "teleportId=-1") == vector<byte>{byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}}, "Negative VarInt must use Minecraft encoding rather than ZigZag.");
+    require(edit_packet_field(teleport, C2S, "teleportId=-1") == vector<byte>{byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}},
+        "Negative VarInt must use Minecraft encoding rather than ZigZag.");
+
     MinecraftPacket rename{0x2f, {byte{1}, byte{'a'}}};
     auto edited = edit_packet_field(rename, C2S, "name=\"hello world\"");
+
     require(edited && edited->size() == 12 && edited->front() == byte{11}, "String edits must rebuild their length prefix.");
+
     edited = edit_packet_field(rename, C2S, "name=\"" + string(128, 'x') + "\"");
+
     require(edited && edited->size() == 130 && (*edited)[0] == byte{0x80} && (*edited)[1] == byte{1}, "String growth must cross the one-byte length boundary correctly.");
+
     edited = edit_packet_field(rename, C2S, "name=\"\\u00e9\"");
+
     require(edited == vector<byte>{byte{2}, byte{0xc3}, byte{0xa9}}, "JSON escapes must produce UTF-8 byte lengths.");
     require(edit_packet_field(rename, C2S, "name=\"\"") == vector<byte>{byte{0}}, "Empty strings must remain editable.");
     require(!edit_packet_field(rename, C2S, "name=hello") && !edit_packet_field(rename, C2S, "name=\"\\ud800\""), "Malformed string input must be rejected.");
     require(!edit_packet_field(rename, C2S, "name.length=9"), "Generated string lengths must remain read-only.");
+
     MinecraftPacket entities{0x46, {byte{2}, byte{1}, byte{2}}};
-    require(edit_packet_field(entities, S2C, "entityIds[0]=300") == vector<byte>{byte{2}, byte{0xac}, byte{2}, byte{2}}, "Array element edits must retain array count and subsequent values.");
+
+    require(edit_packet_field(entities, S2C, "entityIds[0]=300") == vector<byte>{byte{2}, byte{0xac}, byte{2}, byte{2}},
+        "Array element edits must retain array count and subsequent values.");
     require(!edit_packet_field(entities, S2C, "entityIds.length=1"), "Array counts must remain read-only.");
+
     MinecraftPacket interaction{0x19, {byte{1}, byte{1}, byte{0}}};
+
     require(!edit_packet_field(interaction, C2S, "mouse=2"), "Changing a discriminator must not invent missing fields.");
+
     MinecraftPacket resource{0x49, vector<byte>(17)};
     resource.payload[0] = byte{1};
     edited = edit_packet_field(resource, S2C, "uuid.value=00112233-4455-6677-8899-aabbccddeeff");
+
     require(edited && (*edited)[1] == byte{0} && (*edited)[16] == byte{0xff}, "Optional UUID values must encode without altering presence.");
     require(!edit_packet_field(resource, S2C, "uuid.present=false"), "Optional presence must remain structural.");
     require(!edit_packet_field({0x7fff, {}}, C2S, "x=1"), "Unknown packets must reject typed edits.");
@@ -103,14 +137,13 @@ void test_variable_width_and_structure() {
 
 void test_invalid_encoding_descriptors() {
     const vector<byte> payload(9, byte{0xaa});
-    const vector<PacketFieldEncoding> encodings{
-        {"packed_u", 0, 1, 1, numeric_limits<size_t>::max(), {}},
+    const vector<PacketFieldEncoding> encodings{{"packed_u", 0, 1, 1, numeric_limits<size_t>::max(), {}},
         {"bit", 0, 1, 1, numeric_limits<size_t>::max(), {}},
-        {"bool", 0, 9, 0, 0, {}}
-    };
+        {"bool", 0, 9, 0, 0, {}}};
     for (const auto& encoding : encodings) {
         const string_view value = encoding.kind == "packed_u" ? "0" : "true";
         const auto encoded = encode_packet_field_value(encoding, value, payload);
+
         require(!encoded, "Invalid bit shifts and oversized fixed fields must fail before byte encoding.");
         require(encoded.error().contains("Unsupported"), "Invalid encodings must return a useful error.");
     }

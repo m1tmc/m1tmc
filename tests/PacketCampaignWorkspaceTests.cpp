@@ -67,7 +67,9 @@ PacketCampaignSettings settings() {
 }
 
 PacketMutationBatch batch() {
-    const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+    const PacketMutationSource source{1,
+        81,
+        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
         {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     return *generate_packet_mutations(source, settings().recipe);
 }
@@ -108,27 +110,42 @@ PacketCampaignSnapshot run() {
 void test_settings(const path& directory) {
     const auto original = settings();
     const auto text = serialize_packet_campaign_settings(original);
+
     require(text.has_value(), "Valid recipe and full timing settings must serialize.");
+
     const auto loaded = parse_packet_campaign_settings(*text);
-    require(loaded && loaded->options.write_timeout_ms == 7500 && loaded->options.response_ms == 500
-        && serialize_packet_campaign_settings(*loaded) == text, "Settings must round trip without losing write timeout, range, recipe or response duration.");
+
+    require(loaded && loaded->options.write_timeout_ms == 7500 && loaded->options.response_ms == 500 && serialize_packet_campaign_settings(*loaded) == text,
+        "Settings must round trip without losing write timeout, range, recipe or response duration.");
+
     const auto file = directory / "settings.json";
+
     require(save_packet_campaign_settings(file, original).has_value() && load_packet_campaign_settings(file).has_value(), "Settings must survive file save and load.");
     require(!save_packet_campaign_settings(file, original), "Saving settings must never overwrite an existing file.");
+
     auto invalid = json::parse(*text);
     invalid["options"]["last_case"] = 0;
+
     require(!parse_packet_campaign_settings(invalid.dump()), "An invalid case range must be rejected before it is applied.");
+
     invalid = json::parse(*text);
     invalid["options"]["write_timeout_ms"] = 0;
+
     require(!parse_packet_campaign_settings(invalid.dump()), "Zero write timeout must remain invalid.");
+
     invalid = json::parse(*text);
     invalid["options"]["delay_ms"] = 0.5;
+
     require(!parse_packet_campaign_settings(invalid.dump()), "Timing values must be integers.");
+
     invalid = json::parse(*text);
     invalid["recipe"] = "bytes 65 0";
+
     require(!parse_packet_campaign_settings(invalid.dump()), "Loaded recipes must obey the normal mutation bounds.");
+
     invalid = json::parse(*text);
     invalid["send"] = true;
+
     require(!parse_packet_campaign_settings(invalid.dump()), "Unknown settings fields must not be ignored.");
     require(!parse_packet_campaign_settings(string(m1tmc::MAXIMUM_CAMPAIGN_SETTINGS_BYTES + 1, ' ')), "Settings input must be bounded.");
 }
@@ -136,11 +153,18 @@ void test_settings(const path& directory) {
 void test_evidence(const path& directory) {
     const auto original = run();
     const auto text = serialize_packet_campaign_evidence(original);
+
     require(text.has_value(), "The M19.3 evidence serializer must produce the reader's input format.");
+
     const auto loaded = parse_packet_campaign_evidence(*text);
-    require(loaded && serialize_packet_campaign_evidence(*loaded) == text, "M19.3 evidence must round trip with original candidate bytes, response bytes and capture identities intact.");
+
+    require(loaded && serialize_packet_campaign_evidence(*loaded) == text,
+        "M19.3 evidence must round trip with original candidate bytes, response bytes and capture identities intact.");
+
     const auto file = directory / "before-evidence.json";
+
     require(save_packet_campaign_evidence(file, original).has_value() && load_packet_campaign_evidence(file).has_value(), "Evidence must reopen from disk.");
+
     for (auto status : {PacketCampaignCaseStatus::Pending, PacketCampaignCaseStatus::Queued, PacketCampaignCaseStatus::Unconfirmed, PacketCampaignCaseStatus::Cancelled}) {
         auto partial = original;
         partial.status = status == PacketCampaignCaseStatus::Unconfirmed ? PacketCampaignStatus::Failed : PacketCampaignStatus::Stopping;
@@ -153,27 +177,31 @@ void test_evidence(const path& directory) {
         }
         const auto saved = serialize_packet_campaign_evidence(partial);
         const auto read = saved ? parse_packet_campaign_evidence(*saved) : expected<PacketCampaignSnapshot, string>(std::unexpected(saved.error()));
+
         require(read && read->cases[1].status == status && read->status == partial.status, "Saved partial runs must retain uncertainty without resuming or confirming writes.");
     }
     auto live = original;
     live.status = PacketCampaignStatus::Running;
     live.cases[0].responses.status = PacketCampaignWindowStatus::Open;
     live.cases[0].responses.elapsed_us = 1000;
+
     require(parse_packet_campaign_evidence(*serialize_packet_campaign_evidence(live)).has_value(), "A saved open window must remain an inspectable snapshot.");
+
     auto truncated = original;
     auto& response = truncated.cases[0].responses.packets[0];
     response.payload_size = 6000;
     response.payload_truncated = true;
     const auto read = parse_packet_campaign_evidence(*serialize_packet_campaign_evidence(truncated));
-    require(read && read->cases[0].responses.packets[0].payload_truncated && read->cases[0].responses.packets[0].payload_size == 6000, "Truncated evidence must preserve its original size and incomplete flag.");
+
+    require(read && read->cases[0].responses.packets[0].payload_truncated && read->cases[0].responses.packets[0].payload_size == 6000,
+        "Truncated evidence must preserve its original size and incomplete flag.");
     require(save_packet_campaign_evidence(directory / "prefix-evidence.json", truncated).has_value(), "A retained prefix fixture must remain inspectable from disk.");
     require(!load_packet_campaign_evidence(directory / "missing.json"), "Missing evidence must be reported without replacing a loaded run.");
 }
 
 void test_invalid_evidence() {
     const auto original = json::parse(*serialize_packet_campaign_evidence(run()));
-    const vector<function<void(json&)>> corruptions{
-        [](json& value) { value["schema_version"] = 2; },
+    const vector<function<void(json&)>> corruptions{[](json& value) { value["schema_version"] = 2; },
         [](json& value) { value["schema_version"] = 1.0; },
         [](json& value) { value["causal_attribution"] = true; },
         [](json& value) { value["minecraft_acceptance_confirmed"] = true; },
@@ -198,16 +226,19 @@ void test_invalid_evidence() {
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["kind"] = "disconnect"; },
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["context"]["direction"] = "c2s"; },
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["packet_name"] = "invented"; },
-        [](json& value) { value["unknown"] = true; }
-    };
+        [](json& value) {
+            value["unknown"] = true;
+        }};
     for (const auto& corrupt : corruptions) {
         auto invalid = original;
         corrupt(invalid);
+
         require(!parse_packet_campaign_evidence(invalid.dump()), "Corrupt, inconsistent or unsupported evidence must be rejected.");
     }
     string duplicate = original.dump();
     const auto position = duplicate.find("\"schema_version\":1");
     duplicate.replace(position, string("\"schema_version\":1").size(), "\"schema_version\":1,\"schema_version\":1");
+
     require(!parse_packet_campaign_evidence(duplicate), "Duplicate JSON fields must be rejected.");
     require(!parse_packet_campaign_evidence(string(20, '[') + "0" + string(20, ']')), "Deeply nested input must fail within parsing bounds.");
     require(!parse_packet_campaign_evidence(string(m1tmc::MAXIMUM_CAMPAIGN_EVIDENCE_BYTES + 1, ' ')), "Oversized evidence must be rejected before parsing.");
@@ -238,8 +269,10 @@ void test_maximum_retention() {
     }
     const auto text = serialize_packet_campaign_evidence(bounded);
     const auto loaded = text ? parse_packet_campaign_evidence(*text) : expected<PacketCampaignSnapshot, string>(std::unexpected(text.error()));
-    require(loaded && loaded->cases.size() == 64 && loaded->cases.back().responses.omitted_packets == 8
-        && loaded->cases.back().responses.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES, "A full 64-case run at every retention limit must round trip within JSON and byte bounds.");
+
+    require(loaded && loaded->cases.size() == 64 && loaded->cases.back().responses.omitted_packets == 8 &&
+                loaded->cases.back().responses.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES,
+        "A full 64-case run at every retention limit must round trip within JSON and byte bounds.");
 }
 
 void test_comparison(const path& directory) {
@@ -247,20 +280,30 @@ void test_comparison(const path& directory) {
     auto after = before;
     after.capture_session_id = "capture-after";
     const auto same = describe_packet_campaign_comparison(before, after);
-    require(same.contains("Candidate bytes and context match") && same.contains("Complete retained packets match")
-        && same.contains("capture-before") && same.contains("capture-after"), "Comparison must use candidate bytes while retaining distinct file-scoped capture identities.");
+
+    require(same.contains("Candidate bytes and context match") && same.contains("Complete retained packets match") && same.contains("capture-before") &&
+                same.contains("capture-after"),
+        "Comparison must use candidate bytes while retaining distinct file-scoped capture identities.");
+
     after.cases[0].packet->payload[1] = byte{1};
     after.cases[0].responses.packets[0].packet.payload[3] = byte{6};
     after.options.response_ms = 1000;
     after.session_closed = true;
     const auto changed = describe_packet_campaign_comparison(before, after);
-    require(changed.contains("Candidate differs") && changed.contains("Complete retained packets differ")
-        && changed.contains("Timing settings differ") && changed.contains("Session closed: no -> yes"), "Changed inputs, payload observations, windows and closure must be explicit.");
+
+    require(changed.contains("Candidate differs") && changed.contains("Complete retained packets differ") && changed.contains("Timing settings differ") &&
+                changed.contains("Session closed: no -> yes"),
+        "Changed inputs, payload observations, windows and closure must be explicit.");
+
     after.cases[0].responses.packets[0].payload_truncated = true;
     after.cases[0].responses.packets[0].payload_size = 6000;
-    require(describe_packet_campaign_comparison(before, after).contains("complete payload comparison unavailable"), "A prefix must never be compared as a complete response payload.");
+
+    require(describe_packet_campaign_comparison(before, after).contains("complete payload comparison unavailable"),
+        "A prefix must never be compared as a complete response payload.");
+
     after.cases.erase(after.cases.begin());
     after.options.first_case = 2;
+
     require(describe_packet_campaign_comparison(before, after).contains("Only present before"), "Different case ranges must retain missing-side evidence.");
     require(save_packet_campaign_evidence(directory / "after-evidence.json", after).has_value(), "The second comparison run must be savable independently.");
 }
@@ -287,32 +330,45 @@ void test_browser(const path& directory) {
     ui.key('o');
     type(ui, (directory / "before-evidence.json").string());
     ui.key('\r');
+
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"), "The browser must open a saved run without any session access.");
+
     ui.key('b');
     ui.key('o');
     type(ui, (directory / "after-evidence.json").string());
     ui.key('\r');
     ui.key('c');
+
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | comparison"), "Pinned and opened runs must be comparable in the TUI.");
+
     ui.key('c');
     ui.key('u');
     ui.key('s');
+
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "read-only"), "Saved candidates must open a read-only byte inspector.");
+
     ui.key('u');
     ui.key('o');
     type(ui, (directory / "missing.json").string());
     ui.key('\r');
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Could not open") && contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"), "Failed loads must leave the current run intact.");
+
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Could not open") && contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"),
+        "Failed loads must leave the current run intact.");
+
     ui.key('o');
     type(ui, (directory / "prefix-evidence.json").string());
     ui.key('\r');
     ui.key('v');
     ui.key('u');
+
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "This payload is incomplete"), "Saved prefixes must not open as complete packets in the byte inspector.");
+
     ui.key('o');
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
+
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | campaign settings"), "The saved-file browser must also inspect recipe and timing settings.");
+
     for (const auto& line : render_test_page(ui.render(22, 80), 80, 22)) {
         require(screen_width(line) < 80 && line.find('\x1b') == string::npos, "Saved-file pages must fit the minimum terminal and sanitize file content.");
     }
@@ -323,13 +379,20 @@ void test_settings_in_preview(const path& directory) {
     int generations = 0;
     PacketCampaignSnapshot active;
     MutationWorkspaceAccess access;
-    access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> { ++generations; return batch(); };
+    access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> {
+        ++generations;
+        return batch();
+    };
     access.run = [&](auto, auto, const auto& options) -> expected<void, string> {
         ++sends;
+
         require(options.write_timeout_ms == 7500 && options.last_case == 2 && options.response_ms == 500, "The explicit run must preserve all loaded settings.");
+
         return {};
     };
-    access.campaign = [&] { return active; };
+    access.campaign = [&] {
+        return active;
+    };
     TuiMutations ui(access, directory / "scripts");
     const auto& source = batch().source;
     ui.open(7, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
@@ -339,19 +402,27 @@ void test_settings_in_preview(const path& directory) {
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
     ui.key('r');
+
     require(sends == 0 && generations == 1 && !ui.input_active(), "Loading settings must clear a stale preview and cannot generate or send a case.");
+
     ui.key('g');
     ui.key('\r');
     ui.key('r');
+
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
+
     ui.key('\r');
+
     require(sends == 1 && generations == 2, "Only the explicit run confirmation may start a campaign.");
+
     active = run();
     active.status = PacketCampaignStatus::Running;
     ui.key('l');
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Stop the current campaign"), "Loading settings during an active run must not discard its preview or execution state.");
+
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Stop the current campaign"),
+        "Loading settings during an active run must not discard its preview or execution state.");
 }
 
 }

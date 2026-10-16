@@ -42,7 +42,7 @@ void test_important_mode_suppresses_noisy_packets() {
 }
 
 void test_important_mode_keeps_useful_packets() {
-    require(should_log_play_packet(0x18, CLIENTBOUND, PlayLogMode::Important),"Important mode should retain custom payload packets.");
+    require(should_log_play_packet(0x18, CLIENTBOUND, PlayLogMode::Important), "Important mode should retain custom payload packets.");
     require(should_log_play_packet(0x1C, CLIENTBOUND, PlayLogMode::Important), "Important mode should retain disconnect packets.");
 }
 

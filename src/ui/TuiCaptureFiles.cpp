@@ -271,7 +271,11 @@ string TuiCaptureFiles::render_page(TuiPage page, size_t columns, size_t rows) {
 
 TerminalView TuiCaptureFiles::view() {
     return {[this](unsigned char value) { return key(value); }, [this](unsigned char value) { paste(value); }, [this] { back(); },
-        [this](int amount) { if (browser && !editing && !busy()) { browser->navigate(amount); } },
+        [this](int amount) {
+            if (browser && !editing && !busy()) {
+                browser->navigate(amount);
+            }
+        },
         [this](size_t columns, size_t rows) { return render(columns, rows); }, [this](string_view sequence) { escape(sequence); }, [this] { return closed(); }};
 }
 

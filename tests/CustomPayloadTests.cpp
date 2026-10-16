@@ -39,7 +39,8 @@ void text(vector<byte>& bytes, string_view value) {
 }
 
 MinecraftPacket packet(PacketDirection direction, string_view channel, string_view value) {
-    const auto names = direction == PacketDirection::ClientToServer ? span<const string_view>(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES) : span<const string_view>(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
+    const auto names = direction == PacketDirection::ClientToServer ? span<const string_view>(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES)
+                                                                    : span<const string_view>(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES);
     vector<byte> bytes;
     text(bytes, channel);
     text(bytes, value);
@@ -57,26 +58,36 @@ void test_known_channels() {
         const auto original = packet(direction, "minecraft:brand", "vanilla");
         const auto saved = original.payload;
         const auto decoded = decode_packet_structure(original, context);
+
         require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == original.payload.size(), "Brand must decode completely in both Play directions.");
         require(original.payload == saved, "Channel inspection must preserve input bytes.");
         require(decoded.fields.size() == 2 && decoded.fields[0].name == "channel" && decoded.fields[1].name == "data", "Custom Payload envelope paths must stay stable.");
+
         const auto& brand = decoded.fields[1].children.at(0);
+
         require(brand.name == "brand" && brand.value == "\"vanilla\"" && brand.offset == 16 && brand.length == 8, "Channel fields must retain packet-relative ranges.");
         require(!decoded.fields[0].encoding, "Channel discriminator must remain read-only.");
         require(!edit_packet_field(original, context, "channel=\"other:channel\""), "Typed edits must not switch decoder schemas.");
+
         const auto edited = edit_packet_field(original, context, "data.brand=\"test\"");
         const auto expected = packet(direction, "minecraft:brand", "test");
+
         require(edited && *edited == expected.payload, "Explicit brand edits must rebuild only the selected string.");
+
         for (size_t size = 0; size < original.payload.size(); ++size) {
             auto truncated = original;
             truncated.payload.resize(size);
+
             require(decode_packet_structure(truncated, context).status == StructuredDecodeStatus::Malformed, "Truncated envelope or brand data must fail explicitly.");
         }
         auto trailing = original;
         trailing.payload.push_back(byte{0});
+
         require(decode_packet_structure(trailing, context).status == StructuredDecodeStatus::Malformed, "Brand trailing data must not be silently consumed.");
+
         auto invalid = original;
         invalid.payload.back() = byte{0xff};
+
         require(decode_packet_structure(invalid, context).status == StructuredDecodeStatus::Malformed, "Brand strings require valid UTF-8.");
     }
 }
@@ -86,16 +97,24 @@ void test_opaque_and_contexts() {
     for (const auto& channel : vector<string>{"lab:test", "minecraft:brand_extra", "Minecraft:brand", string(130, 'x')}) {
         const auto value = packet(context.direction, channel, "opaque");
         const auto decoded = decode_packet_structure(value, context);
-        require(decoded.status == StructuredDecodeStatus::Partial && decoded.consumed == value.payload.size(), "Unknown channels must remain opaque, including long and lookalike names.");
+
+        require(decoded.status == StructuredDecodeStatus::Partial && decoded.consumed == value.payload.size(),
+            "Unknown channels must remain opaque, including long and lookalike names.");
         require(!find_custom_payload_schema(context, channel), "Channel lookup must be exact.");
         require(!edit_packet_field(value, context, "data.brand=\"test\""), "Opaque channels must not acquire typed fields.");
     }
     auto empty = packet(context.direction, "lab:test", "");
     empty.payload.pop_back();
+
     require(decode_packet_structure(empty, context).status == StructuredDecodeStatus::Partial, "Unknown empty channel data is still opaque.");
+
     const auto brand = packet(context.direction, "minecraft:brand", "");
+
     require(decode_packet_structure(brand, context).status == StructuredDecodeStatus::Complete, "Empty brand strings must remain distinct from missing data.");
-    for (auto other : {PacketContext{m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, context.direction}, PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
+
+    for (auto other : {PacketContext{m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, context.direction},
+             PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Configuration, context.direction},
+             PacketContext{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}}) {
         require(!find_custom_payload_schema(other, "minecraft:brand"), "Channel schemas must not leak to unsupported contexts.");
         require(decode_packet_structure(brand, other).status == StructuredDecodeStatus::Unknown, "Unsupported contexts must remain opaque.");
     }
@@ -115,9 +134,12 @@ void test_legacy_brand_edits_rebuild_outer_lengths() {
         for (const auto& value : vector<string>{"", "x", string(128, 'a'), string(300, 'b')}) {
             const auto edited = edit_packet_field(original, context, "data.brand=\"" + value + "\"");
             const auto expected = legacy_packet(direction, value);
+
             require(edited && *edited == expected.payload, "Resized legacy brand edits must rebuild the outer signed-short byte count and inner VarInt string length.");
-            require(decode_packet_structure({original.identifier, *edited}, context).status == StructuredDecodeStatus::Complete, "Resized legacy payloads must remain fully inspectable in both directions.");
+            require(decode_packet_structure({original.identifier, *edited}, context).status == StructuredDecodeStatus::Complete,
+                "Resized legacy payloads must remain fully inspectable in both directions.");
         }
+
         require(original.payload == legacy_packet(direction, "vanilla").payload, "Typed edits must preserve the original captured packet.");
         require(!edit_packet_field(original, context, "data_length.length=1"), "The automatically rebuilt outer count must remain read-only.");
     }

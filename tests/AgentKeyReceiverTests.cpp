@@ -54,7 +54,7 @@ using std::vector;
 using Message = array<byte, AGENT_REGISTRATION_BYTE_COUNT>;
 
 class SocketDirectory {
-public:
+  public:
     SocketDirectory() : directory(std::filesystem::temp_directory_path() / ("m1tmc-agent-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
         require(std::filesystem::create_directory(directory), "Test socket directory must be unique.");
     }
@@ -68,7 +68,7 @@ public:
         return directory / "agent.sock";
     }
 
-private:
+  private:
     path directory;
 };
 
@@ -103,7 +103,9 @@ void test_fragmented_message_and_repeated_start() {
         received.emplace_back(key.process_identifier, key.shared_secret);
         return true;
     });
+
     require((std::filesystem::status(directory.socket_path()).permissions() & perms::all) == (perms::owner_read | perms::owner_write), "Agent socket must be owner-only.");
+
     receiver.start();
     receiver.start();
     stream_protocol::socket client(context);
@@ -111,24 +113,33 @@ void test_fragmented_message_and_repeated_start() {
     const auto message = message_for(0x0102030405060708);
     write(client, buffer(message.data(), 7));
     pump(context);
+
     require(received.empty(), "A partial message must not publish a key.");
+
     write(client, buffer(message.data() + 7, message.size() - 7));
     pump(context);
+
     require(received.size() == 1 && received.front().first == 0x0102030405060708, "Fragmented messages must decode the big-endian PID exactly once.");
+
     for (size_t index = 0; index < received.front().second.size(); ++index) {
         require(received.front().second[index] == message[44 + index], "Received secret bytes must remain unchanged.");
     }
     array<byte, 1> acknowledgement{};
     read(client, buffer(acknowledgement));
+
     require(acknowledgement[0] == byte{1}, "Accepted registrations must be acknowledged after the handler runs.");
+
     client.close();
     send_message(context, directory.socket_path(), message_for(42));
     pump(context);
+
     require(received.size() == 2 && received.back().first == 42, "Receiver must accept the next connection after a complete message.");
+
     receiver.stop();
     receiver.stop();
     receiver.start();
     pump(context);
+
     require(!std::filesystem::exists(directory.socket_path()), "Stopping must remove the owned socket path.");
 }
 
@@ -150,6 +161,7 @@ void test_invalid_and_truncated_messages() {
     send_message(context, directory.socket_path(), message_for(3), 0);
     send_message(context, directory.socket_path(), message_for(99));
     pump(context);
+
     require(received == vector<uint64_t>{99}, "Malformed or incomplete messages must not publish secrets or prevent subsequent valid messages.");
 }
 
@@ -158,10 +170,15 @@ void test_idle_and_partial_connections_expire() {
         SocketDirectory directory;
         io_context context;
         vector<uint64_t> received;
-        AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
-            received.push_back(key.process_identifier);
-            return true;
-        }, milliseconds(40), 1);
+        AgentKeyReceiver receiver(
+            context,
+            directory.socket_path(),
+            [&](AgentKey key) {
+                received.push_back(key.process_identifier);
+                return true;
+            },
+            milliseconds(40),
+            1);
         receiver.start();
         stream_protocol::socket stalled(context);
         stalled.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -172,11 +189,14 @@ void test_idle_and_partial_connections_expire() {
         context.poll();
         send_message(context, directory.socket_path(), message_for(2));
         pump(context, milliseconds(120));
+
         require(received == vector<uint64_t>{2}, "An expired connection must release its slot without publishing a partial secret.");
+
         array<byte, 1> data{};
         error_code error;
         stalled.non_blocking(true);
         const auto count = stalled.read_some(buffer(data), error);
+
         require(count == 0 && error == boost::asio::error::eof, "Timed-out agent connections must be closed.");
     }
 }
@@ -185,19 +205,27 @@ void test_connection_limit_waits_for_a_slot() {
     SocketDirectory directory;
     io_context context;
     vector<uint64_t> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
-        received.push_back(key.process_identifier);
-        return true;
-    }, milliseconds(2000), 1);
+    AgentKeyReceiver receiver(
+        context,
+        directory.socket_path(),
+        [&](AgentKey key) {
+            received.push_back(key.process_identifier);
+            return true;
+        },
+        milliseconds(2000),
+        1);
     receiver.start();
     stream_protocol::socket first(context);
     first.connect(stream_protocol::endpoint(directory.socket_path().string()));
     context.poll();
     send_message(context, directory.socket_path(), message_for(2));
     pump(context);
+
     require(received.empty(), "A full receiver must not start reading additional connections.");
+
     write(first, buffer(message_for(1)));
     pump(context);
+
     require(received == vector<uint64_t>({1, 2}), "Queued connections must resume when an occupied slot is released.");
 }
 
@@ -216,7 +244,9 @@ void test_destroy_with_pending_operations_and_rebind() {
     write(partial, buffer(message.data(), 4));
     pump(context);
     receiver.reset();
+
     require(!std::filesystem::exists(directory.socket_path()), "Destruction must release the socket path immediately.");
+
     AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
         return true;
@@ -224,6 +254,7 @@ void test_destroy_with_pending_operations_and_rebind() {
     replacement.start();
     send_message(context, directory.socket_path(), message_for(2));
     pump(context);
+
     require(callbacks == 1, "Cancelled callbacks must not access a destroyed receiver or publish stale keys.");
     require(std::filesystem::exists(directory.socket_path()), "Old callbacks must not remove a replacement receiver's socket.");
 }
@@ -234,7 +265,9 @@ void test_rejected_registration_acknowledgement() {
     size_t callbacks = 0;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
         ++callbacks;
+
         require(key.fingerprint.front() == byte{12} && key.fingerprint.back() == byte{43}, "Receiver must preserve the ciphertext fingerprint.");
+
         return false;
     });
     receiver.start();
@@ -244,6 +277,7 @@ void test_rejected_registration_acknowledgement() {
     pump(context);
     array<byte, 1> acknowledgement{};
     read(client, buffer(acknowledgement));
+
     require(callbacks == 1 && acknowledgement[0] == byte{0}, "Rejected registrations must not receive a success acknowledgement.");
 }
 
@@ -262,6 +296,7 @@ void test_stop_with_ready_message() {
     write(client, buffer(message_for(1)));
     receiver.reset();
     pump(context);
+
     require(callbacks == 0, "A completed read dispatched after shutdown must not publish a key.");
 }
 
@@ -269,10 +304,14 @@ void test_message_dispatched_after_deadline() {
     SocketDirectory directory;
     io_context context;
     size_t callbacks = 0;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
-        ++callbacks;
-        return true;
-    }, milliseconds(40));
+    AgentKeyReceiver receiver(
+        context,
+        directory.socket_path(),
+        [&](AgentKey) {
+            ++callbacks;
+            return true;
+        },
+        milliseconds(40));
     receiver.start();
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -282,11 +321,14 @@ void test_message_dispatched_after_deadline() {
         sleep_for(milliseconds(80));
     });
     pump(context, milliseconds(120));
+
     require(callbacks == 0, "A registration dispatched after its deadline must not publish a key even if the read completed first.");
+
     array<byte, 1> response{};
     error_code error;
     client.non_blocking(true);
     const auto count = client.read_some(buffer(response), error);
+
     require(count == 0 && error == boost::asio::error::eof, "An expired registration must close without a success acknowledgement.");
 }
 
@@ -294,11 +336,15 @@ void test_handler_finishes_after_deadline() {
     SocketDirectory directory;
     io_context context;
     size_t callbacks = 0;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
-        ++callbacks;
-        sleep_for(milliseconds(80));
-        return true;
-    }, milliseconds(40));
+    AgentKeyReceiver receiver(
+        context,
+        directory.socket_path(),
+        [&](AgentKey) {
+            ++callbacks;
+            sleep_for(milliseconds(80));
+            return true;
+        },
+        milliseconds(40));
     receiver.start();
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -308,6 +354,7 @@ void test_handler_finishes_after_deadline() {
     error_code error;
     client.non_blocking(true);
     const auto count = client.read_some(buffer(response), error);
+
     require(callbacks == 1 && count == 0 && error == boost::asio::error::eof, "A slow registration handler must not send success after the absolute acknowledgement deadline.");
 }
 
@@ -322,23 +369,31 @@ void test_shutdown_preserves_replaced_path() {
     {
         AgentKeyReceiver old_receiver(context, directory.socket_path(), handler);
         old_receiver.start();
+
         require(std::filesystem::remove(directory.socket_path()), "The test must unlink the old socket pathname.");
+
         AgentKeyReceiver replacement(context, directory.socket_path(), handler);
         replacement.start();
         old_receiver.stop();
+
         require(std::filesystem::is_socket(directory.socket_path()), "Stopping an old receiver must preserve a socket bound by its replacement.");
+
         send_message(context, directory.socket_path(), message_for(2));
         pump(context);
+
         require(callbacks == 1, "The replacement receiver must remain reachable after the old receiver stops.");
     }
     {
         AgentKeyReceiver receiver(context, directory.socket_path(), handler);
+
         require(std::filesystem::remove(directory.socket_path()), "The test must unlink the second socket pathname.");
+
         {
             ofstream replacement(directory.socket_path());
             replacement << "preserve";
         }
         receiver.stop();
+
         require(std::filesystem::is_regular_file(directory.socket_path()), "Receiver cleanup must preserve a regular file that replaced its socket.");
     }
 }
@@ -346,7 +401,9 @@ void test_shutdown_preserves_replaced_path() {
 void test_invalid_configuration_and_existing_path() {
     SocketDirectory directory;
     io_context context;
-    auto handler = [](AgentKey) { return true; };
+    auto handler = [](AgentKey) {
+        return true;
+    };
     for (int invalid = 0; invalid < 3; ++invalid) {
         bool rejected = false;
         try {
@@ -364,6 +421,7 @@ void test_invalid_configuration_and_existing_path() {
         } catch (const invalid_argument&) {
             rejected = true;
         }
+
         require(rejected && !std::filesystem::exists(directory.socket_path()), "Invalid configuration must fail without leaving a socket.");
     }
     {
@@ -376,7 +434,9 @@ void test_invalid_configuration_and_existing_path() {
     } catch (const boost::system::system_error&) {
         rejected = true;
     }
+
     require(rejected && std::filesystem::is_regular_file(directory.socket_path()), "A failed bind must not remove an existing file.");
+
     std::filesystem::remove(directory.socket_path());
     AgentKeyReceiver first(context, directory.socket_path(), handler);
     rejected = false;
@@ -385,6 +445,7 @@ void test_invalid_configuration_and_existing_path() {
     } catch (const boost::system::system_error&) {
         rejected = true;
     }
+
     require(rejected && std::filesystem::is_socket(directory.socket_path()), "A failed second receiver must not remove the first receiver's socket.");
 }
 

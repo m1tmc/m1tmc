@@ -32,14 +32,21 @@ MinecraftSharedSecret create_fixed_shared_secret() {
 void test_sha256_digest() {
     const auto bytes = m1tmc::test::packet_bytes("abc");
     const auto digest = m1tmc::sha256_digest(bytes);
+
     require(digest.has_value(), "SHA-256 must produce a digest through the shared crypto module.");
+
     std::string encoded;
     m1tmc::append_hex(encoded, *digest);
+
     require(encoded == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "The digest must match the standard independent reference vector.");
+
     const auto empty = m1tmc::sha256_digest({});
+
     require(empty.has_value(), "The empty input is valid for a general SHA-256 primitive.");
+
     encoded.clear();
     m1tmc::append_hex(encoded, *empty);
+
     require(encoded == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "The empty-input digest must match its standard reference vector.");
 }
 
@@ -59,6 +66,7 @@ void test_aes_cfb8_stream() {
     const vector<byte> plaintext = create_byte_vector("Minecraft stream encryption must continue across TCP chunks.");
 
     auto encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
+
     require(encryptor.has_value(), "AES encryptor should initialize.");
 
     const auto encrypted_first_part = encryptor->process(span(plaintext).first(11));
@@ -74,6 +82,7 @@ void test_aes_cfb8_stream() {
     require(encrypted_data != plaintext, "AES ciphertext should differ from plaintext.");
 
     auto decryptor = AesCfb8Cipher::create_decryptor(shared_secret);
+
     require(decryptor.has_value(), "AES decryptor should initialize.");
 
     const auto decrypted_first_part = decryptor->process(span(encrypted_data).first(7));
@@ -94,27 +103,33 @@ void test_aes_cfb8_transparent_reencryption() {
 
     const vector<byte> plaintext = create_byte_vector("m1tmc transparent re-encryption stream test");
     auto source_encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
+
     require(source_encryptor.has_value(), "Source AES encryptor should initialize.");
 
     const auto original_ciphertext = source_encryptor->process(plaintext);
+
     require(original_ciphertext.has_value(), "Original stream should encrypt.");
 
     auto proxy_decryptor = AesCfb8Cipher::create_decryptor(shared_secret);
     auto proxy_encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
+
     require(proxy_decryptor.has_value(), "Proxy AES decryptor should initialize.");
     require(proxy_encryptor.has_value(), "Proxy AES encryptor should initialize.");
 
     const auto decrypted_first = proxy_decryptor->process(span(*original_ciphertext).first(9));
     const auto decrypted_second = proxy_decryptor->process(span(*original_ciphertext).subspan(9));
+
     require(decrypted_first.has_value() && decrypted_second.has_value(), "Proxy should decrypt the complete stream.");
 
     const auto reencrypted_first = proxy_encryptor->process(*decrypted_first);
     const auto reencrypted_second = proxy_encryptor->process(*decrypted_second);
+
     require(reencrypted_first.has_value() && reencrypted_second.has_value(), "Proxy should re-encrypt the complete stream.");
 
     vector<byte> reencrypted_ciphertext;
     reencrypted_ciphertext.insert(reencrypted_ciphertext.end(), reencrypted_first->begin(), reencrypted_first->end());
     reencrypted_ciphertext.insert(reencrypted_ciphertext.end(), reencrypted_second->begin(), reencrypted_second->end());
+
     require(reencrypted_ciphertext == *original_ciphertext, "Transparent AES-CFB8 re-encryption should reproduce the original ciphertext.");
 }
 
@@ -134,25 +149,34 @@ void test_aes_cfb8_wire_bytes_at_every_split() {
 
     for (size_t split = 0; split <= plaintext.size(); ++split) {
         auto encryptor = AesCfb8Cipher::create_encryptor(secret);
+
         require(encryptor.has_value(), "The fixture encryptor must initialize.");
+
         const auto first = encryptor->process(span(plaintext).first(split));
         const auto empty = encryptor->process({});
         const auto second = encryptor->process(span(plaintext).subspan(split));
+
         require(first && empty && second, "Every AES chunk, including an empty chunk, must encrypt.");
         require(first->size() == split && empty->empty(), "CFB8 must preserve byte counts without padding.");
 
         vector<byte> ciphertext = *first;
         ciphertext.insert(ciphertext.end(), second->begin(), second->end());
+
         require(ciphertext == expected_ciphertext, "Every chunk boundary must reproduce the expected AES-CFB8 wire bytes.");
 
         auto decryptor = AesCfb8Cipher::create_decryptor(secret);
+
         require(decryptor.has_value(), "The fixture decryptor must initialize.");
+
         const size_t decryption_split = ciphertext.size() - split;
         const auto decrypted_first = decryptor->process(span(ciphertext).first(decryption_split));
         const auto decrypted_second = decryptor->process(span(ciphertext).subspan(decryption_split));
+
         require(decrypted_first && decrypted_second, "Different decryption chunk boundaries must succeed.");
+
         vector<byte> recovered = *decrypted_first;
         recovered.insert(recovered.end(), decrypted_second->begin(), decrypted_second->end());
+
         require(recovered == plaintext, "Every decryption boundary must reproduce the plaintext.");
     }
 }

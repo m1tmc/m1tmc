@@ -166,16 +166,29 @@ void test_root_graph_and_provenance() {
     parameter.name = "vulcan";
     const auto packet = tree({literal("vulcan"), literal("essentials:home", {4}), alias, root({1, 2, 5}), parameter, literal("help")}, 3);
     const auto decoded = decode_command_evidence(packet, CONTEXT);
-    require(decoded.status == CommandEvidenceStatus::Complete && decoded.nodes == 6 && decoded.root_index == 3 && decoded.roots == vector<string>{"alias", "essentials:home", "help"}, "Only literal children of the declared root must become command findings.");
+
+    require(decoded.status == CommandEvidenceStatus::Complete && decoded.nodes == 6 && decoded.root_index == 3 &&
+                decoded.roots == vector<string>{"alias", "essentials:home", "help"},
+        "Only literal children of the declared root must become command findings.");
+
     FingerprintCollector collector;
     record(collector, packet, 4, 12);
     record(collector, packet, 4, 19);
     auto snapshot = collector.snapshot(4);
-    require(snapshot.entries.size() == 1 && snapshot.entries[0].observations == 2 && snapshot.stats.payload_bytes == packet.payload.size(), "One owning sample must cover the entire command tree and repeat observations.");
+
+    require(snapshot.entries.size() == 1 && snapshot.entries[0].observations == 2 && snapshot.stats.payload_bytes == packet.payload.size(),
+        "One owning sample must cover the entire command tree and repeat observations.");
+
     const auto& evidence = snapshot.entries[0];
-    require(evidence.first.play_sequence == 12 && evidence.last.play_sequence == 19 && evidence.sample.payload == packet.payload, "Tree evidence must preserve first original and last sequence provenance.");
+
+    require(evidence.first.play_sequence == 12 && evidence.last.play_sequence == 19 && evidence.sample.payload == packet.payload,
+        "Tree evidence must preserve first original and last sequence provenance.");
+
     const auto report = analyze_fingerprint(snapshot);
-    require(finding(report, "command.root", "essentials:home") && finding(report, "command.namespace", "essentials") && !finding(report, "command.root", "vulcan"), "Namespaces must come from root literals, not argument labels or orphan nodes.");
+
+    require(finding(report, "command.root", "essentials:home") && finding(report, "command.namespace", "essentials") && !finding(report, "command.root", "vulcan"),
+        "Namespaces must come from root literals, not argument labels or orphan nodes.");
+
     const bool valid_provenance = std::ranges::all_of(report.findings, [](const FingerprintFinding& row) {
         if (row.evidence_ids != vector<uint64_t>{1} || row.session != 4) {
             return false;
@@ -185,13 +198,25 @@ void test_root_graph_and_provenance() {
         }
         return !row.confidence && row.kind != FingerprintFindingKind::Inferred;
     });
+
     require(valid_provenance, "Root exposure must preserve its provenance and keep catalog candidates separate from advertised facts.");
+
     const auto description = describe_fingerprint_packet(evidence);
-    require(description.contains("Name: declare_commands") && description.contains("root index: 3") && description.contains("essentials:home") && !description.contains("Name: custom_payload"), "Tree inspection must identify the actual packet type.");
+
+    require(description.contains("Name: declare_commands") && description.contains("root index: 3") && description.contains("essentials:home") &&
+                !description.contains("Name: custom_payload"),
+        "Tree inspection must identify the actual packet type.");
+
     record(collector, tree({root({1}), literal("essentials:home")}), 5, 1);
-    require(analyze_fingerprint(collector.snapshot(5)).findings.front().session == 5 && collector.snapshot(4).entries.size() == 1, "Command evidence must stay scoped to each connection.");
-    require(command_namespace("essentials:home") == "essentials" && command_namespace("help").empty() && command_namespace(":help").empty() && command_namespace("A:help").empty() && command_namespace("a:b:c").empty(), "Only valid namespace prefixes may become observed namespace findings.");
+
+    require(analyze_fingerprint(collector.snapshot(5)).findings.front().session == 5 && collector.snapshot(4).entries.size() == 1,
+        "Command evidence must stay scoped to each connection.");
+    require(command_namespace("essentials:home") == "essentials" && command_namespace("help").empty() && command_namespace(":help").empty() &&
+                command_namespace("A:help").empty() && command_namespace("a:b:c").empty(),
+        "Only valid namespace prefixes may become observed namespace findings.");
+
     snapshot.entries.front().value = "unsupported tree";
+
     require(analyze_fingerprint(snapshot).findings.empty(), "Tree summaries must agree with their original bytes before contributing findings.");
 }
 
@@ -217,33 +242,54 @@ void test_all_argument_layouts() {
         node.flags |= 16 | 32;
         node.suggestion_type = "minecraft:ask_server";
         const auto decoded = decode_command_evidence(tree({root({1}), literal("test", {2}), node}), CONTEXT);
-        require(decoded.status == CommandEvidenceStatus::Complete && decoded.roots == vector<string>{"test"}, "Every mapped protocol-772 argument parser must preserve node boundaries.");
+
+        require(decoded.status == CommandEvidenceStatus::Complete && decoded.roots == vector<string>{"test"},
+            "Every mapped protocol-772 argument parser must preserve node boundaries.");
     }
     auto loop = literal("alias");
     loop.flags |= 8;
     loop.redirect = 0;
-    require(decode_command_evidence(tree({root({1}), loop}), CONTEXT).status == CommandEvidenceStatus::Complete, "Redirects back to the root must terminate without recursive traversal.");
+
+    require(decode_command_evidence(tree({root({1}), loop}), CONTEXT).status == CommandEvidenceStatus::Complete,
+        "Redirects back to the root must terminate without recursive traversal.");
+
     const auto long_name = "namespace:" + string(150, 'x') + "é";
     const auto decoded = decode_command_evidence(tree({root({1}), literal(long_name)}), CONTEXT);
-    require(decoded.status == CommandEvidenceStatus::Complete && decoded.roots.front() == long_name, "Names must come from complete UTF-8 fields rather than the schema decoder's 64-byte display preview.");
+
+    require(decoded.status == CommandEvidenceStatus::Complete && decoded.roots.front() == long_name,
+        "Names must come from complete UTF-8 fields rather than the schema decoder's 64-byte display preview.");
+
     const auto repeated = decode_command_evidence(tree({root(vector<int32_t>(4096, 1)), literal(string(32000, 'x'))}), CONTEXT);
+
     require(repeated.status == CommandEvidenceStatus::Complete && repeated.roots.size() == 1, "Repeated root references must not multiply copies of a long literal.");
 }
 
 void test_suggestions_and_untrusted_contexts() {
     const auto packet = suggestions({"Alice", "vulcan", "essentials:home", "vulcan", "value with spaces"}, 45, true, 4, 3);
     const auto decoded = decode_command_evidence(packet, CONTEXT);
-    require(decoded.status == CommandEvidenceStatus::Complete && decoded.transaction_id == 45 && decoded.start == 4 && decoded.length == 3 && decoded.suggestions.size() == 4, "Autocomplete text and replacement metadata must decode alongside NBT tooltips.");
+
+    require(decoded.status == CommandEvidenceStatus::Complete && decoded.transaction_id == 45 && decoded.start == 4 && decoded.length == 3 && decoded.suggestions.size() == 4,
+        "Autocomplete text and replacement metadata must decode alongside NBT tooltips.");
+
     FingerprintCollector collector;
     record(collector, packet);
     record(collector, suggestions({"vulcan"}, 46), 1, 2);
     const auto snapshot = collector.snapshot();
+
     require(snapshot.entries.size() == 4, "Repeated suggestion values must deduplicate within their source session.");
+
     const auto vulcan = std::ranges::find(snapshot.entries, string{"vulcan"}, &m1tmc::FingerprintEvidence::value);
-    require(vulcan != snapshot.entries.end() && vulcan->observations == 2 && vulcan->sample.payload == packet.payload, "Suggestion evidence must own its first packet even when later responses have different transaction IDs.");
+
+    require(vulcan != snapshot.entries.end() && vulcan->observations == 2 && vulcan->sample.payload == packet.payload,
+        "Suggestion evidence must own its first packet even when later responses have different transaction IDs.");
+
     const auto report = analyze_fingerprint(snapshot);
-    require(finding(report, "command.suggestion", "Alice") && !finding(report, "command.root", "vulcan") && !finding(report, "command.namespace", "essentials"), "Suggestion text alone must not become a command, namespace or installed-plugin assertion.");
-    require(describe_fingerprint_packet(*vulcan).contains("Transaction: 45") && describe_fingerprint_packet(*vulcan).contains("Tooltips remain"), "Suggestion inspection must retain the first response context and identify opaque tooltip storage.");
+
+    require(finding(report, "command.suggestion", "Alice") && !finding(report, "command.root", "vulcan") && !finding(report, "command.namespace", "essentials"),
+        "Suggestion text alone must not become a command, namespace or installed-plugin assertion.");
+    require(describe_fingerprint_packet(*vulcan).contains("Transaction: 45") && describe_fingerprint_packet(*vulcan).contains("Tooltips remain"),
+        "Suggestion inspection must retain the first response context and identify opaque tooltip storage.");
+
     PlayPacketEvent event;
     event.original.context = CONTEXT;
     event.original.identifier = packet.identifier;
@@ -261,9 +307,13 @@ void test_suggestions_and_untrusted_contexts() {
     event.original.context = CONTEXT;
     event.original.context.state = ProtocolState::Configuration;
     ignored.record_play(event, 1);
-    require(ignored.snapshot().stats.relevant_packets == 0 && ignored.snapshot().entries.empty(), "Client, injected, wrong-version and wrong-state traffic must not become server fingerprints.");
+
+    require(ignored.snapshot().stats.relevant_packets == 0 && ignored.snapshot().entries.empty(),
+        "Client, injected, wrong-version and wrong-state traffic must not become server fingerprints.");
+
     event.original.context = CONTEXT;
     ignored.record_play(event, 1);
+
     require(ignored.snapshot().entries.size() == 4, "Normal original Play events must collect suggestions.");
 }
 
@@ -274,19 +324,31 @@ void test_malformed_and_limits() {
         truncated.payload.resize(size);
         FingerprintCollector collector;
         record(collector, truncated);
+
         require(collector.snapshot().entries.empty(), "Truncated trees must never leak a guessed partial root command.");
     }
-    for (const auto& broken : {tree({root({9}), literal("vulcan")}), tree({root({1}), argument(0)}), tree({root({1}), literal("vulcan")}, 1), tree({root({1}), literal(string(1, static_cast<char>(0xff)))}), suggestions({"vulcan"}, 1, false, -1), suggestions({"vulcan"}, 1, false, 2147483647, 1)}) {
+    for (const auto& broken : {tree({root({9}), literal("vulcan")}),
+             tree({root({1}), argument(0)}),
+             tree({root({1}), literal("vulcan")}, 1),
+             tree({root({1}), literal(string(1, static_cast<char>(0xff)))}),
+             suggestions({"vulcan"}, 1, false, -1),
+             suggestions({"vulcan"}, 1, false, 2147483647, 1)}) {
         FingerprintCollector collector;
         record(collector, broken);
-        require(collector.snapshot().entries.empty() && collector.snapshot().stats.malformed_packets, "Invalid references, root kinds, text and suggestion ranges must be reported as malformed.");
+
+        require(collector.snapshot().entries.empty() && collector.snapshot().stats.malformed_packets,
+            "Invalid references, root kinds, text and suggestion ranges must be reported as malformed.");
     }
     auto extra = packet;
     extra.payload.push_back(byte{0});
+
     require(decode_command_evidence(extra, CONTEXT).status == CommandEvidenceStatus::Malformed, "Trailing bytes must invalidate command evidence.");
+
     FingerprintCollector unknown;
     record(unknown, tree({root({1}), literal("test", {2}), argument(99)}));
+
     require(unknown.snapshot().entries.empty() && unknown.snapshot().stats.skipped_packets == 1, "Unknown argument layouts must be skipped without guessing their wire size.");
+
     vector<Node> many{root({})};
     for (int32_t index = 1; index < 1050; ++index) {
         many[0].children.push_back(index);
@@ -296,23 +358,38 @@ void test_malformed_and_limits() {
     const auto large = tree(many);
     record(bounded, large);
     const auto snapshot = bounded.snapshot();
-    require(snapshot.entries.size() == 1 && snapshot.stats.payload_bytes == large.payload.size(), "Large root sets must use one packet sample rather than copying the tree per command.");
+
+    require(snapshot.entries.size() == 1 && snapshot.stats.payload_bytes == large.payload.size(),
+        "Large root sets must use one packet sample rather than copying the tree per command.");
+
     const auto report = analyze_fingerprint(snapshot);
-    require(report.findings.size() <= 1024 && report.omitted_findings && describe_fingerprint_report(report).contains("coverage is partial"), "Findings must be bounded and disclose omitted command coverage.");
+
+    require(report.findings.size() <= 1024 && report.omitted_findings && describe_fingerprint_report(report).contains("coverage is partial"),
+        "Findings must be bounded and disclose omitted command coverage.");
+
     const auto small = analyze_fingerprint(snapshot, {128, 512, 3});
+
     require(small.findings.size() == 3 && small.omitted_findings, "Custom finding budgets must preserve explicit partial coverage.");
+
     vector<byte> brand;
     encode_string(brand, "minecraft:brand");
     encode_string(brand, "Paper");
     record(bounded, {24, brand}, 1, 2);
-    require(finding(analyze_fingerprint(bounded.snapshot()), "software.family", "Paper"), "Large command lists must leave advertised software findings available within the report budget.");
+
+    require(finding(analyze_fingerprint(bounded.snapshot()), "software.family", "Paper"),
+        "Large command lists must leave advertised software findings available within the report budget.");
+
     FingerprintCollector long_values;
     record(long_values, suggestions({string(513, 'x')}));
+
     require(long_values.snapshot().entries.empty() && long_values.snapshot().stats.rejected_signals == 1, "Overlong suggestion values must be rejected rather than truncated.");
+
     auto too_many = suggestions(vector<string>(4097, "x"));
     FingerprintCollector limited;
     record(limited, too_many);
-    require(limited.snapshot().entries.empty() && limited.snapshot().stats.skipped_packets, "Array budgets must stop large suggestion lists before allocating unbounded field trees.");
+
+    require(limited.snapshot().entries.empty() && limited.snapshot().stats.skipped_packets,
+        "Array budgets must stop large suggestion lists before allocating unbounded field trees.");
 }
 
 void test_archives_and_comparison() {
@@ -321,21 +398,37 @@ void test_archives_and_comparison() {
     record(after, tree({root({1}), literal("vulcan:alerts")}), 8);
     const auto original = *make_fingerprint_archive(before.snapshot(), 1, "server:25565");
     const auto encoded = encode_fingerprint_archive(original);
+
     require(encoded.has_value(), "Command tree originals and derived findings must export.");
+
     const auto loaded = decode_fingerprint_archive(*encoded);
-    require(loaded && loaded->snapshot.entries.front().sample.payload == original.snapshot.entries.front().sample.payload && finding(analyze_fingerprint(loaded->snapshot), "command.namespace", "essentials"), "Saved trees must reconstruct the same command findings from original bytes.");
+
+    require(loaded && loaded->snapshot.entries.front().sample.payload == original.snapshot.entries.front().sample.payload &&
+                finding(analyze_fingerprint(loaded->snapshot), "command.namespace", "essentials"),
+        "Saved trees must reconstruct the same command findings from original bytes.");
+
     const auto comparison = compare_fingerprint_archives(*loaded, *make_fingerprint_archive(after.snapshot(), 8));
-    require(comparison && std::ranges::any_of(comparison->changes, [](const auto& change) { return change.key == "command.root" && change.change == FingerprintChangeKind::Changed; }), "Session comparison must show changed command exposure without identifying plugin installation.");
+
+    require(comparison &&
+                std::ranges::any_of(comparison->changes, [](const auto& change) { return change.key == "command.root" && change.change == FingerprintChangeKind::Changed; }),
+        "Session comparison must show changed command exposure without identifying plugin installation.");
+
     auto tampered = json::parse(*encoded);
     tampered["evidence"][0]["value"] = "forged tree";
+
     require(!decode_fingerprint_archive(tampered.dump()), "Tree hashes and summaries must be revalidated against original packet bytes.");
+
     tampered = json::parse(*encoded);
     tampered["report"]["findings"][0]["value"] = "invented plugin";
+
     require(!decode_fingerprint_archive(tampered.dump()), "Saved findings must remain derived from validated originals.");
+
     tampered = json::parse(*encoded);
     tampered["analysis_version"] = 1;
     tampered["report"].erase("omitted_findings");
+
     require(!decode_fingerprint_archive(tampered.dump()), "Old analysis versions must not silently accept newly introduced command signals.");
+
     FingerprintCollector legacy;
     vector<byte> status;
     encode_string(status, R"({"version":{"name":"Paper","protocol":772}})");
@@ -345,9 +438,12 @@ void test_archives_and_comparison() {
     old["report"].erase("omitted_findings");
     old["report"].erase("signature_catalog");
     const auto old_loaded = decode_fingerprint_archive(old.dump());
+
     require(old_loaded && finding(analyze_fingerprint(old_loaded->snapshot), "software.family", "Paper"), "M18.4 files must stay readable with the same original findings.");
+
     record(legacy, suggestions({"vulcan", "Alice"}), 2);
     const auto saved = encode_fingerprint_archive(*make_fingerprint_archive(legacy.snapshot(), 2));
+
     require(saved && decode_fingerprint_archive(*saved), "Autocomplete originals must survive archive revalidation too.");
 }
 
@@ -357,8 +453,12 @@ void test_large_payload_and_performance() {
         nodes.push_back(literal("argument" + string(62, 'x')));
     }
     const auto packet = tree(nodes);
+
     require(packet.payload.size() > 65536 && packet.payload.size() < 128 * 1024, "Large fixture must exercise fingerprint-specific packet limits.");
-    require(decode_packet_structure(packet, CONTEXT).status == StructuredDecodeStatus::Partial && decode_command_evidence(packet, CONTEXT).status == CommandEvidenceStatus::Complete, "Default inspection must remain bounded at 64 KiB while fingerprinting can inspect a 128 KiB tree.");
+    require(decode_packet_structure(packet, CONTEXT).status == StructuredDecodeStatus::Partial &&
+                decode_command_evidence(packet, CONTEXT).status == CommandEvidenceStatus::Complete,
+        "Default inspection must remain bounded at 64 KiB while fingerprinting can inspect a 128 KiB tree.");
+
     FingerprintCollector collector;
     record(collector, packet);
     const auto start = std::chrono::steady_clock::now();
