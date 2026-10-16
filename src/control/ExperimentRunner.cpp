@@ -25,16 +25,7 @@ using std::uint64_t;
 using std::unexpected;
 
 struct ExperimentRunner::State : std::enable_shared_from_this<State> {
-    enum class Phase {
-        Idle,
-        Running,
-        AwaitingPacket,
-        AwaitingReplacement,
-        Stopped,
-        Completed,
-        Failed,
-        TimedOut
-    };
+    using Phase = ExperimentPhase;
 
     struct PacketTemplate {
         MinecraftPacket packet;
@@ -110,6 +101,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
+        if (number == session && event.delivery) {
+            const auto found = deliveries.find(event.delivery->send_sequence);
+            if (found != deliveries.end() && !found->second.has_value()) {
+                found->second = event.delivery->written;
+                if (!event.delivery->written) {
+                    write_error = event.delivery->error.substr(0, 512);
+                }
+            }
+        }
         if (phase != Phase::AwaitingPacket || number != session || event.injected || event.delivery
             || event.interception || event.decode_error) {
             return;
@@ -349,6 +349,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         ++queued;
+        deliveries.emplace(*result, std::nullopt);
         if (emit("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.")) {
             schedule(SCRIPT_SEND_SPACING_MS);
         }
@@ -362,6 +363,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         const auto step = script.steps[next_step++];
+        current_line = step.line;
         switch (step.action) {
             case ExperimentAction::Send:
                 send_packet(step);
@@ -407,8 +409,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         script = parsed;
         session = number;
         next_step = 0;
+        current_line = 0;
         queued = 0;
         replaced = 0;
+        deliveries.clear();
+        write_error.clear();
+        ++run_id;
         phase = Phase::Running;
         status = "running";
         ++generation;
@@ -440,9 +446,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     uint64_t matched_sequence = 0;
     uint64_t session = 0;
     uint64_t generation = 0;
+    uint64_t run_id = 0;
     size_t next_step = 0;
+    size_t current_line = 0;
     size_t queued = 0;
     size_t replaced = 0;
+    std::map<uint64_t, std::optional<bool>> deliveries;
+    string write_error;
     Phase phase = Phase::Idle;
     std::chrono::steady_clock::time_point deadline;
     string status = "idle";
@@ -508,6 +518,31 @@ string ExperimentRunner::status() const {
     return "Script " + state->status + " | session=" + to_string(state->session)
         + " | steps=" + to_string(state->next_step) + "/" + to_string(state->script.steps.size())
         + " | queued=" + to_string(state->queued) + " | replaced=" + to_string(state->replaced);
+}
+
+ExperimentSnapshot ExperimentRunner::snapshot() const {
+    ExperimentSnapshot result;
+    result.run_id = state->run_id;
+    result.session = state->session;
+    result.protocol = state->script.protocol_version;
+    result.phase = state->phase;
+    result.step = state->next_step;
+    result.total_steps = state->script.steps.size();
+    result.source_line = state->current_line;
+    result.queued = state->queued;
+    result.replaced = state->replaced;
+    result.message = state->status;
+    result.write_error = state->write_error;
+    for (const auto& [sequence, written] : state->deliveries) {
+        if (!written.has_value()) {
+            ++result.unconfirmed;
+        } else if (*written) {
+            ++result.written;
+        } else {
+            ++result.write_failed;
+        }
+    }
+    return result;
 }
 
 }

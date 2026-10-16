@@ -59,6 +59,35 @@ ProxySettings relay_settings(io_context& context, unsigned short target) {
     return settings;
 }
 
+class ScriptServiceHarness : public ConnectionService {
+public:
+    void prepare_run() {
+        experiment = std::make_unique<m1tmc::ExperimentRunner>(io_context(), [](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return 1; }, [](const string&) {});
+        experiment->run(7, 772, "wait 10000\nsend c2s 0x34 0000");
+    }
+};
+
+void test_script_results_survive_stop() {
+    ScriptServiceHarness service;
+    service.prepare_run();
+    const auto run = service.script_snapshot().run_id;
+
+    require(service.script_snapshot().active() && service.stop_script(run + 1).contains("no longer matches") && service.script_snapshot().active(),
+        "A stale run token must not stop the current script.");
+
+    service.stop_proxy();
+    const auto result = service.script_snapshot();
+
+    require(result.run_id == run && result.phase == m1tmc::ExperimentPhase::Stopped && !service.script_trace_snapshot().empty(),
+        "Proxy stop must cancel future steps and retain the last structured result and trace.");
+    require(!service.start_script(7, "send c2s 0x34 0000"), "A stopped proxy must not restart a retained script.");
+
+    service.stop_proxy();
+
+    require(service.script_snapshot().run_id == run && service.script_snapshot().phase == m1tmc::ExperimentPhase::Stopped,
+        "Repeated cleanup must preserve the terminal run result.");
+}
+
 void test_start_stop_and_sessions() {
     ConnectionService service;
     auto& context = service.io_context();
@@ -86,6 +115,8 @@ void test_start_stop_and_sessions() {
     wait_until(service, [&] { return accepted && service.session_snapshots().size() == 1; });
     require(!service.interception_snapshot(1).ready && service.interception_command(1, {m1tmc::InterceptionAction::Arm}).contains("encrypted Play"),
         "The shared service must preserve interception restrictions for a relay connection.");
+    require(!service.start_script(1, "send c2s 0x34 0000") && !service.script_snapshot().run_id,
+        "The service must refuse script execution on relay sessions without creating a run.");
 
     const auto handshake = encode_handshake_packet({772, "original.invalid", 25565, HandshakeIntent::Status}).value();
     const auto framed = encode_minecraft_frame(handshake).value();
@@ -248,6 +279,7 @@ void test_capture_cannot_be_overwritten() {
 }
 
 int main() {
+    test_script_results_survive_stop();
     test_start_stop_and_sessions();
     test_errors_and_cancelled_startup();
     test_capture_cannot_be_overwritten();

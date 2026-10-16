@@ -76,24 +76,11 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         return string("Syntax valid; runtime values checked during execution. Nothing sent.");
     };
     scripts.run = [this](uint64_t number, string_view source) {
-        if (!proxy || !experiment) {
-            return string("Start the proxy before running a script.");
-        }
-        for (const auto& session : proxy->session_snapshots()) {
-            if (session.number == number) {
-                if (!session.ready || !session.protocol) {
-                    return string("Script execution requires a ready session with a supported protocol.");
-                }
-                return experiment->run(number, *session.protocol, source);
-            }
-        }
-        return string("Session is no longer active.");
+        const auto started = start_script(number, source);
+        return started ? string("Script started for session ") + to_string(number) + ". Stop cancels future steps." : started.error();
     };
     scripts.stop = [this] {
-        if (!experiment) {
-            return string("No script is running.");
-        }
-        return experiment->stop();
+        return stop_script();
     };
     scripts.status = [this] {
         if (!experiment) {

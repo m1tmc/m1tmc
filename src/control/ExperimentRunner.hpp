@@ -11,6 +11,28 @@
 
 namespace m1tmc {
 
+enum class ExperimentPhase { Idle, Running, AwaitingPacket, AwaitingReplacement, Stopped, Completed, Failed, TimedOut };
+
+struct ExperimentSnapshot {
+    std::uint64_t run_id = 0;
+    std::uint64_t session = 0;
+    std::int32_t protocol = 0;
+    ExperimentPhase phase = ExperimentPhase::Idle;
+    std::size_t step = 0;
+    std::size_t total_steps = 0;
+    std::size_t source_line = 0;
+    std::size_t queued = 0;
+    std::size_t replaced = 0;
+    std::size_t written = 0;
+    std::size_t write_failed = 0;
+    std::size_t unconfirmed = 0;
+    std::string message;
+    std::string write_error;
+    bool active() const {
+        return phase == ExperimentPhase::Running || phase == ExperimentPhase::AwaitingPacket || phase == ExperimentPhase::AwaitingReplacement;
+    }
+};
+
 class ExperimentRunner {
 public:
     using Send = std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const MinecraftPacket&, PacketDirection)>;
@@ -22,6 +44,7 @@ public:
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;
     std::string stop();
     std::string status() const;
+    ExperimentSnapshot snapshot() const;
     std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
     std::function<void(std::uint64_t)> closed_observer();

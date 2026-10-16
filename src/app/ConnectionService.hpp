@@ -25,6 +25,10 @@ public:
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t session) const;
     InterceptionSnapshot interception_snapshot(std::uint64_t session);
     std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
+    std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source);
+    std::string stop_script(std::uint64_t run_id = 0);
+    ExperimentSnapshot script_snapshot() const;
+    std::vector<std::string> script_trace_snapshot() const { return script_trace; }
     ProxyConnectionSnapshot snapshot() const { return connection_status; }
     std::vector<SessionSnapshot> session_snapshots() const;
     std::vector<std::string> status_lines() const;
@@ -51,6 +55,8 @@ protected:
 
 private:
     ProxyServer::PacketObserver packet_observer;
+    ExperimentSnapshot last_script;
+    void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);
     void cancel_startup();

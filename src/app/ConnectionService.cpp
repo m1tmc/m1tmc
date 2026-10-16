@@ -95,6 +95,57 @@ vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
 
+expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source) {
+    if (!proxy || !experiment) {
+        return unexpected("Start the proxy before running a script.");
+    }
+    for (const auto& session : proxy->session_snapshots()) {
+        if (session.number != number) {
+            continue;
+        }
+        if (!session.ready || !session.encrypted || session.state != ProtocolState::Play || !session.protocol) {
+            return unexpected("Script execution requires a ready encrypted Play session with a supported protocol.");
+        }
+        const auto before = experiment->snapshot().run_id;
+        const auto result = experiment->run(number, *session.protocol, source);
+        const auto after = experiment->snapshot();
+        if (after.run_id == before) {
+            return unexpected(result);
+        }
+        script_trace.clear();
+        record_script_trace(result);
+        return after.run_id;
+    }
+    return unexpected("Session is no longer active.");
+}
+
+string ConnectionService::stop_script(uint64_t run_id) {
+    if (!experiment || !experiment->snapshot().active()) {
+        return "No script is running.";
+    }
+    if (run_id && experiment->snapshot().run_id != run_id) {
+        return "Run no longer matches. The current script was not stopped.";
+    }
+    const auto message = experiment->stop();
+    record_script_trace(message);
+    return message;
+}
+
+ExperimentSnapshot ConnectionService::script_snapshot() const {
+    if (experiment && experiment->snapshot().run_id) {
+        return experiment->snapshot();
+    }
+    return last_script;
+}
+
+void ConnectionService::record_script_trace(const string& line) {
+    if (script_trace.size() == MAXIMUM_SCRIPT_TRACE_LINES) {
+        script_trace.erase(script_trace.begin());
+    }
+    script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
+    osyncstream(cout) << line << '\n';
+}
+
 void ConnectionService::start_capture(bool exclusive) {
     if (!options.capture_path) {
         return;
@@ -165,13 +216,7 @@ void ConnectionService::start_experiments() {
     const auto send_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) {
         return server->script_send(session, packet, direction);
     };
-    const auto record_trace = [this](const string& line) {
-        if (script_trace.size() == MAXIMUM_SCRIPT_TRACE_LINES) {
-            script_trace.erase(script_trace.begin());
-        }
-        script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
-        osyncstream(cout) << line << '\n';
-    };
+    const auto record_trace = [this](const string& line) { record_script_trace(line); };
     const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
         return server->script_replace(session, packet, direction, timeout, move(completion));
     };
@@ -268,7 +313,7 @@ void ConnectionService::stop_proxy() {
     string summary;
     cancel_startup();
     if (experiment) {
-        experiment->stop();
+        stop_script();
     }
     if (campaign) {
         campaign->stop();
@@ -297,6 +342,9 @@ void ConnectionService::stop_proxy() {
         summary += " Output events dropped: " + to_string(events->dropped_events()) + "; sink failures: " + to_string(events->sink_failures()) + '.';
     }
     campaign.reset();
+    if (experiment && experiment->snapshot().run_id) {
+        last_script = experiment->snapshot();
+    }
     experiment.reset();
     proxy.reset();
     agent.reset();
@@ -304,7 +352,6 @@ void ConnectionService::stop_proxy() {
     keys.reset();
     events.reset();
     capture.reset();
-    script_trace.clear();
     connection_status = {};
     connection_status.message = summary.empty() ? "Proxy stopped." : move(summary);
     on_stopped();
