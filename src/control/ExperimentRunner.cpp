@@ -229,19 +229,31 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         emit("Script " + status + ". Matching uses the outgoing packet before interception.");
     }
 
+    void mark_skipped(size_t begin, size_t end) {
+        for (size_t index = begin; index < end; ++index) {
+            step_states[index] = ExperimentStepState::Skipped;
+        }
+    }
+
+    void skip_to(size_t target) {
+        mark_skipped(next_step, target);
+        next_step = target;
+    }
+
     void choose_branch(const ExperimentStep& step) {
         const auto result = evaluate_experiment_condition(step.expression, variables);
         if (!result) {
             fail(step, result.error());
             return;
         }
-        if (!emit("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".")) {
-            return;
-        }
         if (!*result) {
-            next_step = step.jump;
+            skip_to(step.jump);
+        } else if (step.jump && script.steps[step.jump - 1].action == ExperimentAction::Else) {
+            mark_skipped(step.jump, script.steps[step.jump - 1].jump);
         }
-        schedule(0);
+        if (emit("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".")) {
+            schedule(0);
+        }
     }
 
     void declare_packet(const ExperimentStep& step) {
@@ -362,6 +374,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " replacements staged. Minecraft acceptance is not confirmed.");
             return;
         }
+        source_step = next_step + 1;
+        step_states[next_step] = ExperimentStepState::Entered;
         const auto step = script.steps[next_step++];
         current_line = step.line;
         switch (step.action) {
@@ -383,7 +397,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 choose_branch(step);
                 return;
             case ExperimentAction::Else:
-                next_step = step.jump;
+                skip_to(step.jump);
                 schedule(0);
                 return;
             case ExperimentAction::Replace:
@@ -409,6 +423,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         script = parsed;
         session = number;
         next_step = 0;
+        source_step = 0;
+        step_states.assign(script.steps.size(), ExperimentStepState::Pending);
         current_line = 0;
         queued = 0;
         replaced = 0;
@@ -448,6 +464,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     uint64_t generation = 0;
     uint64_t run_id = 0;
     size_t next_step = 0;
+    size_t source_step = 0;
+    std::vector<ExperimentStepState> step_states;
     size_t current_line = 0;
     size_t queued = 0;
     size_t replaced = 0;
@@ -527,6 +545,8 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.protocol = state->script.protocol_version;
     result.phase = state->phase;
     result.step = state->next_step;
+    result.source_step = state->source_step;
+    result.step_states = state->step_states;
     result.total_steps = state->script.steps.size();
     result.source_line = state->current_line;
     result.queued = state->queued;

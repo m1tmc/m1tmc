@@ -8,10 +8,13 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace m1tmc {
 
 enum class ExperimentPhase { Idle, Running, AwaitingPacket, AwaitingReplacement, Stopped, Completed, Failed, TimedOut };
+
+enum class ExperimentStepState { Pending, Entered, Skipped };
 
 struct ExperimentSnapshot {
     std::uint64_t run_id = 0;
@@ -28,6 +31,8 @@ struct ExperimentSnapshot {
     std::size_t unconfirmed = 0;
     std::string message;
     std::string write_error;
+    std::size_t source_step = 0;
+    std::vector<ExperimentStepState> step_states;
     bool active() const {
         return phase == ExperimentPhase::Running || phase == ExperimentPhase::AwaitingPacket || phase == ExperimentPhase::AwaitingReplacement;
     }
