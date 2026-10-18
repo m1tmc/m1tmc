@@ -10,6 +10,8 @@
 
 namespace m1tmc {
 
+enum class PlayPacketOrigin { Synthetic, Received, Injected };
+
 struct PlayPacketObservation {
     PacketContext context;
     std::int32_t identifier;
@@ -45,6 +47,7 @@ struct PlayPacketEvent {
     std::uint64_t dropped_events_before = 0;
     PlayPacketObservation original{};
     std::optional<PacketValidationError> decode_error;
+    PlayPacketOrigin origin = PlayPacketOrigin::Synthetic;
 };
 
 }

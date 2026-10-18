@@ -11,7 +11,10 @@ public:
     PlayPacketEventSource();
     PlayPacketEventSource(const PlayPacketEventSource&) = delete;
     PlayPacketEventSource& operator=(const PlayPacketEventSource&) = delete;
+    const std::string& identity() const { return session_id; }
     PlayPacketEvent make_event(MinecraftPacket packet, const PacketContext& context);
+    PlayPacketEvent make_received_event(MinecraftPacket packet, const PacketContext& context);
+    PlayPacketEvent make_injected_event(MinecraftPacket packet, const PacketContext& context);
 
     PlayPacketEvent make_delivery_event(std::uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, std::string error, std::optional<std::uint64_t> held_sequence = std::nullopt);
 

@@ -376,7 +376,7 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
     if (connection_closed || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
         return;
     }
-    auto event = play_event_source.make_event(move(*packet), context);
+    auto event = play_event_source.make_received_event(move(*packet), context);
     const bool decoding_failed = event.decode_error.has_value();
     publish_event(move(event));
     if (decoding_failed) {
@@ -401,6 +401,7 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
     cancel_interception_timeout();
     configuration_restart_requested = from_server;
     if (from_server) {
+        ++protocol_generation;
         update_protocol_timeout();
         osyncstream(cout) << "Server requested Configuration; awaiting the client's acknowledgement.\n";
     } else {

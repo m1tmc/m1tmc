@@ -181,6 +181,7 @@ private:
     MinecraftFrameDecoder server_frame_decoder;
     ProxyMode proxy_mode;
     ProtocolState protocol_state = ProtocolState::Handshake;
+    std::uint64_t protocol_generation = 0;
     std::optional<std::int32_t> client_protocol_version;
     std::optional<std::int32_t> compression_threshold;
     bool set_compression_received = false;

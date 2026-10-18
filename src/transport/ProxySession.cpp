@@ -143,6 +143,9 @@ void ProxySession::update_protocol_timeout() {
 }
 
 void ProxySession::set_protocol_state(ProtocolState state) {
+    if (protocol_state != state) {
+        ++protocol_generation;
+    }
     protocol_state = state;
     update_protocol_timeout();
 }
@@ -256,6 +259,8 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.client_bytes = client_to_server_byte_count;
     result.server_bytes = server_to_client_byte_count;
     result.inspecting = client_frame_inspection_enabled && server_frame_inspection_enabled;
+    result.protocol_generation = protocol_generation;
+    result.identity = play_event_source.identity();
     return result;
 }
 

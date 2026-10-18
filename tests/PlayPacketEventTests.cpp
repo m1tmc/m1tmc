@@ -136,6 +136,28 @@ void test_source_identity_order_and_outcomes() {
     require(malformed.decode_error && malformed.original.payload == vector<byte>{byte{4}}, "Validation failures must remain inspectable with their original bytes.");
 }
 
+void test_explicit_packet_provenance() {
+    PlayPacketEventSource source;
+    const MinecraftPacket packet{52, {byte{0}, byte{1}}};
+    const auto received = source.make_received_event(packet, SERVERBOUND);
+    const auto injected = source.make_injected_event(packet, SERVERBOUND);
+    const auto synthetic = source.make_event(packet, SERVERBOUND);
+    const auto delivery = source.make_delivery_event(injected.sequence, SERVERBOUND, 52, true, {});
+    const auto interception = source.make_interception_event(SERVERBOUND, 52, received.sequence, "held", 1, 2);
+    const auto malformed = source.make_received_event({52, {}}, SERVERBOUND);
+    require(received.origin == m1tmc::PlayPacketOrigin::Received && !received.injected && !received.decode_error,
+        "Received provenance must be explicitly assigned at the live packet boundary after validation.");
+    require(received.session_id == source.identity() && received.original.payload == packet.payload,
+        "Session snapshots and observations must share the same immutable event identity and original bytes.");
+    require(injected.origin == m1tmc::PlayPacketOrigin::Injected && injected.injected,
+        "The injection factory must assign both origin and the existing injection flag.");
+    for (const auto* event : {&synthetic, &delivery, &interception}) {
+        require(event->origin == m1tmc::PlayPacketOrigin::Synthetic, "Secondary and synthetic events must never inherit received provenance.");
+    }
+    require(malformed.origin == m1tmc::PlayPacketOrigin::Received && malformed.decode_error,
+        "Received origin must preserve validation failures so automation can reject them.");
+}
+
 void test_dispatcher_order_ownership_and_drain() {
     vector<PlayPacketEvent> received;
     PlayPacketEventSource source;
@@ -276,6 +298,7 @@ void test_concurrent_publishers_and_close() {
 }
 
 int main() {
+    test_explicit_packet_provenance();
     test_interception_write_receipts();
     test_write_queue_resource_limits();
     test_source_identity_order_and_outcomes();

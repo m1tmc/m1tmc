@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace m1tmc {
 
@@ -17,6 +18,8 @@ struct SessionSnapshot {
     std::uint64_t client_bytes = 0;
     std::uint64_t server_bytes = 0;
     bool inspecting = true;
+    std::uint64_t protocol_generation = 0;
+    std::string identity = {};
 };
 
 }

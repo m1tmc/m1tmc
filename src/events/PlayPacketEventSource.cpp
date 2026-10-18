@@ -52,6 +52,19 @@ PlayPacketEvent PlayPacketEventSource::make_base_event() {
     return event;
 }
 
+PlayPacketEvent PlayPacketEventSource::make_received_event(MinecraftPacket packet, const PacketContext& context) {
+    auto event = make_event(move(packet), context);
+    event.origin = PlayPacketOrigin::Received;
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_injected_event(MinecraftPacket packet, const PacketContext& context) {
+    auto event = make_event(move(packet), context);
+    event.origin = PlayPacketOrigin::Injected;
+    event.injected = true;
+    return event;
+}
+
 PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, int32_t identifier, bool written, string error, optional<uint64_t> held_sequence) {
     auto event = make_base_event();
     event.original.context = context;

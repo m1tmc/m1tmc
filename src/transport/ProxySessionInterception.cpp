@@ -238,7 +238,7 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
     if (connection_closed || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
         return false;
     }
-    auto event = play_event_source.make_event(move(*packet), context);
+    auto event = play_event_source.make_received_event(move(*packet), context);
     if (event.decode_error) {
         publish_event(move(event));
         handle_inspection_failure();
@@ -318,8 +318,7 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
         return unexpected("Injection encryption failed; session closed.");
     }
 
-    auto event = play_event_source.make_event(packet, context);
-    event.injected = true;
+    auto event = play_event_source.make_injected_event(packet, context);
     event.replay_of = replay_of;
     event.draft_id = draft_id;
     const uint64_t sequence = event.sequence;
