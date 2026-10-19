@@ -319,6 +319,7 @@ void test_conditional_iteration() {
             ++session.protocol_generation;
         }
         context.run();
+        require(!runner.snapshot().active_source_line && !runner.snapshot().failure_source_line, "Stop and session invalidation must not blame a workflow operation.");
         require(sent.size() == after_large && runner.snapshot().phase == (scenario == 0 ? ExperimentPhase::Stopped : ExperimentPhase::Failed),
             "Posted Stop and generation replacement must remain responsive between loop steps and prevent later sends.");
     }
@@ -434,7 +435,7 @@ void test_collection_iteration() {
         runner.run(7, 772, awaiting);
         context.poll();
         for (unsigned index = 0; index < (scenario == 0 ? 3U : 1U); ++index) {
-            require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket, "Each iteration must await a distinct future observation without blocking the dispatcher.");
+            require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket && runner.snapshot().active_source_line == runner.snapshot().source_line, "Each iteration must await a distinct future observation without blocking the dispatcher.");
             const auto event = events.make_received_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
             runner.observer()(7, event);
             if (scenario == 1) {
@@ -453,7 +454,7 @@ void test_collection_iteration() {
     auto timed = awaiting;
     timed.replace(timed.find(" 1000\n"), 6, " 1\n");
     execute(timed);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::TimedOut && sent.size() == count + 1, "An Await timeout must clear the loop and prevent later iterations and sends.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::TimedOut && runner.snapshot().failure_source_line == runner.snapshot().source_line && !runner.snapshot().active_source_line && sent.size() == count + 1, "An Await timeout must clear the loop and prevent later iterations and sends.");
     const json packet{{"packet", "large"}};
     const auto append_packet = [&](const json& input) {
         return json{{"collection", "append"}, {"type", "list"}, {"valueType", "object"}, {"inputs", json::array({input, packet})}};

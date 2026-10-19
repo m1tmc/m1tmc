@@ -61,6 +61,8 @@ struct ExperimentSnapshot {
     std::size_t source_step = 0;
     std::vector<ExperimentStepState> step_states;
     std::shared_ptr<const ExperimentInputs> session_values;
+    std::size_t active_source_line = 0;
+    std::size_t failure_source_line = 0;
     bool active() const {
         return phase == ExperimentPhase::Running || phase == ExperimentPhase::AwaitingPacket || phase == ExperimentPhase::AwaitingReplacement;
     }

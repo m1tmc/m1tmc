@@ -44,6 +44,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
     }
 
+    bool current_session() const {
+        if (!binding) {
+            return true;
+        }
+        const auto current = read_session(session);
+        return current && current->ready && current->encrypted && current->state == ProtocolState::Play && current->protocol == binding->protocol
+            && current->number == binding->number && current->identity == binding->identity && current->protocol_generation == binding->protocol_generation;
+    }
+
     bool emit(string line) {
         const uint64_t emitting_generation = generation;
         const auto write_output = output;
@@ -97,8 +106,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return total;
     }
 
-    void fail(const ExperimentStep& step, const string& reason) {
+    void fail(const ExperimentStep& step, const string& reason, bool operation_failure = true) {
         phase = Phase::Failed;
+        failure_line = operation_failure ? step.line : 0;
         if (event_state) {
             event_state->invalidate();
         }
@@ -111,6 +121,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void timeout() {
         phase = Phase::TimedOut;
+        failure_line = current_line;
         clear_inputs();
         status = "timed out at line " + to_string(script.steps[next_step - 1].line);
         emit("Script " + status + ". No later steps will run.");
@@ -596,17 +607,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void advance() {
+        waiting_for_delay = false;
         if (event_state && !event_state->available()) {
-            fail(script.steps[next_step ? next_step - 1 : 0], "Packet event subscription was invalidated. No later steps or state commits will run.");
+            fail(script.steps[next_step ? next_step - 1 : 0], "Packet event subscription was invalidated. No later steps or state commits will run.", false);
             return;
         }
-        if (binding) {
-            const auto current = read_session(session);
-            if (!current || !current->ready || !current->encrypted || current->state != ProtocolState::Play || current->protocol != binding->protocol
-                || current->number != binding->number || current->identity != binding->identity || current->protocol_generation != binding->protocol_generation) {
-                fail(script.steps[next_step ? next_step - 1 : 0], "Workflow session or protocol generation changed. No later steps will run.");
-                return;
-            }
+        if (!current_session()) {
+            fail(script.steps[next_step ? next_step - 1 : 0], "Workflow session or protocol generation changed. No later steps will run.", false);
+            return;
         }
         if (pending_packet_input) {
             pending_packet_input->original.payload = matched_packet->payload;
@@ -749,6 +757,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 capture_packet(step);
                 return;
             case ExperimentAction::Wait:
+                waiting_for_delay = true;
                 schedule(step.wait_ms);
                 return;
             case ExperimentAction::Await:
@@ -780,6 +789,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         session = number;
         next_step = 0;
         executed_steps = 0;
+        waiting_for_delay = false;
+        failure_line = 0;
         source_step = 0;
         step_states.assign(script.steps.size(), ExperimentStepState::Pending);
         current_line = 0;
@@ -832,6 +843,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     std::shared_ptr<ExperimentEventState> event_state;
     std::vector<Loop> loops;
     size_t executed_steps = 0;
+    size_t failure_line = 0;
+    bool waiting_for_delay = false;
     size_t input_bytes = 0;
     std::optional<PlayPacketEvent> pending_packet_input;
     std::optional<string> pending_packet_name;
@@ -1022,6 +1035,16 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.queued = state->queued;
     result.replaced = state->replaced;
     result.message = state->status;
+    bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket || state->phase == ExperimentPhase::AwaitingReplacement || state->waiting_for_delay;
+#ifdef M1TMC_HAS_JAVASCRIPT
+    pending_operation = pending_operation || state->pending_javascript.valid();
+#endif
+    if (state->active() && pending_operation && (!state->event_state || state->event_state->available()) && state->current_session()) {
+        result.active_source_line = state->current_line;
+    }
+    if (state->phase == ExperimentPhase::Failed || state->phase == ExperimentPhase::TimedOut) {
+        result.failure_source_line = state->failure_line;
+    }
     if (state->event_state) {
         result.session_values = state->event_state->values;
     }

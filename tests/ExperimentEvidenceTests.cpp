@@ -46,6 +46,7 @@ void test_repeated_branches() {
     context.restart();
     runner.run(1, 772, source);
     const auto restarted = runner.snapshot();
+    require(!done.active_source_line && !done.failure_source_line && !restarted.failure_source_line, "Completion and restart must leave no active or stale failure attribution.");
     require(restarted.run_id != done.run_id && !restarted.source_step && restarted.step_states == initial.step_states, "Restarting must reset all evidence.");
     runner.stop();
 }
@@ -60,10 +61,13 @@ void test_branch_stop(bool chosen) {
     context.poll_one();
     const auto decision = runner.snapshot();
     require(decision.source_step == 1 && decision.source_line == 2 && decision.step_states[0] == ExperimentStepState::Entered, "Branch jumps must preserve the actual source occurrence.");
+    require(!decision.active_source_line && !decision.failure_source_line, "A resolved condition must not look like an active operation or a failure.");
     require(decision.step_states[chosen ? 3 : 1] == ExperimentStepState::Skipped, "The unchosen arm must be skipped as soon as its condition resolves.");
     require(decision.step_states.back() == ExperimentStepState::Pending, "Future steps remain pending.");
     context.poll_one();
+    require(runner.snapshot().active_source_line == (chosen ? 3 : 5), "An actual asynchronous delay must identify its live source line.");
     runner.stop();
+    require(!runner.snapshot().active_source_line && !runner.snapshot().failure_source_line, "Stop must clear activity without attributing a node failure.");
     const auto stopped = runner.snapshot();
     require(stopped.phase == ExperimentPhase::Stopped && stopped.step_states.back() == ExperimentStepState::Pending, "Stop must preserve unresolved future steps.");
 }
@@ -75,6 +79,7 @@ void test_failed_condition() {
     context.run();
     const auto failed = runner.snapshot();
     require(failed.phase == ExperimentPhase::Failed && failed.source_step == 1, "Runtime comparison failures must identify the If occurrence.");
+    require(failed.failure_source_line == 2 && !failed.active_source_line, "Evaluation errors must carry structured failure attribution without active feedback.");
     require(failed.step_states.front() == ExperimentStepState::Entered && std::all_of(failed.step_states.begin() + 1, failed.step_states.end(), [](auto state) { return state == ExperimentStepState::Pending; }), "An unresolved condition must not claim either arm was skipped or entered.");
 }
 
