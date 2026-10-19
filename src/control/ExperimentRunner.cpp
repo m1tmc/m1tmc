@@ -126,8 +126,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         if (!step.condition.empty()) {
-            const auto edited = edit_packet_field({original.identifier, original.payload}, original.context, step.condition);
-            if (!edited || *edited != original.payload) {
+            const auto matched = matches_packet_field_condition({original.identifier, original.payload}, original.context, step.condition);
+            if (!matched || !*matched) {
                 return;
             }
         }

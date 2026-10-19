@@ -422,4 +422,12 @@ expected<vector<byte>, string> edit_packet_field(const MinecraftPacket& packet, 
     return payload;
 }
 
+expected<bool, string> matches_packet_field_condition(const MinecraftPacket& packet, const PacketContext& context, string_view expression) {
+    const auto edited = edit_packet_field(packet, context, expression);
+    if (!edited) {
+        return unexpected(edited.error());
+    }
+    return *edited == packet.payload;
+}
+
 }

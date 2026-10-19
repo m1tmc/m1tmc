@@ -149,10 +149,42 @@ void test_invalid_encoding_descriptors() {
     }
 }
 
+void test_field_conditions() {
+    const MinecraftPacket slot{0x34, {byte{0}, byte{5}}};
+    const auto original = slot.payload;
+    for (const auto condition : {"slotId=5", "slotId = 5", "slotId=0x05"}) {
+        const auto match = m1tmc::matches_packet_field_condition(slot, C2S, condition);
+        require(match && *match && slot.payload == original, "Typed equalities must match without modifying the original payload.");
+    }
+    const auto different = m1tmc::matches_packet_field_condition(slot, C2S, "slotId=4");
+    require(different && !*different, "A different field value must be a nonmatch.");
+    for (const auto condition : {"missing=5", "slotId=32768", "slotId=\"5\"", "slotId==5", "slotId=", "slotId"}) {
+        require(!m1tmc::matches_packet_field_condition(slot, C2S, condition), "Missing fields and invalid typed conditions must return errors, never matches.");
+    }
+    MinecraftPacket position{0x1d, vector<byte>(25)};
+    position.payload.back() = byte{0x81};
+    const auto flag = m1tmc::matches_packet_field_condition(position, C2S, "flags.onGround=true");
+    require(flag && *flag && position.payload.back() == byte{0x81}, "Nested bit conditions must preserve adjacent and reserved bits.");
+    const MinecraftPacket rename{0x2f, {byte{3}, byte{'a'}, byte{'='}, byte{'b'}}};
+    const auto text = m1tmc::matches_packet_field_condition(rename, C2S, "name=\"a=b\"");
+    require(text && *text, "Quoted string equalities must retain embedded equals signs.");
+    const auto enumeration = m1tmc::matches_packet_field_condition({0x0a, {byte{3}, byte{0}}}, S2C, "difficulty=hard");
+    require(enumeration && *enumeration, "Enum labels must use the schema's existing typed encoding.");
+    for (const auto& packet : {MinecraftPacket{0x34, {byte{0}}}, MinecraftPacket{0x34, {byte{0}, byte{5}, byte{0}}},
+             MinecraftPacket{0x7fff, {}}, MinecraftPacket{0x15, {byte{1}, byte{'x'}}}}) {
+        require(!m1tmc::matches_packet_field_condition(packet, C2S, "slotId=5"),
+            "Malformed, trailing, unknown and partial layouts must fail closed.");
+    }
+    require(!m1tmc::matches_packet_field_condition(slot, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}, "slotId=5"),
+        "Unsupported protocols must not reuse another protocol's layout.");
+    require(!m1tmc::matches_packet_field_condition(slot, S2C, "slotId=5"), "Direction must select the proper schema.");
+}
+
 }
 
 int main() {
     test_scalars_and_flags();
     test_variable_width_and_structure();
     test_invalid_encoding_descriptors();
+    test_field_conditions();
 }
