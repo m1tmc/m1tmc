@@ -136,7 +136,7 @@ public:
             }
             script.steps.push_back(move(step));
         }
-        if (script.steps.empty() || !script.sends) {
+        if (script.steps.empty() || (!script.sends && packet_inputs.empty())) {
             return unexpected("Script requires at least one send.");
         }
         return move(script);
@@ -183,6 +183,20 @@ private:
         if (action == "replace-next") {
             return replace_next(step, argument);
         }
+        if (action == "await-packet") {
+            istringstream tokens(argument);
+            string rest;
+            tokens >> step.name;
+            std::getline(tokens >> std::ws, rest);
+            if (!branches.empty() || !experiment_name(step.name) || packet_inputs.contains(step.name) || packet_inputs.size() == maximum_variables) {
+                return unexpected("Packet inputs require unique names outside conditionals, within the 32-input limit.");
+            }
+            const auto parsed = await_packet(step, rest);
+            if (parsed) {
+                packet_inputs.emplace(step.name, nlohmann::json::object());
+            }
+            return parsed;
+        }
         if (action == "await") {
             return await_packet(step, argument);
         }
@@ -212,7 +226,7 @@ private:
         string source;
         std::getline(tokens >> std::ws, source);
         const auto expression = nlohmann::json::parse(source, nullptr, false);
-        const auto checked = evaluate_experiment_input(expression, variables, true);
+        const auto checked = evaluate_experiment_input(expression, variables, true, packet_inputs);
         if (!checked) {
             return unexpected(checked.error());
         }
@@ -535,6 +549,7 @@ private:
     std::set<string> captured_templates;
     size_t template_bytes = 0;
     ExperimentVariables variables;
+    ExperimentInputs packet_inputs;
     bool matched_packet = false;
     vector<Branch> branches;
 };

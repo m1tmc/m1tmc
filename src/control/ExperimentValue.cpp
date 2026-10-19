@@ -1,11 +1,13 @@
 #include "control/ExperimentValue.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/PacketDocumentEditor.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <set>
 
 namespace m1tmc {
 
@@ -230,6 +232,140 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
     return bounded_value(std::bit_cast<double>(bits));
 }
 
+expected<nlohmann::json, string> packet_scalar(const MinecraftPacket& packet, const PacketField& field) {
+    if (!field.encoding) {
+        return unexpected("Field has no supported scalar encoding.");
+    }
+    const string& kind = field.encoding->kind;
+    if (kind == "string" || kind == "nbt_string") {
+        return read_packet_text_value(field, packet.payload);
+    }
+    if ((kind == "bool" || kind == "bit") && field.integer && (*field.integer == 0 || *field.integer == 1)) {
+        return nlohmann::json(*field.integer == 1);
+    }
+    if (kind == "f32" || kind == "f64" || kind == "u64") {
+        const auto value = capture_fixed_number(packet, *field.encoding);
+        if (!value) {
+            return unexpected(value.error());
+        }
+        return nlohmann::json(*value);
+    }
+    if (!field.integer || kind == "bool" || kind == "bit") {
+        return unexpected("Capture supports numeric fields only.");
+    }
+    if (kind == "packed_u" && *field.integer < 0) {
+        return unexpected("Unsigned integer exceeds the exact script numeric range.");
+    }
+    if (*field.integer < -maximum_integer || *field.integer > maximum_integer) {
+        return unexpected("Integer exceeds the exact script numeric range.");
+    }
+    return nlohmann::json(static_cast<double>(*field.integer));
+}
+
+}
+
+string experiment_input_type(const nlohmann::json& value) {
+    if (value.is_boolean()) {
+        return "boolean";
+    }
+    if (value.is_number() && bounded_value(value.get<double>())) {
+        return "number";
+    }
+    if (value.is_string() && value.get_ref<const string&>().size() <= 4096) {
+        return "string";
+    }
+    if (value.is_object()) {
+        return "object";
+    }
+    if (value.is_array() && value.size() <= MAXIMUM_CAPTURE_PAYLOAD_BYTES && std::all_of(value.begin(), value.end(), [](const auto& byte) {
+        return byte.is_number_integer() && byte >= 0 && byte <= 255;
+    })) {
+        return "bytes";
+    }
+    return {};
+}
+
+expected<nlohmann::json, string> experiment_input_placeholder(string_view type) {
+    if (type == "number") {
+        return nlohmann::json(0.0);
+    }
+    if (type == "boolean") {
+        return nlohmann::json(false);
+    }
+    if (type == "string") {
+        return nlohmann::json("");
+    }
+    if (type == "object") {
+        return nlohmann::json::object();
+    }
+    if (type == "bytes") {
+        return nlohmann::json::array();
+    }
+    return unexpected("Unsupported input value type.");
+}
+
+expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& event) {
+    using nlohmann::json;
+    if (event.original.payload.size() > MAXIMUM_CAPTURE_PAYLOAD_BYTES || event.session_id.size() > 512) {
+        return unexpected("Packet input exceeds its 64 KiB payload or session identity limit.");
+    }
+    const auto& original = event.original;
+    const MinecraftPacket packet{original.identifier, original.payload};
+    const auto decoded = decode_packet_structure(packet, original.context);
+    const string status = event.decode_error || decoded.status == StructuredDecodeStatus::Malformed ? "malformed"
+        : decoded.status == StructuredDecodeStatus::Complete ? "complete" : decoded.status == StructuredDecodeStatus::Partial ? "partial" : "unknown";
+    string state = "unknown";
+    switch (original.context.state) {
+        case ProtocolState::Handshake:
+            state = "handshake";
+            break;
+        case ProtocolState::Status:
+            state = "status";
+            break;
+        case ProtocolState::Login:
+            state = "login";
+            break;
+        case ProtocolState::Configuration:
+            state = "configuration";
+            break;
+        case ProtocolState::Play:
+            state = "play";
+            break;
+    }
+    json result{{"id", original.identifier}, {"name", original.name ? json(*original.name) : json(nullptr)},
+        {"direction", original.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"}, {"state", state},
+        {"protocolVersion", original.context.protocol_version}, {"sessionId", event.session_id}, {"sequence", std::to_string(event.sequence)},
+        {"protocolGeneration", event.protocol_generation ? json(std::to_string(*event.protocol_generation)) : json(nullptr)},
+        {"timestampUnixUs", std::to_string(event.timestamp_unix_us)}, {"elapsedUs", std::to_string(event.elapsed_us)},
+        {"droppedEventsBefore", std::to_string(event.dropped_events_before)},
+        {"origin", event.origin == PlayPacketOrigin::Received ? "received" : event.origin == PlayPacketOrigin::Injected ? "injected" : "synthetic"},
+        {"payloadSize", original.payload.size()}, {"payload", json::array()}, {"decodeStatus", status}, {"decodeMessage", decoded.message},
+        {"fields", json::object()}, {"unavailableFields", json::object()}};
+    for (const auto byte : original.payload) {
+        result["payload"].push_back(std::to_integer<unsigned>(byte));
+    }
+    if (status == "complete") {
+        std::set<string> seen;
+        const auto collect = [&](const auto& self, const std::vector<PacketField>& fields, const string& prefix) -> void {
+            for (const auto& field : fields) {
+                const auto path = packet_field_path(prefix, field.name);
+                if (!seen.insert(path).second) {
+                    result["fields"].erase(path);
+                    result["unavailableFields"][path] = "Ambiguous field path.";
+                } else {
+                    const auto value = packet_scalar(packet, field);
+                    if (value && !experiment_input_type(*value).empty()) {
+                        result["fields"][path] = *value;
+                    } else {
+                        result["unavailableFields"][path] = value ? "Field exceeds supported value limits." : value.error();
+                    }
+                }
+                self(self, field.children, path);
+            }
+        };
+        collect(collect, decoded.fields, {});
+    }
+    return result;
 }
 
 expected<string, string> experiment_operation_type(string_view operation, string_view input_type) {
@@ -248,7 +384,7 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs) {
     using nlohmann::json;
     size_t nodes = 0;
     const auto evaluate = [&](const auto& self, const json& value, unsigned depth) -> expected<json, string> {
@@ -271,6 +407,38 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (!value.is_object()) {
             return unexpected("Input requires a scalar, numeric variable, or native operation.");
         }
+        if (value.size() == 1 && value.contains("packet") && value["packet"].is_string()) {
+            const auto found = inputs.find(value["packet"].get<string>());
+            if (found == inputs.end()) {
+                return unexpected("Packet input has not been observed on this execution path.");
+            }
+            return found->second;
+        }
+        if (value.size() == 3 && value.contains("get") && value["get"].is_string() && value.contains("input") && value.contains("type") && value["type"].is_string()) {
+            const auto path = value["get"].get<string>();
+            const auto type = value["type"].get<string>();
+            const auto placeholder = experiment_input_placeholder(type);
+            if (!placeholder || path.size() > 1024 || path.empty() || path.front() != '/') {
+                return unexpected("Read value requires a supported type and a JSON pointer of 1..1024 bytes.");
+            }
+            const expected<json, string> input = self(self, value["input"], depth + 1);
+            if (!input) {
+                return unexpected(input.error());
+            }
+            try {
+                const json::json_pointer pointer(path);
+                if (validate_only) {
+                    return *placeholder;
+                }
+                const auto& selected = input->at(pointer);
+                if (experiment_input_type(selected) != type) {
+                    return unexpected("Value type differs from the selected port type at " + path + ".");
+                }
+                return selected;
+            } catch (const json::exception&) {
+                return unexpected("Value path is missing or invalid: " + path);
+            }
+        }
         if (value.size() == 1 && value.contains("variable") && value["variable"].is_string()) {
             const auto found = variables.find(value["variable"].get<string>());
             if (found == variables.end()) {
@@ -290,7 +458,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (!left) {
             return unexpected(left.error());
         }
-        const string type = left->is_number() ? "number" : left->is_boolean() ? "boolean" : "string";
+        const string type = experiment_input_type(*left);
         const auto output_type = experiment_operation_type(operation, type);
         if (!output_type) {
             return unexpected(output_type.error());
@@ -376,20 +544,11 @@ expected<double, string> capture_experiment_value(const MinecraftPacket& packet,
     if (!field || ambiguous || !field->encoding) {
         return unexpected("Capture requires an unambiguous numeric field path.");
     }
-    const string& kind = field->encoding->kind;
-    if (kind == "f32" || kind == "f64" || kind == "u64") {
-        return capture_fixed_number(packet, *field->encoding);
+    const auto value = packet_scalar(packet, *field);
+    if (!value || !value->is_number()) {
+        return unexpected(value ? "Capture supports numeric fields only." : value.error());
     }
-    if (!field->integer || kind == "bool" || kind == "bit") {
-        return unexpected("Capture supports numeric fields only.");
-    }
-    if (kind == "packed_u" && *field->integer < 0) {
-        return unexpected("Unsigned integer exceeds the exact script numeric range.");
-    }
-    if (*field->integer < -maximum_integer || *field->integer > maximum_integer) {
-        return unexpected("Integer exceeds the exact script numeric range.");
-    }
-    return static_cast<double>(*field->integer);
+    return value->get<double>();
 }
 
 string format_experiment_value(double value) {

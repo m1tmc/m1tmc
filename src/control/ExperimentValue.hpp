@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol/MinecraftPacket.hpp"
+#include "events/PlayPacketEvent.hpp"
 #include "protocol/PacketContext.hpp"
 
 #include <expected>
@@ -12,9 +13,14 @@
 namespace m1tmc {
 
 using ExperimentVariables = std::map<std::string, double>;
+using ExperimentInputs = std::map<std::string, nlohmann::json>;
+
+std::string experiment_input_type(const nlohmann::json& value);
+std::expected<nlohmann::json, std::string> experiment_input_placeholder(std::string_view type);
+std::expected<nlohmann::json, std::string> experiment_packet_value(const PlayPacketEvent& event);
 
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
-std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false);
+std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {});
 
 bool experiment_name(std::string_view name);
 std::expected<double, std::string> evaluate_experiment_value(std::string_view expression, const ExperimentVariables& variables, bool validate_only = false);

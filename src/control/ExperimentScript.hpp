@@ -19,6 +19,7 @@ namespace m1tmc {
 
 inline constexpr std::size_t MAXIMUM_SCRIPT_BYTES = 64 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_PACKET_BYTES = 4 * 1024;
+inline constexpr std::size_t MAXIMUM_SCRIPT_INPUT_BYTES = 1024 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_STATEMENTS = 256;
 inline constexpr std::uint64_t SCRIPT_SEND_SPACING_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_SCRIPT_WAIT_MS = 10000;

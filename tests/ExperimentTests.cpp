@@ -3,6 +3,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
+#include "events/PlayPacketEventSource.hpp"
 #include <bit>
 #include <limits>
 
@@ -121,6 +122,107 @@ void test_native_inputs() {
     runner.run(1, 772, source);
     context.run();
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
+}
+
+void test_packet_input_values() {
+    using nlohmann::json;
+    using m1tmc::experiment_packet_value;
+    using m1tmc::evaluate_experiment_input;
+    m1tmc::PlayPacketEventSource source;
+    const m1tmc::PacketContext c2s{772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::PacketContext s2c{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
+    auto event = source.make_received_event({52, {std::byte{0}, std::byte{5}}}, c2s);
+    event.protocol_generation = 3;
+    event.sequence = 9007199254740993ULL;
+    const auto value = experiment_packet_value(event);
+    require(value && value->at("id") == 52 && value->at("direction") == "c2s" && value->at("state") == "play"
+        && value->at("sessionId") == source.identity() && value->at("sequence") == "9007199254740993" && value->at("protocolGeneration") == "3",
+        "Owned packet values must preserve context and large identities without numeric precision loss.");
+    require(value->at("fields").at("slotId") == 5 && value->at("payload") == json::array({0, 5}), "Decoded values and zero-based raw payload bytes must reference the same original payload, excluding the packet ID.");
+    const m1tmc::ExperimentInputs inputs{{"first", *value}};
+    const json read{{"get", "/fields/slotId"}, {"type", "number"}, {"input", {{"packet", "first"}}}};
+    require(evaluate_experiment_input(read, {}, false, inputs).value() == 5, "Read value must extract a real typed packet field.");
+    const json mixed{{"operation", "not_equal"}, {"inputs", json::array({json{{"packet", "first"}}, "text"})}};
+    require(!evaluate_experiment_input(mixed, {}, false, inputs), "Native comparisons must reject packet objects rather than treating unsupported types as strings.");
+    auto missing = read;
+    missing["get"] = "/fields/missing";
+    require(!evaluate_experiment_input(missing, {}, false, inputs), "Missing fields must fail instead of becoming zero.");
+    missing = read;
+    missing["type"] = "boolean";
+    require(!evaluate_experiment_input(missing, {}, false, inputs), "Wrong field types must fail without coercion.");
+    missing["get"] = "/payload/2";
+    missing["type"] = "number";
+    require(!evaluate_experiment_input(missing, {}, false, inputs), "Raw byte indices must be range checked.");
+    event.original.payload[1] = std::byte{2};
+    require(inputs.at("first").at("fields").at("slotId") == 5, "Retained input values must own their packet bytes and decoded values.");
+    const string text(100, 'x');
+    std::vector<std::byte> text_payload{std::byte{100}};
+    for (const auto character : text) {
+        text_payload.push_back(static_cast<std::byte>(character));
+    }
+    const auto string_value = experiment_packet_value(source.make_received_event({0x2f, text_payload}, c2s));
+    require(string_value && string_value->at("fields").at("name") == text, "Text fields must use complete decoded bytes, never the truncated display preview.");
+    std::vector<std::byte> position;
+    for (const auto coordinate : {1.25, -64.5, 12.0}) {
+        m1tmc::test::append_big_endian(position, std::bit_cast<std::uint64_t>(coordinate), 8);
+    }
+    position.push_back(std::byte{3});
+    const auto nested = experiment_packet_value(source.make_received_event({0x1d, position}, c2s));
+    require(nested && nested->at("fields").at("y") == -64.5 && nested->at("fields").at("flags.onGround") == true, "Nested boolean fields and floating-point values must retain native types.");
+    const auto unknown = experiment_packet_value(source.make_received_event({0x7fff, {std::byte{6}}}, s2c));
+    require(unknown && unknown->at("direction") == "s2c" && unknown->at("decodeStatus") == "unknown" && unknown->at("fields").empty()
+        && unknown->at("payload").at(0) == 6, "Unknown clientbound packets must retain raw bytes without inventing fields.");
+    const auto malformed = experiment_packet_value(source.make_received_event({52, {std::byte{0}}}, c2s));
+    require(malformed && malformed->at("decodeStatus") == "malformed" && malformed->at("fields").empty(), "Malformed structures must never expose plausible decoded values.");
+    const auto partial = experiment_packet_value(source.make_received_event({0x46, {std::byte{0x81}, std::byte{1}}}, s2c));
+    require(partial && partial->at("decodeStatus") == "partial" && partial->at("fields").empty(), "Incomplete structures must remain explicitly unavailable for field reads.");
+    const auto read_source = read.dump();
+    require(!parse_experiment_script("let-input n " + read_source + "\nawait-packet first c2s 52 100\nsend c2s 52 0000"), "Reads before their named Await must fail preflight.");
+    require(!parse_experiment_script("if 1 == 1\nawait-packet first c2s 52 100\nendif\nsend c2s 52 0000"), "Unsupported conditional packet declarations must fail before any execution.");
+    boost::asio::io_context context;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+    session.identity = source.identity();
+    session.protocol_generation = 3;
+    std::vector<MinecraftPacket> sent;
+    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+        sent.push_back(packet);
+        return sent.size();
+    }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const json second{{"get", "/payload/0"}, {"type", "number"}, {"input", {{"packet", "later"}}}};
+    const json sum{{"operation", "add"}, {"inputs", json::array({read, second})}};
+    const auto program = "packet output c2s 52 0000\nawait-packet first c2s 52 1000\nawait-packet later s2c 32767 1000\nset-input output slotId " + sum.dump() + "\nsend output";
+    runner.run(7, 772, program);
+    context.poll();
+    auto first = source.make_received_event({52, {std::byte{0}, std::byte{5}}}, c2s);
+    first.protocol_generation = 3;
+    runner.observer()(7, first);
+    context.restart();
+    context.poll();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket, "A later Await must remain a distinct future observation.");
+    auto later = source.make_received_event({32767, {std::byte{1}}}, s2c);
+    later.protocol_generation = 3;
+    runner.observer()(7, later);
+    first.original.payload.clear();
+    later.original.payload.clear();
+    context.restart();
+    context.run();
+    require(sent.size() == 1 && sent[0].payload == std::vector<std::byte>{std::byte{0}, std::byte{6}}, "Named packet values must remain immutable and independently accessible after a later Await.");
+    string bounded;
+    for (unsigned index = 0; index < 5; ++index) {
+        bounded += "await-packet input" + std::to_string(index) + " s2c 32767 1000\n";
+    }
+    bounded += "send c2s 52 0000";
+    context.restart();
+    runner.run(7, 772, bounded);
+    context.poll();
+    for (unsigned index = 0; index < 5 && runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; ++index) {
+        auto large = source.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, s2c);
+        large.protocol_generation = 3;
+        runner.observer()(7, large);
+        context.restart();
+        context.poll();
+    }
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 1, "Packet-value retention must fail explicitly at its shared budget without sending or queueing later work.");
 }
 
 void test_templates() {
@@ -1239,6 +1341,7 @@ int main() {
     test_await_parser();
     test_await_matching();
     test_await_timeout_and_stop();
+    test_packet_input_values();
     test_native_inputs();
     test_templates();
     test_runner();

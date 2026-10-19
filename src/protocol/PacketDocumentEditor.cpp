@@ -519,6 +519,18 @@ vector<byte> encode_document(const PacketDocument& original, const PacketField& 
 
 }
 
+expected<json, string> read_packet_text_value(const PacketField& field, const vector<byte>& payload) {
+    try {
+        check(field.encoding && field.encoding->offset <= payload.size() && field.encoding->length <= payload.size() - field.encoding->offset, "Invalid text field range.");
+        if (field.encoding->kind == "nbt_string") {
+            return read_nbt_text(payload, field.encoding->offset);
+        }
+        return json(read_string_value(field, payload));
+    } catch (const exception& error) {
+        return unexpected(string("Cannot read text field: ") + error.what());
+    }
+}
+
 expected<vector<string>, string> packet_document_paths(const MinecraftPacket& packet, const PacketContext& context) {
     try {
         const auto decoded = decode_packet_structure(packet, context, DOCUMENT_LIMITS);

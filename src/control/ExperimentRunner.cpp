@@ -68,6 +68,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         ++generation;
         cancel_timer();
         cancel_javascript();
+        clear_packet_inputs();
         status = "failed: session closed";
         emit("Script session closed. No later steps will run; previously queued sends are not undone.");
     }
@@ -97,12 +98,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         phase = Phase::Failed;
         cancel_timer();
         cancel_javascript();
+        clear_packet_inputs();
         status = "failed at line " + to_string(step.line) + ": " + reason;
         emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
     }
 
     void timeout() {
         phase = Phase::TimedOut;
+        clear_packet_inputs();
         status = "timed out at line " + to_string(script.steps[next_step - 1].line);
         emit("Script " + status + ". No later steps will run.");
     }
@@ -128,6 +131,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         const auto& step = script.steps[next_step - 1];
         const auto& original = event.original;
+        if (!step.name.empty() && (event.origin != PlayPacketOrigin::Received || !binding || event.session_id != binding->identity
+            || event.protocol_generation != binding->protocol_generation)) {
+            return;
+        }
         if (original.context.protocol_version != script.protocol_version || original.context.state != ProtocolState::Play
             || original.context.direction != step.direction || original.identifier != step.packet.identifier) {
             return;
@@ -142,6 +149,24 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         matched_packet.reset();
         if (original.payload.size() <= MAXIMUM_SCRIPT_BYTES) {
             matched_packet = MinecraftPacket{original.identifier, original.payload};
+        }
+        if (!step.name.empty()) {
+            if (!matched_packet || event.session_id.size() > 512 || (original.name && original.name->size() > 256)) {
+                fail(step, "Packet input exceeds its bounded payload or identity limits.");
+                return;
+            }
+            pending_packet_input.emplace();
+            pending_packet_input->session_id = event.session_id;
+            pending_packet_input->original.context = original.context;
+            pending_packet_input->original.identifier = original.identifier;
+            pending_packet_input->sequence = event.sequence;
+            pending_packet_input->timestamp_unix_us = event.timestamp_unix_us;
+            pending_packet_input->elapsed_us = event.elapsed_us;
+            pending_packet_input->dropped_events_before = event.dropped_events_before;
+            pending_packet_input->origin = event.origin;
+            pending_packet_input->protocol_generation = event.protocol_generation;
+            pending_packet_name = original.name ? std::optional<string>{*original.name} : std::nullopt;
+            pending_input_name = step.name;
         }
         matched_context = original.context;
         matched_sequence = event.sequence;
@@ -248,7 +273,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<bool, string> input_condition(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables);
+        const auto result = evaluate_experiment_input(expression, variables, false, packet_inputs);
         if (!result) {
             return unexpected(result.error());
         }
@@ -259,7 +284,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<double, string> input_number(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables);
+        const auto result = evaluate_experiment_input(expression, variables, false, packet_inputs);
         if (!result) {
             return unexpected(result.error());
         }
@@ -450,6 +475,26 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
         }
+        if (pending_packet_input) {
+            pending_packet_input->original.payload = matched_packet->payload;
+            if (pending_packet_name) {
+                pending_packet_input->original.name = *pending_packet_name;
+            }
+            auto value = experiment_packet_value(*pending_packet_input);
+            if (!value) {
+                fail(script.steps[next_step - 1], value.error());
+                return;
+            }
+            const auto size = value->dump().size();
+            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - packet_input_bytes) {
+                fail(script.steps[next_step - 1], "Packet inputs exceed their 1 MiB retained value budget.");
+                return;
+            }
+            packet_input_bytes += size;
+            packet_inputs.emplace(pending_input_name, std::move(*value));
+            pending_packet_input.reset();
+            pending_packet_name.reset();
+        }
 #ifdef M1TMC_HAS_JAVASCRIPT
         if (!pending_javascript.valid() && next_step < script.steps.size() && script.steps[next_step].action == ExperimentAction::JavaScript && javascript_used) {
             if (!javascript->snapshot().stopped) {
@@ -497,6 +542,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
         if (next_step == script.steps.size()) {
+            clear_packet_inputs();
             phase = Phase::Completed;
             cancel_javascript();
             status = "completed";
@@ -552,6 +598,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         pending_javascript = {};
 #endif
         variables.clear();
+        clear_packet_inputs();
         templates.clear();
         matched_packet.reset();
         matched_sequence = 0;
@@ -572,12 +619,20 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         schedule(0);
     }
 
+    void clear_packet_inputs() {
+        packet_inputs.clear();
+        pending_packet_input.reset();
+        pending_packet_name.reset();
+        packet_input_bytes = 0;
+    }
+
     void stop() {
         const bool cancel_pending_replacement = phase == Phase::AwaitingReplacement;
         phase = Phase::Stopped;
         ++generation;
         cancel_timer();
         cancel_javascript();
+        clear_packet_inputs();
         status = "stopped";
         if (cancel_pending_replacement && cancel) {
             const auto cancel_pending = cancel;
@@ -594,6 +649,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
     ExperimentVariables variables;
+    ExperimentInputs packet_inputs;
+    size_t packet_input_bytes = 0;
+    std::optional<PlayPacketEvent> pending_packet_input;
+    std::optional<string> pending_packet_name;
+    string pending_input_name;
     std::map<string, PacketTemplate> templates;
     std::optional<MinecraftPacket> matched_packet;
     PacketContext matched_context{};
@@ -666,7 +726,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
-    const bool inputs = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value(); });
+    const bool inputs = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
     if (calls || inputs) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play || binding->protocol != protocol_version) {
