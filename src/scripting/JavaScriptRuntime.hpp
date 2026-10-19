@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
@@ -26,6 +27,8 @@ struct JavaScriptLimits {
     std::size_t timers = 256;
     std::size_t packet_waits = 128;
     std::size_t sessions = 128;
+    std::size_t module_files = 64;
+    std::size_t module_bytes = 1024 * 1024;
     std::chrono::milliseconds turn_time{50};
 };
 
@@ -43,6 +46,8 @@ struct JavaScriptSnapshot {
     std::uint64_t dropped_packets = 0;
     std::uint64_t dropped_messages = 0;
     std::size_t pending_timers = 0;
+    std::size_t loaded_source_files = 0;
+    std::size_t loaded_source_bytes = 0;
 };
 
 class JavaScriptRuntime {
@@ -59,6 +64,7 @@ public:
     JavaScriptRuntime& operator=(const JavaScriptRuntime&) = delete;
     Result start();
     std::future<Result> load(std::string source, std::string filename = "script.js");
+    std::future<Result> load_file(std::filesystem::path path);
     bool publish(const PlayPacketEvent& event);
     PacketSink packet_sink() const;
     SessionSink session_sink() const;

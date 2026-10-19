@@ -12,7 +12,7 @@ function(m1tmc_add_quickjs)
 endfunction()
 m1tmc_add_quickjs()
 
-add_library(m1tmc_javascript STATIC src/scripting/JavaScriptRuntime.cpp)
+add_library(m1tmc_javascript STATIC src/scripting/JavaScriptRuntime.cpp src/scripting/JavaScriptModules.cpp)
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.js" M1TMC_JAVASCRIPT_ASYNC)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.js")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.hpp.in" "generated/JavaScriptAsyncSource.hpp" @ONLY)

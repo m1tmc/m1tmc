@@ -1,5 +1,6 @@
 #include "scripting/JavaScriptRuntime.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "scripting/JavaScriptModules.hpp"
 #include "JavaScriptAsyncSource.hpp"
 
 #include <quickjs.h>
@@ -142,6 +143,7 @@ struct JavaScriptRuntime::State {
         Kind kind = Kind::Barrier;
         string source;
         string filename;
+        bool from_file = false;
         PlayPacketEvent event;
         PlayPacketSessionEvent session;
         std::uint64_t loss_epoch = 0;
@@ -296,7 +298,7 @@ struct JavaScriptRuntime::State {
     }
 
     struct Engine {
-        explicit Engine(State& owner) : owner(owner) {}
+        explicit Engine(State& owner) : owner(owner), modules(owner.limits.module_files, owner.limits.module_bytes, owner.limits.source_bytes) {}
         ~Engine() {
             if (runtime) {
                 JS_SetHostPromiseRejectionTracker(runtime, nullptr, nullptr);
@@ -306,6 +308,7 @@ struct JavaScriptRuntime::State {
             packet_handler = Value{};
             session_handler = Value{};
             loss_handler = Value{};
+            entry_evaluation = Value{};
             for (const auto& rejection : rejections) {
                 JS_FreeValue(context, rejection.first);
                 JS_FreeValue(context, rejection.second);
@@ -315,6 +318,111 @@ struct JavaScriptRuntime::State {
             }
             if (runtime) {
                 JS_FreeRuntime(runtime);
+            }
+        }
+
+        struct FileWork {
+            explicit FileWork(Engine& engine) : engine(engine), started(Clock::now()) {}
+            ~FileWork() { engine.deadline += Clock::now() - started; }
+            Engine& engine;
+            Clock::time_point started;
+        };
+
+        static char* normalize_module(JSContext* context, const char* base, const char* name, void* opaque) noexcept {
+            auto& engine = *static_cast<Engine*>(opaque);
+            try {
+                FileWork work(engine);
+                size_t length = 0;
+                while (length <= 1024 && name[length]) {
+                    ++length;
+                }
+                if (length > 1024) {
+                    JS_ThrowReferenceError(context, "Module specifier exceeds 1024 bytes");
+                    return nullptr;
+                }
+                const auto resolved = engine.modules.resolve(base, string(name, length));
+                if (!resolved) {
+                    JS_ThrowReferenceError(context, "Cannot import '%s' from '%s': %s", name, base, resolved.error().c_str());
+                    return nullptr;
+                }
+                return js_strdup(context, resolved->c_str());
+            } catch (const std::exception& error) {
+                JS_ThrowInternalError(context, "Module resolution failed: %s", error.what());
+                return nullptr;
+            } catch (...) {
+                JS_ThrowOutOfMemory(context);
+                return nullptr;
+            }
+        }
+
+        static int check_import_attributes(JSContext* context, void*, JSValueConst attributes) noexcept {
+            if (JS_IsUndefined(attributes)) {
+                return 0;
+            }
+            JSPropertyEnum* properties = nullptr;
+            std::uint32_t count = 0;
+            if (JS_GetOwnPropertyNames(context, &properties, &count, attributes, JS_GPN_STRING_MASK) < 0) {
+                return -1;
+            }
+            JS_FreePropertyEnum(context, properties, count);
+            if (count) {
+                JS_ThrowTypeError(context, "Only JavaScript imports without import attributes are supported");
+                return -1;
+            }
+            return 0;
+        }
+
+        bool set_import_meta(JSValueConst compiled, const string& name, bool main) {
+            auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
+            Value meta(context, JS_GetImportMeta(context, module));
+            const auto url = JavaScriptModules::file_url(name);
+            Value value(context, JS_NewStringLen(context, url.data(), url.size()));
+            return !JS_IsException(meta.get()) && !JS_IsException(value.get())
+                && JS_SetPropertyStr(context, meta.get(), "url", JS_DupValue(context, value.get())) >= 0
+                && JS_SetPropertyStr(context, meta.get(), "main", JS_NewBool(context, main)) >= 0;
+        }
+
+        static JSModuleDef* load_module(JSContext* context, const char* name, void* opaque, JSValueConst) noexcept {
+            auto& engine = *static_cast<Engine*>(opaque);
+            try {
+                std::expected<const string*, string> source;
+                {
+                    FileWork work(engine);
+                    source = engine.modules.read(name);
+                }
+                if (!source) {
+                    JS_ThrowReferenceError(context, "Cannot load module '%s': %s", name, source.error().c_str());
+                    return nullptr;
+                }
+                Value compiled(context, JS_Eval(context, (*source)->c_str(), (*source)->size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY));
+                if (JS_IsException(compiled.get()) || !engine.set_import_meta(compiled.get(), name, false)) {
+                    return nullptr;
+                }
+                return static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled.get()));
+            } catch (const std::exception& error) {
+                JS_ThrowInternalError(context, "Module '%s' failed: %s", name, error.what());
+                return nullptr;
+            } catch (...) {
+                JS_ThrowOutOfMemory(context);
+                return nullptr;
+            }
+        }
+
+        static JSValue runtime_stats(JSContext* context, JSValueConst, int, JSValueConst*) noexcept {
+            const auto& engine = *static_cast<Engine*>(JS_GetContextOpaque(context));
+            try {
+                JSMemoryUsage memory{};
+                JS_ComputeMemoryUsage(engine.runtime, &memory);
+                const auto& limits = engine.owner.limits;
+                const auto encoded = json{{"pendingTimers", engine.timers.size()}, {"packetSubscriptions", engine.callbacks.size()},
+                    {"loadedSourceFiles", engine.modules.file_count()}, {"loadedSourceBytes", engine.modules.byte_count()},
+                    {"memoryUsedBytes", memory.memory_used_size}, {"memoryLimitBytes", limits.memory_bytes},
+                    {"eventLossGeneration", std::to_string(engine.owner.loss_epoch.load())},
+                    {"limits", {{"timers", limits.timers}, {"packetWaits", limits.packet_waits}, {"sessions", limits.sessions},
+                        {"sourceFiles", limits.module_files}, {"sourceBytes", limits.module_bytes}, {"sourceBytesPerFile", limits.source_bytes}}}}.dump();
+                return JS_ParseJSON(context, encoded.c_str(), encoded.size(), "runtime statistics");
+            } catch (...) {
+                return JS_ThrowOutOfMemory(context);
             }
         }
 
@@ -488,6 +596,7 @@ struct JavaScriptRuntime::State {
             JS_SetCanBlock(runtime, false);
             JS_SetInterruptHandler(runtime, interrupt, this);
             JS_SetHostPromiseRejectionTracker(runtime, rejection, this);
+            JS_SetModuleLoaderFunc2(runtime, normalize_module, load_module, check_import_attributes, this);
             context = JS_NewContext(runtime);
             if (!context) {
                 return unexpected("Could not allocate a JavaScript context within the memory budget.");
@@ -508,7 +617,7 @@ struct JavaScriptRuntime::State {
                 return unexpected(exception(context));
             }
             for (const auto& function : std::vector<std::pair<const char*, JSCFunction*>>{
-                    {"onPacket", on_packet}, {"schedule", schedule}, {"clear", clear_timer}, {"lossEpoch", loss_epoch}, {"expired", expired}}) {
+                    {"onPacket", on_packet}, {"schedule", schedule}, {"clear", clear_timer}, {"lossEpoch", loss_epoch}, {"expired", expired}, {"runtimeStats", runtime_stats}}) {
                 Value callable(context, JS_NewCFunction(context, function.second, function.first, 2));
                 if (JS_IsException(callable.get()) || JS_SetPropertyStr(context, native.get(), function.first, JS_DupValue(context, callable.get())) < 0) {
                     return unexpected(exception(context));
@@ -545,6 +654,16 @@ struct JavaScriptRuntime::State {
                     return unexpected(exception(current));
                 }
             }
+            if (JS_IsPromise(entry_evaluation.get())) {
+                const auto state = JS_PromiseState(context, entry_evaluation.get());
+                if (state == JS_PROMISE_REJECTED) {
+                    JS_Throw(context, JS_PromiseResult(context, entry_evaluation.get()));
+                    return unexpected("Module evaluation failed: " + exception(context));
+                }
+                if (state == JS_PROMISE_FULFILLED) {
+                    entry_evaluation = Value{};
+                }
+            }
             if (rejection_overflow) {
                 return unexpected("JavaScript rejection limit exceeded.");
             }
@@ -559,9 +678,36 @@ struct JavaScriptRuntime::State {
         }
 
         Result load(const Task& task) {
-            Value result(context, JS_Eval(context, task.source.c_str(), task.source.size(), task.filename.c_str(), JS_EVAL_TYPE_GLOBAL));
-            if (JS_IsException(result.get())) {
-                return unexpected(exception(context));
+            string filename = task.filename;
+            const string* source = &task.source;
+            if (task.from_file) {
+                const auto entry = modules.open_entry(std::filesystem::path(task.filename));
+                if (!entry) {
+                    return unexpected(entry.error());
+                }
+                filename = *entry;
+                const auto contents = modules.read(filename);
+                if (!contents) {
+                    return unexpected(contents.error());
+                }
+                source = *contents;
+                deadline = Clock::now() + owner.limits.turn_time;
+            }
+            const bool module = std::filesystem::path(filename).extension() == ".mjs" || JS_DetectModule(source->c_str(), source->size());
+            if (module) {
+                Value compiled(context, JS_Eval(context, source->c_str(), source->size(), filename.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY));
+                if (JS_IsException(compiled.get()) || !set_import_meta(compiled.get(), filename, true)) {
+                    return unexpected(exception(context));
+                }
+                entry_evaluation = Value(context, JS_EvalFunction(context, JS_DupValue(context, compiled.get())));
+                if (JS_IsException(entry_evaluation.get())) {
+                    return unexpected(exception(context));
+                }
+            } else {
+                Value result(context, JS_Eval(context, source->c_str(), source->size(), filename.c_str(), JS_EVAL_TYPE_GLOBAL));
+                if (JS_IsException(result.get())) {
+                    return unexpected(exception(context));
+                }
             }
             return jobs();
         }
@@ -679,6 +825,8 @@ struct JavaScriptRuntime::State {
         }
 
         State& owner;
+        JavaScriptModules modules;
+        Value entry_evaluation;
         JSRuntime* runtime = nullptr;
         JSContext* context = nullptr;
         std::map<std::uint64_t, Value> callbacks;
@@ -778,6 +926,8 @@ struct JavaScriptRuntime::State {
                     lock_guard lock(mutex);
                     status.executing = false;
                     status.pending_timers = engine.timers.size();
+                    status.loaded_source_files = engine.modules.file_count();
+                    status.loaded_source_bytes = engine.modules.byte_count();
                     if (result && task && task->kind == Kind::Load && !cancelled) {
                         status.accepting_events = true;
                     }
@@ -792,6 +942,8 @@ struct JavaScriptRuntime::State {
         } catch (const std::exception& failure) {
             if (!announced) {
                 startup.set_value(unexpected(failure.what()));
+            } else {
+                message(true, "JavaScript host failure: " + string(failure.what()));
             }
             stop();
         }
@@ -821,7 +973,7 @@ JavaScriptRuntime::JavaScriptRuntime(JavaScriptLimits limits, std::uint64_t prox
     : state(std::make_shared<State>(limits, proxy_generation, clock ? std::move(clock) : SchedulerClock(Clock::now))) {
     if (!limits.memory_bytes || !limits.stack_bytes || !limits.source_bytes || !limits.packet_bytes || !limits.queued_tasks
         || !limits.queued_bytes || !limits.callbacks || !limits.jobs_per_turn || !limits.messages || !limits.message_bytes
-        || !limits.timers || !limits.packet_waits || !limits.sessions
+        || !limits.timers || !limits.packet_waits || !limits.sessions || !limits.module_files || !limits.module_bytes
         || limits.stack_bytes > 256 * 1024 || limits.turn_time.count() <= 0 || limits.turn_time > std::chrono::minutes(1)) {
         throw std::invalid_argument("JavaScript resource budgets must be positive and finite.");
     }
@@ -857,6 +1009,15 @@ std::future<JavaScriptRuntime::Result> JavaScriptRuntime::load(string source, st
     task.bytes = sizeof(State::Task) + source.size() + filename.size();
     task.source = std::move(source);
     task.filename = std::move(filename);
+    return state->submit(std::move(task));
+}
+
+std::future<JavaScriptRuntime::Result> JavaScriptRuntime::load_file(std::filesystem::path path) {
+    State::Task task;
+    task.kind = State::Kind::Load;
+    task.from_file = true;
+    task.filename = path.generic_string();
+    task.bytes = sizeof(State::Task) + task.filename.size();
     return state->submit(std::move(task));
 }
 

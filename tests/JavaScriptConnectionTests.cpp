@@ -280,6 +280,36 @@ void test_async_proxy_stop() {
         && output.text().find("unexpected") == string::npos, "Proxy stop must dispose pending timers and asynchronous continuations without running them.");
 }
 
+void test_file_modules_and_session_state() {
+    Output output;
+    ScriptFile helper(R"JS(
+        export function count(packet) {
+            const state = m1tmc.sessionState(packet, () => ({observations: 0}));
+            return ++state.observations;
+        }
+    )JS");
+    ScriptFile entry("import {count} from './" + helper.path.filename().string()
+        + "'; m1tmc.onPacket(packet => m1tmc.log(packet.sessionId + ':' + count(packet)));");
+    Service service(entry.options());
+    service.start_events();
+    PlayPacketEventSource first;
+    PlayPacketEventSource second;
+    for (auto* source : {&first, &second, &first}) {
+        auto event = received(*source);
+        event.protocol_generation = 1;
+        require(service.dispatcher()->publish(std::move(event)), "File-backed modules must receive the real application event subscription.");
+    }
+    service.drain();
+    require(service.runtime()->snapshot().loaded_source_files == 2 && service.runtime()->snapshot().processed_packets == 3,
+        "The application must load its entry and dependency once without duplicating packet delivery.");
+    service.stop_proxy();
+    const auto log = output.text();
+    require(log.find("JavaScript: " + first.identity() + ":1") != string::npos
+        && log.find("JavaScript: " + first.identity() + ":2") != string::npos
+        && log.find("JavaScript: " + second.identity() + ":1") != string::npos
+        && log.find("JavaScript error:") == string::npos, "The normal script option must support imported functions and independent session state.");
+}
+
 void test_encrypted_proxy_delivery() {
     Output output;
     ScriptFile file(R"JS(
@@ -338,4 +368,5 @@ int main(int argc, char** argv) {
     test_backpressure_and_raw_limits();
     test_idle_reporting_and_teardown();
     test_async_proxy_stop();
+    test_file_modules_and_session_state();
 }

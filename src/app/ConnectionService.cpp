@@ -284,6 +284,8 @@ vector<string> ConnectionService::status_lines() const {
         lines.push_back("JavaScript: " + string(script.accepting_events ? "observing" : "stopped")
             + " | processed " + to_string(script.processed_packets) + " | dropped " + to_string(script.dropped_packets)
             + " | log drops " + to_string(script.dropped_messages));
+        lines.push_back("JavaScript sources: " + to_string(script.loaded_source_files) + " files | " + to_string(script.loaded_source_bytes)
+            + " bytes | pending timers " + to_string(script.pending_timers));
     }
 #endif
     if (!capture) {

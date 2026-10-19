@@ -5,6 +5,7 @@
     const waits = new Map();
     const delays = new Map();
     const subscriptions = new Map();
+    const states = new Map();
 
     function failure(name, message) {
         const error = new Error(message);
@@ -46,6 +47,15 @@
             && left.state === right.state;
     }
 
+    function operationFailure(name, message, entry) {
+        const error = failure(name, message + ' (' + entry.kind + (entry.scope ? ', session ' + entry.scope.sessionId : '') + ')');
+        error.operation = entry.kind;
+        error.sessionId = entry.scope?.sessionId ?? null;
+        error.protocolGeneration = entry.scope?.protocolGeneration ?? null;
+        error.proxyGeneration = entry.scope?.proxyGeneration ?? null;
+        return error;
+    }
+
     function scope(packet, required) {
         if (packet === undefined && !required) {
             return null;
@@ -78,6 +88,49 @@
         return value;
     }
 
+    m1tmc.isSessionActive = packet => {
+        try {
+            scope(packet, true);
+            return true;
+        } catch (error) {
+            if (error?.name === 'SessionInvalidatedError' || error instanceof TypeError) {
+                return false;
+            }
+            throw error;
+        }
+    };
+
+    m1tmc.sessionState = (packet, factory = () => ({})) => {
+        const binding = scope(packet, true);
+        if (typeof factory !== 'function') {
+            throw new TypeError('sessionState requires an initializer function');
+        }
+        const existing = states.get(binding.sessionId);
+        if (existing) {
+            if (existing.initializing) {
+                throw new TypeError('Session state initialization is already in progress');
+            }
+            return existing.value;
+        }
+        const entry = {initializing: true, value: undefined};
+        states.set(binding.sessionId, entry);
+        try {
+            entry.value = factory();
+            entry.initializing = false;
+            return entry.value;
+        } catch (error) {
+            states.delete(binding.sessionId);
+            throw error;
+        }
+    };
+
+    m1tmc.runtimeStats = () => ({
+        ...native.runtimeStats(),
+        pendingPacketWaits: waits.size,
+        sessionStates: states.size,
+        observedSessionIdentities: sessions.size
+    });
+
     function operation(collection, binding, milliseconds, timeout) {
         let resolve;
         let reject;
@@ -85,7 +138,7 @@
             resolve = accept;
             reject = fail;
         });
-        const entry = {scope: binding, epoch: native.lossEpoch(), timer: 0, settled: false};
+        const entry = {scope: binding, epoch: native.lossEpoch(), timer: 0, settled: false, kind: timeout ? 'waitPacket' : 'delay'};
         entry.finish = (accepted, value) => {
             if (entry.settled) {
                 return false;
@@ -101,9 +154,9 @@
             return true;
         };
         entry.timer = native.schedule(() => {
-            entry.finish(!timeout, timeout ? failure('TimeoutError', 'No matching packet arrived before the timeout') : undefined);
+            entry.finish(!timeout, timeout ? operationFailure('TimeoutError', 'No matching packet arrived before the timeout', entry) : undefined);
         }, duration(milliseconds));
-        promise.cancel = () => entry.finish(false, failure('AbortError', 'Operation cancelled'));
+        promise.cancel = () => entry.finish(false, operationFailure('AbortError', 'Operation cancelled', entry));
         entry.promise = promise;
         collection.set(entry.timer, entry);
         return entry;
@@ -170,10 +223,13 @@
             throw new RangeError('Observed session identity limit reached');
         }
         sessions.set(incoming.sessionId, incoming);
+        if (incoming.closed || (previous && !same(previous, incoming))) {
+            states.delete(incoming.sessionId);
+        }
         for (const collection of [waits, delays]) {
             for (const entry of Array.from(collection.values())) {
                 if (entry.scope && entry.scope.sessionId === incoming.sessionId && (incoming.closed || !same(entry.scope, incoming))) {
-                    entry.finish(false, failure('SessionInvalidatedError', 'Session closed or protocol context changed'));
+                    entry.finish(false, operationFailure('SessionInvalidatedError', 'Session closed or protocol context changed', entry));
                 }
             }
         }
@@ -186,7 +242,7 @@
 
     function loss() {
         for (const entry of Array.from(waits.values())) {
-            entry.finish(false, failure('EventLossError', 'Packet observations were lost; this wait is no longer reliable'));
+            entry.finish(false, operationFailure('EventLossError', 'Packet observations were lost; this wait is no longer reliable', entry));
         }
     }
 
@@ -203,11 +259,11 @@
                 continue;
             }
             if (entry.epoch !== native.lossEpoch()) {
-                entry.finish(false, failure('EventLossError', 'Packet observations were lost during this wait'));
+                entry.finish(false, operationFailure('EventLossError', 'Packet observations were lost during this wait', entry));
                 continue;
             }
             if (native.expired(entry.timer)) {
-                entry.finish(false, failure('TimeoutError', 'No matching packet arrived before the timeout'));
+                entry.finish(false, operationFailure('TimeoutError', 'No matching packet arrived before the timeout', entry));
                 continue;
             }
             try {
@@ -216,7 +272,7 @@
                     throw new TypeError('Packet predicates must return a boolean, not a promise or another value');
                 }
                 if (entry.epoch !== native.lossEpoch()) {
-                    entry.finish(false, failure('EventLossError', 'Packet observations were lost while matching'));
+                    entry.finish(false, operationFailure('EventLossError', 'Packet observations were lost while matching', entry));
                 } else if (matched) {
                     entry.finish(true, copy(value));
                 }

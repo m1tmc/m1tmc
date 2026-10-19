@@ -1,6 +1,5 @@
 #include "app/ConnectionService.hpp"
 
-#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
@@ -22,22 +21,12 @@ void ConnectionService::start_javascript() {
     }
 #ifdef M1TMC_HAS_JAVASCRIPT
     const JavaScriptLimits limits;
-    std::ifstream input(*options.script_path, std::ios::binary);
-    if (!input) {
-        throw std::runtime_error("Could not open JavaScript file: " + options.script_path->string());
-    }
-    std::string source(limits.source_bytes + 1, '\0');
-    input.read(source.data(), static_cast<std::streamsize>(source.size()));
-    source.resize(static_cast<std::size_t>(input.gcount()));
-    if (input.bad() || !input.eof() || source.size() > limits.source_bytes) {
-        throw std::runtime_error("JavaScript file could not be read or exceeds the 256 KiB source limit.");
-    }
     javascript = std::make_shared<JavaScriptRuntime>(limits, ++javascript_generation);
     const auto started = javascript->start();
     if (!started) {
         throw std::runtime_error("Could not start JavaScript: " + started.error());
     }
-    const auto loaded = javascript->load(std::move(source), options.script_path->string()).get();
+    const auto loaded = javascript->load_file(*options.script_path).get();
     if (!loaded) {
         throw std::runtime_error("Could not load JavaScript: " + loaded.error());
     }
