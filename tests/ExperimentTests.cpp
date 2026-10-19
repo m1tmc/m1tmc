@@ -147,6 +147,29 @@ void test_packet_event_state() {
     context.restart();
     context.run();
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "A generation change must fail before committing event state.");
+    session.protocol_generation = 3;
+    input.state = std::make_shared<m1tmc::ExperimentEventState>();
+    runner.run(7, 772, source, &input);
+    context.restart();
+    context.run();
+    const auto committed = runner.snapshot().session_values;
+    runner.run(7, 772, source, &input);
+    context.restart();
+    for (unsigned step = 0; step < 3; ++step) {
+        require(context.run_one() == 1, "The retained-state fixture must advance each native step before completion.");
+    }
+    require(runner.snapshot().active(), "State changes must remain uncommitted until the completion boundary.");
+    input.state->invalidate();
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().session_values == committed
+        && committed->at("state:count").at("value") == 1, "Disarm immediately before completion must preserve the last immutable commit and reject later steps and state commits.");
+    input.state = std::make_shared<m1tmc::ExperimentEventState>();
+    runner.run(7, 772, source, &input);
+    context.restart();
+    context.run();
+    const auto cached_run = runner.snapshot().run_id;
+    runner.run(7, 772, source + "store extra number 1\n", &input);
+    require(runner.snapshot().run_id == cached_run && !input.state->available(), "A cached event program must never permit a different reviewed source to reuse retained state.");
     for (const auto* forbidden : {"send c2s 52 0000", "await c2s 52 1000", "packet original c2s 52 0000"}) {
         require(!parse_experiment_script(source + forbidden), "Packet handlers must reject all unsupported transmission and Await operations during whole-script preflight.");
     }

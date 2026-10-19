@@ -10,6 +10,7 @@
 #include <boost/asio/io_context.hpp>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -21,12 +22,17 @@ enum class ExperimentStepState { Pending, Entered, Skipped };
 
 class ExperimentEventState {
 public:
-    void invalidate() { valid = false; }
+    void invalidate() {
+        const std::lock_guard lock(commit_mutex);
+        valid = false;
+    }
     bool available() const { return valid.load(); }
 
 private:
     friend class ExperimentRunner;
     std::atomic<bool> valid{true};
+    std::mutex commit_mutex;
+    std::optional<ExperimentScript> program;
     std::optional<SessionSnapshot> binding;
     std::string source;
     std::shared_ptr<const ExperimentInputs> values;

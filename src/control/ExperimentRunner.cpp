@@ -570,6 +570,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void advance() {
+        if (event_state && !event_state->available()) {
+            fail(script.steps[next_step ? next_step - 1 : 0], "Packet event subscription was invalidated. No later steps or state commits will run.");
+            return;
+        }
         if (binding) {
             const auto current = read_session(session);
             if (!current || !current->ready || !current->encrypted || current->state != ProtocolState::Play || current->protocol != binding->protocol
@@ -643,14 +647,18 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
         if (next_step == script.steps.size()) {
-            if (event_state && event_state->available()) {
+            if (event_state) {
                 ExperimentInputs values;
                 for (const auto& [key, value] : inputs) {
                     if (key.starts_with("state:")) {
                         values.emplace(key, value);
                     }
                 }
-                event_state->values = std::make_shared<const ExperimentInputs>(std::move(values));
+                auto committed = std::make_shared<const ExperimentInputs>(std::move(values));
+                const std::lock_guard lock(event_state->commit_mutex);
+                if (event_state->available()) {
+                    event_state->values = std::move(committed);
+                }
             }
             clear_inputs();
             phase = Phase::Completed;
@@ -858,9 +866,17 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     if (!is_supported_interception_protocol(protocol_version)) {
         return "The selected session has no supported protocol.";
     }
-    const auto script = parse_experiment_script(source);
-    if (!script) {
-        return script.error();
+    const ExperimentScript* script = nullptr;
+    std::optional<ExperimentScript> parsed;
+    if (event && event->state && event->state->source == source && event->state->program) {
+        script = &*event->state->program;
+    } else {
+        auto checked = parse_experiment_script(source);
+        if (!checked) {
+            return checked.error();
+        }
+        parsed = std::move(*checked);
+        script = &*parsed;
     }
     if (script->protocol_version != protocol_version) {
         return "Script protocol " + to_string(script->protocol_version) + " does not match session protocol " + to_string(protocol_version) + ".";
@@ -921,7 +937,11 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             return "Packet and retained state exceed the shared 1 MiB input budget.";
         }
         retained.binding = binding;
-        retained.source = source;
+        if (parsed) {
+            retained.source = source;
+            retained.program = std::move(*parsed);
+            script = &*retained.program;
+        }
     }
     if (calls) {
 #ifdef M1TMC_HAS_JAVASCRIPT
