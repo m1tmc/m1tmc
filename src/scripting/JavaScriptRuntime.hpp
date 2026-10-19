@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -29,6 +30,8 @@ struct JavaScriptLimits {
     std::size_t sessions = 128;
     std::size_t module_files = 64;
     std::size_t module_bytes = 1024 * 1024;
+    std::size_t value_bytes = 64 * 1024;
+    std::chrono::milliseconds call_timeout{5000};
     std::chrono::milliseconds turn_time{50};
 };
 
@@ -52,6 +55,7 @@ struct JavaScriptSnapshot {
 
 class JavaScriptRuntime {
 public:
+    using CallResult = std::expected<nlohmann::json, std::string>;
     using Result = std::expected<void, std::string>;
     using PacketSink = std::function<bool(const PlayPacketEvent&)>;
     using SessionSink = std::function<bool(const PlayPacketSessionEvent&)>;
@@ -65,6 +69,7 @@ public:
     Result start();
     std::future<Result> load(std::string source, std::string filename = "script.js");
     std::future<Result> load_file(std::filesystem::path path);
+    std::future<CallResult> invoke(std::string function, nlohmann::json input, std::string filename = "custom-node.js");
     bool publish(const PlayPacketEvent& event);
     PacketSink packet_sink() const;
     SessionSink session_sink() const;

@@ -137,13 +137,15 @@ json decoded_packet(const PlayPacketEvent& event) {
 }
 
 struct JavaScriptRuntime::State {
-    enum class Kind { Load, Packet, Session, Barrier };
+    enum class Kind { Load, Call, Packet, Session, Barrier };
 
     struct Task {
         Kind kind = Kind::Barrier;
         string source;
         string filename;
         bool from_file = false;
+        string input;
+        std::shared_ptr<std::promise<CallResult>> call_completion;
         PlayPacketEvent event;
         PlayPacketSessionEvent session;
         std::uint64_t loss_epoch = 0;
@@ -176,6 +178,9 @@ struct JavaScriptRuntime::State {
                 if (task.kind == Kind::Packet) {
                     ++status.dropped_packets;
                 } else if (task.kind != Kind::Session) {
+                    if (task.call_completion) {
+                        task.call_completion->set_value(unexpected("JavaScript call cancelled before execution."));
+                    }
                     task.completion.set_value(unexpected("JavaScript runtime stopped before this task executed."));
                 }
             }
@@ -277,18 +282,21 @@ struct JavaScriptRuntime::State {
         string error;
         if (!started || cancelled) {
             error = "JavaScript runtime is not running.";
-        } else if (task.kind == Kind::Load && load_requested) {
+        } else if ((task.kind == Kind::Load || task.kind == Kind::Call) && load_requested) {
             error = "A runtime accepts one script. Create a new runtime to replace it.";
-        } else if (task.kind == Kind::Load && (task.source.size() > limits.source_bytes || task.filename.size() > 1024 || task.filename.find('\0') != string::npos)) {
+        } else if ((task.kind == Kind::Load || task.kind == Kind::Call) && (task.source.size() > limits.source_bytes || task.filename.size() > 1024 || task.filename.find('\0') != string::npos)) {
             error = "JavaScript source or filename exceeds the input limits.";
         } else if (queue.size() >= limits.queued_tasks || task.bytes > limits.queued_bytes - queued_bytes) {
             error = "JavaScript task queue is full.";
         }
         if (!error.empty()) {
+            if (task.call_completion) {
+                task.call_completion->set_value(unexpected(error));
+            }
             task.completion.set_value(unexpected(error));
             return future;
         }
-        if (task.kind == Kind::Load) {
+        if (task.kind == Kind::Load || task.kind == Kind::Call) {
             load_requested = true;
         }
         queued_bytes += task.bytes;
@@ -300,6 +308,9 @@ struct JavaScriptRuntime::State {
     struct Engine {
         explicit Engine(State& owner) : owner(owner), modules(owner.limits.module_files, owner.limits.module_bytes, owner.limits.source_bytes) {}
         ~Engine() {
+            fail_call("JavaScript call cancelled or runtime stopped.");
+            call_value = Value{};
+            value_encoder = Value{};
             if (runtime) {
                 JS_SetHostPromiseRejectionTracker(runtime, nullptr, nullptr);
             }
@@ -664,6 +675,10 @@ struct JavaScriptRuntime::State {
                     entry_evaluation = Value{};
                 }
             }
+            if (call_completion && JS_IsPromise(call_value.get()) && JS_PromiseState(context, call_value.get()) == JS_PROMISE_REJECTED) {
+                JS_Throw(context, JS_PromiseResult(context, call_value.get()));
+                return unexpected("JavaScript call rejected: " + exception(context));
+            }
             if (rejection_overflow) {
                 return unexpected("JavaScript rejection limit exceeded.");
             }
@@ -708,6 +723,153 @@ struct JavaScriptRuntime::State {
                 if (JS_IsException(result.get())) {
                     return unexpected(exception(context));
                 }
+            }
+            return jobs();
+        }
+
+        void fail_call(const string& error) {
+            if (call_completion) {
+                call_completion->set_value(unexpected(error));
+                call_completion.reset();
+                call_deadline.reset();
+            }
+        }
+
+        Result finish_call() {
+            if (!call_completion) {
+                return {};
+            }
+            if (owner.clock() >= *call_deadline) {
+                return unexpected("JavaScript call timeout exceeded.");
+            }
+            JSValueConst value = call_value.get();
+            Value resolved;
+            if (JS_IsPromise(value)) {
+                const auto state = JS_PromiseState(context, value);
+                if (state == JS_PROMISE_PENDING) {
+                    return {};
+                }
+                resolved = Value(context, JS_PromiseResult(context, value));
+                if (state == JS_PROMISE_REJECTED) {
+                    JS_Throw(context, JS_DupValue(context, resolved.get()));
+                    return unexpected("JavaScript call rejected: " + exception(context));
+                }
+                value = resolved.get();
+            }
+            Value encoded(context, JS_Call(context, value_encoder.get(), JS_UNDEFINED, 1, &value));
+            if (JS_IsException(encoded.get())) {
+                return unexpected("Invalid JavaScript output: " + exception(context));
+            }
+            std::size_t length = 0;
+            const auto release = [this](const char* text) { JS_FreeCString(context, text); };
+            std::unique_ptr<const char, decltype(release)> transferred(JS_ToCStringLen(context, &length, encoded.get()), release);
+            if (!transferred) {
+                return unexpected("JavaScript output transfer failed: " + exception(context));
+            }
+            if (length > owner.limits.value_bytes) {
+                return unexpected("JavaScript output exceeds the value byte limit.");
+            }
+            auto parsed = json::parse(transferred.get(), transferred.get() + length);
+            {
+                lock_guard lock(owner.mutex);
+                if (owner.cancelled) {
+                    return unexpected("JavaScript call cancelled.");
+                }
+                if (owner.clock() >= *call_deadline || Clock::now() >= deadline) {
+                    return unexpected("JavaScript call or execution time budget exceeded.");
+                }
+                call_completion->set_value(std::move(parsed));
+                call_completion.reset();
+                call_deadline.reset();
+            }
+            owner.stop();
+            return {};
+        }
+
+        Result invoke(const Task& task) {
+            call_deadline = owner.clock() + owner.limits.call_timeout;
+            const string encoder = R"JS((() => {
+                const stringify = JSON.stringify;
+                const ownKeys = Reflect.ownKeys;
+                const descriptorOf = Object.getOwnPropertyDescriptor;
+                const prototypeOf = Object.getPrototypeOf;
+                const objectPrototype = Object.prototype;
+                const isArray = Array.isArray;
+                const finite = Number.isFinite;
+                const integer = Number.isInteger;
+                const safeInteger = Number.isSafeInteger;
+                const TypeFailure = TypeError;
+                const RangeFailure = RangeError;
+                return value => {
+                    let count = 0;
+                    const ancestors = [];
+                    function encode(value, depth) {
+                        if (++count > 4096 || depth > 32) {
+                            throw new RangeFailure('Value nesting or item limit exceeded');
+                        }
+                        if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+                            return stringify(value);
+                        }
+                        if (typeof value === 'number' && finite(value) && (!integer(value) || safeInteger(value))) {
+                            return stringify(value);
+                        }
+                        if (typeof value !== 'object') {
+                            throw new TypeFailure('Values must be finite JSON-compatible data');
+                        }
+                        for (let index = 0; index < ancestors.length; ++index) {
+                            if (ancestors[index] === value) {
+                                throw new TypeFailure('Cyclic values cannot cross the call boundary');
+                            }
+                        }
+                        const array = isArray(value);
+                        if (!array && prototypeOf(value) !== objectPrototype && prototypeOf(value) !== null) {
+                            throw new TypeFailure('Only arrays and plain objects can cross the call boundary');
+                        }
+                        ancestors[ancestors.length] = value;
+                        const keys = ownKeys(value);
+                        let items = 0;
+                        let encoded = array ? '[' : '{';
+                        for (let index = 0; index < keys.length; ++index) {
+                            const key = keys[index];
+                            if (array && key === 'length') {
+                                continue;
+                            }
+                            const descriptor = descriptorOf(value, key);
+                            if (typeof key !== 'string' || !descriptor.enumerable || descriptor.get || descriptor.set
+                                || (array && key !== '' + items)) {
+                                throw new TypeFailure('Values need ordinary data properties and dense arrays');
+                            }
+                            if (items++) {
+                                encoded += ',';
+                            }
+                            encoded += (array ? '' : stringify(key) + ':') + encode(descriptor.value, depth + 1);
+                        }
+                        if (array && items !== value.length) {
+                            throw new TypeFailure('Sparse arrays are unsupported');
+                        }
+                        ancestors.length -= 1;
+                        return encoded + (array ? ']' : '}');
+                    }
+                    return encode(value, 0);
+                };
+            })())JS";
+            value_encoder = Value(context, JS_Eval(context, encoder.c_str(), encoder.size(), "value-transfer.js", JS_EVAL_TYPE_GLOBAL));
+            const auto expression = "(" + task.source + "\n)";
+            Value function(context, JS_Eval(context, expression.c_str(), expression.size(), task.filename.c_str(), JS_EVAL_TYPE_GLOBAL));
+            if (JS_IsException(value_encoder.get()) || JS_IsException(function.get())) {
+                return unexpected(exception(context));
+            }
+            if (!JS_IsFunction(context, function.get())) {
+                return unexpected("JavaScript implementation must evaluate to a function.");
+            }
+            Value input(context, JS_ParseJSON(context, task.input.c_str(), task.input.size(), "call-input.json"));
+            if (JS_IsException(input.get())) {
+                return unexpected(exception(context));
+            }
+            auto argument = input.get();
+            call_value = Value(context, JS_Call(context, function.get(), JS_UNDEFINED, 1, &argument));
+            if (JS_IsException(call_value.get())) {
+                return unexpected(exception(context));
             }
             return jobs();
         }
@@ -826,6 +988,10 @@ struct JavaScriptRuntime::State {
 
         State& owner;
         JavaScriptModules modules;
+        Value call_value;
+        Value value_encoder;
+        std::shared_ptr<std::promise<CallResult>> call_completion;
+        std::optional<Clock::time_point> call_deadline;
         Value entry_evaluation;
         JSRuntime* runtime = nullptr;
         JSContext* context = nullptr;
@@ -857,10 +1023,15 @@ struct JavaScriptRuntime::State {
                 std::optional<Task> task;
                 std::optional<std::uint64_t> timer;
                 bool lost = false;
+                bool call_expired = false;
                 {
                     std::unique_lock lock(mutex);
                     while (!cancelled) {
                         const auto next = engine.next_timer();
+                        call_expired = engine.call_deadline && clock() >= *engine.call_deadline;
+                        if (call_expired) {
+                            break;
+                        }
                         lost = observed_loss != loss_epoch.load() || lifecycle_lost;
                         if (lost) {
                             observed_loss = loss_epoch.load();
@@ -885,8 +1056,10 @@ struct JavaScriptRuntime::State {
                             queued_bytes -= task->bytes;
                             break;
                         }
-                        if (next) {
-                            ready.wait_for(lock, next->first - clock());
+                        if (next || engine.call_deadline) {
+                            const auto wake = next && engine.call_deadline ? std::min(next->first, *engine.call_deadline)
+                                : next ? next->first : *engine.call_deadline;
+                            ready.wait_for(lock, wake - clock());
                         } else {
                             ready.wait(lock);
                         }
@@ -896,10 +1069,15 @@ struct JavaScriptRuntime::State {
                     }
                     status.executing = true;
                 }
+                if (task && task->kind == Kind::Call) {
+                    engine.call_completion = task->call_completion;
+                }
                 engine.deadline = Clock::now() + limits.turn_time;
                 Result result;
                 try {
-                    if (lifecycle_lost) {
+                    if (call_expired) {
+                        result = unexpected("JavaScript call timeout exceeded.");
+                    } else if (lifecycle_lost) {
                         result = unexpected("Session lifecycle observations were lost; JavaScript stopped to prevent stale asynchronous work.");
                     } else if (cancelled) {
                         result = unexpected("JavaScript execution cancelled.");
@@ -907,6 +1085,8 @@ struct JavaScriptRuntime::State {
                         result = engine.loss();
                     } else if (timer) {
                         result = engine.fire(*timer);
+                    } else if (task->kind == Kind::Call) {
+                        result = engine.invoke(*task);
                     } else if (task->kind == Kind::Load) {
                         result = engine.load(*task);
                     } else if (task->kind == Kind::Packet) {
@@ -914,11 +1094,15 @@ struct JavaScriptRuntime::State {
                     } else if (task->kind == Kind::Session) {
                         result = engine.session(task->session);
                     }
+                    if (result) {
+                        result = engine.finish_call();
+                    }
                 } catch (const std::exception& failure) {
                     result = unexpected("JavaScript host failure: " + string(failure.what()));
                 }
                 last_timer = timer.has_value();
                 if (!result) {
+                    engine.fail_call(result.error());
                     message(true, result.error());
                     stop();
                 }
@@ -928,7 +1112,7 @@ struct JavaScriptRuntime::State {
                     status.pending_timers = engine.timers.size();
                     status.loaded_source_files = engine.modules.file_count();
                     status.loaded_source_bytes = engine.modules.byte_count();
-                    if (result && task && task->kind == Kind::Load && !cancelled) {
+                    if (result && task && (task->kind == Kind::Load || task->kind == Kind::Call) && !cancelled) {
                         status.accepting_events = true;
                     }
                     if (result && task && task->kind == Kind::Packet) {
@@ -973,7 +1157,8 @@ JavaScriptRuntime::JavaScriptRuntime(JavaScriptLimits limits, std::uint64_t prox
     : state(std::make_shared<State>(limits, proxy_generation, clock ? std::move(clock) : SchedulerClock(Clock::now))) {
     if (!limits.memory_bytes || !limits.stack_bytes || !limits.source_bytes || !limits.packet_bytes || !limits.queued_tasks
         || !limits.queued_bytes || !limits.callbacks || !limits.jobs_per_turn || !limits.messages || !limits.message_bytes
-        || !limits.timers || !limits.packet_waits || !limits.sessions || !limits.module_files || !limits.module_bytes
+        || !limits.timers || !limits.packet_waits || !limits.sessions || !limits.module_files || !limits.module_bytes || !limits.value_bytes
+        || limits.call_timeout.count() <= 0 || limits.call_timeout > std::chrono::minutes(1)
         || limits.stack_bytes > 256 * 1024 || limits.turn_time.count() <= 0 || limits.turn_time > std::chrono::minutes(1)) {
         throw std::invalid_argument("JavaScript resource budgets must be positive and finite.");
     }
@@ -1019,6 +1204,70 @@ std::future<JavaScriptRuntime::Result> JavaScriptRuntime::load_file(std::filesys
     task.filename = path.generic_string();
     task.bytes = sizeof(State::Task) + task.filename.size();
     return state->submit(std::move(task));
+}
+
+std::future<JavaScriptRuntime::CallResult> JavaScriptRuntime::invoke(string function, json input, string filename) {
+    auto completion = std::make_shared<std::promise<CallResult>>();
+    auto future = completion->get_future();
+    try {
+        std::size_t count = 0;
+        std::size_t text_bytes = 0;
+        const auto account = [&](std::size_t bytes) {
+            if (bytes > state->limits.value_bytes - text_bytes) {
+                return false;
+            }
+            text_bytes += bytes;
+            return true;
+        };
+        const auto validate = [&](const auto& visit, const json& value, unsigned depth) -> bool {
+            if (++count > 4096 || depth > 32 || value.is_binary() || value.is_discarded()) {
+                return false;
+            }
+            if (value.is_string() && !account(value.get_ref<const string&>().size())) {
+                return false;
+            }
+            if (value.is_object()) {
+                for (const auto& item : value.items()) {
+                    if (!account(item.key().size())) {
+                        return false;
+                    }
+                }
+            }
+            if (value.is_number()) {
+                const auto number = value.get<double>();
+                if (!std::isfinite(number) || (std::trunc(number) == number && std::abs(number) > 9007199254740991.0)) {
+                    return false;
+                }
+            }
+            if (value.is_structured()) {
+                for (const auto& child : value) {
+                    if (!visit(visit, child, depth + 1)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        if (!validate(validate, input, 0)) {
+            completion->set_value(unexpected("Call input must be finite JSON data with safe integers, at most 32 levels and 4096 values."));
+            return future;
+        }
+        State::Task task;
+        task.kind = State::Kind::Call;
+        task.source = std::move(function);
+        task.filename = std::move(filename);
+        task.input = input.dump();
+        if (task.input.size() > state->limits.value_bytes) {
+            completion->set_value(unexpected("Call input exceeds the value byte limit."));
+            return future;
+        }
+        task.call_completion = completion;
+        task.bytes = sizeof(State::Task) + task.source.size() + task.input.size() + task.filename.size();
+        state->submit(std::move(task));
+    } catch (const std::exception& error) {
+        completion->set_value(unexpected("Could not submit JavaScript call: " + string(error.what())));
+    }
+    return future;
 }
 
 bool JavaScriptRuntime::publish(const PlayPacketEvent& event) {
