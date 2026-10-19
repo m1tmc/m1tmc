@@ -1,10 +1,13 @@
 #include "TestSupport.hpp"
-#include "TuiTestSupport.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+
+#ifdef M1TMC_TEST_TUI
+#include "TuiTestSupport.hpp"
 #include "ui/TuiCampaigns.hpp"
 #include "ui/TuiMutations.hpp"
+#endif
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -15,14 +18,19 @@
 
 namespace {
 
+#ifdef M1TMC_TEST_TUI
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
+using m1tmc::MutationWorkspaceAccess;
+using m1tmc::PacketDraft;
+using m1tmc::TuiCampaigns;
+using m1tmc::TuiMutations;
+#endif
 
 using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::MinecraftPacket;
-using m1tmc::MutationWorkspaceAccess;
 using m1tmc::PacketCampaignCase;
 using m1tmc::PacketCampaignCaseStatus;
 using m1tmc::PacketCampaignSettings;
@@ -30,13 +38,10 @@ using m1tmc::PacketCampaignSnapshot;
 using m1tmc::PacketCampaignStatus;
 using m1tmc::PacketCampaignWindowStatus;
 using m1tmc::PacketDirection;
-using m1tmc::PacketDraft;
 using m1tmc::PacketMutationBatch;
 using m1tmc::PacketMutationSource;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
-using m1tmc::TuiCampaigns;
-using m1tmc::TuiMutations;
 using m1tmc::describe_packet_campaign;
 using m1tmc::describe_packet_campaign_comparison;
 using m1tmc::generate_packet_mutations;
@@ -308,6 +313,7 @@ void test_comparison(const path& directory) {
     require(save_packet_campaign_evidence(directory / "after-evidence.json", after).has_value(), "The second comparison run must be savable independently.");
 }
 
+#ifdef M1TMC_TEST_TUI
 bool contains(const vector<string>& lines, string_view value) {
     return std::any_of(lines.begin(), lines.end(), [value](const string& line) { return line.contains(value); });
 }
@@ -424,6 +430,7 @@ void test_settings_in_preview(const path& directory) {
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "Stop the current campaign"),
         "Loading settings during an active run must not discard its preview or execution state.");
 }
+#endif
 
 }
 
@@ -437,8 +444,10 @@ int main() {
         test_invalid_evidence();
         test_maximum_retention();
         test_comparison(directory);
+#ifdef M1TMC_TEST_TUI
         test_browser(directory);
         test_settings_in_preview(directory);
+#endif
     } catch (...) {
         std::filesystem::remove_all(directory);
         throw;

@@ -1,5 +1,4 @@
 #include "TestSupport.hpp"
-#include "TuiTestSupport.hpp"
 #include "control/PacketMutation.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "control/PacketMutationArchive.hpp"
@@ -8,8 +7,12 @@
 #include "control/PacketHex.hpp"
 #include "control/ExperimentScript.hpp"
 #include "control/ExperimentValue.hpp"
-#include "ui/TuiMutations.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+
+#ifdef M1TMC_TEST_TUI
+#include "TuiTestSupport.hpp"
+#include "ui/TuiMutations.hpp"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -26,9 +29,12 @@ using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+#ifdef M1TMC_TEST_TUI
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
+using m1tmc::TuiMutations;
+#endif
 
 using m1tmc::MutationWorkspace;
 using m1tmc::PacketDirection;
@@ -40,7 +46,6 @@ using m1tmc::PacketMutationRecipe;
 using m1tmc::PacketMutationSource;
 using m1tmc::PacketMutationStatus;
 using m1tmc::ProtocolState;
-using m1tmc::TuiMutations;
 using m1tmc::capture_experiment_value;
 using m1tmc::encode_packet_hex;
 using m1tmc::generate_packet_mutations;
@@ -382,6 +387,7 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     require(!packet_mutation_script(generated(opaque(4096), "bytes 64 0")), "Script size overflow must fail rather than truncate a campaign.");
 }
 
+#ifdef M1TMC_TEST_TUI
 bool contains(const vector<string>& lines, string_view text) {
     return std::any_of(lines.begin(), lines.end(), [&](const auto& line) { return line.find(text) != string::npos; });
 }
@@ -493,6 +499,7 @@ void test_tui(const std::filesystem::path& directory) {
 
     require(!ui.visible && !ui.input_active() && drafts.find(*id)->packet.payload == original.packet.payload, "Esc must close the mutation view without altering the source.");
 }
+#endif
 
 }
 
@@ -507,7 +514,9 @@ int main() {
         test_limits_and_parser();
         test_workspace();
         test_archive_and_scripts(directory);
+#ifdef M1TMC_TEST_TUI
         test_tui(directory);
+#endif
         std::filesystem::remove_all(directory);
         std::cout << "Packet mutation tests passed.\n";
     } catch (...) {

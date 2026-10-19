@@ -1,9 +1,12 @@
 #include "TestSupport.hpp"
-#include "TuiTestSupport.hpp"
 #include "control/PacketCampaign.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+
+#ifdef M1TMC_TEST_TUI
+#include "TuiTestSupport.hpp"
 #include "ui/TuiMutations.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -12,27 +15,29 @@
 
 namespace {
 
+#ifdef M1TMC_TEST_TUI
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
+using m1tmc::MutationWorkspaceAccess;
+using m1tmc::PacketDraft;
+using m1tmc::TuiMutations;
+#endif
 
 using m1tmc::test::require;
 using boost::asio::io_context;
 using m1tmc::MinecraftPacket;
-using m1tmc::MutationWorkspaceAccess;
 using m1tmc::PacketCampaignCaseStatus;
 using m1tmc::PacketCampaignOptions;
 using m1tmc::PacketCampaignRunner;
 using m1tmc::PacketCampaignStatus;
 using m1tmc::PacketDirection;
-using m1tmc::PacketDraft;
 using m1tmc::PacketMutationBatch;
 using m1tmc::PacketMutationSource;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketDelivery;
 using m1tmc::ProtocolState;
 using m1tmc::SessionSnapshot;
-using m1tmc::TuiMutations;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::generate_packet_mutations;
 using m1tmc::parse_packet_campaign_options;
@@ -383,6 +388,7 @@ void test_restart_from_send_callback() {
     require(runner.snapshot().status == PacketCampaignStatus::Completed, "The replacement run must remain completable.");
 }
 
+#ifdef M1TMC_TEST_TUI
 bool contains(const vector<string>& lines, string_view text) {
     return std::any_of(lines.begin(), lines.end(), [text](const string& line) { return line.contains(text); });
 }
@@ -467,6 +473,7 @@ void test_tui_run_controls() {
         require(screen_width(line) <= 79 && line.find('\x1b') == string::npos, "Campaign view must fit without terminal control injection.");
     }
 }
+#endif
 
 }
 
@@ -478,6 +485,8 @@ int main() {
     test_unconfirmed_write();
     test_destroy_pending_runner();
     test_restart_from_send_callback();
+#ifdef M1TMC_TEST_TUI
     test_tui_run_controls();
+#endif
     cout << "Packet campaign tests passed.\n";
 }

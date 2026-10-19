@@ -1,10 +1,13 @@
 #include "TestSupport.hpp"
-#include "TuiTestSupport.hpp"
 #include "control/PacketCampaign.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+
+#ifdef M1TMC_TEST_TUI
+#include "TuiTestSupport.hpp"
 #include "ui/TuiMutations.hpp"
+#endif
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -15,26 +18,28 @@
 
 namespace {
 
+#ifdef M1TMC_TEST_TUI
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_width;
+using m1tmc::MutationWorkspaceAccess;
+using m1tmc::PacketDraft;
+using m1tmc::TuiMutations;
+#endif
 
 using m1tmc::test::require;
 using boost::asio::io_context;
 using m1tmc::MinecraftPacket;
-using m1tmc::MutationWorkspaceAccess;
 using m1tmc::PacketCampaignOptions;
 using m1tmc::PacketCampaignRunner;
 using m1tmc::PacketCampaignStatus;
 using m1tmc::PacketCampaignWindowStatus;
 using m1tmc::PacketDirection;
-using m1tmc::PacketDraft;
 using m1tmc::PacketMutationBatch;
 using m1tmc::PacketMutationSource;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketDelivery;
 using m1tmc::ProtocolState;
 using m1tmc::SessionSnapshot;
-using m1tmc::TuiMutations;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::generate_packet_mutations;
 using m1tmc::load_packet_campaign_evidence;
@@ -322,6 +327,7 @@ void test_export(const path& directory) {
     require(!save_packet_campaign_evidence(directory / "missing" / "evidence.json", snapshot), "Unwritable destinations must fail without claiming a save.");
 }
 
+#ifdef M1TMC_TEST_TUI
 bool contains(const vector<string>& screen, string_view value) {
     return std::any_of(screen.begin(), screen.end(), [value](const string& line) { return line.contains(value); });
 }
@@ -404,6 +410,7 @@ void test_tui(const path& directory) {
 
     require(fixture.runner.snapshot().status == PacketCampaignStatus::Stopped, "The response view must preserve campaign cancellation controls.");
 }
+#endif
 
 }
 
@@ -416,7 +423,9 @@ int main() {
         test_quiet_stopped_and_closed_windows();
         test_disconnect_and_retention();
         test_export(directory);
+#ifdef M1TMC_TEST_TUI
         test_tui(directory);
+#endif
     } catch (...) {
         remove_all(directory);
         throw;
