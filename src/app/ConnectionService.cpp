@@ -249,7 +249,6 @@ void ConnectionService::start_experiments() {
     const auto cancel_replacement = [server](uint64_t session) {
         server->cancel_script_replacement(session);
     };
-    experiment = make_unique<ExperimentRunner>(context, send_packet, record_trace, replace_packet, cancel_replacement);
     const auto send_case = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
         return server->script_send(session, packet, direction, source_sequence);
     };
@@ -261,6 +260,7 @@ void ConnectionService::start_experiments() {
         }
         return {};
     };
+    experiment = make_unique<ExperimentRunner>(context, send_packet, record_trace, replace_packet, cancel_replacement, read_session);
     campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
     proxy->set_packet_observer([this, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
         script(number, event);

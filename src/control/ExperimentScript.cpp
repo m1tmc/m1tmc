@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -150,6 +151,9 @@ private:
     };
 
     expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
+        if (action == "javascript") {
+            return javascript(step, argument);
+        }
         if (action == "if") {
             return begin_branch(step, argument);
         }
@@ -186,6 +190,39 @@ private:
             return send_packet(step, argument);
         }
         return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
+    }
+
+    expected<void, string> javascript(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string source;
+        tokens >> step.name;
+        std::getline(tokens >> std::ws, source);
+        if (!branches.empty() || !experiment_name(step.name) || variables.contains(step.name) || variables.size() == maximum_variables) {
+            return unexpected("JavaScript requires a new variable outside conditional blocks, within the 32-variable limit.");
+        }
+        const auto definition = nlohmann::json::parse(source, nullptr, false);
+        if (!definition.is_object() || definition.size() != 3 || !definition.contains("function") || !definition["function"].is_string()
+            || definition["function"].get_ref<const string&>().empty() || !definition.contains("output") || !definition["output"].is_string()
+            || !experiment_name(definition["output"].get<string>()) || !definition.contains("inputs") || !definition["inputs"].is_object() || definition["inputs"].size() > 16) {
+            return unexpected("Use javascript <variable> with a JSON object containing function, inputs (numeric expressions), and output (one numeric port name).");
+        }
+        ExperimentJavaScript call{definition["function"].get<string>(), {}, definition["output"].get<string>()};
+        for (const auto& input : definition["inputs"].items()) {
+            if (!experiment_name(input.key()) || !input.value().is_string()) {
+                return unexpected("JavaScript input names must be ASCII names and values must be numeric expressions.");
+            }
+            const auto expression = input.value().get<string>();
+            const auto checked = evaluate_experiment_value(expression, variables, true);
+            if (!checked) {
+                return unexpected(checked.error());
+            }
+            call.inputs.emplace(input.key(), expression);
+        }
+        step.action = ExperimentAction::JavaScript;
+        step.javascript = std::move(call);
+        variables[step.name] = 0;
+        script.duration_ms += SCRIPT_JAVASCRIPT_TIMEOUT_MS;
+        return {};
     }
 
     expected<void, string> begin_branch(ExperimentStep& step, const string& expression) {

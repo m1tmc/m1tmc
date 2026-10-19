@@ -9,6 +9,7 @@
 #include <expected>
 #include <filesystem>
 #include <optional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +21,7 @@ inline constexpr std::size_t MAXIMUM_SCRIPT_PACKET_BYTES = 4 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_STATEMENTS = 256;
 inline constexpr std::uint64_t SCRIPT_SEND_SPACING_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_SCRIPT_WAIT_MS = 10000;
+inline constexpr std::uint64_t SCRIPT_JAVASCRIPT_TIMEOUT_MS = 5000;
 
 enum class ExperimentAction {
     Send,
@@ -33,7 +35,14 @@ enum class ExperimentAction {
     Replace,
     CapturePacket,
     Wait,
-    Await
+    Await,
+    JavaScript
+};
+
+struct ExperimentJavaScript {
+    std::string function;
+    std::map<std::string, std::string> inputs;
+    std::string output;
 };
 
 struct ExperimentStep {
@@ -48,6 +57,7 @@ struct ExperimentStep {
     MinecraftPacket packet{};
     std::optional<std::uint64_t> await_ms;
     std::string condition;
+    std::optional<ExperimentJavaScript> javascript = {};
 };
 
 struct ExperimentScript {

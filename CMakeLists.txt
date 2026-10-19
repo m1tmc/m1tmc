@@ -168,6 +168,10 @@ add_library(m1tmc_workbench STATIC
     src/capture/PlayPacketCaptureWriter.cpp
 )
 target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research)
+if(TARGET m1tmc_javascript)
+    target_link_libraries(m1tmc_workbench PUBLIC m1tmc_javascript)
+    target_compile_definitions(m1tmc_workbench PRIVATE M1TMC_HAS_JAVASCRIPT)
+endif()
 
 add_library(m1tmc_transport STATIC
     src/transport/ProxyServer.cpp

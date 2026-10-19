@@ -78,6 +78,15 @@ void test_parser() {
         "Total scheduled duration must include send spacing.");
     require(!parse_experiment_script(string(65537, ' ')), "Script bytes must be bounded.");
     require(!parse_experiment_script("send c2s 1 " + string(8192, '0')), "Line length must be bounded.");
+
+    const string call = "javascript result {\"function\":\"inputs => ({value: inputs.n + 1})\",\"inputs\":{\"n\":\"2\"},\"output\":\"value\"}\n";
+    const auto mixed = parse_experiment_script(call + "set-value missing slotId result\nsend c2s 0x34 0000");
+    require(!mixed, "JavaScript variables must not bypass existing packet-template checks.");
+    const auto numeric = parse_experiment_script(call + "packet slot c2s 0x34 0000\nset-value slot slotId result\nsend slot");
+    require(numeric && numeric->steps.front().action == m1tmc::ExperimentAction::JavaScript && numeric->steps.front().javascript->inputs.at("n") == "2"
+        && numeric->duration_ms == m1tmc::SCRIPT_JAVASCRIPT_TIMEOUT_MS + m1tmc::SCRIPT_SEND_SPACING_MS, "JavaScript calls must bind declared inputs and outputs and contribute their finite timeout budget without executing.");
+    require(!parse_experiment_script(call + call + "send c2s 0x34 0000"), "Duplicate call variables and expanded repeated calls must fail before execution.");
+    require(!parse_experiment_script("javascript result {\"function\":\"() => ({value: 1})\",\"inputs\":{\"n\":\"missing\"},\"output\":\"value\"}\nsend c2s 0x34 0000"), "Uninitialized JavaScript inputs must fail before execution.");
 }
 
 void test_templates() {

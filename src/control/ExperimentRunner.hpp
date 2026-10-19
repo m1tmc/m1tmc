@@ -3,6 +3,7 @@
 #include "control/ExperimentScript.hpp"
 #include "control/PacketReplacement.hpp"
 #include "events/PlayPacketEvent.hpp"
+#include "control/SessionSnapshot.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <functional>
@@ -43,7 +44,8 @@ public:
     using Send = std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const MinecraftPacket&, PacketDirection)>;
     using Replace = std::function<std::expected<void, std::string>(std::uint64_t, const MinecraftPacket&, PacketDirection, std::uint64_t, ReplacementCompletion)>;
     using CancelReplacement = std::function<void(std::uint64_t)>;
-    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {});
+    using Session = std::function<std::optional<SessionSnapshot>(std::uint64_t)>;
+    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {});
     ~ExperimentRunner();
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;

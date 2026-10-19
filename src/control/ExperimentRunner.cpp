@@ -4,11 +4,16 @@
 #include "control/ExperimentValue.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
+#ifdef M1TMC_HAS_JAVASCRIPT
+#include "scripting/JavaScriptRuntime.hpp"
+#endif
 
 #include <boost/asio/steady_timer.hpp>
 #include <boost/system/system_error.hpp>
 #include <chrono>
 #include <map>
+#include <cmath>
+#include <algorithm>
 
 namespace m1tmc {
 
@@ -32,8 +37,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         PacketDirection direction;
     };
 
-    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel)
-        : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)) {}
+    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session)
+        : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)), read_session(move(session)) {}
 
     bool active() const {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
@@ -62,6 +67,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         phase = Phase::Failed;
         ++generation;
         cancel_timer();
+        cancel_javascript();
         status = "failed: session closed";
         emit("Script session closed. No later steps will run; previously queued sends are not undone.");
     }
@@ -90,6 +96,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void fail(const ExperimentStep& step, const string& reason) {
         phase = Phase::Failed;
         cancel_timer();
+        cancel_javascript();
         status = "failed at line " + to_string(step.line) + ": " + reason;
         emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
     }
@@ -367,9 +374,109 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
+    void cancel_javascript() {
+#ifdef M1TMC_HAS_JAVASCRIPT
+        if (javascript) {
+            javascript->cancel();
+        }
+#endif
+    }
+
+#ifdef M1TMC_HAS_JAVASCRIPT
+    expected<void, string> prepare_javascript() {
+        if (javascript && !javascript->snapshot().stopped) {
+            return unexpected("Previous JavaScript worker is stopping. Try again after cleanup.");
+        }
+        JavaScriptLimits limits;
+        limits.call_timeout = std::chrono::milliseconds(SCRIPT_JAVASCRIPT_TIMEOUT_MS);
+        javascript = std::make_unique<JavaScriptRuntime>(limits);
+        javascript_used = false;
+        const auto started = javascript->start();
+        if (!started) {
+            javascript.reset();
+        }
+        return started;
+    }
+#endif
+
+    void call_javascript(const ExperimentStep& step) {
+#ifdef M1TMC_HAS_JAVASCRIPT
+        nlohmann::json input = nlohmann::json::object();
+        for (const auto& [name, expression] : step.javascript->inputs) {
+            const auto value = evaluate_experiment_value(expression, variables);
+            if (!value) {
+                fail(step, value.error());
+                return;
+            }
+            input[name] = *value;
+        }
+        javascript_used = true;
+        pending_javascript = javascript->invoke(step.javascript->function, std::move(input), step.name + ".js");
+        status = "waiting for JavaScript at line " + to_string(step.line);
+        schedule(5);
+#else
+        fail(step, "This build has no JavaScript runtime.");
+#endif
+    }
+
     void advance() {
+        if (binding) {
+            const auto current = read_session(session);
+            if (!current || !current->ready || !current->encrypted || current->state != ProtocolState::Play || current->protocol != binding->protocol
+                || current->number != binding->number || current->identity != binding->identity || current->protocol_generation != binding->protocol_generation) {
+                fail(script.steps[next_step ? next_step - 1 : 0], "Workflow session or protocol generation changed. No later steps will run.");
+                return;
+            }
+        }
+#ifdef M1TMC_HAS_JAVASCRIPT
+        if (!pending_javascript.valid() && next_step < script.steps.size() && script.steps[next_step].action == ExperimentAction::JavaScript && javascript_used) {
+            if (!javascript->snapshot().stopped) {
+                schedule(5);
+                return;
+            }
+            const auto started = prepare_javascript();
+            if (!started) {
+                fail(script.steps[next_step], "JavaScript startup failed: " + started.error());
+                return;
+            }
+        }
+        if (pending_javascript.valid()) {
+            if (pending_javascript.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                schedule(5);
+                return;
+            }
+            const auto step = script.steps[next_step - 1];
+            JavaScriptRuntime::CallResult result;
+            try {
+                result = pending_javascript.get();
+            } catch (const std::exception& error) {
+                result = unexpected(error.what());
+            }
+            cancel_javascript();
+            if (!result) {
+                fail(step, result.error());
+                return;
+            }
+            if (!result->is_object() || result->size() != 1 || !result->contains(step.javascript->output) || !result->at(step.javascript->output).is_number()) {
+                fail(step, "JavaScript must return exactly its declared numeric output.");
+                return;
+            }
+            const auto value = result->at(step.javascript->output).get<double>();
+            if (!std::isfinite(value) || (std::trunc(value) == value && std::abs(value) > 9007199254740991.0)) {
+                fail(step, "JavaScript output must be a finite number with safe integer precision.");
+                return;
+            }
+            variables[step.name] = value;
+            status = "running";
+            if (emit("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(value))) {
+                schedule(0);
+            }
+            return;
+        }
+#endif
         if (next_step == script.steps.size()) {
             phase = Phase::Completed;
+            cancel_javascript();
             status = "completed";
             emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " replacements staged. Minecraft acceptance is not confirmed.");
             return;
@@ -379,6 +486,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         const auto step = script.steps[next_step++];
         current_line = step.line;
         switch (step.action) {
+            case ExperimentAction::JavaScript:
+                call_javascript(step);
+                return;
             case ExperimentAction::Send:
                 send_packet(step);
                 return;
@@ -416,6 +526,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void start(uint64_t number, const ExperimentScript& parsed) {
+#ifdef M1TMC_HAS_JAVASCRIPT
+        pending_javascript = {};
+#endif
         variables.clear();
         templates.clear();
         matched_packet.reset();
@@ -442,6 +555,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         phase = Phase::Stopped;
         ++generation;
         cancel_timer();
+        cancel_javascript();
         status = "stopped";
         if (cancel_pending_replacement && cancel) {
             const auto cancel_pending = cancel;
@@ -454,6 +568,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     std::function<void(string)> output;
     Replace replace;
     CancelReplacement cancel;
+    Session read_session;
+    std::optional<SessionSnapshot> binding;
     ExperimentScript script;
     ExperimentVariables variables;
     std::map<string, PacketTemplate> templates;
@@ -474,10 +590,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Phase phase = Phase::Idle;
     std::chrono::steady_clock::time_point deadline;
     string status = "idle";
+#ifdef M1TMC_HAS_JAVASCRIPT
+    std::unique_ptr<JavaScriptRuntime> javascript;
+    std::future<JavaScriptRuntime::CallResult> pending_javascript;
+    bool javascript_used = false;
+#endif
 };
 
-ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel)
-    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel))) {}
+ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session)
+    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session))) {}
 
 ExperimentRunner::~ExperimentRunner() {
     state->stop();
@@ -485,6 +606,7 @@ ExperimentRunner::~ExperimentRunner() {
     state->output = {};
     state->replace = {};
     state->cancel = {};
+    state->read_session = {};
 }
 
 std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer() {
@@ -520,6 +642,23 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     if (script->protocol_version != protocol_version) {
         return "Script protocol " + to_string(script->protocol_version) + " does not match session protocol " + to_string(protocol_version) + ".";
     }
+    const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
+    std::optional<SessionSnapshot> binding;
+    if (calls) {
+        binding = state->read_session ? state->read_session(session) : std::nullopt;
+        if (!binding || binding->number != session || !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play || binding->protocol != protocol_version) {
+            return "JavaScript workflows require a current ready encrypted Play session reader.";
+        }
+#ifdef M1TMC_HAS_JAVASCRIPT
+        const auto started = state->prepare_javascript();
+        if (!started) {
+            return "JavaScript startup failed: " + started.error();
+        }
+#else
+        return "This build has no JavaScript runtime; nothing executed.";
+#endif
+    }
+    state->binding = binding;
     state->start(session, *script);
     return "Script started for session " + to_string(session) + ". Stop cancels future steps.";
 }
