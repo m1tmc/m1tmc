@@ -115,6 +115,19 @@ public:
                 protocol_declared = true;
                 continue;
             }
+            if (action == "budget") {
+                istringstream fields(argument);
+                string value;
+                string extra;
+                uint64_t budget = 0;
+                if (statements || budget_declared || !(fields >> value) || (fields >> extra) || !parse_unsigned_integer(value, budget)
+                    || !budget || budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
+                    return unexpected("Line " + to_string(source.number) + ": budget requires 1..16384 executed steps, once before commands.");
+                }
+                script.execution_budget = budget;
+                budget_declared = true;
+                continue;
+            }
             if (action == "event-packet") {
                 istringstream tokens(argument);
                 string name;
@@ -146,14 +159,14 @@ public:
             executed_steps += step.action == ExperimentAction::While ? weight * (step.maximum_items + 1) : weight;
             script.sends += (script.sends - sends_before) * (weight - 1);
             script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
-            if (executed_steps > MAXIMUM_SCRIPT_STATEMENTS || script.sends > maximum_sends) {
-                return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 256 executed steps or 64 sends/replacements.");
+            if (executed_steps > script.execution_budget) {
+                return unexpected("Line " + to_string(source.number) + ": Loop bounds require " + to_string(executed_steps) + " executed steps; configured budget is " + to_string(script.execution_budget) + ".");
+            }
+            if (script.sends > maximum_sends) {
+                return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 64 sends/replacements.");
             }
             if (script.duration_ms > maximum_duration_ms) {
                 return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
-            }
-            if (script.steps.size() == MAXIMUM_SCRIPT_STATEMENTS) {
-                return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 steps.");
             }
             script.steps.push_back(move(step));
         }
@@ -196,8 +209,8 @@ private:
         uint64_t count = 0;
         const auto placeholder = experiment_input_placeholder(conditional ? "boolean" : step.field);
         const auto key = "loop:" + step.name;
-        if (!parse_unsigned_integer(limit, count) || !count || count > (conditional ? MAXIMUM_SCRIPT_STATEMENTS : MAXIMUM_SCRIPT_LOOP_ITEMS)) {
-            return unexpected(conditional ? "while-input requires a 1..256 iteration ceiling and a boolean input." : "foreach requires a 1..16 item limit.");
+        if (!parse_unsigned_integer(limit, count) || !count || count > (conditional ? MAXIMUM_SCRIPT_EXECUTION_BUDGET : MAXIMUM_SCRIPT_LOOP_ITEMS)) {
+            return unexpected(conditional ? "while-input requires a 1..16384 iteration ceiling and a boolean input." : "foreach requires a 1..1024 item limit.");
         }
         if (!conditional && (!experiment_name(step.name) || !placeholder || inputs.contains(key) || inputs.size() == maximum_variables)) {
             return unexpected("foreach requires a unique name, element type and an available input binding.");
@@ -209,8 +222,8 @@ private:
         if (!checked || !experiment_input_matches(*checked, conditional ? "boolean" : "list")) {
             return unexpected(checked ? (conditional ? "While requires a boolean input." : "For each requires a list input.") : checked.error());
         }
-        if (execution_weight > MAXIMUM_SCRIPT_STATEMENTS / count) {
-            return unexpected("Nested loop bounds exceed the 256-step execution budget.");
+        if (execution_weight > script.execution_budget / count) {
+            return unexpected("Nested loop bounds exceed the configured " + to_string(script.execution_budget) + "-step execution budget.");
         }
         if (!conditional) {
             inputs[key] = nlohmann::json{{"type", step.field}, {"item", *placeholder}, {"index", 0}};
@@ -674,6 +687,7 @@ private:
 
     ExperimentScript script;
     bool protocol_declared = false;
+    bool budget_declared = false;
     std::map<string, PacketTemplate> templates;
     std::set<string> captured_templates;
     size_t template_bytes = 0;

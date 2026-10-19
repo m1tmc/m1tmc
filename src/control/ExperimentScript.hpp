@@ -21,7 +21,10 @@ inline constexpr std::size_t MAXIMUM_SCRIPT_BYTES = 64 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_PACKET_BYTES = 4 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_INPUT_BYTES = 1024 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_STATEMENTS = 256;
-inline constexpr unsigned MAXIMUM_SCRIPT_LOOP_ITEMS = 16;
+inline constexpr std::size_t DEFAULT_SCRIPT_EXECUTION_BUDGET = 256;
+inline constexpr std::size_t MAXIMUM_SCRIPT_EXECUTION_BUDGET = 16384;
+inline constexpr unsigned DEFAULT_SCRIPT_LOOP_ITEMS = 16;
+inline constexpr unsigned MAXIMUM_SCRIPT_LOOP_ITEMS = 1024;
 inline constexpr std::uint64_t SCRIPT_SEND_SPACING_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_SCRIPT_WAIT_MS = 10000;
 inline constexpr std::uint64_t SCRIPT_JAVASCRIPT_TIMEOUT_MS = 5000;
@@ -77,6 +80,7 @@ struct ExperimentScript {
     std::string event_input;
     std::size_t sends = 0;
     std::uint64_t duration_ms = 0;
+    std::size_t execution_budget = DEFAULT_SCRIPT_EXECUTION_BUDGET;
 };
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);

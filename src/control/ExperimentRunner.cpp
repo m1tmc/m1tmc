@@ -697,8 +697,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         step_states[next_step] = ExperimentStepState::Entered;
         const auto step = script.steps[next_step++];
         current_line = step.line;
-        if (++executed_steps > MAXIMUM_SCRIPT_STATEMENTS) {
-            fail(step, "Run exceeds the 256-step execution budget.");
+        if (++executed_steps > script.execution_budget) {
+            fail(step, "Run exceeds the configured " + to_string(script.execution_budget) + "-step execution budget.");
             return;
         }
         switch (step.action) {

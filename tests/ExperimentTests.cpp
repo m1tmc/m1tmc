@@ -301,20 +301,25 @@ void test_conditional_iteration() {
     execute(prefix + "while-input 3 " + broken.dump() + "\n" + increment + "endwhile\n" + send);
     require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3
         && runner.snapshot().message.contains("Division by zero"), "Errors in a reevaluated condition must retain the header's source location and prevent later work.");
+    const string large_loop = "while-input 1024 " + operation("less", count, 1024).dump() + "\n" + increment + "endwhile\n";
+    require(!parse_experiment_script(prefix + large_loop + send), "Larger loops must require an explicit budget instead of changing existing defaults.");
+    execute("budget 4096\n" + prefix + large_loop + send);
+    require(runner.snapshot().phase == ExperimentPhase::Completed, "A configured invocation must execute 1024 reevaluated iterations through the same runner.");
+    const auto after_large = sent.size();
     for (unsigned scenario = 0; scenario < 2; ++scenario) {
         context.restart();
-        runner.run(7, 772, prefix + loop + send);
+        runner.run(7, 772, "budget 4096\n" + prefix + large_loop + send);
         for (unsigned step = 0; step < 5; ++step) {
             require(context.run_one() == 1, "Each conditional loop step must yield through the existing dispatcher.");
         }
-        require(sent.size() == before && runner.snapshot().active(), "A loop backedge must not synchronously complete subsequent iterations.");
+        require(sent.size() == after_large && runner.snapshot().active(), "A loop backedge must not synchronously complete subsequent iterations.");
         if (scenario == 0) {
             boost::asio::post(context, [&] { runner.stop(); });
         } else {
             ++session.protocol_generation;
         }
         context.run();
-        require(sent.size() == before && runner.snapshot().phase == (scenario == 0 ? ExperimentPhase::Stopped : ExperimentPhase::Failed),
+        require(sent.size() == after_large && runner.snapshot().phase == (scenario == 0 ? ExperimentPhase::Stopped : ExperimentPhase::Failed),
             "Posted Stop and generation replacement must remain responsive between loop steps and prevent later sends.");
     }
     string boundary = prefix + "while-input 64 " + operation("less", count, 64).dump() + "\n" + increment + "endwhile\n";
@@ -324,7 +329,18 @@ void test_conditional_iteration() {
     require(parse_experiment_script(boundary + send).has_value() && !parse_experiment_script(boundary + "store count number 0\n" + send),
         "While accounting must include every condition check and backedge at the exact shared 256-step boundary.");
     execute(boundary + send);
-    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.size() == before + 1, "A valid 256-step run must not hit a smaller arbitrary iteration limit.");
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.size() == after_large + 1, "A valid 256-step run must not hit a smaller arbitrary iteration limit.");
+    const auto exact = "budget 257\n" + boundary + "store count number 0\n" + send;
+    require(parse_experiment_script(exact)->execution_budget == 257, "The explicit budget must be distinct from the 256 stored-statement limit.");
+    execute(exact);
+    require(runner.snapshot().phase == ExperimentPhase::Completed, "An exact configured execution boundary must be shared by preflight and runtime checks.");
+    for (const auto* value : {"0", "16385", "-1", "1.5", "2 extra"}) {
+        require(!parse_experiment_script(string("budget ") + value + "\nsend c2s 52 0000"), "Invalid execution budgets must fail before a run starts.");
+    }
+    require(!parse_experiment_script("budget 300\nbudget 400\nsend c2s 52 0000") && !parse_experiment_script("send c2s 52 0000\nbudget 300"), "Budgets must be declared exactly once before executable commands.");
+    require(parse_experiment_script("budget 16384\nsend c2s 52 0000")->execution_budget == m1tmc::MAXIMUM_SCRIPT_EXECUTION_BUDGET, "The maximum explicit budget must validate without allocating or executing that many steps.");
+    require(!parse_experiment_script("budget 16384\n" + prefix + "foreach items number 1024 [1]\nsend slot\nendfor"), "Larger execution budgets must not relax the independent 64-send ceiling.");
+    require(!parse_experiment_script("budget 16384\n" + prefix + "while-input 64 true\nwait 10000\nendwhile\n" + send), "Larger execution budgets must retain the 60-second scheduled-time ceiling.");
     for (const auto& invalid : {"while-input 0 true\nwait 1\nendwhile\n", "while-input 257 true\nwait 1\nendwhile\n",
              "while-input 2 1\nwait 1\nendwhile\n", "while-input 2 true\nif-input true\nendwhile\nendif\n",
              "while-input 64 true\nwhile-input 64 false\nwait 1\nendwhile\nendwhile\n",
@@ -359,7 +375,7 @@ void test_collection_iteration() {
     const auto compiled = parse_experiment_script(program);
     require(compiled && compiled->steps.size() < 12 && compiled->sends == 1, "For each must keep one native body and preserve bounded send accounting.");
     require(!parse_experiment_script(prefix + "foreach items number 2 " + list({1}).dump() + "\nif-input true\nendfor\nendif\n" + suffix), "Loop and conditional boundaries must nest correctly.");
-    require(!parse_experiment_script(prefix + "foreach items number 17 " + list({1}).dump() + "\nwait 1\nendfor\n" + suffix), "Per-loop item bounds must remain finite and validated.");
+    require(!parse_experiment_script(prefix + "foreach items number 1025 " + list({1}).dump() + "\nwait 1\nendfor\n" + suffix), "Per-loop item bounds must remain finite and validated.");
     require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nawait-packet local c2s 52 100\nendfor\n" + suffix), "Unsupported packet-input declarations inside a loop must fail preflight rather than leak stale captures across iterations.");
     require(!parse_experiment_script(program + "\nstore escaped number " + item.dump()), "Iteration values must not escape their lexical body.");
     require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nstore local number 1\nendfor\n" + suffix), "Possibly empty loops cannot initialize persistent variables.");
