@@ -441,6 +441,32 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
+    void begin_while(const ExperimentStep& step) {
+        const auto result = input_condition(*step.input);
+        if (!result) {
+            fail(step, result.error());
+            return;
+        }
+        const auto start = next_step - 1;
+        const bool entered = !loops.empty() && loops.back().start == start;
+        if (!*result) {
+            if (entered) {
+                loops.pop_back();
+            }
+            skip_to(step.jump);
+        } else {
+            if (!entered) {
+                loops.push_back({start, {}, {}, {}, 0, 0});
+            }
+            if (loops.back().index == step.maximum_items) {
+                fail(step, "While condition remains true after its iteration ceiling. No later steps will run.");
+                return;
+            }
+            ++loops.back().index;
+        }
+        schedule(0);
+    }
+
     void end_loop(const ExperimentStep& step) {
         auto& loop = loops.back();
         if (++loop.index < loop.items.size()) {
@@ -676,6 +702,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         switch (step.action) {
+            case ExperimentAction::While:
+                begin_while(step);
+                return;
+            case ExperimentAction::EndWhile:
+                next_step = step.jump;
+                schedule(0);
+                return;
             case ExperimentAction::ForEach:
                 begin_loop(step);
                 return;

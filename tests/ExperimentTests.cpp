@@ -5,6 +5,7 @@
 #include "control/ExperimentFlow.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include <algorithm>
+#include <boost/asio/post.hpp>
 #include <bit>
 #include <limits>
 
@@ -219,6 +220,91 @@ void test_native_inputs() {
     runner.run(1, 772, source);
     context.run();
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
+}
+
+void test_conditional_iteration() {
+    using nlohmann::json;
+    using m1tmc::ExperimentPhase;
+    const json count{{"state", "count"}, {"type", "number"}};
+    const json total{{"state", "total"}, {"type", "number"}};
+    const auto operation = [](const string& name, const json& a, const json& b) {
+        return json{{"operation", name}, {"inputs", json::array({a, b})}};
+    };
+    const string prefix = "packet slot c2s 52 0000\nstore count number 0\n";
+    const string increment = "store count number " + operation("add", count, 1).dump() + "\n";
+    const string loop = "while-input 64 " + operation("less", count, 20).dump() + "\n" + increment + "endwhile\n";
+    const string send = "send slot\n";
+    const string check = "if-input " + operation("equal", count, 20).dump() + "\nset slot slotId=5\nelse\nset slot slotId=6\nendif\n";
+    boost::asio::io_context context;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+    session.identity = "conditional-loop-session";
+    session.protocol_generation = 3;
+    std::vector<MinecraftPacket> sent;
+    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+        sent.push_back(packet);
+        return sent.size();
+    }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const auto execute = [&](const string& source) {
+        context.restart();
+        require(runner.run(7, 772, source).starts_with("Script started"), "Conditional loop fixtures must validate before execution.");
+        context.run();
+    };
+    execute(prefix + loop + check + send);
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.back().payload[1] == std::byte{5}, "While must reevaluate current typed state and support more than sixteen iterations before exiting to a condition.");
+    execute(prefix + "while-input 32 false\nstore count number " + operation("divide", 1, 0).dump() + "\nendwhile\n" + send);
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.back().payload[1] == std::byte{0}, "An initially false condition must skip the entire body, including operations that would fail.");
+    const json item{{"iteration", "items"}, {"output", "item"}, {"type", "number"}};
+    const string nested = "store total number 0\nforeach items number 2 [1,2]\nstore count number 0\nwhile-input 3 " + operation("less", count, 2).dump()
+        + "\nif-input " + operation("greater", item, 1).dump() + "\nstore total number " + operation("add", total, 1).dump()
+        + "\nendif\n" + increment + "endwhile\nendfor\nset-input slot slotId " + total.dump() + "\n";
+    execute(prefix + nested + send);
+    require(sent.back().payload[1] == std::byte{2}, "While inside For each must preserve the outer item, reevaluate inner state, and support nested If blocks.");
+    execute(prefix + "store total number 0\nwhile-input 3 " + operation("less", count, 2).dump()
+        + "\nforeach items number 2 [1,2]\nstore total number " + operation("add", total, item).dump()
+        + "\nendfor\n" + increment + "endwhile\nset-input slot slotId " + total.dump() + "\n" + send);
+    require(sent.back().payload[1] == std::byte{6}, "For each inside While must release its item scope and preserve the outer iteration counter.");
+    execute(prefix + "repeat 2\nwhile-input 3 " + operation("less", count, 2).dump() + "\n" + increment
+        + "endwhile\nendrepeat\nset-input slot slotId " + count.dump() + "\n" + send);
+    require(sent.back().payload[1] == std::byte{2}, "Repeat expansion must preserve While boundaries and reevaluate updated state in each copied loop.");
+    const auto before = sent.size();
+    execute(prefix + "while-input 2 true\n" + increment + "endwhile\n" + send);
+    require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3
+        && runner.snapshot().message.contains("iteration ceiling"), "A true condition at the ceiling must fail at the While node and prevent later sends.");
+    const auto broken = operation("less", operation("divide", 1, operation("subtract", count, 1)), 10);
+    execute(prefix + "while-input 3 " + broken.dump() + "\n" + increment + "endwhile\n" + send);
+    require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3
+        && runner.snapshot().message.contains("Division by zero"), "Errors in a reevaluated condition must retain the header's source location and prevent later work.");
+    for (unsigned scenario = 0; scenario < 2; ++scenario) {
+        context.restart();
+        runner.run(7, 772, prefix + loop + send);
+        for (unsigned step = 0; step < 5; ++step) {
+            require(context.run_one() == 1, "Each conditional loop step must yield through the existing dispatcher.");
+        }
+        require(sent.size() == before && runner.snapshot().active(), "A loop backedge must not synchronously complete subsequent iterations.");
+        if (scenario == 0) {
+            boost::asio::post(context, [&] { runner.stop(); });
+        } else {
+            ++session.protocol_generation;
+        }
+        context.run();
+        require(sent.size() == before && runner.snapshot().phase == (scenario == 0 ? ExperimentPhase::Stopped : ExperimentPhase::Failed),
+            "Posted Stop and generation replacement must remain responsive between loop steps and prevent later sends.");
+    }
+    string boundary = prefix + "while-input 64 " + operation("less", count, 64).dump() + "\n" + increment + "endwhile\n";
+    for (unsigned index = 0; index < 60; ++index) {
+        boundary += "store count number 0\n";
+    }
+    require(parse_experiment_script(boundary + send).has_value() && !parse_experiment_script(boundary + "store count number 0\n" + send),
+        "While accounting must include every condition check and backedge at the exact shared 256-step boundary.");
+    execute(boundary + send);
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.size() == before + 1, "A valid 256-step run must not hit a smaller arbitrary iteration limit.");
+    for (const auto& invalid : {"while-input 0 true\nwait 1\nendwhile\n", "while-input 257 true\nwait 1\nendwhile\n",
+             "while-input 2 1\nwait 1\nendwhile\n", "while-input 2 true\nif-input true\nendwhile\nendif\n",
+             "while-input 64 true\nwhile-input 64 false\nwait 1\nendwhile\nendwhile\n",
+             "while-input 6 true\nwait 10000\nendwhile\n", "while-input 65 true\nsend slot\nendwhile\n",
+             "while-input 2 true\nstore local number 1\nendwhile\n", "while-input 2 true\nawait-packet local c2s 52 100\nendwhile\n"}) {
+        require(!parse_experiment_script(prefix + invalid + send), "Invalid conditions, scopes, block nesting, step/send/duration budgets and unsupported declarations must fail preflight.");
+    }
 }
 
 void test_collection_iteration() {
@@ -1665,6 +1751,7 @@ int main() {
     test_packet_event_state();
     test_structured_state();
     test_collection_iteration();
+    test_conditional_iteration();
     test_templates();
     test_runner();
     test_protocol_binding();

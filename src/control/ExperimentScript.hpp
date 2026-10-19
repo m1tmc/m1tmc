@@ -42,7 +42,9 @@ enum class ExperimentAction {
     JavaScript,
     Store,
     ForEach,
-    EndForEach
+    EndForEach,
+    While,
+    EndWhile
 };
 
 struct ExperimentJavaScript {

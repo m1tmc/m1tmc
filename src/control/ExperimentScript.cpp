@@ -143,7 +143,7 @@ public:
             if (action == "endif") {
                 continue;
             }
-            executed_steps += weight;
+            executed_steps += step.action == ExperimentAction::While ? weight * (step.maximum_items + 1) : weight;
             script.sends += (script.sends - sends_before) * (weight - 1);
             script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
             if (executed_steps > MAXIMUM_SCRIPT_STATEMENTS || script.sends > maximum_sends) {
@@ -162,7 +162,8 @@ public:
         }
         if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
             return step.action != ExperimentAction::Store && step.action != ExperimentAction::If && step.action != ExperimentAction::Else
-                && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::Wait;
+                && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::While
+                && step.action != ExperimentAction::EndWhile && step.action != ExperimentAction::Wait;
         })) {
             return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
@@ -186,28 +187,36 @@ private:
     expected<void, string> begin_loop(ExperimentStep& step, const string& argument) {
         istringstream tokens(argument);
         string limit;
-        tokens >> step.name >> step.field >> limit;
+        const bool conditional = step.action == ExperimentAction::While;
+        if (conditional) {
+            tokens >> limit;
+        } else {
+            tokens >> step.name >> step.field >> limit;
+        }
         uint64_t count = 0;
-        const auto placeholder = experiment_input_placeholder(step.field);
+        const auto placeholder = experiment_input_placeholder(conditional ? "boolean" : step.field);
         const auto key = "loop:" + step.name;
-        if (!experiment_name(step.name) || !placeholder || !parse_unsigned_integer(limit, count) || !count || count > MAXIMUM_SCRIPT_LOOP_ITEMS
-            || inputs.contains(key) || inputs.size() == maximum_variables) {
-            return unexpected("foreach requires a unique name, element type, 1..16 item limit and an available input binding.");
+        if (!parse_unsigned_integer(limit, count) || !count || count > (conditional ? MAXIMUM_SCRIPT_STATEMENTS : MAXIMUM_SCRIPT_LOOP_ITEMS)) {
+            return unexpected(conditional ? "while-input requires a 1..256 iteration ceiling and a boolean input." : "foreach requires a 1..16 item limit.");
+        }
+        if (!conditional && (!experiment_name(step.name) || !placeholder || inputs.contains(key) || inputs.size() == maximum_variables)) {
+            return unexpected("foreach requires a unique name, element type and an available input binding.");
         }
         string source;
         std::getline(tokens >> std::ws, source);
         const auto expression = nlohmann::json::parse(source, nullptr, false);
         const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
-        if (!checked || !experiment_input_matches(*checked, "list")) {
-            return unexpected(checked ? "For each requires a list input." : checked.error());
+        if (!checked || !experiment_input_matches(*checked, conditional ? "boolean" : "list")) {
+            return unexpected(checked ? (conditional ? "While requires a boolean input." : "For each requires a list input.") : checked.error());
         }
         if (execution_weight > MAXIMUM_SCRIPT_STATEMENTS / count) {
             return unexpected("Nested loop bounds exceed the 256-step execution budget.");
         }
-        inputs[key] = nlohmann::json{{"type", step.field}, {"item", *placeholder}, {"index", 0}};
+        if (!conditional) {
+            inputs[key] = nlohmann::json{{"type", step.field}, {"item", *placeholder}, {"index", 0}};
+        }
         loops.push_back({script.steps.size(), execution_weight, step.name});
         execution_weight *= count;
-        step.action = ExperimentAction::ForEach;
         step.maximum_items = count;
         step.input = expression;
         return {};
@@ -216,19 +225,23 @@ private:
     void end_loop(ExperimentStep& step) {
         const auto loop = loops.back();
         script.steps[loop.start].jump = script.steps.size() + 1;
-        step.action = ExperimentAction::EndForEach;
-        step.jump = loop.start + 1;
-        inputs.erase("loop:" + loop.name);
+        const bool conditional = script.steps[loop.start].action == ExperimentAction::While;
+        step.action = conditional ? ExperimentAction::EndWhile : ExperimentAction::EndForEach;
+        step.jump = loop.start + (conditional ? 0 : 1);
+        if (!conditional) {
+            inputs.erase("loop:" + loop.name);
+        }
         execution_weight = loop.weight;
         matched_packet = false;
         loops.pop_back();
     }
 
     expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
-        if (action == "foreach") {
+        if (action == "foreach" || action == "while-input") {
+            step.action = action == "foreach" ? ExperimentAction::ForEach : ExperimentAction::While;
             return begin_loop(step, argument);
         }
-        if (action == "endfor") {
+        if (action == "endfor" || action == "endwhile") {
             end_loop(step);
             return {};
         }

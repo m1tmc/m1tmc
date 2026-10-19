@@ -67,11 +67,11 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         tokens >> action;
         const size_t index = lines.size();
         lines.push_back({number, line});
-        if (action == "if" || action == "if-input" || action == "repeat" || action == "foreach") {
+        if (action == "if" || action == "if-input" || action == "repeat" || action == "foreach" || action == "while-input") {
             if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
                 return error("Control blocks exceed 8 levels.");
             }
-            SourceBlock block{index, action == "if-input" ? "if" : action};
+            SourceBlock block{index, action == "if-input" ? "if" : action == "while-input" ? "while" : action};
             if (block.kind == "repeat") {
                 tokens >> argument;
                 const auto parsed = std::from_chars(argument.data(), argument.data() + argument.size(), block.count);
@@ -86,8 +86,8 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
                 return error("else requires an unmatched if and no arguments.");
             }
             blocks.back().has_else = true;
-        } else if (action == "endif" || action == "endrepeat" || action == "endfor") {
-            const auto kind = action == "endrepeat" ? "repeat" : action == "endfor" ? "foreach" : "if";
+        } else if (action == "endif" || action == "endrepeat" || action == "endfor" || action == "endwhile") {
+            const auto kind = action == "endrepeat" ? "repeat" : action == "endfor" ? "foreach" : action == "endwhile" ? "while" : "if";
             if (blocks.empty() || blocks.back().kind != kind || (tokens >> extra)) {
                 return error("Mismatched block ending or unexpected arguments.");
             }
