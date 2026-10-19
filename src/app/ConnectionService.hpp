@@ -6,6 +6,7 @@
 #include "control/ExperimentRunner.hpp"
 #include "control/PacketCampaign.hpp"
 #include "transport/ProxyServer.hpp"
+#include "scripting/JavaScriptRuntime.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 
@@ -54,6 +55,7 @@ protected:
     std::vector<std::string> script_trace;
     std::unique_ptr<ExperimentRunner> experiment;
     std::unique_ptr<PacketCampaignRunner> campaign;
+    std::shared_ptr<JavaScriptRuntime> javascript;
     ProxyConnectionSnapshot connection_status;
 
 private:
@@ -63,6 +65,11 @@ private:
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);
     void cancel_startup();
+    void start_javascript();
+    void stop_javascript();
+    void report_javascript();
+    std::function<void()> javascript_reporter;
+    std::uint64_t javascript_generation = 0;
     std::unique_ptr<boost::asio::ip::tcp::resolver> resolver;
     std::unique_ptr<boost::asio::steady_timer> startup_deadline;
     std::uint64_t startup_generation = 0;

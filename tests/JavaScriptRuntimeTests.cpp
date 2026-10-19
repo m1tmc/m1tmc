@@ -212,7 +212,14 @@ void test_queue_and_cancellation() {
     require(active, "The worker must enter JavaScript before producer responsiveness and cancellation are tested.");
     require(runtime.publish(packet(source)), "Enqueuing must remain possible while JavaScript is running.");
     auto barrier = runtime.synchronize();
-    require(!runtime.publish(packet(source)), "A full queue must reject events without an unbounded backlog.");
+    std::promise<bool> accepted;
+    auto delivered = accepted.get_future();
+    m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto& event) {
+        accepted.set_value(runtime.packet_sink()(event));
+    });
+    require(dispatcher.publish(packet(source)), "Output dispatch must remain responsive while the script queue is full.");
+    dispatcher.close();
+    require(!delivered.get(), "A full script queue must reject dispatcher events without an unbounded backlog.");
     runtime.cancel();
     require(!finish(std::move(barrier)), "Cancellation must resolve queued control tasks without executing them.");
     runtime.close();

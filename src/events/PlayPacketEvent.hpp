@@ -48,6 +48,7 @@ struct PlayPacketEvent {
     PlayPacketObservation original{};
     std::optional<PacketValidationError> decode_error;
     PlayPacketOrigin origin = PlayPacketOrigin::Synthetic;
+    std::optional<std::uint64_t> protocol_generation;
 };
 
 }

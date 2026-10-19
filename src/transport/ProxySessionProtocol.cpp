@@ -372,11 +372,13 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
     }
 
     const PacketContext context{client_protocol_version.value_or(-1), protocol_state, direction};
+    const auto observed_generation = protocol_generation;
     inspect_play_state_change(*packet, context);
     if (connection_closed || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
         return;
     }
     auto event = play_event_source.make_received_event(move(*packet), context);
+    event.protocol_generation = observed_generation;
     const bool decoding_failed = event.decode_error.has_value();
     publish_event(move(event));
     if (decoding_failed) {

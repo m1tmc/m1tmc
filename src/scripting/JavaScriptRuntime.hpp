@@ -46,7 +46,7 @@ public:
     using Result = std::expected<void, std::string>;
     using PacketSink = std::function<bool(const PlayPacketEvent&)>;
 
-    explicit JavaScriptRuntime(JavaScriptLimits limits = {});
+    explicit JavaScriptRuntime(JavaScriptLimits limits = {}, std::uint64_t proxy_generation = 0);
     ~JavaScriptRuntime();
     JavaScriptRuntime(const JavaScriptRuntime&) = delete;
     JavaScriptRuntime& operator=(const JavaScriptRuntime&) = delete;

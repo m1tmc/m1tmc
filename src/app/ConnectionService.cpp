@@ -202,7 +202,17 @@ void ConnectionService::start_agent() {
 }
 
 void ConnectionService::start_events() {
-    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture](const PlayPacketEvent& event) mutable {
+    start_javascript();
+    JavaScriptRuntime::PacketSink javascript_sink;
+#ifdef M1TMC_HAS_JAVASCRIPT
+    if (javascript) {
+        javascript_sink = javascript->packet_sink();
+    }
+#endif
+    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink](const PlayPacketEvent& event) mutable {
+        if (javascript_sink) {
+            javascript_sink(event);
+        }
         if (event.dropped_events_before) {
             osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
         }
@@ -220,7 +230,7 @@ void ConnectionService::start_events() {
             osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
         }
         writer.reset();
-    });
+    }, javascript_reporter);
 }
 
 void ConnectionService::start_experiments() {
@@ -264,6 +274,14 @@ void ConnectionService::start_experiments() {
 
 vector<string> ConnectionService::status_lines() const {
     vector<string> lines;
+#ifdef M1TMC_HAS_JAVASCRIPT
+    if (javascript) {
+        const auto script = javascript->snapshot();
+        lines.push_back("JavaScript: " + string(script.accepting_events ? "observing" : "stopped")
+            + " | processed " + to_string(script.processed_packets) + " | dropped " + to_string(script.dropped_packets)
+            + " | log drops " + to_string(script.dropped_messages));
+    }
+#endif
     if (!capture) {
         lines.push_back("Capture: off | output drops " + to_string(events ? events->dropped_events() : 0));
     } else {
@@ -342,9 +360,13 @@ void ConnectionService::stop_proxy() {
     if (keys) {
         keys->clear();
     }
+    stop_javascript();
     if (events) {
         events->close();
     }
+    report_javascript();
+    javascript_reporter = {};
+    javascript.reset();
     if (capture && !capture->flush()) {
         osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
         summary = "Capture flush failed; the capture may be incomplete.";
@@ -384,6 +406,7 @@ expected<void, string> ConnectionService::begin_start(const ProxySettings& setti
             return unexpected("Choose a new capture file path; an existing capture will not be overwritten.");
         }
     }
+    parsed->script_path = options.script_path;
     options = move(*parsed);
     options.play_log = log;
     const auto listen_address = options.listen.address().to_string();

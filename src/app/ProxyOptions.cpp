@@ -69,6 +69,11 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
         options.tui = value == "on";
     } else if (option == "--capture") {
         options.capture_path = path(value);
+    } else if (option == "--script") {
+        if (value.empty()) {
+            return unexpected("JavaScript requires a nonempty file path.");
+        }
+        options.script_path = path(value);
     } else if (option.starts_with("--capture-")) {
         return apply_capture_option(options.capture, option, value);
     } else if (option == "--agent-socket") {
@@ -149,7 +154,7 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
 string_view proxy_usage() {
     return "Usage: m1tmc (opens Home and Settings in an interactive terminal)\n"
            "       m1tmc --mode <relay|offline-intercept|agent-intercept> [--play-log <all|important|none>] "
-           "[--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
+           "[--script <javascript-file>] [--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
            "<listen-address> <listen-port> <target-address> <target-port>\n"
            "Mutation inspection: m1tmc inspect-mutations <path> [case-index]\nScript validation: m1tmc script-check <path>\n"

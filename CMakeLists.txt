@@ -182,11 +182,16 @@ target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
 add_library(m1tmc_connection STATIC
     src/app/ConnectionService.cpp
+    src/app/ConnectionJavaScript.cpp
     src/app/PacketLogging.cpp
     src/app/ProxyOptions.cpp
     src/app/ProxySettings.cpp
 )
 target_link_libraries(m1tmc_connection PUBLIC m1tmc_transport)
+if(TARGET m1tmc_javascript)
+    target_link_libraries(m1tmc_connection PUBLIC m1tmc_javascript)
+    target_compile_definitions(m1tmc_connection PRIVATE M1TMC_HAS_JAVASCRIPT)
+endif()
 
 if(M1TMC_BUILD_TUI)
     add_library(m1tmc_ui STATIC
@@ -283,6 +288,12 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     m1tmc_add_test(packet_structure_tests tests/StructuredPacketTests.cpp m1tmc_core)
     m1tmc_add_test(packet_field_tests tests/PacketFieldEditorTests.cpp m1tmc_core)
     m1tmc_add_test(javascript_tests tests/JavaScriptRuntimeTests.cpp m1tmc_javascript)
+    if(TARGET m1tmc_javascript)
+        m1tmc_add_test(javascript_connection_tests tests/JavaScriptConnectionTests.cpp m1tmc_connection)
+        set_tests_properties(javascript_connection_tests PROPERTIES TIMEOUT 30)
+        add_test(NAME javascript_proxy_tests COMMAND m1tmc_javascript_connection_tests --sockets)
+        set_tests_properties(javascript_proxy_tests PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+    endif()
     if(TARGET m1tmc_javascript_tests)
         set_tests_properties(javascript_tests PROPERTIES TIMEOUT 30)
     endif()

@@ -16,8 +16,10 @@ namespace m1tmc {
 class PlayPacketEventDispatcher {
 public:
     using Sink = std::function<void(const PlayPacketEvent&)>;
+    using OutputPoll = std::function<void()>;
 
-    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = 1024, std::size_t maximum_bytes = 8 * 1024 * 1024);
+    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = 1024, std::size_t maximum_bytes = 8 * 1024 * 1024, OutputPoll poll = {});
+    PlayPacketEventDispatcher(Sink sink, OutputPoll poll);
     ~PlayPacketEventDispatcher();
     bool publish(PlayPacketEvent event);
     void close();
@@ -33,6 +35,7 @@ private:
     void run();
 
     Sink sink;
+    OutputPoll poll;
     std::size_t maximum_events;
     std::size_t maximum_bytes;
     std::size_t queued_bytes = 0;

@@ -1,6 +1,8 @@
 #include "events/PlayPacketEventDispatcher.hpp"
 
 #include <stdexcept>
+#include <chrono>
+#include <optional>
 #include <utility>
 
 namespace m1tmc {
@@ -31,12 +33,16 @@ size_t event_storage_size(const PlayPacketEvent& event) {
 
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes) : sink(move(sink)), maximum_events(maximum_events), maximum_bytes(maximum_bytes) {
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll)
+    : sink(move(sink)), poll(move(poll)), maximum_events(maximum_events), maximum_bytes(maximum_bytes) {
     if (!this->sink || maximum_events == 0 || maximum_bytes == 0) {
         throw invalid_argument("Event dispatcher requires a sink and positive queue limits");
     }
     worker = thread([this] { run(); });
 }
+
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll)
+    : PlayPacketEventDispatcher(move(sink), 1024, 8 * 1024 * 1024, move(poll)) {}
 
 PlayPacketEventDispatcher::~PlayPacketEventDispatcher() {
     close();
@@ -81,22 +87,39 @@ uint64_t PlayPacketEventDispatcher::sink_failures() const {
 }
 
 void PlayPacketEventDispatcher::run() {
+    auto next_poll = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
     while (true) {
-        QueuedEvent item;
+        std::optional<QueuedEvent> item;
         {
             unique_lock lock(queue_mutex);
-            ready.wait(lock, [this] { return stopping || !queue.empty(); });
-            if (queue.empty()) {
+            if (poll) {
+                ready.wait_until(lock, next_poll, [this] { return stopping || !queue.empty(); });
+            } else {
+                ready.wait(lock, [this] { return stopping || !queue.empty(); });
+            }
+            if (queue.empty() && stopping) {
                 return;
             }
-            item = move(queue.front());
-            queue.pop_front();
-            queued_bytes -= item.bytes;
+            if (!queue.empty()) {
+                item = move(queue.front());
+                queue.pop_front();
+                queued_bytes -= item->bytes;
+            }
         }
         try {
-            sink(item.event);
+            if (item) {
+                sink(item->event);
+            }
         } catch (...) {
             ++failure_count;
+        }
+        if (poll && std::chrono::steady_clock::now() >= next_poll) {
+            try {
+                poll();
+            } catch (...) {
+                ++failure_count;
+            }
+            next_poll = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
         }
     }
 }

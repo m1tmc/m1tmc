@@ -1,4 +1,5 @@
 #include "scripting/JavaScriptRuntime.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
 #include <quickjs.h>
 #include <nlohmann/json.hpp>
@@ -72,6 +73,44 @@ string direction_name(PacketDirection direction) {
     return "unknown";
 }
 
+json packet_fields(const std::vector<PacketField>& fields) {
+    auto result = json::array();
+    for (const auto& field : fields) {
+        result.push_back({{"name", field.name}, {"type", field.type}, {"value", field.value},
+            {"offset", field.offset}, {"length", field.length},
+            {"integer", field.integer ? json(std::to_string(*field.integer)) : json(nullptr)},
+            {"children", packet_fields(field.children)}});
+    }
+    return result;
+}
+
+json decoded_packet(const PlayPacketEvent& event) {
+    if (event.delivery || event.interception) {
+        return nullptr;
+    }
+    const auto decoded = decode_packet_structure({event.original.identifier, event.original.payload}, event.original.context);
+    string status;
+    switch (decoded.status) {
+        case StructuredDecodeStatus::Complete:
+            status = "complete";
+            break;
+        case StructuredDecodeStatus::Partial:
+            status = "partial";
+            break;
+        case StructuredDecodeStatus::Unknown:
+            status = "unknown";
+            break;
+        case StructuredDecodeStatus::Malformed:
+            status = "malformed";
+            break;
+    }
+    if (event.decode_error) {
+        status = "malformed";
+    }
+    return {{"status", status}, {"consumed", decoded.consumed}, {"message", decoded.message},
+        {"fields", status == "malformed" ? json::array() : packet_fields(decoded.fields)}};
+}
+
 }
 
 struct JavaScriptRuntime::State {
@@ -87,7 +126,7 @@ struct JavaScriptRuntime::State {
         std::promise<Result> completion;
     };
 
-    explicit State(JavaScriptLimits limits) : limits(limits) {}
+    State(JavaScriptLimits limits, std::uint64_t proxy_generation) : limits(limits), proxy_generation(proxy_generation) {}
 
     void message(bool error, string text) {
         text.resize(std::min(text.size(), limits.message_bytes));
@@ -361,6 +400,9 @@ struct JavaScriptRuntime::State {
         }
 
         Result packet(const Task& task) {
+            if (callbacks.empty()) {
+                return {};
+            }
             const auto& event = task.event;
             json metadata{{"id", event.original.identifier}, {"name", task.name ? json(*task.name) : json(nullptr)},
                 {"protocolVersion", event.original.context.protocol_version}, {"state", state_name(event.original.context.state)},
@@ -371,7 +413,10 @@ struct JavaScriptRuntime::State {
                 {"replayOf", event.replay_of ? json(std::to_string(*event.replay_of)) : json(nullptr)},
                 {"draftId", event.draft_id ? json(std::to_string(*event.draft_id)) : json(nullptr)},
                 {"decodeError", event.decode_error ? json(*event.decode_error == PacketValidationError::InvalidPacketData ? "invalid_packet_data" : "trailing_packet_data") : json(nullptr)},
-                {"delivery", nullptr}, {"interception", nullptr}};
+                {"delivery", nullptr}, {"interception", nullptr},
+                {"proxyGeneration", owner.proxy_generation ? json(std::to_string(owner.proxy_generation)) : json(nullptr)},
+                {"protocolGeneration", event.protocol_generation ? json(std::to_string(*event.protocol_generation)) : json(nullptr)},
+                {"decoded", decoded_packet(event)}};
             if (event.delivery) {
                 metadata["delivery"] = {{"sendSequence", std::to_string(event.delivery->send_sequence)}, {"written", event.delivery->written},
                     {"error", event.delivery->error}, {"heldSequence", event.delivery->held_sequence ? json(std::to_string(*event.delivery->held_sequence)) : json(nullptr)}};
@@ -481,6 +526,7 @@ struct JavaScriptRuntime::State {
     }
 
     JavaScriptLimits limits;
+    std::uint64_t proxy_generation;
     std::atomic<bool> cancelled{false};
     bool started = false;
     bool load_requested = false;
@@ -492,7 +538,7 @@ struct JavaScriptRuntime::State {
     JavaScriptSnapshot status;
 };
 
-JavaScriptRuntime::JavaScriptRuntime(JavaScriptLimits limits) : state(std::make_shared<State>(limits)) {
+JavaScriptRuntime::JavaScriptRuntime(JavaScriptLimits limits, std::uint64_t proxy_generation) : state(std::make_shared<State>(limits, proxy_generation)) {
     if (!limits.memory_bytes || !limits.stack_bytes || !limits.source_bytes || !limits.packet_bytes || !limits.queued_tasks
         || !limits.queued_bytes || !limits.callbacks || !limits.jobs_per_turn || !limits.messages || !limits.message_bytes
         || limits.stack_bytes > 256 * 1024 || limits.turn_time.count() <= 0 || limits.turn_time > std::chrono::minutes(1)) {

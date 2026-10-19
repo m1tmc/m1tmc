@@ -336,6 +336,9 @@ void ProxySession::observe_fingerprint(const MinecraftFrame& frame) {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
+    if (!event.protocol_generation) {
+        event.protocol_generation = protocol_generation;
+    }
     if (fingerprint_collector) {
         fingerprint_collector->record_play(event, fingerprint_session);
     }

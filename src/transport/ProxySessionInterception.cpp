@@ -234,11 +234,13 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
         return false;
     }
 
+    const auto observed_generation = protocol_generation;
     const bool state_change = inspect_play_state_change(*packet, context);
     if (connection_closed || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
         return false;
     }
     auto event = play_event_source.make_received_event(move(*packet), context);
+    event.protocol_generation = observed_generation;
     if (event.decode_error) {
         publish_event(move(event));
         handle_inspection_failure();

@@ -23,6 +23,7 @@ struct ProxyOptions {
     PlayLogMode play_log = PlayLogMode::All;
     std::optional<std::filesystem::path> agent_socket;
     std::optional<std::filesystem::path> capture_path;
+    std::optional<std::filesystem::path> script_path;
     PlayPacketCaptureOptions capture;
     bool tui = false;
 };
