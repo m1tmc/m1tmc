@@ -68,7 +68,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         ++generation;
         cancel_timer();
         cancel_javascript();
-        clear_packet_inputs();
+        clear_inputs();
         status = "failed: session closed";
         emit("Script session closed. No later steps will run; previously queued sends are not undone.");
     }
@@ -98,14 +98,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         phase = Phase::Failed;
         cancel_timer();
         cancel_javascript();
-        clear_packet_inputs();
+        clear_inputs();
         status = "failed at line " + to_string(step.line) + ": " + reason;
         emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
     }
 
     void timeout() {
         phase = Phase::TimedOut;
-        clear_packet_inputs();
+        clear_inputs();
         status = "timed out at line " + to_string(script.steps[next_step - 1].line);
         emit("Script " + status + ". No later steps will run.");
     }
@@ -273,7 +273,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<bool, string> input_condition(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables, false, packet_inputs);
+        const auto result = evaluate_experiment_input(expression, variables, false, inputs);
         if (!result) {
             return unexpected(result.error());
         }
@@ -284,7 +284,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<double, string> input_number(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables, false, packet_inputs);
+        const auto result = evaluate_experiment_input(expression, variables, false, inputs);
         if (!result) {
             return unexpected(result.error());
         }
@@ -352,6 +352,26 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return unexpected("No matched packet within the 64 KiB capture limit.");
         }
         return capture_experiment_value(*matched_packet, matched_context, step.field);
+    }
+
+    void store_variable(const ExperimentStep& step) {
+        auto value = evaluate_experiment_input(*step.input, variables, false, inputs);
+        if (!value || !experiment_input_matches(*value, step.field)) {
+            fail(step, value ? "Run variable input differs from its declared type." : value.error());
+            return;
+        }
+        const auto key = "state:" + step.name;
+        const auto previous = inputs.find(key);
+        const size_t old_size = previous == inputs.end() ? 0 : previous->second.dump().size();
+        nlohmann::json stored{{"type", step.field}, {"value", std::move(*value)}};
+        const size_t size = stored.dump().size();
+        if (size > MAXIMUM_SCRIPT_INPUT_BYTES - (input_bytes - old_size)) {
+            fail(step, "Run inputs exceed their shared 1 MiB retained value budget.");
+            return;
+        }
+        input_bytes = input_bytes - old_size + size;
+        inputs[key] = std::move(stored);
+        schedule(0);
     }
 
     void assign_variable(const ExperimentStep& step) {
@@ -486,12 +506,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
             const auto size = value->dump().size();
-            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - packet_input_bytes) {
+            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - input_bytes) {
                 fail(script.steps[next_step - 1], "Packet inputs exceed their 1 MiB retained value budget.");
                 return;
             }
-            packet_input_bytes += size;
-            packet_inputs.emplace(pending_input_name, std::move(*value));
+            input_bytes += size;
+            inputs.emplace(pending_input_name, std::move(*value));
             pending_packet_input.reset();
             pending_packet_name.reset();
         }
@@ -542,7 +562,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
         if (next_step == script.steps.size()) {
-            clear_packet_inputs();
+            clear_inputs();
             phase = Phase::Completed;
             cancel_javascript();
             status = "completed";
@@ -554,6 +574,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         const auto step = script.steps[next_step++];
         current_line = step.line;
         switch (step.action) {
+            case ExperimentAction::Store:
+                store_variable(step);
+                return;
             case ExperimentAction::JavaScript:
                 call_javascript(step);
                 return;
@@ -598,7 +621,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         pending_javascript = {};
 #endif
         variables.clear();
-        clear_packet_inputs();
+        clear_inputs();
         templates.clear();
         matched_packet.reset();
         matched_sequence = 0;
@@ -619,11 +642,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         schedule(0);
     }
 
-    void clear_packet_inputs() {
-        packet_inputs.clear();
+    void clear_inputs() {
+        inputs.clear();
         pending_packet_input.reset();
         pending_packet_name.reset();
-        packet_input_bytes = 0;
+        input_bytes = 0;
     }
 
     void stop() {
@@ -632,7 +655,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         ++generation;
         cancel_timer();
         cancel_javascript();
-        clear_packet_inputs();
+        clear_inputs();
         status = "stopped";
         if (cancel_pending_replacement && cancel) {
             const auto cancel_pending = cancel;
@@ -649,8 +672,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
     ExperimentVariables variables;
-    ExperimentInputs packet_inputs;
-    size_t packet_input_bytes = 0;
+    ExperimentInputs inputs;
+    size_t input_bytes = 0;
     std::optional<PlayPacketEvent> pending_packet_input;
     std::optional<string> pending_packet_name;
     string pending_input_name;

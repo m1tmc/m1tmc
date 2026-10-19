@@ -1,4 +1,5 @@
 #include "control/ExperimentValue.hpp"
+#include "control/ExperimentScript.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 
@@ -24,6 +25,7 @@ constexpr size_t MAXIMUM_EXPRESSION_NODES = 128;
 constexpr size_t MAXIMUM_VARIABLE_NAME_CHARACTERS = 32;
 constexpr size_t MAXIMUM_EXPRESSION_CHARACTERS = 512;
 constexpr size_t MAXIMUM_CAPTURE_PAYLOAD_BYTES = 64 * 1024;
+constexpr size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
 
 constexpr double maximum_value = 9007199254740991.0;
 constexpr std::int64_t maximum_integer = 9007199254740991LL;
@@ -282,7 +284,33 @@ string experiment_input_type(const nlohmann::json& value) {
     })) {
         return "bytes";
     }
+    if (value.is_array() && value.size() <= MAXIMUM_COLLECTION_ENTRIES) {
+        return "list";
+    }
     return {};
+}
+
+bool experiment_input_matches(const nlohmann::json& value, string_view type) {
+    return !type.empty() && (type == "list" ? value.is_array() && value.size() <= MAXIMUM_COLLECTION_ENTRIES : experiment_input_type(value) == type);
+}
+
+expected<string, string> experiment_collection_type(string_view operation, string_view input_type, string_view value_type) {
+    if (!experiment_input_placeholder(value_type)) {
+        return unexpected("Unsupported collection element type.");
+    }
+    if (operation == "empty" && (input_type == "list" || input_type == "object")) {
+        return string(input_type);
+    }
+    if (operation == "length" && (input_type == "list" || input_type == "object" || input_type == "bytes" || input_type == "string")) {
+        return "number";
+    }
+    if ((operation == "append" && input_type == "list") || (operation == "put" && (input_type == "list" || input_type == "object"))) {
+        return string(input_type);
+    }
+    if (operation == "lookup" && (input_type == "list" || input_type == "object" || (input_type == "bytes" && value_type == "number"))) {
+        return string(value_type);
+    }
+    return unexpected("Unsupported collection operation or input type.");
 }
 
 expected<nlohmann::json, string> experiment_input_placeholder(string_view type) {
@@ -298,7 +326,7 @@ expected<nlohmann::json, string> experiment_input_placeholder(string_view type) 
     if (type == "object") {
         return nlohmann::json::object();
     }
-    if (type == "bytes") {
+    if (type == "bytes" || type == "list") {
         return nlohmann::json::array();
     }
     return unexpected("Unsupported input value type.");
@@ -408,7 +436,11 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return unexpected("Input requires a scalar, numeric variable, or native operation.");
         }
         if (value.size() == 1 && value.contains("packet") && value["packet"].is_string()) {
-            const auto found = inputs.find(value["packet"].get<string>());
+            const auto name = value["packet"].get<string>();
+            const auto found = inputs.find(name);
+            if (!experiment_name(name)) {
+                return unexpected("Invalid packet input name.");
+            }
             if (found == inputs.end()) {
                 return unexpected("Packet input has not been observed on this execution path.");
             }
@@ -431,13 +463,116 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                     return *placeholder;
                 }
                 const auto& selected = input->at(pointer);
-                if (experiment_input_type(selected) != type) {
+                if (!experiment_input_matches(selected, type)) {
                     return unexpected("Value type differs from the selected port type at " + path + ".");
                 }
                 return selected;
             } catch (const json::exception&) {
                 return unexpected("Value path is missing or invalid: " + path);
             }
+        }
+        if (value.size() == 2 && value.contains("state") && value["state"].is_string() && value.contains("type") && value["type"].is_string()) {
+            const auto name = value["state"].get<string>();
+            const auto found = inputs.find("state:" + name);
+            if (!experiment_name(name) || found == inputs.end()) {
+                return unexpected("Run variable has not been initialized: " + name);
+            }
+            if (!found->second.is_object() || !found->second.contains("type") || !found->second.contains("value")
+                || found->second.at("type") != value["type"] || !experiment_input_matches(found->second.at("value"), value["type"].get<string>())) {
+                return unexpected("Run variable type differs from its declared type: " + name);
+            }
+            return found->second.at("value");
+        }
+        if (value.size() == 4 && value.contains("collection") && value["collection"].is_string() && value.contains("type") && value["type"].is_string()
+            && value.contains("valueType") && value["valueType"].is_string() && value.contains("inputs") && value["inputs"].is_array()) {
+            const auto operation = value["collection"].get<string>();
+            const auto type = value["type"].get<string>();
+            const auto value_type = value["valueType"].get<string>();
+            const auto output_type = experiment_collection_type(operation, type, value_type);
+            if (!output_type) {
+                return unexpected(output_type.error());
+            }
+            const auto& arguments = value["inputs"];
+            const size_t count = operation == "empty" ? 0 : operation == "length" ? 1 : operation == "put" ? 3 : 2;
+            if (arguments.size() != count) {
+                return unexpected("Incorrect collection input count.");
+            }
+            json values = json::array();
+            for (const auto& argument : arguments) {
+                auto result = self(self, argument, depth + 1);
+                if (!result) {
+                    return unexpected(result.error());
+                }
+                values.push_back(std::move(*result));
+            }
+            if (operation == "empty") {
+                return *experiment_input_placeholder(type);
+            }
+            if (!experiment_input_matches(values[0], type)) {
+                return unexpected("Collection input differs from its port type.");
+            }
+            if ((operation == "append" || operation == "put") && !experiment_input_matches(values.back(), value_type)) {
+                return unexpected("Collection element differs from its port type.");
+            }
+            if (operation == "put" || operation == "lookup") {
+                if (type == "object") {
+                    if (!values[1].is_string() || values[1].get_ref<const string&>().size() > 4096) {
+                        return unexpected("Object keys require a string of at most 4096 bytes.");
+                    }
+                } else if (!values[1].is_number() || values[1].get<double>() < 0 || std::floor(values[1].get<double>()) != values[1].get<double>()
+                    || values[1].get<double>() > 65535) {
+                    return unexpected("List indices require nonnegative integers within 0..65535.");
+                }
+            }
+            if (validate_only) {
+                return *experiment_input_placeholder(*output_type);
+            }
+            json result = std::move(values[0]);
+            if (operation == "length") {
+                return json(type == "string" ? result.get_ref<const string&>().size() : result.size());
+            }
+            if (operation == "append") {
+                if (result.size() >= MAXIMUM_COLLECTION_ENTRIES) {
+                    return unexpected("Lists contain at most 1024 elements.");
+                }
+                result.push_back(std::move(values[1]));
+            } else if (operation == "put" || operation == "lookup") {
+                json* selected = nullptr;
+                if (type == "object") {
+                    const auto key = values[1].get<string>();
+                    if (operation == "put") {
+                        if (!result.contains(key) && result.size() >= MAXIMUM_COLLECTION_ENTRIES) {
+                            return unexpected("Objects contain at most 1024 properties.");
+                        }
+                        result[key] = std::move(values[2]);
+                    }
+                    const auto found = result.find(key);
+                    if (found != result.end()) {
+                        selected = &*found;
+                    }
+                } else {
+                    const auto index = static_cast<size_t>(values[1].get<double>());
+                    if (index < result.size()) {
+                        selected = &result[index];
+                        if (operation == "put") {
+                            *selected = std::move(values[2]);
+                        }
+                    }
+                }
+                if (!selected) {
+                    return unexpected("Collection key or index is missing.");
+                }
+                if (operation == "lookup") {
+                    if (!experiment_input_matches(*selected, value_type)) {
+                        return unexpected("Collection lookup differs from its result port type.");
+                    }
+                    return *selected;
+                }
+            }
+            if (result.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+                return unexpected("Collection exceeds the 1 MiB value budget.");
+            }
+            return result;
         }
         if (value.size() == 1 && value.contains("variable") && value["variable"].is_string()) {
             const auto found = variables.find(value["variable"].get<string>());

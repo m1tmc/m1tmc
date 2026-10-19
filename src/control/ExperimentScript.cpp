@@ -136,7 +136,7 @@ public:
             }
             script.steps.push_back(move(step));
         }
-        if (script.steps.empty() || (!script.sends && packet_inputs.empty())) {
+        if (script.steps.empty() || (!script.sends && !has_packet_inputs)) {
             return unexpected("Script requires at least one send.");
         }
         return move(script);
@@ -153,6 +153,9 @@ private:
     expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
         if (action == "if-input" || action == "set-input" || action == "let-input") {
             return typed_input(step, action, argument);
+        }
+        if (action == "store") {
+            return store(step, argument);
         }
         if (action == "javascript") {
             return javascript(step, argument);
@@ -188,12 +191,13 @@ private:
             string rest;
             tokens >> step.name;
             std::getline(tokens >> std::ws, rest);
-            if (!branches.empty() || !experiment_name(step.name) || packet_inputs.contains(step.name) || packet_inputs.size() == maximum_variables) {
+            if (!branches.empty() || !experiment_name(step.name) || inputs.contains(step.name) || inputs.size() == maximum_variables) {
                 return unexpected("Packet inputs require unique names outside conditionals, within the 32-input limit.");
             }
             const auto parsed = await_packet(step, rest);
             if (parsed) {
-                packet_inputs.emplace(step.name, nlohmann::json::object());
+                inputs.emplace(step.name, nlohmann::json::object());
+                has_packet_inputs = true;
             }
             return parsed;
         }
@@ -207,6 +211,33 @@ private:
             return send_packet(step, argument);
         }
         return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
+    }
+
+    expected<void, string> store(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        tokens >> step.name >> step.field;
+        const auto placeholder = experiment_input_placeholder(step.field);
+        if (!experiment_name(step.name) || !placeholder) {
+            return unexpected("store requires a variable name and supported value type.");
+        }
+        const auto key = "state:" + step.name;
+        if (!inputs.contains(key) && (!branches.empty() || inputs.size() >= maximum_variables)) {
+            return unexpected("Initialize run variables outside conditionals, within the shared 32-input limit.");
+        }
+        if (inputs.contains(key) && inputs.at(key).at("type") != step.field) {
+            return unexpected("A run variable cannot change type.");
+        }
+        string source;
+        std::getline(tokens >> std::ws, source);
+        const auto expression = nlohmann::json::parse(source, nullptr, false);
+        const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
+        if (!checked || !experiment_input_matches(*checked, step.field)) {
+            return unexpected(checked ? "Run variable input differs from its declared type." : checked.error());
+        }
+        inputs[key] = nlohmann::json{{"type", step.field}, {"value", *placeholder}};
+        step.action = ExperimentAction::Store;
+        step.input = expression;
+        return {};
     }
 
     expected<void, string> typed_input(ExperimentStep& step, string_view action, const string& argument) {
@@ -226,7 +257,7 @@ private:
         string source;
         std::getline(tokens >> std::ws, source);
         const auto expression = nlohmann::json::parse(source, nullptr, false);
-        const auto checked = evaluate_experiment_input(expression, variables, true, packet_inputs);
+        const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
         if (!checked) {
             return unexpected(checked.error());
         }
@@ -549,7 +580,8 @@ private:
     std::set<string> captured_templates;
     size_t template_bytes = 0;
     ExperimentVariables variables;
-    ExperimentInputs packet_inputs;
+    ExperimentInputs inputs;
+    bool has_packet_inputs = false;
     bool matched_packet = false;
     vector<Branch> branches;
 };

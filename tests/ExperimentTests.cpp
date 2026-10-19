@@ -124,6 +124,83 @@ void test_native_inputs() {
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
 }
 
+void test_structured_state() {
+    using nlohmann::json;
+    using m1tmc::evaluate_experiment_input;
+    const auto collection = [](const string& operation, const string& type, const string& value_type, const json& arguments) {
+        return json{{"collection", operation}, {"type", type}, {"valueType", value_type}, {"inputs", arguments}};
+    };
+    const auto empty_list = collection("empty", "list", "number", json::array());
+    const auto empty_object = collection("empty", "object", "number", json::array());
+    const auto list = collection("append", "list", "string", json::array({empty_list, "hello"}));
+    const auto object = collection("put", "object", "list", json::array({empty_object, "items", list}));
+    require(evaluate_experiment_input(object, {}).value() == json{{"items", json::array({"hello"})}}, "Native collections must preserve nested values without JavaScript or coercion.");
+    const auto lookup = collection("lookup", "object", "list", json::array({object, "items"}));
+    require(evaluate_experiment_input(collection("length", "list", "number", json::array({lookup})), {}).value() == 1, "Nested collection lookup and length must compose.");
+    const auto updated = collection("put", "list", "boolean", json::array({list, 0, true}));
+    require(evaluate_experiment_input(updated, {}).value() == json::array({true}), "List updates must retain element types.");
+    require(evaluate_experiment_input(list, {}).value() == json::array({"hello"}), "Collection updates must not mutate their sources.");
+    require(!evaluate_experiment_input(collection("lookup", "object", "number", json::array({object, "missing"})), {}), "Missing object properties must fail rather than invent a value.");
+    require(!evaluate_experiment_input(collection("lookup", "object", "string", json::array({object, "items"})), {}), "Lookup result types must be checked.");
+    require(!evaluate_experiment_input(collection("put", "list", "number", json::array({list, 1, 3})), {}), "List updates must not silently fill missing indices.");
+    require(!evaluate_experiment_input(collection("lookup", "list", "string", json::array({list, -1})), {}), "Negative indices must fail explicitly.");
+    require(!evaluate_experiment_input(collection("lookup", "list", "string", json::array({list, 0.5})), {}), "Fractional indices must fail explicitly.");
+    const auto wrong = collection("append", "list", "number", json::array({list, true}));
+    require(!evaluate_experiment_input(wrong, {}), "Collection values must match declared element ports.");
+    m1tmc::ExperimentInputs inputs{{"full", json::array()}};
+    for (unsigned index = 0; index < 1024; ++index) {
+        inputs["full"].push_back("item");
+    }
+    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "full"}}, 1})), {}, false, inputs), "List growth must respect its finite entry limit.");
+    inputs["large"] = json::array();
+    for (unsigned index = 0; index < 256; ++index) {
+        inputs["large"].push_back(string(4096, 'x'));
+    }
+    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "large"}}, 1})), {}, false, inputs), "Collection results must respect the byte budget as well as their entry limit.");
+    string too_many;
+    for (unsigned index = 0; index < 33; ++index) {
+        too_many += "store value" + std::to_string(index) + " boolean false\n";
+    }
+    require(!parse_experiment_script(too_many + "send c2s 52 0000"), "Run variable declarations must respect the shared input-count limit.");
+    const json state{{"state", "saved"}, {"type", "list"}};
+    require(!parse_experiment_script("store saved list " + state.dump() + "\nsend c2s 52 0000"), "A variable must be initialized before it can be read, including its own initializer.");
+    require(!parse_experiment_script("if-input true\nstore saved list " + empty_list.dump() + "\nendif\nsend c2s 52 0000"), "Conditional initialization must not create possibly missing run variables.");
+    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore saved bytes " + empty_list.dump() + "\nsend c2s 52 0000"), "Lists and byte arrays must retain distinct variable declarations even when both are empty.");
+    const auto read_wrong = json{{"state", "saved"}, {"type", "bytes"}};
+    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore other bytes " + read_wrong.dump() + "\nsend c2s 52 0000"), "Get variable must use the initialized variable's exact declared type.");
+    boost::asio::io_context context;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+    std::vector<MinecraftPacket> sent;
+    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+        sent.push_back(packet);
+        return sent.size();
+    }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const auto append = collection("append", "list", "number", json::array({state, 6}));
+    const auto read = collection("lookup", "list", "number", json::array({state, 0}));
+    const auto program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump()
+        + "\nset-input slot slotId " + read.dump() + "\nsend slot";
+    require(runner.run(7, 772, program).find("Script started") != string::npos, "Run-local state must pass the existing runner's preflight checks.");
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 1 && sent[0].payload[1] == std::byte{6}, "Set and Get must execute in order and feed actual packet actions.");
+    context.restart();
+    const json record{{"state", "record"}, {"type", "object"}};
+    const auto with_list = collection("put", "object", "list", json::array({record, "items", state}));
+    const auto read_list = collection("lookup", "object", "list", json::array({record, "items"}));
+    const auto first_item = collection("lookup", "list", "number", json::array({read_list, 0}));
+    const auto object_program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump()
+        + "\nstore record object " + empty_object.dump() + "\nstore record object " + with_list.dump()
+        + "\nstore ready boolean false\nif-input true\nstore ready boolean true\nendif\nstore label string \"ready\""
+        + "\nif-input {\"state\":\"ready\",\"type\":\"boolean\"}\nset-input slot slotId " + first_item.dump() + "\nsend slot\nendif";
+    runner.run(7, 772, object_program);
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 2 && sent.back().payload[1] == std::byte{6}, "Object properties, nested lists, string and boolean state, and conditional updates must execute through the same runner.");
+    context.restart();
+    const auto missing = collection("lookup", "list", "number", json::array({state, 1}));
+    runner.run(7, 772, "store saved list " + empty_list.dump() + "\nlet-input n " + missing.dump() + "\nsend c2s 52 0000");
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == 2, "A new run must not inherit the previous run's collection, and missing runtime values must prevent later sends.");
+}
+
 void test_packet_input_values() {
     using nlohmann::json;
     using m1tmc::experiment_packet_value;
@@ -223,6 +300,27 @@ void test_packet_input_values() {
         context.poll();
     }
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 1, "Packet-value retention must fail explicitly at its shared budget without sending or queueing later work.");
+    string replacement = "await-packet first s2c 32767 1000\n";
+    for (unsigned index = 0; index < 8; ++index) {
+        replacement += "store saved object {\"packet\":\"first\"}\n";
+    }
+    replacement += "send c2s 52 0000";
+    context.restart();
+    runner.run(7, 772, replacement);
+    context.poll();
+    auto retained = source.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, s2c);
+    retained.protocol_generation = 3;
+    runner.observer()(7, retained);
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 2, "Replacing the same run variable must release its previous retained budget instead of accumulating it.");
+    context.restart();
+    runner.run(7, 772, "await-packet first s2c 32767 1000\nstore a object {\"packet\":\"first\"}\nstore b object {\"packet\":\"first\"}\nstore c object {\"packet\":\"first\"}\nsend c2s 52 0000");
+    context.poll();
+    runner.observer()(7, retained);
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 2, "Packet snapshots and state copies must share one bounded retention budget.");
 }
 
 void test_templates() {
@@ -1343,6 +1441,7 @@ int main() {
     test_await_timeout_and_stop();
     test_packet_input_values();
     test_native_inputs();
+    test_structured_state();
     test_templates();
     test_runner();
     test_protocol_binding();

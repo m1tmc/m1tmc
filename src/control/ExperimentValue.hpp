@@ -16,6 +16,8 @@ using ExperimentVariables = std::map<std::string, double>;
 using ExperimentInputs = std::map<std::string, nlohmann::json>;
 
 std::string experiment_input_type(const nlohmann::json& value);
+bool experiment_input_matches(const nlohmann::json& value, std::string_view type);
+std::expected<std::string, std::string> experiment_collection_type(std::string_view operation, std::string_view input_type, std::string_view value_type);
 std::expected<nlohmann::json, std::string> experiment_input_placeholder(std::string_view type);
 std::expected<nlohmann::json, std::string> experiment_packet_value(const PlayPacketEvent& event);
 

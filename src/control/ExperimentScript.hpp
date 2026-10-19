@@ -38,7 +38,8 @@ enum class ExperimentAction {
     CapturePacket,
     Wait,
     Await,
-    JavaScript
+    JavaScript,
+    Store
 };
 
 struct ExperimentJavaScript {
