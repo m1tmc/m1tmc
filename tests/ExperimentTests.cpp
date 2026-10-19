@@ -188,6 +188,27 @@ void test_native_inputs() {
     require(!evaluate_experiment_input(operation("equal", 1, true), {}), "Comparison must reject mismatched types.");
     require(!evaluate_experiment_input(operation("divide", 1, 0), {}), "Division by zero must fail explicitly.");
     require(!evaluate_experiment_input(operation("multiply", 9007199254740991.0, 2), {}), "Native arithmetic must enforce existing numeric limits.");
+    const auto convert = [](const string& name, const json& value) {
+        return json{{"operation", name}, {"inputs", json::array({value})}};
+    };
+    require(evaluate_experiment_input(convert("to_number", "-12.5e1"), {}).value() == -125, "Explicit numeric conversion must support complete signed decimal and exponent notation.");
+    require(evaluate_experiment_input(convert("to_string", -12.5), {}).value() == "-12.5", "Number conversion must produce a readable decimal string.");
+    require(evaluate_experiment_input(convert("to_string", true), {}).value() == "true", "Boolean string conversion must preserve its meaning.");
+    require(evaluate_experiment_input(convert("to_boolean", "false"), {}).value() == false, "The string false must not become a truthy boolean.");
+    require(evaluate_experiment_input(convert("to_boolean", convert("to_string", true)), {}).value() == true, "Primitive conversions must compose without implicit coercion.");
+    for (const auto& text : {"", " 5", "5 ", "5x", "0x10", "+5", "NaN", "inf", "1e999", "9007199254740992"}) {
+        require(!evaluate_experiment_input(convert("to_number", text), {}), "Incomplete, non-decimal, nonfinite and out-of-budget numeric conversions must fail.");
+    }
+    require(!evaluate_experiment_input(convert("to_boolean", "True"), {}) && !evaluate_experiment_input(convert("to_boolean", "1"), {}), "Boolean conversions must require exact lowercase true or false.");
+    require(!evaluate_experiment_input(convert("to_number", true), {}) && !evaluate_experiment_input(convert("to_string", json::array()), {}), "Unsupported conversions must not silently stringify structured data or coerce booleans to numbers.");
+    require(!evaluate_experiment_input(operation("to_number", "5", "6"), {}), "Unary conversion arity must be enforced.");
+    require(evaluate_experiment_input(convert("to_number", "not observed yet"), {}, true).value() == 0, "Preflight must validate conversion types without parsing placeholder values.");
+    require(evaluate_experiment_input(operation("concat", "slot: ", convert("to_string", 5)), {}).value() == "slot: 5", "Concatenation must compose native values without JavaScript.");
+    require(evaluate_experiment_input(operation("contains", "Minecraft café", "café"), {}).value() == true, "Substring matching must preserve UTF-8 bytes.");
+    require(evaluate_experiment_input(operation("contains", "slot", "Slot"), {}).value() == false && evaluate_experiment_input(operation("contains", "slot", ""), {}).value() == true, "Contains must be case-sensitive and accept an empty search string.");
+    require(evaluate_experiment_input(operation("concat", string(4095, 'x'), "y"), {}).value().get<string>().size() == 4096, "Concatenation must accept the exact string-size boundary.");
+    require(!evaluate_experiment_input(operation("concat", string(4096, 'x'), "y"), {}), "Concatenation must fail rather than truncate oversized strings.");
+    require(!evaluate_experiment_input(operation("contains", "5", 5), {}), "String operations must reject incompatible inputs.");
     require(!evaluate_experiment_input(json{{"variable", "missing"}}, {}), "Missing dynamic values must not become zero.");
     const auto literal = json::array({1, true, "hello", -2.5});
     require(evaluate_experiment_input(literal, {}).value() == literal && evaluate_experiment_input(literal, {}, true).value() == literal, "Scalar-list literals must preserve order, exact types and values in execution and preflight.");
@@ -220,6 +241,12 @@ void test_native_inputs() {
     runner.run(1, 772, source);
     context.run();
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
+    const auto bad_conversion = "packet slot c2s 52 0000\nset-input slot slotId " + convert("to_number", "not a number").dump() + "\nsend slot";
+    require(parse_experiment_script(bad_conversion).has_value(), "Runtime conversion failure must not make a structurally valid script uneditable.");
+    context.restart();
+    runner.run(1, 772, bad_conversion);
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Number conversion") != string::npos && sends == 0, "Failed conversion must identify the error and prevent subsequent actions.");
 }
 
 void test_conditional_iteration() {

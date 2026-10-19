@@ -402,6 +402,10 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
     return result;
 }
 
+bool experiment_operation_unary(string_view operation) {
+    return operation == "not" || operation == "to_number" || operation == "to_string" || operation == "to_boolean";
+}
+
 expected<string, string> experiment_operation_type(string_view operation, string_view input_type) {
     if ((operation == "add" || operation == "subtract" || operation == "multiply" || operation == "divide") && input_type == "number") {
         return "number";
@@ -414,6 +418,15 @@ expected<string, string> experiment_operation_type(string_view operation, string
     }
     if ((operation == "and" || operation == "or" || operation == "not") && input_type == "boolean") {
         return "boolean";
+    }
+    if ((operation == "concat" && input_type == "string") || (operation == "to_string" && (input_type == "number" || input_type == "boolean"))) {
+        return "string";
+    }
+    if ((operation == "contains" || operation == "to_boolean") && input_type == "string") {
+        return "boolean";
+    }
+    if (operation == "to_number" && input_type == "string") {
+        return "number";
     }
     return unexpected("Unsupported operation or operand type.");
 }
@@ -614,7 +627,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         const auto operation = value["operation"].get<string>();
         const auto& inputs = value["inputs"];
-        if (inputs.size() != (operation == "not" ? 1 : 2)) {
+        if (inputs.size() != (experiment_operation_unary(operation) ? 1 : 2)) {
             return unexpected("Incorrect operation input count.");
         }
         const expected<json, string> left = self(self, inputs[0], depth + 1);
@@ -626,8 +639,33 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (!output_type) {
             return unexpected(output_type.error());
         }
-        if (operation == "not") {
-            return json(!left->get<bool>());
+        if (experiment_operation_unary(operation)) {
+            if (validate_only) {
+                return *experiment_input_placeholder(*output_type);
+            }
+            if (operation == "not") {
+                return json(!left->get<bool>());
+            }
+            if (operation == "to_string") {
+                return json(type == "boolean" ? (left->get<bool>() ? "true" : "false") : format_experiment_value(left->get<double>()));
+            }
+            const auto& text = left->get_ref<const string&>();
+            if (operation == "to_boolean") {
+                if (text != "true" && text != "false") {
+                    return unexpected("Boolean conversion requires exactly true or false.");
+                }
+                return json(text == "true");
+            }
+            double number = 0;
+            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+            if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
+                return unexpected("Number conversion requires a complete decimal number without whitespace.");
+            }
+            const auto checked = bounded_value(number);
+            if (!checked) {
+                return unexpected(checked.error());
+            }
+            return json(*checked);
         }
         const expected<json, string> right = self(self, inputs[1], depth + 1);
         if (!right) {
@@ -647,6 +685,20 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         if (operation == "or") {
             return json(left->get<bool>() || right->get<bool>());
+        }
+        if (operation == "contains" || operation == "concat") {
+            const auto& a = left->get_ref<const string&>();
+            const auto& b = right->get_ref<const string&>();
+            if (operation == "contains") {
+                return json(a.find(b) != string::npos);
+            }
+            if (validate_only) {
+                return json("");
+            }
+            if (a.size() + b.size() > 4096) {
+                return unexpected("String concatenation exceeds the 4096-byte value limit.");
+            }
+            return json(a + b);
         }
         const double a = left->get<double>();
         const double b = right->get<double>();

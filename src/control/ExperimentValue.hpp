@@ -25,6 +25,7 @@ std::expected<std::string, std::string> experiment_collection_type(std::string_v
 std::expected<nlohmann::json, std::string> experiment_input_placeholder(std::string_view type);
 std::expected<nlohmann::json, std::string> experiment_packet_value(const PlayPacketEvent& event);
 
+bool experiment_operation_unary(std::string_view operation);
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
 std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {});
 
