@@ -1065,6 +1065,12 @@ struct JavaScriptRuntime::State {
                         }
                     }
                     if (cancelled) {
+                        if (task && task->kind != Kind::Packet && task->kind != Kind::Session) {
+                            if (task->call_completion) {
+                                task->call_completion->set_value(unexpected("JavaScript call cancelled before execution."));
+                            }
+                            task->completion.set_value(unexpected("JavaScript runtime stopped before this task executed."));
+                        }
                         break;
                     }
                     status.executing = true;

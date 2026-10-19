@@ -120,6 +120,20 @@ void test_invalid_inputs_outputs_and_errors() {
     require(finish(runtime.invoke("value => value", 1)).has_value(), "Rejected host inputs must not consume the runtime's root invocation.");
 }
 
+void test_cancel_during_call_handoff() {
+    for (unsigned cycle = 0; cycle < 500; ++cycle) {
+        JavaScriptRuntime runtime;
+        start(runtime);
+        auto result = runtime.invoke("async () => { await m1tmc.delay(86400000); return 'late'; }", nullptr);
+        if (cycle % 2) {
+            std::this_thread::yield();
+        }
+        runtime.cancel();
+        runtime.close();
+        require(!finish(std::move(result)), "Cancelling queued, selected and active calls must resolve their futures explicitly rather than abandon promises.");
+    }
+}
+
 void test_limits_cancellation_and_teardown() {
     ManualClock clock;
     JavaScriptLimits limits;
@@ -184,6 +198,7 @@ int main() {
         test_async_completion_and_event_api();
         test_invalid_inputs_outputs_and_errors();
         test_limits_cancellation_and_teardown();
+        test_cancel_during_call_handoff();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
