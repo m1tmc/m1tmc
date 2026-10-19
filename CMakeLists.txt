@@ -12,6 +12,7 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(ZLIB REQUIRED)
 
 option(M1TMC_BUILD_TUI "Build the Community CLI and terminal interface" ON)
+option(M1TMC_BUILD_JAVASCRIPT "Build the experimental embedded JavaScript runtime" ON)
 
 if(M1TMC_BUILD_TUI)
     find_package(ftxui 7.0.3 EXACT CONFIG QUIET)
@@ -113,6 +114,11 @@ add_library(m1tmc_events STATIC
     src/events/PlayPacketEventSource.cpp
 )
 target_link_libraries(m1tmc_events PUBLIC m1tmc_core Threads::Threads)
+
+if(M1TMC_BUILD_JAVASCRIPT)
+    enable_language(C)
+    include(cmake/JavaScript.cmake)
+endif()
 
 add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp
@@ -276,6 +282,10 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     m1tmc_add_test(tui_navigation_tests tests/TuiNavigationTests.cpp m1tmc_ui)
     m1tmc_add_test(packet_structure_tests tests/StructuredPacketTests.cpp m1tmc_core)
     m1tmc_add_test(packet_field_tests tests/PacketFieldEditorTests.cpp m1tmc_core)
+    m1tmc_add_test(javascript_tests tests/JavaScriptRuntimeTests.cpp m1tmc_javascript)
+    if(TARGET m1tmc_javascript_tests)
+        set_tests_properties(javascript_tests PROPERTIES TIMEOUT 30)
+    endif()
     m1tmc_add_test(packet_field_map_tests tests/PacketFieldMapTests.cpp m1tmc_core)
     m1tmc_add_test(packet_interception_tests tests/PacketInterceptionTests.cpp m1tmc_workbench)
     m1tmc_add_test(tui_interception_tests tests/TuiInterceptionTests.cpp m1tmc_ui)

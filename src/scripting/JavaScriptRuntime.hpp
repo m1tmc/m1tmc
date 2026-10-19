@@ -1,0 +1,70 @@
+#pragma once
+
+#include "events/PlayPacketEvent.hpp"
+
+#include <chrono>
+#include <expected>
+#include <functional>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+namespace m1tmc {
+
+struct JavaScriptLimits {
+    std::size_t memory_bytes = 32 * 1024 * 1024;
+    std::size_t stack_bytes = 256 * 1024;
+    std::size_t source_bytes = 256 * 1024;
+    std::size_t packet_bytes = 64 * 1024;
+    std::size_t queued_tasks = 128;
+    std::size_t queued_bytes = 4 * 1024 * 1024;
+    std::size_t callbacks = 16;
+    std::size_t jobs_per_turn = 1024;
+    std::size_t messages = 128;
+    std::size_t message_bytes = 4096;
+    std::chrono::milliseconds turn_time{50};
+};
+
+struct JavaScriptMessage {
+    bool error = false;
+    std::string text;
+};
+
+struct JavaScriptSnapshot {
+    bool accepting_events = false;
+    bool executing = false;
+    bool stopped = false;
+    std::size_t queued_tasks = 0;
+    std::uint64_t processed_packets = 0;
+    std::uint64_t dropped_packets = 0;
+    std::uint64_t dropped_messages = 0;
+};
+
+class JavaScriptRuntime {
+public:
+    using Result = std::expected<void, std::string>;
+    using PacketSink = std::function<bool(const PlayPacketEvent&)>;
+
+    explicit JavaScriptRuntime(JavaScriptLimits limits = {});
+    ~JavaScriptRuntime();
+    JavaScriptRuntime(const JavaScriptRuntime&) = delete;
+    JavaScriptRuntime& operator=(const JavaScriptRuntime&) = delete;
+    Result start();
+    std::future<Result> load(std::string source, std::string filename = "script.js");
+    bool publish(const PlayPacketEvent& event);
+    PacketSink packet_sink() const;
+    std::future<Result> synchronize();
+    void cancel();
+    void close();
+    std::vector<JavaScriptMessage> take_messages();
+    JavaScriptSnapshot snapshot() const;
+
+private:
+    struct State;
+    std::shared_ptr<State> state;
+    std::mutex lifecycle_mutex;
+    std::thread worker;
+};
+
+}
