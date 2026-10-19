@@ -232,6 +232,121 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
 
 }
 
+expected<string, string> experiment_operation_type(string_view operation, string_view input_type) {
+    if ((operation == "add" || operation == "subtract" || operation == "multiply" || operation == "divide") && input_type == "number") {
+        return "number";
+    }
+    if ((operation == "less" || operation == "less_equal" || operation == "greater" || operation == "greater_equal") && input_type == "number") {
+        return "boolean";
+    }
+    if ((operation == "equal" || operation == "not_equal") && (input_type == "number" || input_type == "string" || input_type == "boolean")) {
+        return "boolean";
+    }
+    if ((operation == "and" || operation == "or" || operation == "not") && input_type == "boolean") {
+        return "boolean";
+    }
+    return unexpected("Unsupported operation or operand type.");
+}
+
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only) {
+    using nlohmann::json;
+    size_t nodes = 0;
+    const auto evaluate = [&](const auto& self, const json& value, unsigned depth) -> expected<json, string> {
+        if (++nodes > MAXIMUM_EXPRESSION_NODES || depth > MAXIMUM_EXPRESSION_DEPTH) {
+            return unexpected("Input exceeds its nesting or operation limit.");
+        }
+        if (value.is_boolean()) {
+            return value;
+        }
+        if (value.is_string() && value.get_ref<const string&>().size() <= 4096) {
+            return value;
+        }
+        if (value.is_number()) {
+            const auto checked = bounded_value(value.get<double>());
+            if (!checked) {
+                return unexpected(checked.error());
+            }
+            return json(*checked);
+        }
+        if (!value.is_object()) {
+            return unexpected("Input requires a scalar, numeric variable, or native operation.");
+        }
+        if (value.size() == 1 && value.contains("variable") && value["variable"].is_string()) {
+            const auto found = variables.find(value["variable"].get<string>());
+            if (found == variables.end()) {
+                return unexpected("Unknown input variable.");
+            }
+            return json(found->second);
+        }
+        if (value.size() != 2 || !value.contains("operation") || !value["operation"].is_string() || !value.contains("inputs") || !value["inputs"].is_array()) {
+            return unexpected("Invalid native input expression.");
+        }
+        const auto operation = value["operation"].get<string>();
+        const auto& inputs = value["inputs"];
+        if (inputs.size() != (operation == "not" ? 1 : 2)) {
+            return unexpected("Incorrect operation input count.");
+        }
+        const expected<json, string> left = self(self, inputs[0], depth + 1);
+        if (!left) {
+            return unexpected(left.error());
+        }
+        const string type = left->is_number() ? "number" : left->is_boolean() ? "boolean" : "string";
+        const auto output_type = experiment_operation_type(operation, type);
+        if (!output_type) {
+            return unexpected(output_type.error());
+        }
+        if (operation == "not") {
+            return json(!left->get<bool>());
+        }
+        const expected<json, string> right = self(self, inputs[1], depth + 1);
+        if (!right) {
+            return unexpected(right.error());
+        }
+        if ((type == "number" && !right->is_number()) || (type == "boolean" && !right->is_boolean()) || (type == "string" && !right->is_string())) {
+            return unexpected("Operation inputs must have the same type.");
+        }
+        if (operation == "equal") {
+            return json(*left == *right);
+        }
+        if (operation == "not_equal") {
+            return json(*left != *right);
+        }
+        if (operation == "and") {
+            return json(left->get<bool>() && right->get<bool>());
+        }
+        if (operation == "or") {
+            return json(left->get<bool>() || right->get<bool>());
+        }
+        const double a = left->get<double>();
+        const double b = right->get<double>();
+        if (operation == "less") {
+            return json(a < b);
+        }
+        if (operation == "less_equal") {
+            return json(a <= b);
+        }
+        if (operation == "greater") {
+            return json(a > b);
+        }
+        if (operation == "greater_equal") {
+            return json(a >= b);
+        }
+        if (validate_only) {
+            return json(0.0);
+        }
+        if (operation == "divide" && b == 0) {
+            return unexpected("Division by zero.");
+        }
+        const double result = operation == "add" ? a + b : operation == "subtract" ? a - b : operation == "multiply" ? a * b : a / b;
+        const auto checked = bounded_value(result);
+        if (!checked) {
+            return unexpected(checked.error());
+        }
+        return json(*checked);
+    };
+    return evaluate(evaluate, expression, 0);
+}
+
 bool experiment_name(string_view name) {
     if (name.empty() || name.size() > MAXIMUM_VARIABLE_NAME_CHARACTERS || !name_letter(name.front())) {
         return false;

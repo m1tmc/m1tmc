@@ -5,6 +5,7 @@
 #include "protocol/ProtocolVersion.hpp"
 
 #include <cstddef>
+#include <nlohmann/json.hpp>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -58,6 +59,7 @@ struct ExperimentStep {
     std::optional<std::uint64_t> await_ms;
     std::string condition;
     std::optional<ExperimentJavaScript> javascript = {};
+    std::optional<nlohmann::json> input = {};
 };
 
 struct ExperimentScript {

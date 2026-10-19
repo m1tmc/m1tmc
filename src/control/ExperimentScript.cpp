@@ -151,6 +151,9 @@ private:
     };
 
     expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
+        if (action == "if-input" || action == "set-input" || action == "let-input") {
+            return typed_input(step, action, argument);
+        }
         if (action == "javascript") {
             return javascript(step, argument);
         }
@@ -190,6 +193,49 @@ private:
             return send_packet(step, argument);
         }
         return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
+    }
+
+    expected<void, string> typed_input(ExperimentStep& step, string_view action, const string& argument) {
+        istringstream tokens(argument);
+        if (action != "if-input") {
+            tokens >> step.name;
+            if (!experiment_name(step.name)) {
+                return unexpected("Invalid input target name.");
+            }
+        }
+        if (action == "set-input") {
+            tokens >> step.field;
+            if (!templates.contains(step.name) || step.field.empty()) {
+                return unexpected("set-input requires a declared template and field path.");
+            }
+        }
+        string source;
+        std::getline(tokens >> std::ws, source);
+        const auto expression = nlohmann::json::parse(source, nullptr, false);
+        const auto checked = evaluate_experiment_input(expression, variables, true);
+        if (!checked) {
+            return unexpected(checked.error());
+        }
+        if (action == "if-input") {
+            if (!checked->is_boolean()) {
+                return unexpected("if-input requires a boolean input.");
+            }
+            step.action = ExperimentAction::If;
+            branches.push_back({script.steps.size(), {}, matched_packet});
+        } else {
+            if (!checked->is_number()) {
+                return unexpected("Packet and numeric variable inputs require a number.");
+            }
+            step.action = action == "set-input" ? ExperimentAction::SetValue : ExperimentAction::Let;
+            if (action == "let-input") {
+                if ((!branches.empty() && !variables.contains(step.name)) || (!variables.contains(step.name) && variables.size() == maximum_variables)) {
+                    return unexpected("Initialize input variables outside conditionals, within the 32-variable limit.");
+                }
+                variables[step.name] = 0;
+            }
+        }
+        step.input = expression;
+        return {};
     }
 
     expected<void, string> javascript(ExperimentStep& step, const string& argument) {

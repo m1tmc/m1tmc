@@ -89,6 +89,40 @@ void test_parser() {
     require(!parse_experiment_script("javascript result {\"function\":\"() => ({value: 1})\",\"inputs\":{\"n\":\"missing\"},\"output\":\"value\"}\nsend c2s 0x34 0000"), "Uninitialized JavaScript inputs must fail before execution.");
 }
 
+void test_native_inputs() {
+    using nlohmann::json;
+    using m1tmc::evaluate_experiment_input;
+    const auto operation = [](const string& name, const json& a, const json& b) {
+        return json{{"operation", name}, {"inputs", json::array({a, b})}};
+    };
+    require(evaluate_experiment_input(operation("multiply", operation("add", 2, 3), 4), {}).value() == 20, "Native arithmetic must preserve actual numeric values.");
+    require(evaluate_experiment_input(operation("equal", "ready", "ready"), {}).value() == true, "Native string comparison must not coerce values.");
+    require(evaluate_experiment_input(operation("and", true, false), {}).value() == false, "Native boolean operations must preserve boolean types.");
+    require(!evaluate_experiment_input(operation("equal", 1, true), {}), "Comparison must reject mismatched types.");
+    require(!evaluate_experiment_input(operation("divide", 1, 0), {}), "Division by zero must fail explicitly.");
+    require(!evaluate_experiment_input(operation("multiply", 9007199254740991.0, 2), {}), "Native arithmetic must enforce existing numeric limits.");
+    require(!evaluate_experiment_input(json{{"variable", "missing"}}, {}), "Missing dynamic values must not become zero.");
+    require(!evaluate_experiment_input(json::array({1, 2}), {}), "Unsupported values must fail rather than coerce.");
+    json deep = 1;
+    for (unsigned depth = 0; depth < 18; ++depth) {
+        deep = operation("add", deep, 1);
+    }
+    require(!evaluate_experiment_input(deep, {}), "Native expression nesting must be bounded.");
+    require(!parse_experiment_script("if-input 1\nsend c2s 52 0000\nendif"), "Conditions must require booleans.");
+    require(!parse_experiment_script("if-input true\nsend c2s 52 0000"), "Native conditionals must retain matching-block validation.");
+    require(!parse_experiment_script("packet slot c2s 52 0000\nset-input slot slotId true\nsend slot"), "Packet numeric input types must be checked before execution.");
+    const auto division = operation("divide", 1, 0).dump();
+    const auto source = "packet slot c2s 52 0000\nset-input slot slotId " + division + "\nsend slot";
+    require(parse_experiment_script(source).has_value(), "Validation must not evaluate runtime arithmetic.");
+    boost::asio::io_context context;
+    unsigned sends = 0;
+    m1tmc::SessionSnapshot session{1, m1tmc::ProtocolState::Play, 772, true, true};
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    runner.run(1, 772, source);
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
+}
+
 void test_templates() {
     const auto script = parse_experiment_script("packet slot c2s 0x34 0000\nset slot slotId=5\nsend slot\nwait 1\nset slot slotId=0\nsend slot\n");
 
@@ -1205,6 +1239,7 @@ int main() {
     test_await_parser();
     test_await_matching();
     test_await_timeout_and_stop();
+    test_native_inputs();
     test_templates();
     test_runner();
     test_protocol_binding();

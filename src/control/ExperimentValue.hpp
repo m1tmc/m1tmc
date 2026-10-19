@@ -4,6 +4,7 @@
 #include "protocol/PacketContext.hpp"
 
 #include <expected>
+#include <nlohmann/json.hpp>
 #include <map>
 #include <string>
 #include <string_view>
@@ -11,6 +12,9 @@
 namespace m1tmc {
 
 using ExperimentVariables = std::map<std::string, double>;
+
+std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
+std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false);
 
 bool experiment_name(std::string_view name);
 std::expected<double, std::string> evaluate_experiment_value(std::string_view expression, const ExperimentVariables& variables, bool validate_only = false);

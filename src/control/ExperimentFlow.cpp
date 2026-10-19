@@ -67,7 +67,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         tokens >> action;
         const size_t index = lines.size();
         lines.push_back({number, line});
-        if (action == "if" || action == "repeat") {
+        if (action == "if" || action == "if-input" || action == "repeat") {
             if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
                 return error("Control blocks exceed 8 levels.");
             }

@@ -247,8 +247,30 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         next_step = target;
     }
 
+    expected<bool, string> input_condition(const nlohmann::json& expression) const {
+        const auto result = evaluate_experiment_input(expression, variables);
+        if (!result) {
+            return unexpected(result.error());
+        }
+        if (!result->is_boolean()) {
+            return unexpected("Condition input must be boolean.");
+        }
+        return result->get<bool>();
+    }
+
+    expected<double, string> input_number(const nlohmann::json& expression) const {
+        const auto result = evaluate_experiment_input(expression, variables);
+        if (!result) {
+            return unexpected(result.error());
+        }
+        if (!result->is_number()) {
+            return unexpected("Value input must be numeric.");
+        }
+        return result->get<double>();
+    }
+
     void choose_branch(const ExperimentStep& step) {
-        const auto result = evaluate_experiment_condition(step.expression, variables);
+        const auto result = step.input ? input_condition(*step.input) : evaluate_experiment_condition(step.expression, variables);
         if (!result) {
             fail(step, result.error());
             return;
@@ -299,7 +321,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     expected<double, string> variable_value(const ExperimentStep& step) const {
         if (step.action == ExperimentAction::Let) {
-            return evaluate_experiment_value(step.expression, variables);
+            return step.input ? input_number(*step.input) : evaluate_experiment_value(step.expression, variables);
         }
         if (!matched_packet) {
             return unexpected("No matched packet within the 64 KiB capture limit.");
@@ -323,7 +345,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         auto& target = templates.at(step.name);
         string expression = step.expression;
         if (step.action == ExperimentAction::SetValue) {
-            const auto value = evaluate_experiment_value(expression, variables);
+            const auto value = step.input ? input_number(*step.input) : evaluate_experiment_value(expression, variables);
             if (!value) {
                 fail(step, value.error());
                 return;
@@ -644,11 +666,14 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
-    if (calls) {
+    const bool inputs = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value(); });
+    if (calls || inputs) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play || binding->protocol != protocol_version) {
-            return "JavaScript workflows require a current ready encrypted Play session reader.";
+            return "Typed workflows require a current ready encrypted Play session reader.";
         }
+    }
+    if (calls) {
 #ifdef M1TMC_HAS_JAVASCRIPT
         const auto started = state->prepare_javascript();
         if (!started) {
