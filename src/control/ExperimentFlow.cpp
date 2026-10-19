@@ -23,7 +23,7 @@ constexpr size_t MAXIMUM_CONDITION_CHARACTERS = 512;
 
 struct SourceBlock {
     size_t start;
-    bool is_repeat;
+    string kind;
     unsigned count = 0;
     bool has_else = false;
 };
@@ -67,12 +67,12 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         tokens >> action;
         const size_t index = lines.size();
         lines.push_back({number, line});
-        if (action == "if" || action == "if-input" || action == "repeat") {
+        if (action == "if" || action == "if-input" || action == "repeat" || action == "foreach") {
             if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
                 return error("Control blocks exceed 8 levels.");
             }
-            SourceBlock block{index, action == "repeat"};
-            if (block.is_repeat) {
+            SourceBlock block{index, action == "if-input" ? "if" : action};
+            if (block.kind == "repeat") {
                 tokens >> argument;
                 const auto parsed = std::from_chars(argument.data(), argument.data() + argument.size(), block.count);
                 if (parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size()
@@ -82,17 +82,17 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             }
             blocks.push_back(block);
         } else if (action == "else") {
-            if (blocks.empty() || blocks.back().is_repeat || blocks.back().has_else || (tokens >> extra)) {
+            if (blocks.empty() || blocks.back().kind != "if" || blocks.back().has_else || (tokens >> extra)) {
                 return error("else requires an unmatched if and no arguments.");
             }
             blocks.back().has_else = true;
-        } else if (action == "endif" || action == "endrepeat") {
-            const bool is_repeat = action == "endrepeat";
-            if (blocks.empty() || blocks.back().is_repeat != is_repeat || (tokens >> extra)) {
+        } else if (action == "endif" || action == "endrepeat" || action == "endfor") {
+            const auto kind = action == "endrepeat" ? "repeat" : action == "endfor" ? "foreach" : "if";
+            if (blocks.empty() || blocks.back().kind != kind || (tokens >> extra)) {
                 return error("Mismatched block ending or unexpected arguments.");
             }
             const SourceBlock block = blocks.back();
-            if (is_repeat) {
+            if (block.kind == "repeat") {
                 repeats.emplace(block.start, RepeatBlock{index, block.count});
             }
             blocks.pop_back();

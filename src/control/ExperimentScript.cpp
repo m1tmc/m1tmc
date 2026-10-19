@@ -50,11 +50,11 @@ bool field_assignment(string_view text) {
     return equals != string_view::npos && equals != 0 && equals + 1 != text.size();
 }
 
-bool parse_milliseconds(string_view text, uint64_t& milliseconds) {
+bool parse_unsigned_integer(string_view text, uint64_t& value) {
     if (text.empty()) {
         return false;
     }
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), milliseconds);
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
     return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
@@ -121,12 +121,21 @@ public:
 
             ExperimentStep step;
             step.line = source.number;
+            const auto weight = execution_weight;
+            const auto sends_before = script.sends;
+            const auto duration_before = script.duration_ms;
             const auto parsed = parse_command(step, action, argument);
             if (!parsed) {
                 return unexpected("Line " + to_string(source.number) + ": " + parsed.error());
             }
             if (action == "endif") {
                 continue;
+            }
+            executed_steps += weight;
+            script.sends += (script.sends - sends_before) * (weight - 1);
+            script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
+            if (executed_steps > MAXIMUM_SCRIPT_STATEMENTS || script.sends > maximum_sends) {
+                return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 256 executed steps or 64 sends/replacements.");
             }
             if (script.duration_ms > maximum_duration_ms) {
                 return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
@@ -150,7 +159,61 @@ private:
         bool matched_then = false;
     };
 
+    struct Loop {
+        size_t start;
+        size_t weight;
+        string name;
+    };
+
+    expected<void, string> begin_loop(ExperimentStep& step, const string& argument) {
+        istringstream tokens(argument);
+        string limit;
+        tokens >> step.name >> step.field >> limit;
+        uint64_t count = 0;
+        const auto placeholder = experiment_input_placeholder(step.field);
+        const auto key = "loop:" + step.name;
+        if (!experiment_name(step.name) || !placeholder || !parse_unsigned_integer(limit, count) || !count || count > MAXIMUM_SCRIPT_LOOP_ITEMS
+            || inputs.contains(key) || inputs.size() == maximum_variables) {
+            return unexpected("foreach requires a unique name, element type, 1..16 item limit and an available input binding.");
+        }
+        string source;
+        std::getline(tokens >> std::ws, source);
+        const auto expression = nlohmann::json::parse(source, nullptr, false);
+        const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
+        if (!checked || !experiment_input_matches(*checked, "list")) {
+            return unexpected(checked ? "For each requires a list input." : checked.error());
+        }
+        if (execution_weight > MAXIMUM_SCRIPT_STATEMENTS / count) {
+            return unexpected("Nested loop bounds exceed the 256-step execution budget.");
+        }
+        inputs[key] = nlohmann::json{{"type", step.field}, {"item", *placeholder}, {"index", 0}};
+        loops.push_back({script.steps.size(), execution_weight, step.name});
+        execution_weight *= count;
+        step.action = ExperimentAction::ForEach;
+        step.maximum_items = count;
+        step.input = expression;
+        return {};
+    }
+
+    void end_loop(ExperimentStep& step) {
+        const auto loop = loops.back();
+        script.steps[loop.start].jump = script.steps.size() + 1;
+        step.action = ExperimentAction::EndForEach;
+        step.jump = loop.start + 1;
+        inputs.erase("loop:" + loop.name);
+        execution_weight = loop.weight;
+        matched_packet = false;
+        loops.pop_back();
+    }
+
     expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
+        if (action == "foreach") {
+            return begin_loop(step, argument);
+        }
+        if (action == "endfor") {
+            end_loop(step);
+            return {};
+        }
         if (action == "if-input" || action == "set-input" || action == "let-input") {
             return typed_input(step, action, argument);
         }
@@ -191,8 +254,8 @@ private:
             string rest;
             tokens >> step.name;
             std::getline(tokens >> std::ws, rest);
-            if (!branches.empty() || !experiment_name(step.name) || inputs.contains(step.name) || inputs.size() == maximum_variables) {
-                return unexpected("Packet inputs require unique names outside conditionals, within the 32-input limit.");
+            if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || inputs.contains(step.name) || inputs.size() == maximum_variables) {
+                return unexpected("Packet inputs require unique names outside conditionals and loops, within the 32-input limit.");
             }
             const auto parsed = await_packet(step, rest);
             if (parsed) {
@@ -221,8 +284,8 @@ private:
             return unexpected("store requires a variable name and supported value type.");
         }
         const auto key = "state:" + step.name;
-        if (!inputs.contains(key) && (!branches.empty() || inputs.size() >= maximum_variables)) {
-            return unexpected("Initialize run variables outside conditionals, within the shared 32-input limit.");
+        if (!inputs.contains(key) && (!branches.empty() || !loops.empty() || inputs.size() >= maximum_variables)) {
+            return unexpected("Initialize run variables outside conditionals and loops, within the shared 32-input limit.");
         }
         if (inputs.contains(key) && inputs.at(key).at("type") != step.field) {
             return unexpected("A run variable cannot change type.");
@@ -273,8 +336,8 @@ private:
             }
             step.action = action == "set-input" ? ExperimentAction::SetValue : ExperimentAction::Let;
             if (action == "let-input") {
-                if ((!branches.empty() && !variables.contains(step.name)) || (!variables.contains(step.name) && variables.size() == maximum_variables)) {
-                    return unexpected("Initialize input variables outside conditionals, within the 32-variable limit.");
+                if (((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) || (!variables.contains(step.name) && variables.size() == maximum_variables)) {
+                    return unexpected("Initialize input variables outside conditionals and loops, within the 32-variable limit.");
                 }
                 variables[step.name] = 0;
             }
@@ -288,8 +351,8 @@ private:
         string source;
         tokens >> step.name;
         std::getline(tokens >> std::ws, source);
-        if (!branches.empty() || !experiment_name(step.name) || variables.contains(step.name) || variables.size() == maximum_variables) {
-            return unexpected("JavaScript requires a new variable outside conditional blocks, within the 32-variable limit.");
+        if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || variables.contains(step.name) || variables.size() == maximum_variables) {
+            return unexpected("JavaScript requires a new variable outside conditional and loop blocks, within the 32-variable limit.");
         }
         const auto definition = nlohmann::json::parse(source, nullptr, false);
         if (!definition.is_object() || definition.size() != 3 || !definition.contains("function") || !definition["function"].is_string()
@@ -426,8 +489,8 @@ private:
         }
         const auto found = templates.find(step.name);
         if (found == templates.end()) {
-            if (!branches.empty()) {
-                return unexpected("Create a template before updating it inside a conditional block.");
+            if (!branches.empty() || !loops.empty()) {
+                return unexpected("Create a template before updating it inside a conditional or loop block.");
             }
             if (templates.size() == maximum_templates) {
                 return unexpected("Script exceeds 32 templates.");
@@ -478,8 +541,8 @@ private:
             }
         }
         if (action != "set-value") {
-            if (!branches.empty() && !variables.contains(step.name)) {
-                return unexpected("Initialize variables before using them inside conditional blocks.");
+            if ((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) {
+                return unexpected("Initialize variables before using them inside conditional or loop blocks.");
             }
             if (!variables.contains(step.name) && variables.size() == maximum_variables) {
                 return unexpected("Script exceeds 32 variables.");
@@ -494,7 +557,7 @@ private:
         string timeout;
         string extra;
         tokens >> step.name >> timeout;
-        if (!templates.contains(step.name) || !parse_milliseconds(timeout, step.wait_ms)
+        if (!templates.contains(step.name) || !parse_unsigned_integer(timeout, step.wait_ms)
             || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || (tokens >> extra)) {
             return unexpected("Use replace-next <template> <100..10000 timeout-ms>.");
         }
@@ -513,7 +576,7 @@ private:
         string timeout;
         tokens >> direction >> identifier >> timeout;
         uint64_t milliseconds = 0;
-        if (!parse_milliseconds(timeout, milliseconds) || !milliseconds || milliseconds > MAXIMUM_SCRIPT_WAIT_MS) {
+        if (!parse_unsigned_integer(timeout, milliseconds) || !milliseconds || milliseconds > MAXIMUM_SCRIPT_WAIT_MS) {
             return unexpected("await requires a direction, packet ID and 1..10000 millisecond timeout.");
         }
         const auto selector = parse_packet_selector(direction, identifier);
@@ -538,7 +601,7 @@ private:
         string value;
         string extra;
         tokens >> value;
-        if (!parse_milliseconds(value, step.wait_ms) || !step.wait_ms || step.wait_ms > MAXIMUM_SCRIPT_WAIT_MS || (tokens >> extra)) {
+        if (!parse_unsigned_integer(value, step.wait_ms) || !step.wait_ms || step.wait_ms > MAXIMUM_SCRIPT_WAIT_MS || (tokens >> extra)) {
             return unexpected("wait requires 1..10000 milliseconds.");
         }
         step.action = ExperimentAction::Wait;
@@ -584,6 +647,9 @@ private:
     bool has_packet_inputs = false;
     bool matched_packet = false;
     vector<Branch> branches;
+    vector<Loop> loops;
+    size_t execution_weight = 1;
+    size_t executed_steps = 0;
 };
 
 }

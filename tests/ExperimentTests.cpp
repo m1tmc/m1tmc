@@ -4,6 +4,7 @@
 #include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include <algorithm>
 #include <bit>
 #include <limits>
 
@@ -122,6 +123,130 @@ void test_native_inputs() {
     runner.run(1, 772, source);
     context.run();
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
+}
+
+void test_collection_iteration() {
+    using nlohmann::json;
+    const auto list = [](std::initializer_list<json> values) {
+        json result{{"collection", "empty"}, {"type", "list"}, {"valueType", "number"}, {"inputs", json::array()}};
+        for (const auto& value : values) {
+            result = json{{"collection", "append"}, {"type", "list"}, {"valueType", m1tmc::experiment_input_type(value)}, {"inputs", json::array({result, value})}};
+        }
+        return result;
+    };
+    const auto operation = [](const string& name, const json& a, const json& b) {
+        return json{{"operation", name}, {"inputs", json::array({a, b})}};
+    };
+    const auto iteration = [](const string& name, const string& output) {
+        return json{{"iteration", name}, {"output", output}, {"type", "number"}};
+    };
+    const json sum{{"state", "sum"}, {"type", "number"}};
+    const auto item = iteration("items", "item");
+    const auto index = iteration("items", "index");
+    const string prefix = "packet slot c2s 52 0000\nstore sum number 0\n";
+    const string suffix = "set-input slot slotId " + sum.dump() + "\nsend slot";
+    const auto body = "if-input " + operation("greater", item, 1).dump() + "\nstore sum number " + operation("add", sum, item).dump() + "\nendif\nendfor\n";
+    const auto program = prefix + "foreach items number 3 " + list({3, 2, 1}).dump() + "\n" + body + suffix;
+    const auto compiled = parse_experiment_script(program);
+    require(compiled && compiled->steps.size() < 12 && compiled->sends == 1, "For each must keep one native body and preserve bounded send accounting.");
+    require(!parse_experiment_script(prefix + "foreach items number 2 " + list({1}).dump() + "\nif-input true\nendfor\nendif\n" + suffix), "Loop and conditional boundaries must nest correctly.");
+    require(!parse_experiment_script(prefix + "foreach items number 17 " + list({1}).dump() + "\nwait 1\nendfor\n" + suffix), "Per-loop item bounds must remain finite and validated.");
+    require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nawait-packet local c2s 52 100\nendfor\n" + suffix), "Unsupported packet-input declarations inside a loop must fail preflight rather than leak stale captures across iterations.");
+    require(!parse_experiment_script(program + "\nstore escaped number " + item.dump()), "Iteration values must not escape their lexical body.");
+    require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nstore local number 1\nendfor\n" + suffix), "Possibly empty loops cannot initialize persistent variables.");
+    require(!parse_experiment_script(prefix + "foreach items number 16 " + list({1}).dump() + "\nwait 4000\nendfor\n" + suffix), "Loop bounds must include every possible wait in the existing duration budget.");
+    string too_many_sends = "foreach items number 16 " + list({1}).dump() + "\n";
+    for (unsigned count = 0; count < 5; ++count) {
+        too_many_sends += "send c2s 52 0000\n";
+    }
+    require(!parse_experiment_script(too_many_sends + "endfor"), "Loop bounds must preserve the 64-send limit before any traffic is queued.");
+    const auto nested_limit = prefix + "foreach outer number 16 " + list({1}).dump() + "\nforeach inner number 16 " + list({1}).dump() + "\nwait 1\nendfor\nendfor\n" + suffix;
+    require(!parse_experiment_script(nested_limit), "Nested loop bounds must share the 256-step budget.");
+    boost::asio::io_context context;
+    m1tmc::PlayPacketEventSource events;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+    session.identity = events.identity();
+    session.protocol_generation = 3;
+    std::vector<MinecraftPacket> sent;
+    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+        sent.push_back(packet);
+        return sent.size();
+    }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const auto execute = [&](const string& source) {
+        context.restart();
+        require(runner.run(7, 772, source).starts_with("Script started"), "The native iteration test must pass preflight.");
+        context.run();
+    };
+    execute(program);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.back().payload[1] == std::byte{5}, "Every iteration must reevaluate its condition and accumulate the current item into run state.");
+    const auto update = std::find_if(compiled->steps.begin(), compiled->steps.end(), [](const auto& step) { return step.action == m1tmc::ExperimentAction::Store && step.name == "sum" && step.line > 2; });
+    require(update != compiled->steps.end(), "The iteration fixture must contain its conditional state update.");
+    require(runner.snapshot().step_states[update - compiled->steps.begin()] == m1tmc::ExperimentStepState::Entered, "A later skipped branch must not erase evidence that an earlier iteration entered the same operation.");
+    execute(prefix + "foreach items number 3 " + list({}).dump() + "\nstore sum number " + operation("divide", 1, 0).dump() + "\nendfor\n" + suffix);
+    require(sent.back().payload[1] == std::byte{0}, "Empty lists must skip the entire body without evaluating its operations.");
+    const json data{{"state", "data"}, {"type", "list"}};
+    execute(prefix + "store data list " + list({1, 2, 3}).dump() + "\nforeach items number 3 " + data.dump()
+        + "\nstore data list " + list({}).dump() + "\nstore sum number " + operation("add", sum, index).dump() + "\nendfor\n" + suffix);
+    require(sent.back().payload[1] == std::byte{3}, "List mutation must not retarget the active snapshot, and indices must be zero-based and reevaluated.");
+    execute(prefix + "foreach outer number 2 " + list({1, 2}).dump() + "\nforeach inner number 2 " + list({1, 2}).dump()
+        + "\nstore sum number " + operation("add", sum, operation("add", iteration("outer", "index"), iteration("inner", "index"))).dump()
+        + "\nendfor\nendfor\n" + suffix);
+    require(sent.back().payload[1] == std::byte{4}, "Nested loops must retain independent snapshots and preserve outer iteration values.");
+    const auto count = sent.size();
+    execute(prefix + "foreach items number 2 " + list({1, 2, 3}).dump() + "\nstore sum number 8\nendfor\n" + suffix);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().message.find("item limit") != string::npos, "An oversized list must fail before executing any body operation or later send.");
+    execute(prefix + "foreach items number 3 " + list({1, true}).dump() + "\nstore sum number 8\nendfor\n" + suffix);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().message.find("incompatible") != string::npos, "All element types must be checked before the first iteration.");
+    execute(prefix + "foreach items number 3 " + list({1, 2, 3}).dump() + "\nstore sum number "
+        + operation("divide", item, operation("subtract", 2, item)).dump() + "\nendfor\n" + suffix);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count
+        && runner.snapshot().source_line == 4 && runner.snapshot().message.find("Division by zero") != string::npos,
+        "An error in a later iteration must identify the body operation and prevent every later iteration and send.");
+    const auto awaiting = prefix + "foreach items number 3 " + list({1, 2, 3}).dump()
+        + "\nawait c2s 52 1000\nstore sum number " + operation("add", sum, index).dump() + "\nendfor\n" + suffix;
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        context.restart();
+        runner.run(7, 772, awaiting);
+        context.poll();
+        for (unsigned index = 0; index < (scenario == 0 ? 3U : 1U); ++index) {
+            require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket, "Each iteration must await a distinct future observation without blocking the dispatcher.");
+            const auto event = events.make_received_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
+            runner.observer()(7, event);
+            if (scenario == 1) {
+                runner.stop();
+            } else if (scenario == 2) {
+                ++session.protocol_generation;
+            }
+            context.restart();
+            context.poll();
+        }
+        context.restart();
+        context.run();
+        require(sent.size() == count + 1 && (scenario == 0 ? runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.back().payload[1] == std::byte{3}
+            : runner.snapshot().phase == (scenario == 1 ? m1tmc::ExperimentPhase::Stopped : m1tmc::ExperimentPhase::Failed)), "Loop continuations must preserve packet ordering, Stop and session-generation cancellation.");
+    }
+    auto timed = awaiting;
+    timed.replace(timed.find(" 1000\n"), 6, " 1\n");
+    execute(timed);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::TimedOut && sent.size() == count + 1, "An Await timeout must clear the loop and prevent later iterations and sends.");
+    const json packet{{"packet", "large"}};
+    const auto append_packet = [&](const json& input) {
+        return json{{"collection", "append"}, {"type", "list"}, {"valueType", "object"}, {"inputs", json::array({input, packet})}};
+    };
+    const auto retained = prefix + "await-packet large s2c 32767 1000\nstore data list " + append_packet(append_packet(list({}))).dump()
+        + "\nforeach records object 2 " + data.dump() + "\nwait 1\nendfor\n" + suffix;
+    context.restart();
+    runner.run(7, 772, retained);
+    context.poll();
+    auto event = events.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, {772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient});
+    event.protocol_generation = session.protocol_generation;
+    runner.observer()(7, event);
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("snapshot") != string::npos
+        && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == count + 1, "Loop snapshots must share the same retained-input budget as state and packet values.");
+    execute(program);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == count + 2, "A later run must start without stale iteration frames or charged snapshot memory.");
 }
 
 void test_structured_state() {
@@ -1442,6 +1567,7 @@ int main() {
     test_packet_input_values();
     test_native_inputs();
     test_structured_state();
+    test_collection_iteration();
     test_templates();
     test_runner();
     test_protocol_binding();

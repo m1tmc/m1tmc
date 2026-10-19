@@ -21,6 +21,7 @@ inline constexpr std::size_t MAXIMUM_SCRIPT_BYTES = 64 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_PACKET_BYTES = 4 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_INPUT_BYTES = 1024 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_STATEMENTS = 256;
+inline constexpr unsigned MAXIMUM_SCRIPT_LOOP_ITEMS = 16;
 inline constexpr std::uint64_t SCRIPT_SEND_SPACING_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_SCRIPT_WAIT_MS = 10000;
 inline constexpr std::uint64_t SCRIPT_JAVASCRIPT_TIMEOUT_MS = 5000;
@@ -39,7 +40,9 @@ enum class ExperimentAction {
     Wait,
     Await,
     JavaScript,
-    Store
+    Store,
+    ForEach,
+    EndForEach
 };
 
 struct ExperimentJavaScript {
@@ -62,6 +65,7 @@ struct ExperimentStep {
     std::string condition;
     std::optional<ExperimentJavaScript> javascript = {};
     std::optional<nlohmann::json> input = {};
+    std::size_t maximum_items = 0;
 };
 
 struct ExperimentScript {

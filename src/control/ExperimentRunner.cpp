@@ -263,7 +263,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void mark_skipped(size_t begin, size_t end) {
         for (size_t index = begin; index < end; ++index) {
-            step_states[index] = ExperimentStepState::Skipped;
+            if (step_states[index] != ExperimentStepState::Entered) {
+                step_states[index] = ExperimentStepState::Skipped;
+            }
         }
     }
 
@@ -354,23 +356,94 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return capture_experiment_value(*matched_packet, matched_context, step.field);
     }
 
+    expected<void, string> retain_input(const string& key, nlohmann::json value) {
+        const auto previous = inputs.find(key);
+        const size_t old_size = previous == inputs.end() ? 0 : previous->second.dump().size();
+        const size_t size = value.dump().size();
+        if (size > MAXIMUM_SCRIPT_INPUT_BYTES - (input_bytes - old_size)) {
+            return unexpected("Run inputs exceed their shared 1 MiB retained value budget.");
+        }
+        input_bytes = input_bytes - old_size + size;
+        inputs[key] = std::move(value);
+        return {};
+    }
+
     void store_variable(const ExperimentStep& step) {
         auto value = evaluate_experiment_input(*step.input, variables, false, inputs);
         if (!value || !experiment_input_matches(*value, step.field)) {
             fail(step, value ? "Run variable input differs from its declared type." : value.error());
             return;
         }
-        const auto key = "state:" + step.name;
-        const auto previous = inputs.find(key);
-        const size_t old_size = previous == inputs.end() ? 0 : previous->second.dump().size();
-        nlohmann::json stored{{"type", step.field}, {"value", std::move(*value)}};
-        const size_t size = stored.dump().size();
-        if (size > MAXIMUM_SCRIPT_INPUT_BYTES - (input_bytes - old_size)) {
-            fail(step, "Run inputs exceed their shared 1 MiB retained value budget.");
+        const auto retained = retain_input("state:" + step.name, {{"type", step.field}, {"value", std::move(*value)}});
+        if (!retained) {
+            fail(step, retained.error());
             return;
         }
-        input_bytes = input_bytes - old_size + size;
-        inputs[key] = std::move(stored);
+        schedule(0);
+    }
+
+    struct Loop {
+        size_t start;
+        string name;
+        string type;
+        nlohmann::json items;
+        size_t index = 0;
+        size_t bytes = 0;
+    };
+
+    bool bind_iteration(const Loop& loop) {
+        const auto retained = retain_input("loop:" + loop.name, {{"type", loop.type}, {"item", loop.items[loop.index]}, {"index", loop.index}});
+        if (!retained) {
+            fail(script.steps[loop.start], retained.error());
+            return false;
+        }
+        return true;
+    }
+
+    void begin_loop(const ExperimentStep& step) {
+        auto items = evaluate_experiment_input(*step.input, variables, false, inputs);
+        if (!items || !experiment_input_matches(*items, "list")) {
+            fail(step, items ? "For each requires a list." : items.error());
+            return;
+        }
+        if (items->size() > step.maximum_items) {
+            fail(step, "For each list exceeds its configured item limit. No loop body executed.");
+            return;
+        }
+        if (std::any_of(items->begin(), items->end(), [&](const auto& item) { return !experiment_input_matches(item, step.field); })) {
+            fail(step, "For each list contains an incompatible element. No loop body executed.");
+            return;
+        }
+        if (items->empty()) {
+            skip_to(step.jump);
+            schedule(0);
+            return;
+        }
+        const auto bytes = items->dump().size();
+        if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES - input_bytes) {
+            fail(step, "For each snapshot exceeds the shared 1 MiB retained value budget.");
+            return;
+        }
+        input_bytes += bytes;
+        loops.push_back({next_step - 1, step.name, step.field, std::move(*items), 0, bytes});
+        if (bind_iteration(loops.back())) {
+            schedule(0);
+        }
+    }
+
+    void end_loop(const ExperimentStep& step) {
+        auto& loop = loops.back();
+        if (++loop.index < loop.items.size()) {
+            if (bind_iteration(loop)) {
+                next_step = step.jump;
+                schedule(0);
+            }
+            return;
+        }
+        const auto key = "loop:" + loop.name;
+        input_bytes -= loop.bytes + inputs.at(key).dump().size();
+        inputs.erase(key);
+        loops.pop_back();
         schedule(0);
     }
 
@@ -505,13 +578,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 fail(script.steps[next_step - 1], value.error());
                 return;
             }
-            const auto size = value->dump().size();
-            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - input_bytes) {
-                fail(script.steps[next_step - 1], "Packet inputs exceed their 1 MiB retained value budget.");
+            const auto retained = retain_input(pending_input_name, std::move(*value));
+            if (!retained) {
+                fail(script.steps[next_step - 1], retained.error());
                 return;
             }
-            input_bytes += size;
-            inputs.emplace(pending_input_name, std::move(*value));
             pending_packet_input.reset();
             pending_packet_name.reset();
         }
@@ -573,7 +644,17 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         step_states[next_step] = ExperimentStepState::Entered;
         const auto step = script.steps[next_step++];
         current_line = step.line;
+        if (++executed_steps > MAXIMUM_SCRIPT_STATEMENTS) {
+            fail(step, "Run exceeds the 256-step execution budget.");
+            return;
+        }
         switch (step.action) {
+            case ExperimentAction::ForEach:
+                begin_loop(step);
+                return;
+            case ExperimentAction::EndForEach:
+                end_loop(step);
+                return;
             case ExperimentAction::Store:
                 store_variable(step);
                 return;
@@ -628,6 +709,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         script = parsed;
         session = number;
         next_step = 0;
+        executed_steps = 0;
         source_step = 0;
         step_states.assign(script.steps.size(), ExperimentStepState::Pending);
         current_line = 0;
@@ -644,6 +726,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void clear_inputs() {
         inputs.clear();
+        loops.clear();
         pending_packet_input.reset();
         pending_packet_name.reset();
         input_bytes = 0;
@@ -673,6 +756,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentScript script;
     ExperimentVariables variables;
     ExperimentInputs inputs;
+    std::vector<Loop> loops;
+    size_t executed_steps = 0;
     size_t input_bytes = 0;
     std::optional<PlayPacketEvent> pending_packet_input;
     std::optional<string> pending_packet_name;

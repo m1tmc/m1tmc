@@ -471,6 +471,22 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 return unexpected("Value path is missing or invalid: " + path);
             }
         }
+        if (value.size() == 3 && value.contains("iteration") && value["iteration"].is_string() && value.contains("output") && value["output"].is_string()
+            && value.contains("type") && value["type"].is_string()) {
+            const auto name = value["iteration"].get<string>();
+            const auto port = value["output"].get<string>();
+            const auto type = value["type"].get<string>();
+            const auto found = inputs.find("loop:" + name);
+            if (!experiment_name(name) || found == inputs.end() || (port != "item" && port != "index")) {
+                return unexpected("Iteration values are available only inside their For each body.");
+            }
+            if (!found->second.is_object() || !found->second.contains("type") || !found->second.contains(port)
+                || (port == "item" && found->second.at("type") != type) || (port == "index" && type != "number")
+                || !experiment_input_matches(found->second.at(port), type)) {
+                return unexpected("Iteration output differs from its selected port type.");
+            }
+            return found->second.at(port);
+        }
         if (value.size() == 2 && value.contains("state") && value["state"].is_string() && value.contains("type") && value["type"].is_string()) {
             const auto name = value["state"].get<string>();
             const auto found = inputs.find("state:" + name);
