@@ -61,6 +61,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void session_closed(uint64_t number) {
+        if (number == session && event_state) {
+            event_state->invalidate();
+        }
         if (number != session || !active()) {
             return;
         }
@@ -96,6 +99,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void fail(const ExperimentStep& step, const string& reason) {
         phase = Phase::Failed;
+        if (event_state) {
+            event_state->invalidate();
+        }
         cancel_timer();
         cancel_javascript();
         clear_inputs();
@@ -369,6 +375,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void store_variable(const ExperimentStep& step) {
+        if (step.initialize && inputs.contains("state:" + step.name)) {
+            schedule(0);
+            return;
+        }
         auto value = evaluate_experiment_input(*step.input, variables, false, inputs);
         if (!value || !experiment_input_matches(*value, step.field)) {
             fail(step, value ? "Run variable input differs from its declared type." : value.error());
@@ -633,6 +643,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
         if (next_step == script.steps.size()) {
+            if (event_state && event_state->available()) {
+                ExperimentInputs values;
+                for (const auto& [key, value] : inputs) {
+                    if (key.starts_with("state:")) {
+                        values.emplace(key, value);
+                    }
+                }
+                event_state->values = std::make_shared<const ExperimentInputs>(std::move(values));
+            }
             clear_inputs();
             phase = Phase::Completed;
             cancel_javascript();
@@ -697,12 +716,22 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    void start(uint64_t number, const ExperimentScript& parsed) {
+    void start(uint64_t number, const ExperimentScript& parsed, std::shared_ptr<ExperimentEventState> retained = {}, nlohmann::json packet = {}) {
 #ifdef M1TMC_HAS_JAVASCRIPT
         pending_javascript = {};
 #endif
         variables.clear();
         clear_inputs();
+        event_state = std::move(retained);
+        if (event_state) {
+            if (event_state->values) {
+                inputs = *event_state->values;
+            }
+            inputs.emplace(parsed.event_input, std::move(packet));
+            for (const auto& [key, value] : inputs) {
+                input_bytes += value.dump().size();
+            }
+        }
         templates.clear();
         matched_packet.reset();
         matched_sequence = 0;
@@ -733,6 +762,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void stop() {
+        if (event_state) {
+            event_state->invalidate();
+        }
         const bool cancel_pending_replacement = phase == Phase::AwaitingReplacement;
         phase = Phase::Stopped;
         ++generation;
@@ -756,6 +788,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentScript script;
     ExperimentVariables variables;
     ExperimentInputs inputs;
+    std::shared_ptr<ExperimentEventState> event_state;
     std::vector<Loop> loops;
     size_t executed_steps = 0;
     size_t input_bytes = 0;
@@ -815,7 +848,7 @@ std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
     };
 }
 
-string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source) {
+string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event) {
     if (!session) {
         return "A positive session number is required.";
     }
@@ -835,11 +868,60 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
     const bool inputs = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
-    if (calls || inputs) {
+    if ((!script->event_input.empty()) != (event != nullptr)) {
+        return "Packet event handlers require the actual triggering packet and an explicit event-state lifetime.";
+    }
+    if (calls || inputs || event) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play || binding->protocol != protocol_version) {
+            if (event && event->state) {
+                event->state->invalidate();
+            }
             return "Typed workflows require a current ready encrypted Play session reader.";
         }
+    }
+    nlohmann::json packet;
+    if (event) {
+        const auto& observed = event->packet;
+        if (event->state && observed.dropped_events_before) {
+            event->state->invalidate();
+            return "Packet event loss invalidated the retained session state.";
+        }
+        if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty() || observed.origin != PlayPacketOrigin::Received || observed.injected || observed.delivery
+            || observed.interception || observed.decode_error || observed.replay_of || observed.draft_id || !observed.sequence || observed.dropped_events_before
+            || observed.session_id != binding->identity || observed.protocol_generation != binding->protocol_generation
+            || observed.original.context.protocol_version != protocol_version || observed.original.context.state != ProtocolState::Play
+            || (observed.original.context.direction != PacketDirection::ClientToServer && observed.original.context.direction != PacketDirection::ServerToClient)) {
+            return "Packet event input is stale, incomplete or not an eligible original observation.";
+        }
+        auto& retained = *event->state;
+        if (retained.binding && (retained.binding->identity != binding->identity || retained.binding->number != session
+            || retained.binding->protocol_generation != binding->protocol_generation || retained.binding->protocol != protocol_version || retained.source != source)) {
+            retained.invalidate();
+            return "Packet event state belongs to another session, generation or reviewed source.";
+        }
+        const auto value = experiment_packet_value(observed);
+        if (!value) {
+            retained.invalidate();
+            return value.error();
+        }
+        if (value->at("decodeStatus") == "malformed") {
+            retained.invalidate();
+            return "Triggering packet failed structured validation.";
+        }
+        packet = *value;
+        size_t bytes = packet.dump().size();
+        if (retained.values) {
+            for (const auto& [key, value] : *retained.values) {
+                bytes += value.dump().size();
+            }
+        }
+        if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES) {
+            retained.invalidate();
+            return "Packet and retained state exceed the shared 1 MiB input budget.";
+        }
+        retained.binding = binding;
+        retained.source = source;
     }
     if (calls) {
 #ifdef M1TMC_HAS_JAVASCRIPT
@@ -852,11 +934,14 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
 #endif
     }
     state->binding = binding;
-    state->start(session, *script);
+    state->start(session, *script, event ? event->state : nullptr, std::move(packet));
     return "Script started for session " + to_string(session) + ". Stop cancels future steps.";
 }
 
 string ExperimentRunner::stop() {
+    if (state->event_state) {
+        state->event_state->invalidate();
+    }
     if (!state->active()) {
         return "No script is running.";
     }
@@ -884,6 +969,9 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.queued = state->queued;
     result.replaced = state->replaced;
     result.message = state->status;
+    if (state->event_state) {
+        result.session_values = state->event_state->values;
+    }
     result.write_error = state->write_error;
     for (const auto& [sequence, written] : state->deliveries) {
         if (!written.has_value()) {

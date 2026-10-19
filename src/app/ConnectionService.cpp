@@ -107,7 +107,7 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
     return proxy ? proxy->entity_alias_server(number) : std::nullopt;
 }
 
-expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source) {
+expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event) {
     if (!proxy || !experiment) {
         return unexpected("Start the proxy before running a script.");
     }
@@ -119,7 +119,7 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
             return unexpected("Script execution requires a ready encrypted Play session with a supported protocol.");
         }
         const auto before = experiment->snapshot().run_id;
-        const auto result = experiment->run(number, *session.protocol, source);
+        const auto result = experiment->run(number, *session.protocol, source, event);
         const auto after = experiment->snapshot();
         if (after.run_id == before) {
             return unexpected(result);

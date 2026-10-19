@@ -1,6 +1,8 @@
 #pragma once
 
 #include "control/ExperimentScript.hpp"
+#include "control/ExperimentValue.hpp"
+#include <atomic>
 #include "control/PacketReplacement.hpp"
 #include "events/PlayPacketEvent.hpp"
 #include "control/SessionSnapshot.hpp"
@@ -16,6 +18,24 @@ namespace m1tmc {
 enum class ExperimentPhase { Idle, Running, AwaitingPacket, AwaitingReplacement, Stopped, Completed, Failed, TimedOut };
 
 enum class ExperimentStepState { Pending, Entered, Skipped };
+
+class ExperimentEventState {
+public:
+    void invalidate() { valid = false; }
+    bool available() const { return valid.load(); }
+
+private:
+    friend class ExperimentRunner;
+    std::atomic<bool> valid{true};
+    std::optional<SessionSnapshot> binding;
+    std::string source;
+    std::shared_ptr<const ExperimentInputs> values;
+};
+
+struct ExperimentEventInvocation {
+    std::shared_ptr<ExperimentEventState> state;
+    PlayPacketEvent packet;
+};
 
 struct ExperimentSnapshot {
     std::uint64_t run_id = 0;
@@ -34,6 +54,7 @@ struct ExperimentSnapshot {
     std::string write_error;
     std::size_t source_step = 0;
     std::vector<ExperimentStepState> step_states;
+    std::shared_ptr<const ExperimentInputs> session_values;
     bool active() const {
         return phase == ExperimentPhase::Running || phase == ExperimentPhase::AwaitingPacket || phase == ExperimentPhase::AwaitingReplacement;
     }
@@ -52,7 +73,7 @@ public:
     std::string stop();
     std::string status() const;
     ExperimentSnapshot snapshot() const;
-    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source);
+    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
     std::function<void(std::uint64_t)> closed_observer();
 

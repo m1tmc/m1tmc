@@ -91,6 +91,67 @@ void test_parser() {
     require(!parse_experiment_script("javascript result {\"function\":\"() => ({value: 1})\",\"inputs\":{\"n\":\"missing\"},\"output\":\"value\"}\nsend c2s 0x34 0000"), "Uninitialized JavaScript inputs must fail before execution.");
 }
 
+void test_packet_event_state() {
+    using nlohmann::json;
+    boost::asio::io_context context;
+    m1tmc::PlayPacketEventSource events;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+    session.identity = events.identity();
+    session.protocol_generation = 3;
+    unsigned sends = 0;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> {
+        return ++sends;
+    }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const string source = "protocol 772\nevent-packet packet\ninitialize-state count number 0\n"
+        "store count number {\"operation\":\"add\",\"inputs\":[{\"state\":\"count\",\"type\":\"number\"},1]}\n"
+        "store id number {\"get\":\"/id\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    require(parse_experiment_script(source).has_value(), "Observation-only handlers must validate without a send or a future Await.");
+    runner.run(7, 772, source);
+    require(runner.snapshot().run_id == 0, "Manual execution without an actual event must fail before acceptance.");
+    m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(), events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer})};
+    input.packet.protocol_generation = 3;
+    for (unsigned count = 1; count <= 2; ++count) {
+        const auto before = runner.snapshot().run_id;
+        runner.run(7, 772, source, &input);
+        require(runner.snapshot().run_id == before + 1 && runner.snapshot().active(), "Each accepted invocation must receive an independent finite execution identity.");
+        context.restart();
+        context.run();
+        const auto view = runner.snapshot();
+        require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values && view.session_values->at("state:count").at("value") == count
+            && view.session_values->at("state:id").at("value") == 52 && sends == 0, "Session state must commit native updates across event invocations while packet inputs remain ephemeral.");
+    }
+    auto injected = input;
+    injected.packet = events.make_injected_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
+    injected.packet.protocol_generation = 3;
+    const auto before = runner.snapshot().run_id;
+    runner.run(7, 772, source, &injected);
+    require(runner.snapshot().run_id == before, "The real event source's injection provenance must fail the invocation boundary.");
+    auto lost = input;
+    lost.state = std::make_shared<m1tmc::ExperimentEventState>();
+    lost.packet.dropped_events_before = 1;
+    runner.run(7, 772, source, &lost);
+    require(!lost.state->available() && runner.snapshot().run_id == before, "Reported input loss must invalidate the event-state lifetime before any invocation is accepted.");
+    runner.closed_observer()(7);
+    require(!input.state->available(), "Session closure must invalidate state even between completed invocations.");
+    runner.run(7, 772, source, &input);
+    require(runner.snapshot().run_id == before, "A closed scope must not resume on an old packet.");
+    input.state = std::make_shared<m1tmc::ExperimentEventState>();
+    runner.run(7, 772, source, &input);
+    runner.stop();
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && !input.state->available(), "Stop must cancel accepted pending steps and invalidate their session-state scope.");
+    input.state = std::make_shared<m1tmc::ExperimentEventState>();
+    runner.run(7, 772, source, &input);
+    ++session.protocol_generation;
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "A generation change must fail before committing event state.");
+    for (const auto* forbidden : {"send c2s 52 0000", "await c2s 52 1000", "packet original c2s 52 0000"}) {
+        require(!parse_experiment_script(source + forbidden), "Packet handlers must reject all unsupported transmission and Await operations during whole-script preflight.");
+    }
+}
+
 void test_native_inputs() {
     using nlohmann::json;
     using m1tmc::evaluate_experiment_input;
@@ -1578,6 +1639,7 @@ int main() {
     test_await_timeout_and_stop();
     test_packet_input_values();
     test_native_inputs();
+    test_packet_event_state();
     test_structured_state();
     test_collection_iteration();
     test_templates();

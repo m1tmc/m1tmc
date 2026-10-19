@@ -66,11 +66,13 @@ struct ExperimentStep {
     std::optional<ExperimentJavaScript> javascript = {};
     std::optional<nlohmann::json> input = {};
     std::size_t maximum_items = 0;
+    bool initialize = false;
 };
 
 struct ExperimentScript {
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     std::vector<ExperimentStep> steps;
+    std::string event_input;
     std::size_t sends = 0;
     std::uint64_t duration_ms = 0;
 };

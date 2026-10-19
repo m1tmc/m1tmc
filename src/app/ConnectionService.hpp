@@ -29,7 +29,7 @@ public:
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t generation) const;
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t session) const;
     std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
-    std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source);
+    std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr);
     std::string stop_script(std::uint64_t run_id = 0);
     ExperimentSnapshot script_snapshot() const;
     std::vector<std::string> script_trace_snapshot() const { return script_trace; }

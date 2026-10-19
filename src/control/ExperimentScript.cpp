@@ -115,6 +115,18 @@ public:
                 protocol_declared = true;
                 continue;
             }
+            if (action == "event-packet") {
+                istringstream tokens(argument);
+                string name;
+                string extra;
+                if (statements || !script.event_input.empty() || !(tokens >> name) || (tokens >> extra) || !experiment_name(name)) {
+                    return unexpected("event-packet requires one named input before all commands.");
+                }
+                script.event_input = name;
+                inputs.emplace(name, nlohmann::json::object());
+                has_packet_inputs = true;
+                continue;
+            }
             if (++statements > MAXIMUM_SCRIPT_STATEMENTS) {
                 return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 statements.");
             }
@@ -147,6 +159,12 @@ public:
         }
         if (script.steps.empty() || (!script.sends && !has_packet_inputs)) {
             return unexpected("Script requires at least one send.");
+        }
+        if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
+            return step.action != ExperimentAction::Store && step.action != ExperimentAction::If && step.action != ExperimentAction::Else
+                && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::Wait;
+        })) {
+            return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
         return move(script);
     }
@@ -217,7 +235,11 @@ private:
         if (action == "if-input" || action == "set-input" || action == "let-input") {
             return typed_input(step, action, argument);
         }
-        if (action == "store") {
+        if (action == "store" || action == "initialize-state") {
+            step.initialize = action == "initialize-state";
+            if (step.initialize && script.event_input.empty()) {
+                return unexpected("initialize-state requires a packet event invocation.");
+            }
             return store(step, argument);
         }
         if (action == "javascript") {
