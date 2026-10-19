@@ -33,16 +33,16 @@ size_t event_storage_size(const PlayPacketEvent& event) {
 
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll)
-    : sink(move(sink)), poll(move(poll)), maximum_events(maximum_events), maximum_bytes(maximum_bytes) {
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll, SessionSink session_sink, LossSink loss_sink)
+    : sink(move(sink)), poll(move(poll)), session_sink(move(session_sink)), loss_sink(move(loss_sink)), maximum_events(maximum_events), maximum_bytes(maximum_bytes) {
     if (!this->sink || maximum_events == 0 || maximum_bytes == 0) {
         throw invalid_argument("Event dispatcher requires a sink and positive queue limits");
     }
     worker = thread([this] { run(); });
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll)
-    : PlayPacketEventDispatcher(move(sink), 1024, 8 * 1024 * 1024, move(poll)) {}
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink, LossSink loss_sink)
+    : PlayPacketEventDispatcher(move(sink), 1024, 8 * 1024 * 1024, move(poll), move(session_sink), move(loss_sink)) {}
 
 PlayPacketEventDispatcher::~PlayPacketEventDispatcher() {
     close();
@@ -51,10 +51,15 @@ PlayPacketEventDispatcher::~PlayPacketEventDispatcher() {
 bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
     const size_t bytes = event_storage_size(event);
     {
-        lock_guard lock(queue_mutex);
+        unique_lock lock(queue_mutex);
         if (stopping || queue.size() >= maximum_events || bytes > maximum_bytes - queued_bytes) {
             ++pending_drops;
             ++dropped_count;
+            const bool active = !stopping;
+            lock.unlock();
+            if (active) {
+                report_loss(false);
+            }
             return false;
         }
         event.dropped_events_before = pending_drops;
@@ -64,6 +69,37 @@ bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
     }
     ready.notify_one();
     return true;
+}
+
+bool PlayPacketEventDispatcher::publish_session(PlayPacketSessionEvent event) {
+    {
+        lock_guard lock(queue_mutex);
+        if (stopping) {
+            return false;
+        }
+    }
+    if (!session_sink) {
+        return true;
+    }
+    try {
+        if (session_sink(event)) {
+            return true;
+        }
+    } catch (...) {
+        ++failure_count;
+    }
+    report_loss(true);
+    return false;
+}
+
+void PlayPacketEventDispatcher::report_loss(bool lifecycle) {
+    if (loss_sink) {
+        try {
+            loss_sink(lifecycle);
+        } catch (...) {
+            ++failure_count;
+        }
+    }
 }
 
 void PlayPacketEventDispatcher::close() {

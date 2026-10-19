@@ -23,6 +23,9 @@ struct JavaScriptLimits {
     std::size_t jobs_per_turn = 1024;
     std::size_t messages = 128;
     std::size_t message_bytes = 4096;
+    std::size_t timers = 256;
+    std::size_t packet_waits = 128;
+    std::size_t sessions = 128;
     std::chrono::milliseconds turn_time{50};
 };
 
@@ -39,14 +42,18 @@ struct JavaScriptSnapshot {
     std::uint64_t processed_packets = 0;
     std::uint64_t dropped_packets = 0;
     std::uint64_t dropped_messages = 0;
+    std::size_t pending_timers = 0;
 };
 
 class JavaScriptRuntime {
 public:
     using Result = std::expected<void, std::string>;
     using PacketSink = std::function<bool(const PlayPacketEvent&)>;
+    using SessionSink = std::function<bool(const PlayPacketSessionEvent&)>;
+    using LossSink = std::function<void(bool)>;
+    using SchedulerClock = std::function<std::chrono::steady_clock::time_point()>;
 
-    explicit JavaScriptRuntime(JavaScriptLimits limits = {}, std::uint64_t proxy_generation = 0);
+    explicit JavaScriptRuntime(JavaScriptLimits limits = {}, std::uint64_t proxy_generation = 0, SchedulerClock clock = {});
     ~JavaScriptRuntime();
     JavaScriptRuntime(const JavaScriptRuntime&) = delete;
     JavaScriptRuntime& operator=(const JavaScriptRuntime&) = delete;
@@ -54,6 +61,8 @@ public:
     std::future<Result> load(std::string source, std::string filename = "script.js");
     bool publish(const PlayPacketEvent& event);
     PacketSink packet_sink() const;
+    SessionSink session_sink() const;
+    LossSink loss_sink() const;
     std::future<Result> synchronize();
     void cancel();
     void close();

@@ -137,6 +137,7 @@ private:
 
     void observe_fingerprint(const MinecraftFrame& frame);
     void publish_event(PlayPacketEvent event);
+    void publish_session_state(bool closed = false);
     std::expected<void, std::string> queue_packet_write(PlayPacketEvent event, std::vector<std::byte> data);
     bool process_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context, std::vector<std::byte>& output);
     void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);

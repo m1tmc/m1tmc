@@ -148,6 +148,7 @@ void ProxySession::set_protocol_state(ProtocolState state) {
     }
     protocol_state = state;
     update_protocol_timeout();
+    publish_session_state();
 }
 
 void ProxySession::schedule_inactivity_timeout() {
@@ -196,6 +197,7 @@ void ProxySession::close_connection() {
 
     connection_closed = true;
     connection_closing = true;
+    publish_session_state(true);
     cancel_protocol_timeout();
     cancel_timer(inactivity_timer);
     cancel_timer(client_write_timer);
@@ -333,6 +335,13 @@ void ProxySession::observe_fingerprint(const MinecraftFrame& frame) {
     source.session = fingerprint_session;
     source.context = {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient};
     fingerprint_collector->record_frame(frame.packet_data, source);
+}
+
+void ProxySession::publish_session_state(bool closed) {
+    if (play_event_dispatcher) {
+        play_event_dispatcher->publish_session({play_event_source.identity(),
+            {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer}, protocol_generation, closed});
+    }
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {

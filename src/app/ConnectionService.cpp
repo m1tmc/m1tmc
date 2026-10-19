@@ -204,9 +204,13 @@ void ConnectionService::start_agent() {
 void ConnectionService::start_events() {
     start_javascript();
     JavaScriptRuntime::PacketSink javascript_sink;
+    JavaScriptRuntime::SessionSink javascript_sessions;
+    JavaScriptRuntime::LossSink javascript_loss;
 #ifdef M1TMC_HAS_JAVASCRIPT
     if (javascript) {
         javascript_sink = javascript->packet_sink();
+        javascript_sessions = javascript->session_sink();
+        javascript_loss = javascript->loss_sink();
     }
 #endif
     events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink](const PlayPacketEvent& event) mutable {
@@ -230,7 +234,7 @@ void ConnectionService::start_events() {
             osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
         }
         writer.reset();
-    }, javascript_reporter);
+    }, javascript_reporter, javascript_sessions, javascript_loss);
 }
 
 void ConnectionService::start_experiments() {
@@ -342,6 +346,7 @@ vector<string> ConnectionService::status_lines() const {
 void ConnectionService::stop_proxy() {
     string summary;
     cancel_startup();
+    stop_javascript();
     if (experiment) {
         stop_script();
     }
@@ -360,7 +365,6 @@ void ConnectionService::stop_proxy() {
     if (keys) {
         keys->clear();
     }
-    stop_javascript();
     if (events) {
         events->close();
     }

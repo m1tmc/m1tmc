@@ -405,6 +405,7 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
     if (from_server) {
         ++protocol_generation;
         update_protocol_timeout();
+        publish_session_state();
         osyncstream(cout) << "Server requested Configuration; awaiting the client's acknowledgement.\n";
     } else {
         finish_configuration_received = false;

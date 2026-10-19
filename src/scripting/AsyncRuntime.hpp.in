@@ -1,0 +1,9 @@
+#pragma once
+
+#include <string_view>
+
+namespace m1tmc {
+
+inline constexpr std::string_view JAVASCRIPT_ASYNC_SOURCE = R"JS(@M1TMC_JAVASCRIPT_ASYNC@)JS";
+
+}

@@ -257,6 +257,29 @@ void test_idle_reporting_and_teardown() {
     }
 }
 
+void test_async_proxy_stop() {
+    Output output;
+    ScriptFile file(R"JS(
+        setTimeout(() => m1tmc.log('unexpected timer'), 86400000);
+        m1tmc.onPacket(async first => {
+            const next = await m1tmc.waitPacket(packet => packet.id === first.id, {session: first, timeoutMs: 86400000});
+            m1tmc.log('unexpected continuation');
+        });
+    )JS");
+    Service service(file.options());
+    service.start_events();
+    const auto runtime = service.runtime();
+    PlayPacketEventSource source;
+    auto packet = received(source);
+    packet.protocol_generation = 1;
+    require(service.dispatcher()->publish(std::move(packet)), "Application-owned scripting must accept an observation that starts asynchronous work.");
+    service.drain();
+    require(runtime->snapshot().pending_timers == 2, "The application runtime must retain the timer and future packet timeout independently.");
+    service.stop_proxy();
+    require(runtime->snapshot().stopped && runtime->snapshot().pending_timers == 0
+        && output.text().find("unexpected") == string::npos, "Proxy stop must dispose pending timers and asynchronous continuations without running them.");
+}
+
 void test_encrypted_proxy_delivery() {
     Output output;
     ScriptFile file(R"JS(
@@ -314,4 +337,5 @@ int main(int argc, char** argv) {
     test_restart_shutdown_and_errors();
     test_backpressure_and_raw_limits();
     test_idle_reporting_and_teardown();
+    test_async_proxy_stop();
 }

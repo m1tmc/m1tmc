@@ -17,11 +17,14 @@ class PlayPacketEventDispatcher {
 public:
     using Sink = std::function<void(const PlayPacketEvent&)>;
     using OutputPoll = std::function<void()>;
+    using SessionSink = std::function<bool(const PlayPacketSessionEvent&)>;
+    using LossSink = std::function<void(bool)>;
 
-    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = 1024, std::size_t maximum_bytes = 8 * 1024 * 1024, OutputPoll poll = {});
-    PlayPacketEventDispatcher(Sink sink, OutputPoll poll);
+    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = 1024, std::size_t maximum_bytes = 8 * 1024 * 1024, OutputPoll poll = {}, SessionSink session_sink = {}, LossSink loss_sink = {});
+    PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink = {}, LossSink loss_sink = {});
     ~PlayPacketEventDispatcher();
     bool publish(PlayPacketEvent event);
+    bool publish_session(PlayPacketSessionEvent event);
     void close();
     std::uint64_t dropped_events() const;
     std::uint64_t sink_failures() const;
@@ -33,9 +36,12 @@ private:
     };
 
     void run();
+    void report_loss(bool lifecycle);
 
     Sink sink;
     OutputPoll poll;
+    SessionSink session_sink;
+    LossSink loss_sink;
     std::size_t maximum_events;
     std::size_t maximum_bytes;
     std::size_t queued_bytes = 0;
