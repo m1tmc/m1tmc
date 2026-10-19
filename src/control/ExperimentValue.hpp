@@ -12,6 +12,10 @@
 
 namespace m1tmc {
 
+inline constexpr std::size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
+
+bool experiment_list_literal(const nlohmann::json& value);
+
 using ExperimentVariables = std::map<std::string, double>;
 using ExperimentInputs = std::map<std::string, nlohmann::json>;
 

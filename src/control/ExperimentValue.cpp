@@ -25,7 +25,6 @@ constexpr size_t MAXIMUM_EXPRESSION_NODES = 128;
 constexpr size_t MAXIMUM_VARIABLE_NAME_CHARACTERS = 32;
 constexpr size_t MAXIMUM_EXPRESSION_CHARACTERS = 512;
 constexpr size_t MAXIMUM_CAPTURE_PAYLOAD_BYTES = 64 * 1024;
-constexpr size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
 
 constexpr double maximum_value = 9007199254740991.0;
 constexpr std::int64_t maximum_integer = 9007199254740991LL;
@@ -290,6 +289,13 @@ string experiment_input_type(const nlohmann::json& value) {
     return {};
 }
 
+bool experiment_list_literal(const nlohmann::json& value) {
+    return value.is_array() && value.size() <= MAXIMUM_COLLECTION_ENTRIES && std::all_of(value.begin(), value.end(), [](const auto& item) {
+        const auto type = experiment_input_type(item);
+        return type == "number" || type == "boolean" || type == "string";
+    });
+}
+
 bool experiment_input_matches(const nlohmann::json& value, string_view type) {
     return !type.empty() && (type == "list" ? value.is_array() && value.size() <= MAXIMUM_COLLECTION_ENTRIES : experiment_input_type(value) == type);
 }
@@ -432,8 +438,14 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             return json(*checked);
         }
+        if (value.is_array()) {
+            if (!experiment_list_literal(value)) {
+                return unexpected("List literals require at most 1024 finite numbers, booleans or strings of at most 4096 bytes.");
+            }
+            return value;
+        }
         if (!value.is_object()) {
-            return unexpected("Input requires a scalar, numeric variable, or native operation.");
+            return unexpected("Input requires a scalar, list literal, numeric variable, or native operation.");
         }
         if (value.size() == 1 && value.contains("packet") && value["packet"].is_string()) {
             const auto name = value["packet"].get<string>();

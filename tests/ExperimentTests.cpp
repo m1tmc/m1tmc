@@ -104,7 +104,19 @@ void test_native_inputs() {
     require(!evaluate_experiment_input(operation("divide", 1, 0), {}), "Division by zero must fail explicitly.");
     require(!evaluate_experiment_input(operation("multiply", 9007199254740991.0, 2), {}), "Native arithmetic must enforce existing numeric limits.");
     require(!evaluate_experiment_input(json{{"variable", "missing"}}, {}), "Missing dynamic values must not become zero.");
-    require(!evaluate_experiment_input(json::array({1, 2}), {}), "Unsupported values must fail rather than coerce.");
+    const auto literal = json::array({1, true, "hello", -2.5});
+    require(evaluate_experiment_input(literal, {}).value() == literal && evaluate_experiment_input(literal, {}, true).value() == literal, "Scalar-list literals must preserve order, exact types and values in execution and preflight.");
+    require(evaluate_experiment_input(json::array(), {}).value().empty(), "Empty list literals must be valid values.");
+    auto bounded = json::array();
+    for (std::size_t index = 0; index < m1tmc::MAXIMUM_COLLECTION_ENTRIES; ++index) {
+        bounded.push_back(index);
+    }
+    require(evaluate_experiment_input(bounded, {}).has_value(), "A flat literal must obey the collection bound without exhausting the expression-operation budget.");
+    bounded.push_back(0);
+    require(!evaluate_experiment_input(bounded, {}), "Oversized literals must retain the existing collection limit.");
+    for (const auto& invalid : {json::array({nullptr}), json::array({json::object()}), json::array({json::array({1})}), json::array({operation("add", 1, 2)}), json::array({string(4097, 'x')}), json::array({9007199254740992.0})}) {
+        require(!evaluate_experiment_input(invalid, {}), "List literals must reject unsupported nested values, expression objects and invalid scalars without evaluating them.");
+    }
     json deep = 1;
     for (unsigned depth = 0; depth < 18; ++depth) {
         deep = operation("add", deep, 1);
