@@ -20,6 +20,10 @@ struct SessionSnapshot {
     bool inspecting = true;
     std::uint64_t protocol_generation = 0;
     std::string identity = {};
+    bool can_run_packet_handler() const {
+        return protocol && inspecting && !identity.empty()
+            && (state == ProtocolState::Configuration || (state == ProtocolState::Play && ready && encrypted));
+    }
 };
 
 }

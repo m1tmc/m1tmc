@@ -176,6 +176,66 @@ void test_packet_event_state() {
     }
 }
 
+void test_configuration_packet_handlers() {
+    boost::asio::io_context context;
+    m1tmc::PlayPacketEventSource events;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Configuration, 772, false, false};
+    session.identity = events.identity();
+    session.protocol_generation = 3;
+    unsigned sends = 0;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const string source = "protocol 772\nevent-packet packet\n"
+        "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n"
+        "store first number {\"get\":\"/payload/0\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+        m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
+            events.make_received_event({32767, {std::byte{9}}}, {772, session.state, direction})};
+        input.packet.protocol_generation = 3;
+        const auto before = runner.snapshot().run_id;
+        runner.run(7, 772, source, &input);
+        require(runner.snapshot().run_id == before + 1, "Configuration events must be executable without encrypted Play readiness.");
+        context.restart();
+        context.run();
+        const auto view = runner.snapshot();
+        require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values->at("state:state").at("value") == "configuration"
+            && view.session_values->at("state:first").at("value") == 9 && sends == 0, "Non-Play event handlers must execute real native metadata/raw access without forwarding operations.");
+        input.state = std::make_shared<m1tmc::ExperimentEventState>();
+        runner.run(7, 772, source, &input);
+        session.state = m1tmc::ProtocolState::Play;
+        ++session.protocol_generation;
+        context.restart();
+        context.run();
+        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "A state transition must prevent stale Configuration state commits.");
+        session.state = m1tmc::ProtocolState::Configuration;
+        session.protocol_generation = 3;
+        const auto accepted = runner.snapshot().run_id;
+        runner.run(7, 772, "protocol 772\nsend c2s 52 0000\n", &input);
+        require(runner.snapshot().run_id == accepted && sends == 0, "The non-Play exception must never permit transmission scripts.");
+        input.state = std::make_shared<m1tmc::ExperimentEventState>();
+        input.packet.original.context.state = m1tmc::ProtocolState::Login;
+        runner.run(7, 772, source, &input);
+        require(runner.snapshot().run_id == accepted, "A wrong-state packet must never enter a Configuration handler.");
+        session.state = m1tmc::ProtocolState::Login;
+        runner.run(7, 772, source, &input);
+        require(runner.snapshot().run_id == accepted, "Login must remain outside this observation-only execution slice.");
+        session.state = m1tmc::ProtocolState::Configuration;
+        input.packet.original.context.state = session.state;
+        input.state = std::make_shared<m1tmc::ExperimentEventState>();
+        runner.run(7, 772, source, &input);
+        runner.closed_observer()(7);
+        context.restart();
+        context.run();
+        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "Disconnect must cancel Configuration work and invalidate retained state.");
+        input.state = std::make_shared<m1tmc::ExperimentEventState>();
+        runner.run(7, 772, source, &input);
+        runner.stop();
+        context.restart();
+        context.run();
+        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && !input.state->available() && sends == 0,
+            "Stop must cancel Configuration invocations without forwarding traffic or committing state.");
+    }
+}
+
 void test_native_inputs() {
     using nlohmann::json;
     using m1tmc::evaluate_experiment_input;
@@ -1793,6 +1853,7 @@ int main() {
     test_packet_input_values();
     test_native_inputs();
     test_packet_event_state();
+    test_configuration_packet_handlers();
     test_structured_state();
     test_collection_iteration();
     test_conditional_iteration();

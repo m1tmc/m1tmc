@@ -1,5 +1,7 @@
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <atomic>
@@ -39,7 +41,19 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
     if (!checked) {
         event.decode_error = checked.error();
     }
-    event.original = {context, packet.identifier, get_play_packet_name(packet.identifier, context), move(packet.payload)};
+    auto name = get_play_packet_name(packet.identifier, context);
+    if (context.state == ProtocolState::Configuration && get_finish_configuration_identifier(context) == packet.identifier) {
+        name = "finish_configuration";
+        const auto decoded = decode_finish_configuration_packet(packet, context);
+        if (!decoded) {
+            event.decode_error = decoded.error() == ConfigurationPacketDecodeError::TrailingPacketData
+                ? PacketValidationError::TrailingPacketData : PacketValidationError::InvalidPacketData;
+        }
+    }
+    if (get_configuration_custom_payload_identifier(context) == packet.identifier) {
+        name = "custom_payload";
+    }
+    event.original = {context, packet.identifier, name, move(packet.payload)};
     return event;
 }
 

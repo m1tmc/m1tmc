@@ -3,6 +3,11 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "transport/PacketWriteQueue.hpp"
+#include "transport/ProxySession.hpp"
+#include "codec/MinecraftFrameEncoder.hpp"
+#include "codec/MinecraftCompression.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
+#include "control/ExperimentValue.hpp"
 #include <boost/asio/error.hpp>
 
 #include <chrono>
@@ -19,6 +24,24 @@
 
 using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+
+namespace m1tmc {
+
+struct ProxySessionTestAccess {
+    static void configuration(ProxySession& session, bool compressed) {
+        session.client_protocol_version = 772;
+        session.protocol_state = ProtocolState::Configuration;
+        session.protocol_generation = 3;
+        if (compressed) {
+            session.compression_threshold = 8;
+        }
+    }
+    static std::optional<std::vector<std::byte>> receive(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) {
+        return session.process_intercepted_data(bytes, direction);
+    }
+};
+
+}
 
 namespace {
 
@@ -42,6 +65,83 @@ using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
+
+void test_configuration_transport_observation() {
+    for (const bool compressed : {false, true}) {
+        boost::asio::io_context context;
+        vector<PlayPacketEvent> direct;
+        vector<PlayPacketEvent> dispatched;
+        auto dispatcher = std::make_shared<PlayPacketEventDispatcher>([&](const auto& event) { dispatched.push_back(event); });
+        const auto session = std::make_shared<m1tmc::ProxySession>(boost::asio::ip::tcp::socket(context), context,
+            m1tmc::UpstreamTarget{"unused", 25565, {}}, m1tmc::ProxyMode::AgentIntercept, dispatcher, nullptr);
+        m1tmc::ProxySessionTestAccess::configuration(*session, compressed);
+        session->set_packet_observer([&](const auto& event) { direct.push_back(event); });
+        const auto frame = [&](const MinecraftPacket& packet) {
+            const auto body = *m1tmc::encode_minecraft_packet(packet);
+            return *m1tmc::encode_minecraft_frame(compressed ? *m1tmc::encode_compressed_packet(body, 8) : body);
+        };
+        const vector<byte> payload{byte{0x42}, byte{0x19}, byte{0xff}, byte{0}, byte{5}, byte{8}, byte{2}, byte{1}, byte{3}};
+        const auto wire = frame({32767, payload});
+        const auto first = m1tmc::ProxySessionTestAccess::receive(*session, std::span(wire).first(2), PacketDirection::ClientToServer);
+        require(first && first->empty() && direct.empty(), "Partial Configuration frames must not fabricate packet observations.");
+        const auto rest = m1tmc::ProxySessionTestAccess::receive(*session, std::span(wire).subspan(2), PacketDirection::ClientToServer);
+        require(rest && *rest == wire && direct.size() == 1, "The real frame/decompression path must publish exactly once and forward unchanged bytes.");
+        const auto reverse = m1tmc::ProxySessionTestAccess::receive(*session, wire, PacketDirection::ServerToClient);
+        require(reverse && *reverse == wire && direct.size() == 2, "Both Configuration directions must use the same original observation boundary.");
+        const auto snapshot = session->snapshot(7);
+        require(!snapshot.ready && !snapshot.encrypted && snapshot.can_run_packet_handler() && !session->can_inject(),
+            "Observation eligibility must not grant Play injection readiness.");
+        require(!session->queue_injected_packet({52, {byte{0}, byte{0}}}, PacketDirection::ClientToServer)
+            && !session->arm_script_replacement({52, {byte{0}, byte{0}}}, PacketDirection::ClientToServer, 1000, {}),
+            "The actual injection and replacement APIs must reject Configuration independently of observation eligibility.");
+        for (const auto& event : direct) {
+            const auto value = m1tmc::experiment_packet_value(event);
+            require(event.origin == m1tmc::PlayPacketOrigin::Received && event.protocol_generation == 3 && event.session_id == snapshot.identity
+                && event.original.context.state == ProtocolState::Configuration && event.original.context.protocol_version == 772
+                && event.original.payload == payload && !event.original.name && !event.decode_error,
+                "Transport observations must retain the original unframed payload, state, version, provenance and session generation.");
+            require(value && value->at("state") == "configuration" && value->at("id") == 32767 && value->at("payload")[0] == 0x42
+                && value->at("decodeStatus") == "unknown" && value->at("fields").empty(), "Unknown Configuration packets must remain useful as native metadata and raw values without invented fields.");
+        }
+        require(direct[0].original.context.direction != direct[1].original.context.direction && direct[1].sequence == direct[0].sequence + 1,
+            "Packet identities must remain ordered across both directions.");
+        const PacketContext clientbound{772, ProtocolState::Configuration, PacketDirection::ServerToClient};
+        const auto custom = frame({*m1tmc::get_configuration_custom_payload_identifier(clientbound), payload});
+        const auto custom_output = m1tmc::ProxySessionTestAccess::receive(*session, custom, PacketDirection::ServerToClient);
+        require(custom_output && *custom_output == custom && direct.back().original.name == "custom_payload"
+            && m1tmc::experiment_packet_value(direct.back())->at("decodeStatus") == "unknown",
+            "Existing Configuration packet-name metadata must be reused without claiming an unavailable field schema.");
+        for (const auto direction : {PacketDirection::ServerToClient, PacketDirection::ClientToServer}) {
+            const PacketContext packet_context{772, ProtocolState::Configuration, direction};
+            const auto finish = frame({*m1tmc::get_finish_configuration_identifier(packet_context), {}});
+            const auto output = m1tmc::ProxySessionTestAccess::receive(*session, finish, direction);
+            require(output && *output == finish && direct.back().original.name == "finish_configuration"
+                && direct.back().original.context.state == ProtocolState::Configuration && direct.back().protocol_generation == 3,
+                "State-transition packets must be attributed to their original Configuration state and generation.");
+        }
+        require(session->snapshot(7).state == ProtocolState::Play && session->snapshot(7).protocol_generation == 4 && !session->can_inject(),
+            "The existing Configuration transition must advance generation without enabling unencrypted injection.");
+        dispatcher->close();
+        require(dispatched.size() == direct.size() && dispatched[0].original.payload == payload, "The actual dispatcher must retain owned Configuration events after frame buffers expire.");
+        session->stop();
+        context.poll();
+    }
+    for (const bool out_of_order : {false, true}) {
+        boost::asio::io_context context;
+        const auto session = std::make_shared<m1tmc::ProxySession>(boost::asio::ip::tcp::socket(context), context,
+            m1tmc::UpstreamTarget{"unused", 25565, {}}, m1tmc::ProxyMode::AgentIntercept, nullptr, nullptr);
+        m1tmc::ProxySessionTestAccess::configuration(*session, false);
+        vector<PlayPacketEvent> events;
+        session->set_packet_observer([&](const auto& event) { events.push_back(event); });
+        const auto direction = out_of_order ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
+        const PacketContext packet_context{772, ProtocolState::Configuration, direction};
+        const MinecraftPacket packet{*m1tmc::get_finish_configuration_identifier(packet_context), out_of_order ? vector<byte>{} : vector<byte>{byte{1}}};
+        const auto wire = *m1tmc::encode_minecraft_frame(*m1tmc::encode_minecraft_packet(packet));
+        const auto result = m1tmc::ProxySessionTestAccess::receive(*session, wire, direction);
+        require(!result && session->is_closed() && events.size() == 1 && events[0].decode_error
+            && m1tmc::experiment_packet_value(events[0])->at("decodeStatus") == "malformed", "Malformed and out-of-order Configuration completion must remain ineligible and retain the existing fatal inspection policy.");
+    }
+}
 
 void test_interception_write_receipts() {
     PlayPacketEventSource source;
@@ -299,6 +399,7 @@ void test_concurrent_publishers_and_close() {
 
 int main() {
     test_explicit_packet_provenance();
+    test_configuration_transport_observation();
     test_interception_write_receipts();
     test_write_queue_resource_limits();
     test_source_identity_order_and_outcomes();

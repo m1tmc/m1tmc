@@ -7,7 +7,6 @@
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "transport/ProxyPolicy.hpp"
 
@@ -238,11 +237,7 @@ void ProxySession::inspect_frame(const MinecraftFrame& frame, PacketDirection di
             }
             return;
         case ProtocolState::Configuration:
-            if (from_client) {
-                inspect_client_configuration_frame(frame);
-            } else {
-                inspect_server_configuration_frame(frame);
-            }
+            inspect_configuration_frame(frame, direction);
             return;
         case ProtocolState::Play:
             inspect_play_frame(frame, direction);
@@ -329,38 +324,41 @@ void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
         << "  Payload: " << ping_result->payload << '\n';
 }
 
-void ProxySession::inspect_client_configuration_frame(const MinecraftFrame& frame) {
-    const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Configuration, PacketDirection::ClientToServer};
-    const auto expected_identifier = get_finish_configuration_identifier(context);
-    const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
-
-    if (!packet_identifier) {
-        osyncstream(cout) << "Client -> server Configuration packet identifier could not be decoded.\n";
+void ProxySession::inspect_configuration_frame(const MinecraftFrame& frame, PacketDirection direction) {
+    const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Configuration, direction};
+    const bool from_server = direction == PacketDirection::ServerToClient;
+    if (from_server) {
+        observe_fingerprint(frame);
+    }
+    auto packet = decode_minecraft_packet(frame.packet_data);
+    if (!packet) {
+        osyncstream(cout) << "Configuration packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
-
-    if (!expected_identifier || *packet_identifier != *expected_identifier) {
-        return;
+    const bool finish = get_finish_configuration_identifier(context) == packet->identifier;
+    auto event = play_event_source.make_received_event(move(*packet), context);
+    const bool out_of_order = finish && (from_server ? finish_configuration_received : !finish_configuration_received);
+    if (out_of_order) {
+        event.decode_error = PacketValidationError::InvalidPacketData;
     }
-
-    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data, context);
-
-    if (!finish_configuration) {
-        osyncstream(cout) << "Client -> server Finish Configuration was malformed.\n";
+    const bool invalid = event.decode_error.has_value();
+    publish_event(move(event));
+    if (invalid) {
+        osyncstream(cout) << "Finish Configuration was malformed or out of order.\n";
         handle_inspection_failure();
         return;
     }
-
-    if (!finish_configuration_received) {
-        osyncstream(cout) << "Client sent Finish Configuration before the server requested it.\n";
-        handle_inspection_failure();
+    if (!finish) {
         return;
     }
-
-    set_protocol_state(ProtocolState::Play);
-
-    osyncstream(cout) << "Client -> server FINISH CONFIGURATION\n" << "Protocol state: Configuration -> Play\n";
+    if (from_server) {
+        finish_configuration_received = true;
+        osyncstream(cout) << "Server -> client FINISH CONFIGURATION\n";
+    } else {
+        set_protocol_state(ProtocolState::Play);
+        osyncstream(cout) << "Client -> server FINISH CONFIGURATION\nProtocol state: Configuration -> Play\n";
+    }
 }
 
 void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction) {
@@ -425,40 +423,6 @@ void ProxySession::handle_inspection_failure() {
     }
 
     disable_frame_inspection();
-}
-
-void ProxySession::inspect_server_configuration_frame(const MinecraftFrame& frame) {
-    const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Configuration, PacketDirection::ServerToClient};
-    const auto expected_identifier = get_finish_configuration_identifier(context);
-    observe_fingerprint(frame);
-    const auto packet_identifier = decode_configuration_packet_identifier(frame.packet_data);
-
-    if (!packet_identifier) {
-        osyncstream(cout) << "Server -> client Configuration packet identifier could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (!expected_identifier || *packet_identifier != *expected_identifier) {
-        return;
-    }
-
-    const auto finish_configuration = decode_finish_configuration_packet(frame.packet_data, context);
-
-    if (!finish_configuration) {
-        osyncstream(cout) << "Server -> client Finish Configuration was malformed.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (finish_configuration_received) {
-        osyncstream(cout) << "Server sent Finish Configuration more than once.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    finish_configuration_received = true;
-    osyncstream(cout) << "Server -> client FINISH CONFIGURATION\n";
 }
 
 void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {

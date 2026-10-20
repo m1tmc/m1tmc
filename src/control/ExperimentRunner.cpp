@@ -49,7 +49,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return true;
         }
         const auto current = read_session(session);
-        return current && current->ready && current->encrypted && current->state == ProtocolState::Play && current->protocol == binding->protocol
+        const bool ready = current && (event_state ? current->can_run_packet_handler() && current->state == binding->state
+            : current->ready && current->encrypted && current->state == ProtocolState::Play);
+        return ready && current->protocol == binding->protocol
             && current->number == binding->number && current->identity == binding->identity && current->protocol_generation == binding->protocol_generation;
     }
 
@@ -935,11 +937,12 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     if (calls || inputs || event) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
-        if (!binding || binding->number != session || !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play || binding->protocol != protocol_version) {
+        if (!binding || binding->number != session || binding->protocol != protocol_version
+            || (event ? !binding->can_run_packet_handler() : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
             if (event && event->state) {
                 event->state->invalidate();
             }
-            return "Typed workflows require a current ready encrypted Play session reader.";
+            return "Typed workflows require a current eligible session reader; non-Play execution supports Configuration packet handlers only.";
         }
     }
     nlohmann::json packet;
@@ -952,13 +955,13 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty() || observed.origin != PlayPacketOrigin::Received || observed.injected || observed.delivery
             || observed.interception || observed.decode_error || observed.replay_of || observed.draft_id || !observed.sequence || observed.dropped_events_before
             || observed.session_id != binding->identity || observed.protocol_generation != binding->protocol_generation
-            || observed.original.context.protocol_version != protocol_version || observed.original.context.state != ProtocolState::Play
+            || observed.original.context.protocol_version != protocol_version || observed.original.context.state != binding->state
             || (observed.original.context.direction != PacketDirection::ClientToServer && observed.original.context.direction != PacketDirection::ServerToClient)) {
             return "Packet event input is stale, incomplete or not an eligible original observation.";
         }
         auto& retained = *event->state;
         if (retained.binding && (retained.binding->identity != binding->identity || retained.binding->number != session
-            || retained.binding->protocol_generation != binding->protocol_generation || retained.binding->protocol != protocol_version || retained.source != source)) {
+            || retained.binding->protocol_generation != binding->protocol_generation || retained.binding->state != binding->state || retained.binding->protocol != protocol_version || retained.source != source)) {
             retained.invalidate();
             return "Packet event state belongs to another session, generation or reviewed source.";
         }

@@ -77,6 +77,7 @@ public:
     void set_fingerprint_collector(std::shared_ptr<FingerprintCollector> collector, std::uint64_t session);
 
 private:
+    friend struct ProxySessionTestAccess;
     enum class InterceptionRelease {
         Forward,
         Drop,
@@ -124,14 +125,13 @@ private:
     void inspect_encryption_response(const MinecraftFrame& frame);
     void enable_agent_encryption(const EncryptionResponsePacket& response);
     void inspect_login_acknowledged(const MinecraftFrame& frame);
-    void inspect_client_configuration_frame(const MinecraftFrame& frame);
+    void inspect_configuration_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
     bool inspect_play_state_change(const MinecraftPacket& packet, const PacketContext& context);
     void inspect_server_status_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
     void inspect_encryption_request(const MinecraftFrame& frame);
     void inspect_set_compression(const MinecraftFrame& frame);
-    void inspect_server_configuration_frame(const MinecraftFrame& frame);
     std::optional<std::vector<std::byte>> process_intercepted_data(std::span<const std::byte> plaintext_data, PacketDirection direction);
     std::optional<std::vector<std::byte>> process_agent_encrypted_data(std::span<const std::byte> encrypted_data, PacketDirection direction);
 
