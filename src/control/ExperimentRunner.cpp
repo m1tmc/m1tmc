@@ -2,6 +2,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "control/ExperimentFlow.hpp"
 #include "control/ExperimentValue.hpp"
+#include "capture/CaptureReader.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
 #ifdef M1TMC_HAS_JAVASCRIPT
@@ -723,6 +724,18 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
         if (next_step == script.steps.size()) {
+            if (recorded) {
+                ExperimentInputs values;
+                for (const auto& [key, value] : inputs) {
+                    if (key.starts_with("state:")) {
+                        values.emplace(key, value);
+                    }
+                }
+                for (const auto& [key, value] : variables) {
+                    values.emplace("value:" + key, value);
+                }
+                result_values = std::make_shared<const ExperimentInputs>(std::move(values));
+            }
             if (event_state) {
                 ExperimentInputs values;
                 for (const auto& [key, value] : inputs) {
@@ -740,7 +753,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             phase = Phase::Completed;
             cancel_javascript();
             status = "completed";
-            emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " forwarding decisions staged. Minecraft acceptance is not confirmed.");
+            emit(recorded ? "Offline packet calculation completed; no network actions."
+                : "Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " forwarding decisions staged. Minecraft acceptance is not confirmed.");
             return;
         }
         source_step = next_step + 1;
@@ -813,6 +827,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         pending_javascript = {};
 #endif
         variables.clear();
+        result_values.reset();
         clear_inputs();
         event_state = std::move(retained);
         if (event_state) {
@@ -887,6 +902,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentVariables variables;
     ExperimentInputs inputs;
     std::shared_ptr<ExperimentEventState> event_state;
+    bool recorded = false;
+    std::shared_ptr<const ExperimentInputs> result_values;
     std::vector<Loop> loops;
     size_t executed_steps = 0;
     size_t failure_line = 0;
@@ -1012,6 +1029,9 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             return "Packet event input is stale, incomplete or not an eligible original observation.";
         }
         auto& retained = *event->state;
+        if (!retained.recorded_binding.is_null()) {
+            return "Offline state cannot be used for live execution.";
+        }
         if (retained.binding && (retained.binding->identity != binding->identity || retained.binding->number != session
             || retained.binding->protocol_generation != binding->protocol_generation || retained.binding->state != binding->state || retained.binding->protocol != protocol_version || retained.source != source)) {
             retained.invalidate();
@@ -1056,8 +1076,97 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     state->permission = move(permission);
     state->binding = binding;
+    state->recorded = false;
     state->start(session, *script, event ? event->state : nullptr, std::move(packet));
     return "Script started for session " + to_string(session) + ". Stop cancels future steps.";
+}
+
+expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScript& script) {
+    if (script.event_input.empty()) {
+        return unexpected("Offline testing requires a Packet event workflow.");
+    }
+    for (const auto& step : script.steps) {
+        if (step.action != ExperimentAction::Let && step.action != ExperimentAction::Store && step.action != ExperimentAction::If
+            && step.action != ExperimentAction::Else && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach
+            && step.action != ExperimentAction::While && step.action != ExperimentAction::EndWhile) {
+            return unexpected("Offline replay supports native values, state, conditions and loops only; unsupported action at line " + to_string(step.line) + ". Nothing executed.");
+        }
+    }
+    return {};
+}
+
+expected<void, string> ExperimentRunner::run_recorded(string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained) {
+    if (state->active()) {
+        return unexpected("A calculation is already running.");
+    }
+    if (!retained || !retained->available() || retained->binding) {
+        return unexpected("Offline replay requires its own valid retained-state lifetime.");
+    }
+    const ExperimentScript* script = nullptr;
+    std::optional<ExperimentScript> parsed;
+    if (retained->program && retained->source == source) {
+        script = &*retained->program;
+    } else {
+        auto checked = parse_experiment_script(source);
+        if (!checked) {
+            return unexpected(checked.error());
+        }
+        parsed = std::move(*checked);
+        script = &*parsed;
+    }
+    if (script->event_input.empty() || script->protocol_version != record.context.protocol_version) {
+        return unexpected("Offline replay requires a Packet event workflow with the recorded protocol version.");
+    }
+    if (const auto supported = validate_recorded(*script); !supported) {
+        return supported;
+    }
+    auto packet = experiment_packet_value(record);
+    if (!packet) {
+        retained->invalidate();
+        return unexpected(packet.error());
+    }
+    if (packet->at("decodeStatus") == "malformed") {
+        retained->invalidate();
+        return unexpected("Recorded payload is malformed; calculation rejected.");
+    }
+    if (packet->contains("droppedEventsBefore") && packet->at("droppedEventsBefore") != "0") {
+        retained->invalidate();
+        return unexpected("Recorded event loss prevents reliable retained-state calculations.");
+    }
+    nlohmann::json binding{{"session", record.session}, {"protocol", record.context.protocol_version}};
+    if (packet->contains("protocolGeneration")) {
+        binding["generation"] = packet->at("protocolGeneration");
+    }
+    if ((!retained->recorded_binding.is_null() && retained->recorded_binding != binding) || (!retained->source.empty() && retained->source != source)) {
+        retained->invalidate();
+        return unexpected("Offline state belongs to another recorded session, generation, protocol or source.");
+    }
+    if (record.sequence <= retained->recorded_sequence) {
+        retained->invalidate();
+        return unexpected("Offline observations must retain increasing recorded sequence order within each session.");
+    }
+    size_t bytes = packet->dump().size();
+    if (retained->values) {
+        for (const auto& [key, value] : *retained->values) {
+            bytes += value.dump().size();
+        }
+    }
+    if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES) {
+        retained->invalidate();
+        return unexpected("Offline packet and retained values exceed the shared 1 MiB input budget.");
+    }
+    retained->recorded_binding = std::move(binding);
+    retained->recorded_sequence = record.sequence;
+    retained->source = source;
+    if (parsed) {
+        retained->program = std::move(*parsed);
+        script = &*retained->program;
+    }
+    state->binding.reset();
+    state->permission.reset();
+    state->recorded = true;
+    state->start(0, *script, std::move(retained), std::move(*packet));
+    return {};
 }
 
 string ExperimentRunner::stop() {
@@ -1090,6 +1199,7 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.source_line = state->current_line;
     result.queued = state->queued;
     result.replaced = state->replaced;
+    result.result_values = state->result_values;
     result.message = state->status;
     bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket || state->phase == ExperimentPhase::AwaitingReplacement || state->waiting_for_delay;
 #ifdef M1TMC_HAS_JAVASCRIPT

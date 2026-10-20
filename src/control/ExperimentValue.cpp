@@ -1,5 +1,6 @@
 #include "control/ExperimentValue.hpp"
 #include "control/ExperimentScript.hpp"
+#include "capture/CaptureReader.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 
@@ -413,6 +414,56 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
             }
         };
         collect(collect, decoded.fields, {});
+    }
+    return result;
+}
+
+expected<nlohmann::json, string> experiment_packet_value(const CaptureRecord& record) {
+    if (record.event != "play_packet_processed" || !record.original) {
+        return unexpected("Offline inputs require original processed packet observations, not injection or delivery records.");
+    }
+    if (!record.original->payload) {
+        return unexpected(record.context.state == ProtocolState::Login ? "Login payload unavailable: sensitive bytes were excluded from this capture."
+            : "Original payload unavailable in this capture; missing bytes cannot be replayed.");
+    }
+    if (record.original->payload->size() > MAXIMUM_CAPTURE_PAYLOAD_BYTES || record.original->payload_size != record.original->payload->size()
+        || record.session.empty() || record.sequence == 0) {
+        return unexpected("Recorded packet has an invalid identity or exceeds its 64 KiB payload limit.");
+    }
+    PlayPacketEvent event;
+    event.session_id = record.session;
+    event.sequence = record.sequence;
+    event.original = {record.context, record.original->identifier, {}, *record.original->payload};
+    const auto original = record.fields.find("original");
+    if (original != record.fields.end() && original->contains("name") && (*original)["name"].is_string()) {
+        if ((*original)["name"].get_ref<const string&>().size() > 256) {
+            return unexpected("Recorded packet name exceeds the 256-byte observation limit.");
+        }
+        event.original.name = (*original)["name"].get_ref<const string&>();
+    }
+    auto result = experiment_packet_value(event);
+    if (!result) {
+        return result;
+    }
+    result->erase("origin");
+    result->erase("protocolGeneration");
+    const std::pair<const char*, const char*> metadata[]{
+        {"timestamp_unix_us", "timestampUnixUs"}, {"elapsed_us", "elapsedUs"},
+        {"dropped_events_before", "droppedEventsBefore"}, {"protocol_generation", "protocolGeneration"}
+    };
+    for (const auto& [saved, input] : metadata) {
+        const auto value = record.fields.find(saved);
+        if (value != record.fields.end() && value->is_number_integer() && (value->is_number_unsigned() || value->get<std::int64_t>() >= 0)) {
+            (*result)[input] = std::to_string(value->get<std::uint64_t>());
+        } else if (value != record.fields.end()) {
+            return unexpected("Recorded packet has invalid numeric metadata.");
+        } else {
+            result->erase(input);
+        }
+    }
+    if (record.fields.contains("decode_error") && !record.fields["decode_error"].is_null()) {
+        (*result)["decodeStatus"] = "malformed";
+        (*result)["fields"] = nlohmann::json::object();
     }
     return result;
 }

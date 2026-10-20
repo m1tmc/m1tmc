@@ -36,6 +36,8 @@ private:
     std::optional<SessionSnapshot> binding;
     std::string source;
     std::shared_ptr<const ExperimentInputs> values;
+    nlohmann::json recorded_binding;
+    std::uint64_t recorded_sequence = 0;
 };
 
 struct ExperimentEventInvocation {
@@ -61,6 +63,7 @@ struct ExperimentSnapshot {
     std::size_t source_step = 0;
     std::vector<ExperimentStepState> step_states;
     std::shared_ptr<const ExperimentInputs> session_values;
+    std::shared_ptr<const ExperimentInputs> result_values;
     std::size_t active_source_line = 0;
     std::size_t failure_source_line = 0;
     bool active() const {
@@ -82,6 +85,8 @@ public:
     std::string status() const;
     ExperimentSnapshot snapshot() const;
     std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ReplacementPermission permission = {});
+    std::expected<void, std::string> run_recorded(std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained);
+    static std::expected<void, std::string> validate_recorded(const ExperimentScript& script);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
     std::function<void(std::uint64_t)> closed_observer();
 

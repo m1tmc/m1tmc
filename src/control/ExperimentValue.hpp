@@ -12,6 +12,8 @@
 
 namespace m1tmc {
 
+struct CaptureRecord;
+
 inline constexpr std::size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
 inline constexpr std::size_t MAXIMUM_NATIVE_BYTE_VALUE_BYTES = 4 * 1024;
 
@@ -25,6 +27,7 @@ bool experiment_input_matches(const nlohmann::json& value, std::string_view type
 std::expected<std::string, std::string> experiment_collection_type(std::string_view operation, std::string_view input_type, std::string_view value_type);
 std::expected<nlohmann::json, std::string> experiment_input_placeholder(std::string_view type);
 std::expected<nlohmann::json, std::string> experiment_packet_value(const PlayPacketEvent& event);
+std::expected<nlohmann::json, std::string> experiment_packet_value(const CaptureRecord& record);
 
 bool experiment_operation_unary(std::string_view operation);
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);

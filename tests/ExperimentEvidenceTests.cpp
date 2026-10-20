@@ -1,5 +1,8 @@
 #include "TestSupport.hpp"
 #include "control/ExperimentRunner.hpp"
+#include "capture/CaptureReader.hpp"
+#include "capture/PlayPacketCaptureSerializer.hpp"
+#include "events/PlayPacketEventSource.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -83,6 +86,102 @@ void test_failed_condition() {
     require(failed.step_states.front() == ExperimentStepState::Entered && std::all_of(failed.step_states.begin() + 1, failed.step_states.end(), [](auto state) { return state == ExperimentStepState::Pending; }), "An unresolved condition must not claim either arm was skipped or entered.");
 }
 
+void test_recorded_inputs() {
+    using m1tmc::ExperimentEventState;
+    using m1tmc::ProtocolState;
+    m1tmc::PlayPacketEventSource events;
+    auto event = events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, ProtocolState::Play, PacketDirection::ClientToServer});
+    auto record = m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(event, m1tmc::CapturePayloadMode::Full));
+    require(record.has_value(), "Offline tests must use real capture serialization and parsing.");
+    const auto packet = m1tmc::experiment_packet_value(*record);
+    require(packet && packet->at("fields").at("slotId") == 5 && packet->at("sessionId") == event.session_id
+        && packet->at("timestampUnixUs") == std::to_string(event.timestamp_unix_us) && !packet->contains("protocolGeneration") && !packet->contains("origin"),
+        "Recorded values must preserve fields, bytes and timestamps without inventing unrecorded generation or provenance.");
+    const std::string source = "protocol 772\nevent-packet packet\ninitialize-state total number 0\n"
+        "store total number {\"operation\":\"add\",\"inputs\":[{\"state\":\"total\",\"type\":\"number\"},{\"get\":\"/fields/slotId\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}]}\n"
+        "store raw number {\"get\":\"/payload/1\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    boost::asio::io_context context;
+    unsigned network_actions = 0;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, std::string> { return ++network_actions; }, {});
+    auto retained = std::make_shared<ExperimentEventState>();
+    require(runner.run_recorded(source, *record, retained).has_value(), "A recorded packet must run without a session reader or synthetic network session.");
+    context.run();
+    require(runner.snapshot().phase == ExperimentPhase::Completed && runner.snapshot().session == 0
+        && runner.snapshot().result_values->at("state:total").at("value") == 5, "Native field calculations must produce actual isolated offline results.");
+    event.sequence = 2;
+    event.original.payload[1] = std::byte{3};
+    record = m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(event, m1tmc::CapturePayloadMode::Full));
+    require(runner.run_recorded(source, *record, retained).has_value(), "An ordered second observation must reuse its recorded-session state.");
+    context.restart();
+    context.run();
+    require(runner.snapshot().result_values->at("state:total").at("value") == 8 && runner.snapshot().result_values->at("state:raw").at("value") == 3,
+        "Ordered packets must use incoming decoded fields and exact raw bytes with committed retained values.");
+    require(!runner.run_recorded(source, *record, retained) && !retained->available(), "Repeated or reordered records must invalidate their retained-state lifetime.");
+    retained = std::make_shared<ExperimentEventState>();
+    require(runner.run_recorded(source, *record, retained).has_value(), "A new replay must initialize independent state.");
+    context.restart();
+    context.run();
+    require(runner.snapshot().result_values->at("state:total").at("value") == 3, "State must not leak from a previous replay.");
+    auto other = *record;
+    other.session = "another-recorded-session";
+    other.sequence = 3;
+    require(!runner.run_recorded(source, other, retained) && !retained->available(), "Retained state cannot cross recorded sessions.");
+    auto generation = *record;
+    generation.fields["protocol_generation"] = std::uint64_t{2};
+    retained = std::make_shared<ExperimentEventState>();
+    require(runner.run_recorded(source, generation, retained).has_value(), "Known recorded generations must be usable without live readiness.");
+    context.restart();
+    context.run();
+    generation.sequence = 3;
+    generation.fields["protocol_generation"] = std::uint64_t{3};
+    require(!runner.run_recorded(source, generation, retained), "Recorded generation changes must not reuse old state.");
+    const auto previous = runner.snapshot().run_id;
+    for (const auto& action : {"wait 1\n", "send c2s 52 0000\n", "await c2s 52 1\n"}) {
+        require(!runner.run_recorded(source + action, *record, std::make_shared<ExperimentEventState>()) && runner.snapshot().run_id == previous,
+            "Live-only actions must be rejected before any part of the offline workflow executes.");
+    }
+    auto unknown = *record;
+    unknown.original->identifier = 32767;
+    const std::string raw = "protocol 772\nevent-packet packet\nstore first number {\"get\":\"/payload/0\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    require(runner.run_recorded(raw, unknown, std::make_shared<ExperimentEventState>()).has_value(), "Unknown packets must retain raw-byte computation.");
+    context.restart();
+    context.run();
+    require(runner.snapshot().result_values->at("state:first").at("value") == 0, "Unknown raw bytes must come from the actual recorded payload.");
+    auto status = events.make_received_event({1, {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{5}}}, {772, ProtocolState::Status, PacketDirection::ServerToClient});
+    const auto status_record = m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(status, m1tmc::CapturePayloadMode::Full));
+    const auto status_value = m1tmc::experiment_packet_value(*status_record);
+    require(status_value && status_value->at("direction") == "s2c" && status_value->at("state") == "status" && status_value->at("fields").at("payload") == 5,
+        "Non-Play recorded inputs must preserve direction, state and existing structured fields without Play readiness.");
+    require(runner.run_recorded(raw, *status_record, std::make_shared<ExperimentEventState>()).has_value(), "A native observer must consume non-Play records offline.");
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == ExperimentPhase::Completed, "Non-Play offline calculations must use the same execution path.");
+    event.original.context.state = ProtocolState::Login;
+    const auto login = m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(event, m1tmc::CapturePayloadMode::Metadata));
+    const auto redacted = runner.run_recorded(raw, *login, std::make_shared<ExperimentEventState>());
+    require(!redacted && redacted.error().find("Login payload unavailable") != std::string::npos, "Login-redacted bytes must never become an empty or reconstructed payload.");
+    auto malformed = *record;
+    malformed.original->payload->pop_back();
+    malformed.original->payload_size = 1;
+    require(!runner.run_recorded(source, malformed, std::make_shared<ExperimentEventState>()), "Malformed known layouts must fail before calculation.");
+    retained = std::make_shared<ExperimentEventState>();
+    require(runner.run_recorded(source, *record, retained).has_value(), "Cancellation needs an accepted native invocation.");
+    context.restart();
+    context.poll_one();
+    runner.stop();
+    context.run();
+    require(runner.snapshot().phase == ExperimentPhase::Stopped && !runner.snapshot().result_values && !retained->available(), "Stop must cancel offline work and prevent stale result/state commits.");
+    const std::string limited = "protocol 772\nbudget 2\nevent-packet packet\nwhile-input 10 true\nstore value number 1\nendwhile\n";
+    const auto over_budget = runner.run_recorded(limited, *record, std::make_shared<ExperimentEventState>());
+    require(!over_budget && over_budget.error().find("budget") != std::string::npos, "Offline loops must preserve conservative compile-time budget checks.");
+    const auto loop = runner.run_recorded("protocol 772\nevent-packet packet\nstore item number 0\nwhile-input 3 true\nstore item number 1\nendwhile\n", *record, std::make_shared<ExperimentEventState>());
+    require(loop.has_value(), "A bounded offline native loop must use the existing runner.");
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == ExperimentPhase::Failed && !runner.snapshot().result_values && network_actions == 0,
+        "Existing execution budgets must bound offline loops without invoking network actions.");
+}
+
 }
 
 int main() {
@@ -91,6 +190,7 @@ int main() {
         test_branch_stop(false);
         test_branch_stop(true);
         test_failed_condition();
+        test_recorded_inputs();
         std::puts("PASS: entered and skipped branch evidence, repeated occurrences, stop and reset");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
