@@ -60,7 +60,8 @@ void test_all_protocols() {
             if (entry.context.state != ProtocolState::Play) {
                 require(!packet, "Catalog browsing must not enable non-Play injection.");
                 const auto preview = m1tmc::make_packet_preview(entry);
-                const bool supported = entry.context.state == ProtocolState::Handshake || entry.context.state == ProtocolState::Status || entry.name == "set_compression";
+                const bool supported = entry.context.state == ProtocolState::Handshake || entry.context.state == ProtocolState::Status || entry.name == "set_compression"
+                    || (entry.context.state == ProtocolState::Configuration && entry.name == "custom_payload");
                 require(preview.has_value() == supported, "Read-only previews must cover exactly the supported non-Play layouts.");
                 if (preview) {
                     require(decode_packet_structure(*preview, entry.context).status == StructuredDecodeStatus::Complete, "Every inspection preview must satisfy the real decoder without enabling injection templates.");

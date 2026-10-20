@@ -478,7 +478,8 @@ private:
     }
 
     void read_sized_field(PacketField& field, string_view kind, const json& parameters, Symbols& symbols, size_t depth) {
-        const auto count = read_count(field, parameters, symbols, depth);
+        const bool remaining_bytes = kind == "buffer" && parameters.value("rest", false);
+        const auto count = remaining_bytes ? optional<size_t>{bytes.size() - position} : read_count(field, parameters, symbols, depth);
         if (!count || stopped) {
             return;
         }
@@ -957,6 +958,11 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
                 }
             }
         }
+    } else if (get_configuration_custom_payload_identifier(context) == packet.identifier) {
+        static const auto custom_payload = json::parse(R"(["container",[
+            {"name":"channel","type":["pstring",{"countType":"varint"}]},
+            {"name":"data","type":["buffer",{"rest":true}]}]])");
+        layout = &custom_payload;
     } else if (get_protocol_definition(context.protocol_version)
         && (context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient)) {
         static const auto handshake = json::parse(R"(["container",[

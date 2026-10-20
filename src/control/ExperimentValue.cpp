@@ -234,6 +234,16 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
 }
 
 expected<nlohmann::json, string> packet_scalar(const MinecraftPacket& packet, const PacketField& field) {
+    if (field.type == "buffer" && field.children.empty()) {
+        if (field.offset > packet.payload.size() || field.length > packet.payload.size() - field.offset) {
+            return unexpected("Invalid byte field range.");
+        }
+        auto value = nlohmann::json::array();
+        for (size_t index = field.offset; index < field.offset + field.length; ++index) {
+            value.push_back(std::to_integer<unsigned>(packet.payload[index]));
+        }
+        return value;
+    }
     if (!field.encoding) {
         return unexpected("Field has no supported scalar encoding.");
     }

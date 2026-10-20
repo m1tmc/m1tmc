@@ -780,6 +780,27 @@ void test_packet_input_values() {
     const auto invalid_threshold = experiment_packet_value(source.make_received_event({3, {std::byte{0x80}}}, login));
     require(invalid_threshold && invalid_threshold->at("decodeStatus") == "malformed" && invalid_threshold->at("fields").empty()
         && invalid_threshold->at("payload").at(0) == 128, "Malformed Login layouts must preserve raw bytes without exposing any fields.");
+    const m1tmc::PacketContext configuration{772, m1tmc::ProtocolState::Configuration, PacketDirection::ServerToClient};
+    auto custom_payload = m1tmc::test::encode_minecraft_string("minecraft:brand");
+    const auto data_offset = custom_payload.size();
+    custom_payload.insert(custom_payload.end(), {std::byte{0}, std::byte{255}, std::byte{128}, std::byte{7}});
+    auto custom_event = source.make_received_event({*m1tmc::get_configuration_custom_payload_identifier(configuration), custom_payload}, configuration);
+    custom_event.protocol_generation = 9;
+    const auto custom = experiment_packet_value(custom_event);
+    require(custom && custom->at("decodeStatus") == "complete" && custom->at("fields").at("channel") == "minecraft:brand"
+        && custom->at("fields").at("data") == json::array({0, 255, 128, 7}) && custom->at("payload").at(data_offset + 1) == 255
+        && custom->at("state") == "configuration" && custom->at("direction") == "s2c" && custom->at("protocolVersion") == 772
+        && custom->at("protocolGeneration") == "9" && custom->at("sessionId") == source.identity(),
+        "Configuration values must expose the exact opaque body, channel and original metadata without invoking Play plugin decoders.");
+    custom_event.original.payload.assign(custom_payload.size(), std::byte{42});
+    require(custom->at("fields").at("data").at(1) == 255 && custom->at("payload").at(data_offset + 1) == 255,
+        "Retained fields and raw bytes must own their data independently of the event buffer.");
+    custom_payload.resize(data_offset);
+    const auto empty_custom = experiment_packet_value(source.make_received_event({1, custom_payload}, configuration));
+    require(empty_custom && empty_custom->at("fields").at("data") == json::array(), "Empty Configuration bodies must remain typed bytes.");
+    const auto invalid_custom = experiment_packet_value(source.make_received_event({1, {std::byte{2}, std::byte{0xc0}, std::byte{0x80}}}, configuration));
+    require(invalid_custom && invalid_custom->at("decodeStatus") == "malformed" && invalid_custom->at("fields").empty()
+        && invalid_custom->at("payload") == json::array({2, 192, 128}), "Malformed Configuration input must preserve raw access without false-positive fields.");
     const auto read_source = read.dump();
     require(!parse_experiment_script("let-input n " + read_source + "\nawait-packet first c2s 52 100\nsend c2s 52 0000"), "Reads before their named Await must fail preflight.");
     require(!parse_experiment_script("if 1 == 1\nawait-packet first c2s 52 100\nendif\nsend c2s 52 0000"), "Unsupported conditional packet declarations must fail before any execution.");

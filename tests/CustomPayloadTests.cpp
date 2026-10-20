@@ -120,6 +120,52 @@ void test_opaque_and_contexts() {
     }
 }
 
+void test_configuration_envelope() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const PacketContext context{definition.version, ProtocolState::Configuration, PacketDirection::ServerToClient};
+        const auto identifier = m1tmc::get_configuration_custom_payload_identifier(context);
+        if (!identifier) {
+            require(decode_packet_structure({0, {}}, context).status == StructuredDecodeStatus::Unknown,
+                "Versions without a Configuration custom payload definition must not borrow another layout.");
+            continue;
+        }
+        for (const auto& channel : {string("example:opaque"), string("minecraft:brand"), string(130, 'x')}) {
+            vector<byte> payload;
+            text(payload, channel);
+            const auto offset = payload.size();
+            payload.insert(payload.end(), {byte{0}, byte{255}, byte{0x80}, byte{7}});
+            const MinecraftPacket original{*identifier, payload};
+            const auto decoded = decode_packet_structure(original, context);
+            require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == payload.size() && decoded.fields.size() == 2,
+                "Configuration envelopes must decode completely without interpreting plugin bytes, including brand data.");
+            require(decoded.fields[0].name == "channel" && decoded.fields[0].encoding->kind == "string"
+                && decoded.fields[1].name == "data" && decoded.fields[1].offset == offset && decoded.fields[1].length == 4
+                && decoded.fields[1].children.empty() && !decoded.fields[1].encoding,
+                "Opaque data must start immediately after the observed channel prefix and remain read-only.");
+            require(original.payload == payload, "Inspection must preserve the original payload.");
+            require(!edit_packet_field(original, context, "data=1"), "Adding byte inspection must not enable opaque-field editing.");
+            for (size_t size = 0; size < offset; ++size) {
+                const MinecraftPacket truncated{*identifier, vector<byte>(payload.begin(), payload.begin() + size)};
+                require(decode_packet_structure(truncated, context).status == StructuredDecodeStatus::Malformed,
+                    "Truncated channel lengths and identifiers must never be accepted as opaque data.");
+            }
+            const auto empty = decode_packet_structure({*identifier, vector<byte>(payload.begin(), payload.begin() + offset)}, context);
+            require(empty.status == StructuredDecodeStatus::Complete && empty.fields.at(1).length == 0, "An empty data body must remain a valid byte value.");
+            require(decode_packet_structure(original, {definition.version, ProtocolState::Configuration, PacketDirection::ClientToServer}).status == StructuredDecodeStatus::Unknown,
+                "The registered S2C ID must not be reused for C2S decoding.");
+        }
+        for (const auto& malformed : {vector<byte>{byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}},
+                vector<byte>{byte{2}, byte{0xc0}, byte{0x80}}, vector<byte>{byte{1}, byte{0xff}}}) {
+            require(decode_packet_structure({*identifier, malformed}, context).status == StructuredDecodeStatus::Malformed,
+                "Negative lengths and invalid UTF-8 must never produce valid envelopes.");
+        }
+        require(decode_packet_structure({*identifier, {byte{0}}}, context, {.nodes = 0}).status == StructuredDecodeStatus::Partial,
+            "Configuration field reads must retain the shared inspection budget.");
+    }
+    require(decode_packet_structure({1, {byte{0}}}, {999999, ProtocolState::Configuration, PacketDirection::ServerToClient}).status == StructuredDecodeStatus::Unknown,
+        "Unregistered versions must not acquire a Configuration layout.");
+}
+
 void test_legacy_brand_edits_rebuild_outer_lengths() {
     const auto legacy_packet = [](PacketDirection direction, string_view value) {
         auto payload = m1tmc::test::encode_minecraft_string("MC|Brand");
@@ -150,5 +196,6 @@ void test_legacy_brand_edits_rebuild_outer_lengths() {
 int main() {
     test_known_channels();
     test_opaque_and_contexts();
+    test_configuration_envelope();
     test_legacy_brand_edits_rebuild_outer_lengths();
 }

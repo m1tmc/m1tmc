@@ -221,7 +221,7 @@ vector<PacketCatalogEntry> packet_catalog(int32_t protocol) {
         add(ProtocolState::Login, s2c, *definition->login.set_compression, "set_compression", {"threshold: VarInt"});
     }
     if (definition->configuration_custom_payload) {
-        add(ProtocolState::Configuration, s2c, *definition->configuration_custom_payload, "custom_payload", {"channel: String", "data: Channel-specific bytes"});
+        add(ProtocolState::Configuration, s2c, *definition->configuration_custom_payload, "custom_payload", {"channel: String", "data: Opaque bytes"});
     }
     if (definition->finish_configuration) {
         add(ProtocolState::Configuration, c2s, *definition->finish_configuration, "finish_configuration", {"Empty payload"});
@@ -285,6 +285,13 @@ expected<MinecraftPacket, string> make_packet_preview(const PacketCatalogEntry& 
         }
     } else if (entry.context.state == ProtocolState::Login && entry.name == "set_compression") {
         packet.payload = {byte{0}};
+    } else if (get_configuration_custom_payload_identifier(entry.context) == entry.identifier) {
+        const string channel = "example:opaque";
+        packet.payload.push_back(static_cast<byte>(channel.size()));
+        for (const auto character : channel) {
+            packet.payload.push_back(static_cast<byte>(character));
+        }
+        packet.payload.insert(packet.payload.end(), {byte{0}, byte{255}});
     } else {
         return unexpected("No safe bundled inspection preview for this layout.");
     }

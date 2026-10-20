@@ -271,11 +271,16 @@ void test_configuration_transport_observation() {
         require(direct[0].original.context.direction != direct[1].original.context.direction && direct[1].sequence == direct[0].sequence + 1,
             "Packet identities must remain ordered across both directions.");
         const PacketContext clientbound{772, ProtocolState::Configuration, PacketDirection::ServerToClient};
-        const auto custom = frame({*m1tmc::get_configuration_custom_payload_identifier(clientbound), payload});
+        auto custom_payload = m1tmc::test::encode_minecraft_string("example:opaque");
+        custom_payload.insert(custom_payload.end(), payload.begin(), payload.end());
+        const auto custom = frame({*m1tmc::get_configuration_custom_payload_identifier(clientbound), custom_payload});
         const auto custom_output = m1tmc::ProxySessionTestAccess::receive(*session, custom, PacketDirection::ServerToClient);
+        const auto custom_value = m1tmc::experiment_packet_value(direct.back());
         require(custom_output && *custom_output == custom && direct.back().original.name == "custom_payload"
-            && m1tmc::experiment_packet_value(direct.back())->at("decodeStatus") == "unknown",
-            "Existing Configuration packet-name metadata must be reused without claiming an unavailable field schema.");
+            && custom_value && custom_value->at("decodeStatus") == "complete" && custom_value->at("fields").at("channel") == "example:opaque"
+            && custom_value->at("fields").at("data") == nlohmann::json::array({66, 25, 255, 0, 5, 8, 2, 1, 3})
+            && custom_value->at("payload").size() == custom_payload.size(),
+            "Plain and compressed Configuration frames must expose the exact channel and opaque data while forwarding unchanged.");
         for (const auto direction : {PacketDirection::ServerToClient, PacketDirection::ClientToServer}) {
             const PacketContext packet_context{772, ProtocolState::Configuration, direction};
             const auto finish = frame({*m1tmc::get_finish_configuration_identifier(packet_context), {}});
