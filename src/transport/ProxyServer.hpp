@@ -71,11 +71,15 @@ public:
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = {});
     std::expected<void, std::string> script_replace(std::uint64_t number, const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission = {});
     void cancel_script_replacement(std::uint64_t number);
+    std::expected<std::uint64_t, std::string> arm_interception_rule(const SessionSnapshot& binding, const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementPermission permission);
+    void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
+    std::vector<PacketReplacementSnapshot> interception_rules(std::uint64_t number);
 
 private:
     static constexpr std::size_t MAXIMUM_ACTIVE_SESSIONS = 64;
     using SessionMap = std::map<std::uint64_t, std::shared_ptr<ProxySession>>;
     std::shared_ptr<ProxySession> active_session(std::uint64_t number) const;
+    std::shared_ptr<ProxySession> active_session(const SessionSnapshot& binding) const;
     void accept_client();
     void handle_client_accept(boost::asio::ip::tcp::socket client, const boost::system::error_code& error);
     void observe_session(std::uint64_t number, const std::shared_ptr<ProxySession>& session);

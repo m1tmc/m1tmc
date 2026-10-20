@@ -1454,7 +1454,7 @@ void test_packet_replacement() {
         const std::vector<std::byte> false_frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{2}};
         for (const auto elapsed : {1, 50, 99}) {
             const auto ignored = rule.offer({52, event.original.payload}, context, 25, false_frame, {}, now + std::chrono::milliseconds(elapsed), &event);
-            require(ignored.frame == false_frame && !ignored.completion && rule.active(), "Repeated false predicates must leave the original deadline running.");
+            require(ignored.frame == false_frame && !ignored.selected && !ignored.completion && rule.active(), "Repeated false predicates must leave the original deadline running.");
         }
         event.original.payload = {std::byte{0}, std::byte{3}};
         const auto expired = rule.offer({52, event.original.payload}, context, 26, matched_frame, {}, now + std::chrono::milliseconds(100), &event);
@@ -1519,7 +1519,7 @@ void test_packet_replacement() {
     event.original.payload = {std::byte{0}, std::byte{8}};
     const std::vector<std::byte> slot_eight{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{8}};
     const auto invalid_value = rule.offer({52, event.original.payload}, context, 18, slot_eight, {}, now, &event);
-    require(invalid_value.frame == slot_eight && invalid_value.completion && !*invalid_value.completion && !rule.active(),
+    require(invalid_value.selected && invalid_value.frame == slot_eight && invalid_value.completion && !*invalid_value.completion && !rule.active(),
         "An out-of-range calculated field must fail open through the existing codec, without forwarding both packets.");
     request.packet.identifier = 32767;
     require(rule.arm(request, context, 100, now).has_value(), "An unsupported layout can be checked safely at its first decision.");

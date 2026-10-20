@@ -136,6 +136,35 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
     return unexpected("Session is no longer active.");
 }
 
+expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ReplacementPermission permission) {
+    if (!proxy) {
+        return unexpected("Proxy stopped; rule not armed.");
+    }
+    const auto parsed = parse_experiment_script(source);
+    if (!parsed || parsed->steps.size() != 1 || parsed->steps.front().action != ExperimentAction::Replace || !parsed->steps.front().input
+        || binding.protocol != parsed->protocol_version) {
+        return unexpected(parsed ? "Expected one native interception rule matching the session protocol." : parsed.error());
+    }
+    const auto& step = parsed->steps.front();
+    const auto rule = parse_packet_replacement_rule(*step.input);
+    if (!rule) {
+        return unexpected(rule.error());
+    }
+    PacketReplacementRequest request{step.packet};
+    request.rule = *rule;
+    return proxy->arm_interception_rule(binding, request, step.direction, step.wait_ms, move(name), move(permission));
+}
+
+void ConnectionService::disarm_interception_rule(const SessionSnapshot& binding, uint64_t id) {
+    if (proxy) {
+        proxy->disarm_interception_rule(binding, id);
+    }
+}
+
+vector<PacketReplacementSnapshot> ConnectionService::interception_rules(uint64_t session) {
+    return proxy ? proxy->interception_rules(session) : vector<PacketReplacementSnapshot>{};
+}
+
 string ConnectionService::stop_script(uint64_t run_id) {
     if (!experiment || !experiment->snapshot().active()) {
         return "No script is running.";

@@ -81,58 +81,190 @@ void ProxySession::schedule_interception_timeout() {
 
 expected<void, string> ProxySession::arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
     uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission) {
+    const auto armed = add_script_replacement(packet, direction, timeout_ms, "Experiment script", move(completion), move(permission), false);
+    if (!armed) {
+        return unexpected(armed.error());
+    }
+    return {};
+}
+
+expected<uint64_t, string> ProxySession::arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction,
+    uint64_t timeout_ms, string name, ReplacementPermission permission) {
+    if (!packet.rule || name.empty() || name.size() > 96 || name.find_first_of("\r\n\t") != string::npos) {
+        return unexpected("A native rule requires an immutable compiled rule and a name of 1..96 bytes.");
+    }
+    return add_script_replacement(packet, direction, timeout_ms, move(name), {}, move(permission), true);
+}
+
+bool ProxySession::script_replacement_active() const {
+    return std::any_of(script_replacements.begin(), script_replacements.end(), [](const auto& rule) { return rule.packet.active(); });
+}
+
+expected<uint64_t, string> ProxySession::add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
+    uint64_t timeout_ms, string name, ReplacementCompletion completion, ReplacementPermission permission, bool managed) {
+    expire_script_replacement();
     if (!can_inject()) {
         return unexpected("Replacement requires an active encrypted Play session with a supported protocol.");
     }
     if (interception.armed() || interception.head()) {
         return unexpected("Manual interception is active; disable it before a script replacement.");
     }
-
+    const auto active = std::count_if(script_replacements.begin(), script_replacements.end(), [](const auto& rule) { return rule.packet.active(); });
+    if (static_cast<size_t>(active) >= MAXIMUM_INTERCEPTION_RULES) {
+        return unexpected("At most four interception rules may be active per session.");
+    }
+    if (active && (!managed || std::any_of(script_replacements.begin(), script_replacements.end(), [](const auto& rule) { return rule.packet.active() && !rule.managed; }))) {
+        return unexpected("An experiment replacement is exclusive; stop it before arming native rules.");
+    }
     const PacketContext context{*client_protocol_version, protocol_state, direction};
-    if (is_play_state_transition_packet(packet.packet.identifier, context)) {
-        return unexpected("Protocol state-transition packets cannot be replaced by scripts.");
-    }
-    const auto armed = script_replacement.arm(packet, context, timeout_ms, PacketReplacement::Clock::now(), move(permission));
+    ScriptReplacement entry;
+    const auto allowed = permission ? permission : std::make_shared<std::atomic<bool>>(true);
+    const auto armed = entry.packet.arm(packet, context, timeout_ms, PacketReplacement::Clock::now(), allowed);
     if (!armed) {
-        return armed;
+        return unexpected(armed.error());
     }
-    replacement_completion = move(completion);
-    if (packet.rule && packet.rule->continuous) {
-        return {};
+    entry.managed = managed;
+    entry.completion = move(completion);
+    entry.view.id = ++next_replacement;
+    entry.view.protocol_generation = protocol_generation;
+    entry.view.name = move(name);
+    entry.view.context = context;
+    entry.view.identifier = packet.packet.identifier;
+    entry.view.continuous = packet.rule && packet.rule->continuous;
+    entry.view.active = true;
+    entry.view.decision = packet.rule ? packet.rule->decision : "modify";
+    entry.view.message = "Armed; first true predicate wins. Decisions do not confirm socket writes or acceptance.";
+    if (managed) {
+        entry.view.permission = allowed;
     }
-    interception_timer.expires_at(script_replacement.deadline());
+    while (script_replacements.size() >= 16) {
+        const auto old = std::find_if(script_replacements.begin(), script_replacements.end(), [](const auto& rule) { return !rule.packet.active(); });
+        script_replacements.erase(old);
+    }
+    const auto id = entry.view.id;
+    script_replacements.push_back(move(entry));
+    schedule_script_replacement_timeout();
+    return id;
+}
+
+void ProxySession::schedule_script_replacement_timeout() {
+    if (interception.armed() || interception.head()) {
+        return;
+    }
+    auto deadline = PacketReplacement::Clock::time_point::max();
+    for (const auto& rule : script_replacements) {
+        if (rule.packet.active()) {
+            deadline = std::min(deadline, rule.packet.deadline());
+        }
+    }
+    cancel_interception_timeout();
+    if (connection_closed || deadline == PacketReplacement::Clock::time_point::max()) {
+        return;
+    }
+    interception_timer.expires_at(deadline);
     const shared_ptr<ProxySession> session = shared_from_this();
     interception_timer.async_wait([session](const error_code& error) {
         if (!error) {
             session->expire_script_replacement();
         }
     });
-    return {};
 }
 
-void ProxySession::expire_script_replacement() {
-    if (connection_closed || connection_closing || !script_replacement.active() || PacketReplacement::Clock::now() < script_replacement.deadline()) {
-        return;
+void ProxySession::expire_script_replacement(PacketReplacement::Clock::time_point now) {
+    vector<ReplacementCompletion> completions;
+    bool changed = false;
+    for (auto& rule : script_replacements) {
+        if (!rule.packet.active()) {
+            continue;
+        }
+        const bool cancelled = rule.view.permission && !rule.view.permission->load();
+        const bool invalid = !can_inject() || rule.view.protocol_generation != protocol_generation
+            || rule.view.context.state != protocol_state || rule.view.context.protocol_version != client_protocol_version;
+        if (!cancelled && !invalid && now < rule.packet.deadline()) {
+            continue;
+        }
+        changed = true;
+        rule.packet.cancel();
+        rule.view.active = false;
+        rule.view.message = invalid ? "Revoked; session or protocol generation changed." : cancelled ? "Disarmed; source or permission invalidated." : "Expired before a qualifying packet arrived.";
+        if (rule.view.permission) {
+            rule.view.permission->store(false);
+        }
+        if (rule.completion) {
+            completions.push_back(move(rule.completion));
+        }
     }
-    script_replacement.cancel();
-    auto completion = move(replacement_completion);
-    if (completion) {
-        completion(unexpected("Replacement timed out before a matching packet arrived."));
+    if (changed) {
+        schedule_script_replacement_timeout();
+    }
+    for (auto& completion : completions) {
+        completion(unexpected("Replacement expired or was cancelled; packet forwarding remains unchanged."));
     }
 }
 
 void ProxySession::cancel_script_replacement() {
-    if (script_replacement.active()) {
-        script_replacement.cancel();
-        cancel_interception_timeout();
+    for (auto& rule : script_replacements) {
+        if (!rule.managed) {
+            rule.packet.cancel();
+            rule.completion = {};
+            rule.view.active = false;
+            rule.view.message = "Stopped.";
+        }
     }
-    replacement_completion = {};
+    schedule_script_replacement_timeout();
+}
+
+void ProxySession::disarm_interception_rule(uint64_t id) {
+    for (auto& rule : script_replacements) {
+        if (rule.managed && rule.packet.active() && (!id || rule.view.id == id)) {
+            rule.view.permission->store(false);
+            rule.packet.cancel();
+            rule.view.active = false;
+            rule.view.message = "Disarmed explicitly.";
+        }
+    }
+    schedule_script_replacement_timeout();
+}
+
+vector<ReplacementCompletion> ProxySession::cancel_script_replacements(const string& reason) {
+    vector<ReplacementCompletion> completions;
+    for (auto& rule : script_replacements) {
+        if (!rule.packet.active()) {
+            continue;
+        }
+        rule.packet.cancel();
+        rule.view.active = false;
+        rule.view.message = reason;
+        if (rule.view.permission) {
+            rule.view.permission->store(false);
+        }
+        if (rule.completion) {
+            completions.push_back(move(rule.completion));
+        }
+    }
+    cancel_interception_timeout();
+    return completions;
+}
+
+vector<PacketReplacementSnapshot> ProxySession::interception_rules() {
+    expire_script_replacement();
+    vector<PacketReplacementSnapshot> result;
+    for (const auto& rule : script_replacements) {
+        if (rule.managed) {
+            auto view = rule.view;
+            if (view.active && !view.continuous) {
+                view.remaining_ms = max<int64_t>(0, duration_cast<milliseconds>(rule.packet.deadline() - PacketReplacement::Clock::now()).count());
+            }
+            result.push_back(move(view));
+        }
+    }
+    return result;
 }
 
 void ProxySession::stage_interception(PlayPacketEvent event, vector<byte> frame, vector<byte>& output) {
     const PacketDirection direction = event.original.context.direction;
     const bool manual_active = interception.armed() || interception.head();
-    if (!script_replacement.active() && (!manual_active || direction != interception.direction())) {
+    if (!script_replacement_active() && (!manual_active || direction != interception.direction())) {
         publish_event(move(event));
         if (!connection_closed) {
             output.insert(output.end(), frame.begin(), frame.end());
@@ -141,7 +273,7 @@ void ProxySession::stage_interception(PlayPacketEvent event, vector<byte> frame,
     }
 
     const MinecraftPacket outgoing{event.original.identifier, event.original.payload};
-    if (script_replacement.active()) {
+    if (script_replacement_active()) {
         stage_script_replacement(move(event), outgoing, move(frame), output);
     } else {
         stage_manual_interception(move(event), outgoing, move(frame), output);
@@ -152,15 +284,44 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     vector<byte> frame, vector<byte>& output) {
     const PacketContext context = event.original.context;
     const uint64_t sequence = event.sequence;
-    auto result = script_replacement.offer(outgoing, context, sequence, move(frame), compression_threshold, PacketReplacement::Clock::now(), &event);
+    expire_script_replacement();
+    PacketReplacementResult result;
+    result.frame = move(frame);
     ReplacementCompletion completion;
-    if (result.completion) {
-        if (script_replacement.active()) {
-            completion = replacement_completion;
-        } else {
-            cancel_interception_timeout();
-            completion = move(replacement_completion);
+    bool finished = false;
+    for (auto& rule : script_replacements) {
+        if (!rule.packet.active()) {
+            continue;
         }
+        auto offered = rule.packet.offer(outgoing, context, sequence, move(result.frame), compression_threshold, PacketReplacement::Clock::now(), &event);
+        const bool selected = !rule.managed ? offered.completion.has_value() : offered.selected || (offered.completion && !*offered.completion);
+        if (selected || !rule.packet.active()) {
+            rule.view.active = rule.packet.active();
+            finished = finished || !rule.view.active;
+            if (offered.completion) {
+                if (*offered.completion) {
+                    ++rule.view.accepted;
+                    rule.view.accepted_sequence = **offered.completion;
+                    rule.view.message = rule.view.active ? "Armed; forwarding decision staged, acceptance unconfirmed." : "Completed; forwarding decision staged, acceptance unconfirmed.";
+                } else {
+                    rule.view.failed = !rule.view.permission || rule.view.permission->load();
+                    rule.view.message = offered.completion->error();
+                }
+                completion = rule.packet.active() ? rule.completion : move(rule.completion);
+            }
+            if (!rule.packet.active() && rule.view.permission) {
+                rule.view.permission->store(false);
+            }
+        }
+        result = move(offered);
+        if (selected) {
+            break;
+        }
+        result.completion.reset();
+        result.decision.clear();
+    }
+    if (finished) {
+        schedule_script_replacement_timeout();
     }
 
     publish_event(move(event));
@@ -422,7 +583,8 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
 }
 
 string ProxySession::interception_command(const InterceptionCommand& command) {
-    if (script_replacement.active()) {
+    expire_script_replacement();
+    if (script_replacement_active()) {
         return "A script replacement is armed. Stop the script before manual interception.";
     }
     expire_interception();

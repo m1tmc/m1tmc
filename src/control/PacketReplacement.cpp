@@ -217,6 +217,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     }
 
     const auto fail = [&](const string& message) {
+        result.selected = true;
         result.completion = unexpected(message + "; packet forwarded unchanged.");
         result.decision = "script_replacement_failed";
         cancel();
@@ -249,7 +250,9 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         }
         predicate_matched = condition->get<bool>();
         decision = predicate_matched ? rule.decision : "pass";
-        replacement = outgoing;
+        if (decision == "modify") {
+            replacement = outgoing;
+        }
         if (decision == "modify" && rule.payload) {
             const auto payload = evaluate_experiment_input(*rule.payload, {}, false, inputs);
             if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_PAYLOAD_BYTES) {
@@ -301,6 +304,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     } else if (decision == "drop") {
         result.frame.clear();
     }
+    result.selected = predicate_matched;
     result.decision = decision == "modify" ? "script_replaced" : decision == "drop" ? "script_dropped" : "script_passed";
     result.completion = sequence;
     if (!request->rule || !request->rule->continuous) {

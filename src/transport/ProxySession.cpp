@@ -210,8 +210,7 @@ void ProxySession::close_connection() {
     if (fingerprint_collector) {
         fingerprint_collector->close_session(fingerprint_session);
     }
-    script_replacement.cancel();
-    auto completion = move(replacement_completion);
+    auto completions = cancel_script_replacements("Session closed before replacement.");
     const function<void()> callback = move(closed_callback);
     optional<PlayPacketEvent> interception_closed;
     if (interception.head()) {
@@ -230,7 +229,7 @@ void ProxySession::close_connection() {
     agent_server_decryptor.reset();
     agent_client_encryptor.reset();
 
-    if (completion) {
+    for (auto& completion : completions) {
         completion(unexpected("Session closed before replacement."));
     }
     if (interception_closed) {

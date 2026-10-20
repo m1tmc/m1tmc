@@ -31,6 +31,9 @@ public:
     std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
     std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ReplacementPermission permission = {});
     std::string stop_script(std::uint64_t run_id = 0);
+    std::expected<std::uint64_t, std::string> arm_interception_rule(const SessionSnapshot& binding, std::string_view source, std::string name, ReplacementPermission permission);
+    void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
+    std::vector<PacketReplacementSnapshot> interception_rules(std::uint64_t session);
     ExperimentSnapshot script_snapshot() const;
     std::vector<std::string> script_trace_snapshot() const { return script_trace; }
     ProxyConnectionSnapshot snapshot() const { return connection_status; }

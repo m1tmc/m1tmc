@@ -18,6 +18,26 @@ inline constexpr std::uint64_t MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS = 10000;
 
 using ReplacementPermission = std::shared_ptr<std::atomic<bool>>;
+inline constexpr std::size_t MAXIMUM_INTERCEPTION_RULES = 4;
+
+struct PacketReplacementSnapshot {
+    std::uint64_t id = 0;
+    std::uint64_t session = 0;
+    std::uint64_t protocol_generation = 0;
+    std::string name;
+    PacketContext context{};
+    std::int32_t identifier = 0;
+    bool continuous = false;
+    bool active = false;
+    std::size_t accepted = 0;
+    std::uint64_t accepted_sequence = 0;
+    bool failed = false;
+    std::string decision;
+    std::string message;
+    std::int64_t remaining_ms = 0;
+    ReplacementPermission permission;
+};
+
 using ReplacementCompletion = std::function<void(std::expected<std::uint64_t, std::string>)>;
 
 struct PacketReplacementRule {
@@ -44,6 +64,7 @@ struct PacketReplacementResult {
     std::optional<std::expected<std::uint64_t, std::string>> completion;
     std::optional<MinecraftPacket> replacement;
     std::string decision;
+    bool selected = false;
 };
 
 class PacketReplacement {

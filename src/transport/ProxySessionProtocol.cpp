@@ -390,9 +390,7 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
         return true;
     }
     interception.clear();
-    script_replacement.cancel();
-    auto completion = move(replacement_completion);
-    cancel_interception_timeout();
+    auto completions = cancel_script_replacements("Configuration restart cancelled the pending replacement.");
     configuration_restart_requested = from_server;
     if (from_server) {
         ++protocol_generation;
@@ -404,7 +402,7 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
         set_protocol_state(ProtocolState::Configuration);
         osyncstream(cout) << "Protocol state: Play -> Configuration\n";
     }
-    if (completion) {
+    for (auto& completion : completions) {
         completion(unexpected("Configuration restart cancelled the pending replacement."));
     }
     return true;

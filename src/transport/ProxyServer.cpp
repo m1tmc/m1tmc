@@ -47,6 +47,19 @@ shared_ptr<ProxySession> ProxyServer::active_session(uint64_t number) const {
     return found->second;
 }
 
+shared_ptr<ProxySession> ProxyServer::active_session(const SessionSnapshot& binding) const {
+    const auto session = active_session(binding.number);
+    if (!session) {
+        return {};
+    }
+    const auto current = session->snapshot(binding.number);
+    if (current.identity != binding.identity || current.protocol_generation != binding.protocol_generation || current.protocol != binding.protocol
+        || current.state != binding.state) {
+        return {};
+    }
+    return session;
+}
+
 vector<SessionSnapshot> ProxyServer::session_snapshots() const {
     vector<SessionSnapshot> result;
     result.reserve(sessions->size());
@@ -209,6 +222,30 @@ void ProxyServer::cancel_script_replacement(uint64_t number) {
     if (session) {
         session->cancel_script_replacement();
     }
+}
+
+expected<uint64_t, string> ProxyServer::arm_interception_rule(const SessionSnapshot& binding, const PacketReplacementRequest& packet,
+    PacketDirection direction, uint64_t timeout_ms, string name, ReplacementPermission permission) {
+    const auto session = active_session(binding);
+    if (!session) {
+        return unexpected("Session or protocol generation changed; rule not armed.");
+    }
+    return session->arm_interception_rule(packet, direction, timeout_ms, move(name), move(permission));
+}
+
+void ProxyServer::disarm_interception_rule(const SessionSnapshot& binding, uint64_t id) {
+    if (const auto session = active_session(binding)) {
+        session->disarm_interception_rule(id);
+    }
+}
+
+vector<PacketReplacementSnapshot> ProxyServer::interception_rules(uint64_t number) {
+    const auto session = active_session(number);
+    auto result = session ? session->interception_rules() : vector<PacketReplacementSnapshot>{};
+    for (auto& rule : result) {
+        rule.session = number;
+    }
+    return result;
 }
 
 void ProxyServer::enable_history() {

@@ -61,6 +61,9 @@ public:
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
     std::expected<void, std::string> arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission = {});
     void cancel_script_replacement();
+    std::expected<std::uint64_t, std::string> arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementPermission permission);
+    void disarm_interception_rule(std::uint64_t id);
+    std::vector<PacketReplacementSnapshot> interception_rules();
     void enable_history();
     DraftWorkspaceSnapshot draft_snapshot() const;
     std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
@@ -146,12 +149,22 @@ private:
     void schedule_interception_timeout();
     void cancel_interception_timeout();
     void expire_interception();
-    void expire_script_replacement();
+    void expire_script_replacement(PacketReplacement::Clock::time_point now = PacketReplacement::Clock::now());
+    void schedule_script_replacement_timeout();
+    bool script_replacement_active() const;
+    std::vector<ReplacementCompletion> cancel_script_replacements(const std::string& reason);
+    std::expected<std::uint64_t, std::string> add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementCompletion completion, ReplacementPermission permission, bool managed);
     std::string release_interception(std::uint64_t sequence, InterceptionRelease action);
 
     std::function<void()> closed_callback;
-    PacketReplacement script_replacement;
-    ReplacementCompletion replacement_completion;
+    struct ScriptReplacement {
+        PacketReplacement packet;
+        ReplacementCompletion completion;
+        PacketReplacementSnapshot view;
+        bool managed = false;
+    };
+    std::vector<ScriptReplacement> script_replacements;
+    std::uint64_t next_replacement = 0;
     std::shared_ptr<PacketObserver> packet_observer;
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::uint64_t fingerprint_session = 0;
