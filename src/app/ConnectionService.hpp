@@ -35,6 +35,7 @@ public:
     std::vector<std::string> script_trace_snapshot() const { return script_trace; }
     ProxyConnectionSnapshot snapshot() const { return connection_status; }
     std::vector<SessionSnapshot> session_snapshots() const;
+    std::uint64_t next_session_number() const;
     std::vector<std::string> status_lines() const;
 
 protected:

@@ -50,6 +50,7 @@ public:
     void set_packet_observer(PacketObserver observer);
     void set_session_closed_observer(SessionClosedObserver observer);
     std::vector<SessionSnapshot> session_snapshots() const;
+    std::uint64_t next_session_number() const { return next_session; }
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter) const;
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence) const;
     EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false) const;

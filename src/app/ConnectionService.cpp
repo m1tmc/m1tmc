@@ -95,6 +95,10 @@ vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
 
+uint64_t ConnectionService::next_session_number() const {
+    return proxy ? proxy->next_session_number() : 0;
+}
+
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed) const {
     return proxy ? proxy->entity_snapshot(number, filter, include_removed) : EntitySnapshot{};
 }
