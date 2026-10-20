@@ -18,6 +18,7 @@ struct PacketCatalogEntry {
 
 std::vector<PacketCatalogEntry> packet_catalog(std::int32_t protocol);
 std::vector<std::string> packet_catalog_structure(const PacketCatalogEntry& entry);
+std::expected<MinecraftPacket, std::string> make_packet_preview(const PacketCatalogEntry& entry);
 std::expected<MinecraftPacket, std::string> make_packet_template(const PacketCatalogEntry& entry);
 
 }

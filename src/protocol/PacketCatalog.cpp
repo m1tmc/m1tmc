@@ -4,9 +4,12 @@
 #include "protocol/PacketValidation.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 #include "protocol/HandshakePacket.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <utility>
@@ -249,6 +252,46 @@ vector<string> packet_catalog_structure(const PacketCatalogEntry& entry) {
         schema.lines.push_back("Schema display truncated at 256 lines.");
     }
     return schema.lines;
+}
+
+expected<MinecraftPacket, string> make_packet_preview(const PacketCatalogEntry& entry) {
+    if (entry.context.state == ProtocolState::Play) {
+        return make_packet_template(entry);
+    }
+    const auto entries = packet_catalog(entry.context.protocol_version);
+    const bool known = std::ranges::any_of(entries, [&](const auto& candidate) {
+        return candidate.context.state == entry.context.state && candidate.context.direction == entry.context.direction
+            && candidate.identifier == entry.identifier && candidate.name == entry.name;
+    });
+    if (!known) {
+        return unexpected("No supported packet preview for this context.");
+    }
+    MinecraftPacket packet{entry.identifier, {}};
+    if (entry.context.state == ProtocolState::Handshake) {
+        const auto data = encode_handshake_packet({entry.context.protocol_version, "localhost", 25565, HandshakeIntent::Login});
+        if (!data) {
+            return unexpected("Cannot create Handshake inspection preview.");
+        }
+        const auto decoded = decode_minecraft_packet(*data);
+        if (!decoded) {
+            return unexpected("Cannot decode Handshake inspection preview.");
+        }
+        packet = *decoded;
+    } else if (entry.context.state == ProtocolState::Status) {
+        if (entry.identifier == STATUS_PING_PACKET_IDENTIFIER) {
+            packet.payload.resize(8);
+        } else if (entry.context.direction == PacketDirection::ServerToClient) {
+            packet.payload = {byte{2}, byte{'{'}, byte{'}'}};
+        }
+    } else if (entry.context.state == ProtocolState::Login && entry.name == "set_compression") {
+        packet.payload = {byte{0}};
+    } else {
+        return unexpected("No safe bundled inspection preview for this layout.");
+    }
+    if (decode_packet_structure(packet, entry.context).status != StructuredDecodeStatus::Complete) {
+        return unexpected("Inspection preview does not satisfy the supported layout.");
+    }
+    return packet;
 }
 
 expected<MinecraftPacket, string> make_packet_template(const PacketCatalogEntry& entry) {

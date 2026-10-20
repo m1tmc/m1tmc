@@ -761,6 +761,25 @@ void test_packet_input_values() {
     require(malformed && malformed->at("decodeStatus") == "malformed" && malformed->at("fields").empty(), "Malformed structures must never expose plausible decoded values.");
     const auto partial = experiment_packet_value(source.make_received_event({0x46, {std::byte{0x81}, std::byte{1}}}, s2c));
     require(partial && partial->at("decodeStatus") == "partial" && partial->at("fields").empty(), "Incomplete structures must remain explicitly unavailable for field reads.");
+    const m1tmc::PacketContext status{772, m1tmc::ProtocolState::Status, PacketDirection::ServerToClient};
+    const auto response = experiment_packet_value(source.make_received_event({0, m1tmc::test::encode_minecraft_string("{\"online\":3}")}, status));
+    require(response && response->at("fields").at("response_json") == "{\"online\":3}", "Status response fields must contain the full exact string, not a parsed or truncated approximation.");
+    const auto large_response = experiment_packet_value(source.make_received_event({0, m1tmc::test::encode_minecraft_string(string(4097, 'x'))}, status));
+    require(large_response && large_response->at("decodeStatus") == "complete" && !large_response->at("fields").contains("response_json")
+        && large_response->at("unavailableFields").contains("response_json") && large_response->at("payload").size() > 4097,
+        "Valid strings beyond the value budget must retain raw access and an explicit unavailable reason.");
+    std::vector<std::byte> large_ping;
+    m1tmc::test::append_big_endian(large_ping, 9007199254740993ULL, 8);
+    const auto ping = experiment_packet_value(source.make_received_event({1, large_ping}, status));
+    require(ping && ping->at("decodeStatus") == "complete" && !ping->at("fields").contains("payload") && ping->at("unavailableFields").contains("payload"),
+        "Ping integers outside the exact visual number range must never be rounded into fabricated values.");
+    const m1tmc::PacketContext login{772, m1tmc::ProtocolState::Login, PacketDirection::ServerToClient};
+    const auto threshold = experiment_packet_value(source.make_received_event({3, {std::byte{8}}}, login));
+    require(threshold && threshold->at("fields").at("threshold") == 8 && threshold->at("payload").at(0) == 8,
+        "Login compression values and raw bytes must use the same original observation.");
+    const auto invalid_threshold = experiment_packet_value(source.make_received_event({3, {std::byte{0x80}}}, login));
+    require(invalid_threshold && invalid_threshold->at("decodeStatus") == "malformed" && invalid_threshold->at("fields").empty()
+        && invalid_threshold->at("payload").at(0) == 128, "Malformed Login layouts must preserve raw bytes without exposing any fields.");
     const auto read_source = read.dump();
     require(!parse_experiment_script("let-input n " + read_source + "\nawait-packet first c2s 52 100\nsend c2s 52 0000"), "Reads before their named Await must fail preflight.");
     require(!parse_experiment_script("if 1 == 1\nawait-packet first c2s 52 100\nendif\nsend c2s 52 0000"), "Unsupported conditional packet declarations must fail before any execution.");

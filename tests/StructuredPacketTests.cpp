@@ -1,6 +1,9 @@
 #include "TestSupport.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
+#include "codec/VarInt.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <bit>
@@ -220,6 +223,55 @@ void test_custom_payload_and_unknown() {
     require(result.status == StructuredDecodeStatus::Complete, "Root NBT End must consume its tag without guessing a root name.");
 }
 
+void test_non_play_layouts() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const PacketContext handshake{definition.version, ProtocolState::Handshake, PacketDirection::ClientToServer};
+        auto packet = *m1tmc::decode_minecraft_packet(*m1tmc::encode_handshake_packet({definition.version, "local.example", 25565, m1tmc::HandshakeIntent::Login}));
+        auto decoded = decode_packet_structure(packet, handshake);
+        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "protocol_version").integer == definition.version
+            && field(decoded.fields, "server_address").value == "\"local.example\"" && field(decoded.fields, "server_port").integer == 25565
+            && field(decoded.fields, "next_state").integer == 2, "Handshake fields must reuse the validated wire layout for each supported protocol.");
+        ranges(decoded.fields, packet.payload.size());
+        packet.payload.back() = byte{9};
+        require(decode_packet_structure(packet, handshake).status == StructuredDecodeStatus::Malformed, "An invalid Handshake intent must not produce plausible fields.");
+        packet.payload.back() = byte{0x82};
+        packet.payload.push_back(byte{0});
+        decoded = decode_packet_structure(packet, handshake);
+        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "next_state").integer == 2
+            && field(decoded.fields, "next_state").length == 2, "Field ranges must use observed VarInt widths, not re-encoded canonical widths.");
+        for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+            const PacketContext status{definition.version, ProtocolState::Status, direction};
+            vector<byte> ping;
+            append_big_endian(ping, 42, 8);
+            decoded = decode_packet_structure({1, ping}, status);
+            require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "payload").integer == 42
+                && field(decoded.fields, "payload").offset == 0 && field(decoded.fields, "payload").length == 8,
+                "Ping and pong fields must refer to the same eight payload bytes in either direction.");
+            ping.pop_back();
+            require(decode_packet_structure({1, ping}, status).status == StructuredDecodeStatus::Malformed, "Truncated ping values must be malformed.");
+            require(decode_packet_structure({127, {}}, status).status == StructuredDecodeStatus::Unknown, "Unsupported Status IDs must remain opaque.");
+        }
+        const PacketContext status{definition.version, ProtocolState::Status, PacketDirection::ServerToClient};
+        const auto text = m1tmc::test::encode_minecraft_string("{\"online\":3}");
+        decoded = decode_packet_structure({0, text}, status);
+        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "response_json").encoding->kind == "string"
+            && field(decoded.fields, "response_json").length == text.size(), "Status JSON must remain an exact string with a payload-relative range.");
+        const PacketContext login{definition.version, ProtocolState::Login, PacketDirection::ServerToClient};
+        const auto compression = definition.login.set_compression.value_or(3);
+        decoded = decode_packet_structure({compression, m1tmc::encode_varint(-1)}, login);
+        require(decoded.status == (definition.login.set_compression ? StructuredDecodeStatus::Complete : StructuredDecodeStatus::Unknown),
+            "Compression schemas must exist only in versions that actually have Set Compression.");
+        if (definition.login.set_compression) {
+            require(field(decoded.fields, "threshold").integer == -1, "Negative compression thresholds must retain their disabling meaning.");
+            require(decode_packet_structure({compression, {byte{0}, byte{0}}}, login).status == StructuredDecodeStatus::Malformed, "Trailing compression bytes must fail validation.");
+        }
+    }
+    require(decode_packet_structure({1, vector<byte>(8)}, {999999, ProtocolState::Status, PacketDirection::ServerToClient}).status == StructuredDecodeStatus::Unknown,
+        "Unknown protocols must not borrow supported layouts.");
+    require(decode_packet_structure({1, vector<byte>(8)}, {772, ProtocolState::Status, PacketDirection::ServerToClient}, {.nodes = 0}).status == StructuredDecodeStatus::Partial,
+        "Non-Play inspection must honor the existing field budget.");
+}
+
 void test_schema_bounds() {
     std::uint32_t random = 12345;
     for (const auto& definition : m1tmc::supported_protocols()) {
@@ -305,5 +357,6 @@ int main() {
     test_custom_payload_and_unknown();
     test_versioned_entity_metadata();
     test_schema_bounds();
+    test_non_play_layouts();
     std::cout << "Structured packet tests passed.\n";
 }

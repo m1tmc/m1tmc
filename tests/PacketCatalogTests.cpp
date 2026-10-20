@@ -59,6 +59,12 @@ void test_all_protocols() {
             const auto packet = make_packet_template(entry);
             if (entry.context.state != ProtocolState::Play) {
                 require(!packet, "Catalog browsing must not enable non-Play injection.");
+                const auto preview = m1tmc::make_packet_preview(entry);
+                const bool supported = entry.context.state == ProtocolState::Handshake || entry.context.state == ProtocolState::Status || entry.name == "set_compression";
+                require(preview.has_value() == supported, "Read-only previews must cover exactly the supported non-Play layouts.");
+                if (preview) {
+                    require(decode_packet_structure(*preview, entry.context).status == StructuredDecodeStatus::Complete, "Every inspection preview must satisfy the real decoder without enabling injection templates.");
+                }
 
                 continue;
             }
@@ -110,6 +116,7 @@ void test_templates_and_unknown_contexts() {
     auto forged = held;
     forged.name = "not_the_selected_packet";
 
+    require(!m1tmc::make_packet_preview(forged), "Preview construction must verify packet identity too.");
     require(!make_packet_template(forged), "Template construction must verify the name against protocol, direction and ID.");
 
     forged = held;

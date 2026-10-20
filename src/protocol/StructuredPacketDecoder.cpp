@@ -1,6 +1,10 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 
 #include "protocol/CustomPayloadSchemas.hpp"
+#include "protocol/HandshakePacketDecoder.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
+#include "protocol/login/LoginPacketDecoder.hpp"
+#include "protocol/status/StatusPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
@@ -927,40 +931,85 @@ string_view decode_status_description(StructuredDecodeStatus status) {
 
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits) {
     StructuredPacket result;
-    const auto schema = get_play_packet_schema(context.protocol_version);
-    if (!supports_play_context(context) || !schema) {
-        result.message = "No schema for this protocol/state/direction";
-        return result;
-    }
-
-    const bool to_server = context.direction == PacketDirection::ClientToServer;
-    const auto names = get_play_packet_names(context);
-    if (packet.identifier < 0 || static_cast<size_t>(packet.identifier) >= names.size()) {
-        result.message = "Unknown packet ID";
-        return result;
-    }
-
-    const char* direction = to_server ? "toServer" : "toClient";
-    const auto& types = schema->at("directions").at(direction);
-    const auto& packets = schema->at("packets").at(direction);
-    const string name(names[packet.identifier]);
-    if (!packets.contains(name)) {
-        result.message = "No packet schema";
-        return result;
-    }
     if (packet.payload.size() > limits.packet_bytes) {
         result.status = StructuredDecodeStatus::Partial;
         result.message = "Payload exceeds " + to_string(limits.packet_bytes / 1024) + " KiB inspection limit";
         return result;
     }
+    static const json empty = json::object();
+    const json* types = &empty;
+    const json* common_types = &empty;
+    const json* layout = nullptr;
+    string name;
+    if (context.state == ProtocolState::Play) {
+        const auto schema = get_play_packet_schema(context.protocol_version);
+        if (supports_play_context(context) && schema) {
+            const char* direction = context.direction == PacketDirection::ClientToServer ? "toServer" : "toClient";
+            const auto names = get_play_packet_names(context);
+            if (packet.identifier >= 0 && static_cast<size_t>(packet.identifier) < names.size()) {
+                name = names[packet.identifier];
+                const auto& packets = schema->at("packets").at(direction);
+                const auto found = packets.find(name);
+                if (found != packets.end()) {
+                    layout = &*found;
+                    types = &schema->at("directions").at(direction);
+                    common_types = &schema->at("types");
+                }
+            }
+        }
+    } else if (get_protocol_definition(context.protocol_version)
+        && (context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient)) {
+        static const auto handshake = json::parse(R"(["container",[
+            {"name":"protocol_version","type":"varint"},
+            {"name":"server_address","type":["pstring",{"countType":"varint"}]},
+            {"name":"server_port","type":"u16"},
+            {"name":"next_state","type":"varint"}]])");
+        static const auto response = json::parse(R"(["container",[
+            {"name":"response_json","type":["pstring",{"countType":"varint"}]}]])");
+        static const auto ping = json::parse(R"(["container",[{"name":"payload","type":"i64"}]])");
+        static const auto compression = json::parse(R"(["container",[{"name":"threshold","type":"varint"}]])");
+        static const auto request = json::parse(R"(["container",[]])");
+        const auto data = encode_minecraft_packet(packet);
+        bool valid = false;
+        if (context.state == ProtocolState::Handshake && context.direction == PacketDirection::ClientToServer && packet.identifier == HANDSHAKE_PACKET_IDENTIFIER) {
+            layout = &handshake;
+            valid = data && decode_handshake_packet(*data).has_value();
+        } else if (context.state == ProtocolState::Status && packet.identifier == STATUS_PING_PACKET_IDENTIFIER) {
+            layout = &ping;
+            valid = data && decode_status_ping_packet(*data).has_value();
+        } else if (context.state == ProtocolState::Status && packet.identifier == STATUS_INFORMATION_PACKET_IDENTIFIER) {
+            if (context.direction == PacketDirection::ClientToServer) {
+                layout = &request;
+                valid = data && decode_status_request_packet(*data).has_value();
+            } else {
+                layout = &response;
+                valid = data && decode_status_response_packet(*data).has_value();
+            }
+        } else if (context.state == ProtocolState::Login && context.direction == PacketDirection::ServerToClient) {
+            const auto identifiers = get_login_packet_identifiers(context);
+            if (identifiers && identifiers->set_compression == packet.identifier) {
+                layout = &compression;
+                valid = data && decode_set_compression_packet(*data, context).has_value();
+            }
+        }
+        if (layout && !valid) {
+            result.status = StructuredDecodeStatus::Malformed;
+            result.message = "Invalid non-Play packet layout";
+            return result;
+        }
+    }
+    if (!layout) {
+        result.message = "No schema for this protocol/state/direction/packet";
+        return result;
+    }
 
-    PacketStructureDecoder decoder(packet.payload, types, schema->at("types"), limits);
+    PacketStructureDecoder decoder(packet.payload, *types, *common_types, limits);
     Symbols symbols;
     PacketField root;
     if (name == "custom_payload") {
-        root = decoder.read_custom_payload(context, packets.at(name));
+        root = decoder.read_custom_payload(context, *layout);
     } else {
-        root = decoder.read(packets.at(name), "packet", symbols);
+        root = decoder.read(*layout, "packet", symbols);
     }
     result.fields = move(root.children);
     result.consumed = decoder.position;

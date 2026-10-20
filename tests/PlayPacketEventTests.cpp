@@ -153,9 +153,11 @@ void test_login_transport_observation() {
         for (const auto& event : events) {
             if (event.original.context.state == ProtocolState::Login) {
                 const auto value = m1tmc::experiment_packet_value(event);
-                require(value && value->at("state") == "login" && value->at("decodeStatus") == "unknown"
-                    && value->at("payload").size() == event.original.payload.size() && value->at("fields").empty(),
-                    "Login inputs must retain owned raw data and metadata without inventing structured fields.");
+                const bool compression = event.original.name == "set_compression";
+                require(value && value->at("state") == "login" && value->at("decodeStatus") == (compression ? "complete" : "unknown")
+                    && value->at("payload").size() == event.original.payload.size()
+                    && (compression ? value->at("fields").at("threshold") == 8 : value->at("fields").empty()),
+                    "Login inputs must expose validated compression fields while keeping unsupported layouts raw and unchanged.");
             }
         }
         require(!session->can_inject(), "Login observation must not grant injection readiness after a Configuration transition.");
@@ -213,8 +215,8 @@ void test_early_transport_observation() {
             "Both Status directions must publish validated ping/pong observations without changing bytes.");
         const auto value = m1tmc::experiment_packet_value(direct.back());
         require(value && value->at("payload").size() == 8 && value->at("state") == "status"
-            && value->at("decodeStatus") == "unknown" && value->at("fields").empty(),
-            "Raw payload and metadata must remain available without claiming an unavailable structured schema.");
+            && value->at("decodeStatus") == "complete" && value->at("fields").at("payload") == 0,
+            "Real framed ping/pong observations must expose validated fields alongside unchanged raw bytes.");
     }
     require(!session->can_inject() && !session->queue_injected_packet({1, vector<byte>(8, byte{0})}, PacketDirection::ClientToServer)
         && !session->arm_script_replacement({1, vector<byte>(8, byte{0})}, PacketDirection::ClientToServer, 1000, {}),
