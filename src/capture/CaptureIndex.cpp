@@ -32,11 +32,19 @@ CaptureIndexEntry make_index_entry(const CaptureRecord& record, const CaptureRec
     entry.location = location;
     entry.context = record.context;
     entry.sequence = record.sequence;
+    entry.timestamp_unix_us = record.fields.at("timestamp_unix_us").get<uint64_t>();
     entry.session = session;
     if (record.original) {
         entry.identifier = record.original->identifier;
     } else {
         entry.identifier = record.fields["packet_id"].get<int32_t>();
+    }
+    const auto packet = record.fields.find(record.original ? "original" : "replacement");
+    if (packet != record.fields.end() && packet->is_object() && packet->at("id") == entry.identifier) {
+        const auto name = packet->find("name");
+        if (name != packet->end() && name->is_string() && name->get_ref<const string&>().size() <= 1024) {
+            entry.name = name->get<string>();
+        }
     }
     const CapturedPacket* payload = nullptr;
     if (record.original) {

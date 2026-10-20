@@ -108,6 +108,18 @@ void test_serializer_round_trip() {
     const auto empty_record = parse_capture_record(serialize_play_packet_event_json(empty));
 
     require(empty_record && empty_record->original->payload && empty_record->original->payload->empty(), "Recorded empty bytes are present, not metadata-only.");
+    for (const auto state : {ProtocolState::Handshake, ProtocolState::Status, ProtocolState::Login, ProtocolState::Configuration, ProtocolState::Play}) {
+        for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+            const auto observed = source.make_received_event({32767, {byte{0}, byte{255}}}, {772, state, direction});
+            const auto record = parse_capture_record(serialize_play_packet_event_json(observed));
+            require(record && record->context.state == state && record->context.direction == direction && record->context.protocol_version == 772
+                && record->original->payload == observed.original.payload && record->session == source.identity(),
+                "The shared capture reader must preserve non-Play context, identity and exact local observation bytes.");
+            const auto metadata = parse_capture_record(serialize_play_packet_event_json(observed, CapturePayloadMode::Metadata));
+            require(metadata && !metadata->original->payload && metadata->original->payload_size == 2 && metadata->context.state == state,
+                "Metadata-only records must retain their state without fabricating omitted payloads.");
+        }
+    }
 }
 
 void test_invalid_records() {
@@ -117,7 +129,7 @@ void test_invalid_records() {
              {"sequence", 1.5},
              {"protocol", 4294967295ULL},
              {"direction", "sideways"},
-             {"state", "login"},
+             {"state", "unknown"},
              {"event", "future_event"},
              {"payload_mode", "guess"}}) {
         auto bad = base;

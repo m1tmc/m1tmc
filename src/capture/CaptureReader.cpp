@@ -106,10 +106,20 @@ bool read_header(CaptureRecord& record) {
         throw runtime_error("Session and positive sequence are required");
     }
     record.context.protocol_version = static_cast<int32_t>(read_number(fields, "protocol", std::numeric_limits<int32_t>::max()));
-    if (read_text(fields, "state") != "play") {
-        throw runtime_error("Only Play capture records are supported");
+    const string state = read_text(fields, "state");
+    if (state == "handshake") {
+        record.context.state = ProtocolState::Handshake;
+    } else if (state == "status") {
+        record.context.state = ProtocolState::Status;
+    } else if (state == "login") {
+        record.context.state = ProtocolState::Login;
+    } else if (state == "configuration") {
+        record.context.state = ProtocolState::Configuration;
+    } else if (state == "play") {
+        record.context.state = ProtocolState::Play;
+    } else {
+        throw runtime_error("Invalid protocol state");
     }
-    record.context.state = ProtocolState::Play;
     const string direction = read_text(fields, "direction");
     if (direction == "client_to_server") {
         record.context.direction = PacketDirection::ClientToServer;

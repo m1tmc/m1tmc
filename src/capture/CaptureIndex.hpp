@@ -12,6 +12,8 @@ struct CaptureIndexEntry {
     CaptureRecordLocation location;
     PacketContext context;
     std::uint64_t sequence = 0;
+    std::uint64_t timestamp_unix_us = 0;
+    std::string name;
     std::uint64_t payload_size = 0;
     std::size_t session = 0;
     std::int32_t identifier = 0;
