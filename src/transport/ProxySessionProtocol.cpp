@@ -228,11 +228,7 @@ void ProxySession::inspect_frame(const MinecraftFrame& frame, PacketDirection di
             inspect_status_frame(frame, direction);
             return;
         case ProtocolState::Login:
-            if (from_client) {
-                inspect_client_login_frame(frame);
-            } else {
-                inspect_server_login_frame(frame);
-            }
+            inspect_login_frame(frame, direction);
             return;
         case ProtocolState::Configuration:
             inspect_configuration_frame(frame, direction);

@@ -6,6 +6,7 @@
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
+#include "protocol/login/LoginPacketDecoder.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -45,6 +46,34 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
         event.decode_error = checked.error();
     }
     auto name = get_play_packet_name(packet.identifier, context);
+    if (const auto identifiers = get_login_packet_identifiers(context)) {
+        const auto data = encode_minecraft_packet(packet);
+        bool valid = true;
+        if (context.direction == PacketDirection::ClientToServer) {
+            if (packet.identifier == identifiers->start) {
+                name = "login_start";
+                valid = data && decode_login_start_packet(*data, context).has_value();
+            } else if (packet.identifier == identifiers->encryption_response) {
+                name = "encryption_response";
+                valid = data && decode_encryption_response_packet(*data, context).has_value();
+            } else if (packet.identifier == identifiers->acknowledged) {
+                name = "login_acknowledged";
+                valid = data && decode_login_acknowledged_packet(*data, context).has_value();
+            }
+        } else if (packet.identifier == identifiers->encryption_request) {
+            name = "encryption_request";
+            valid = data && decode_encryption_request_packet(*data, context).has_value();
+        } else if (packet.identifier == identifiers->set_compression) {
+            name = "set_compression";
+            valid = data && decode_set_compression_packet(*data, context).has_value();
+        } else if (packet.identifier == identifiers->success) {
+            name = "login_success";
+            valid = data && decode_login_success_packet(*data, context).has_value();
+        }
+        if (!valid) {
+            event.decode_error = PacketValidationError::InvalidPacketData;
+        }
+    }
     if ((context.state == ProtocolState::Handshake && context.direction == PacketDirection::ClientToServer && packet.identifier == HANDSHAKE_PACKET_IDENTIFIER)
         || (context.state == ProtocolState::Status && (packet.identifier == STATUS_INFORMATION_PACKET_IDENTIFIER || packet.identifier == STATUS_PING_PACKET_IDENTIFIER))) {
         const auto data = encode_minecraft_packet(packet);

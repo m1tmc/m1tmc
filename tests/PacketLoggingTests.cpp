@@ -1,6 +1,10 @@
 #include "TestSupport.hpp"
 #include "app/PacketLogging.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "events/PlayPacketEventSource.hpp"
+
+#include <iostream>
+#include <sstream>
 
 #include <stdexcept>
 #include <string>
@@ -19,6 +23,18 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 using m1tmc::PlayLogMode;
 using m1tmc::should_log_play_packet;
 using std::string;
+
+void test_login_logs_are_metadata_only() {
+    m1tmc::PlayPacketEventSource source;
+    const auto event = source.make_received_event({127, {std::byte{0x41}, std::byte{0x42}, std::byte{0x43}}}, {772, ProtocolState::Login, PacketDirection::ServerToClient});
+    std::ostringstream output;
+    auto* previous = std::cout.rdbuf(output.rdbuf());
+    m1tmc::log_play_packet_event(event, PlayLogMode::All);
+    std::cout.rdbuf(previous);
+    require(output.str().find("LOGIN packet") != string::npos && output.str().find("3 bytes") != string::npos
+        && output.str().find("Hex:") == string::npos && output.str().find("41 42 43") == string::npos,
+        "Automatic Login event logs must retain useful metadata without dumping raw authentication-related bytes.");
+}
 
 void test_all_mode_logs_everything() {
     require(should_log_play_packet(0x2E, CLIENTBOUND, PlayLogMode::All), "All mode should log noisy packets.");
@@ -53,6 +69,7 @@ void test_important_mode_keeps_unknown_packets() {
 }
 
 int main() {
+    test_login_logs_are_metadata_only();
     test_all_mode_logs_everything();
     test_none_mode_logs_no_generic_packets();
     test_important_mode_suppresses_noisy_packets();

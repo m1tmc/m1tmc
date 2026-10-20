@@ -53,7 +53,8 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const Play
         return {};
     }
 
-    const auto record = serialize_play_packet_event_json(event, options.payload_mode, pending_dropped_events);
+    const auto mode = event.original.context.state == ProtocolState::Login ? CapturePayloadMode::Metadata : options.payload_mode;
+    const auto record = serialize_play_packet_event_json(event, mode, pending_dropped_events);
     const uint64_t record_bytes = record.size() + 1;
     if (options.maximum_bytes != 0 && record_bytes > options.maximum_bytes - bytes_written) {
         capture_state.store(CaptureState::LimitReached);

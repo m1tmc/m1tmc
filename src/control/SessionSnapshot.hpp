@@ -22,7 +22,7 @@ struct SessionSnapshot {
     std::string identity = {};
     bool can_run_packet_handler() const {
         return protocol && inspecting && !identity.empty()
-            && (state == ProtocolState::Handshake || state == ProtocolState::Status || state == ProtocolState::Configuration
+            && (state == ProtocolState::Handshake || state == ProtocolState::Status || state == ProtocolState::Login || state == ProtocolState::Configuration
                 || (state == ProtocolState::Play && ready && encrypted));
     }
     bool can_process_packet_handler(ProtocolState observed_state, std::uint64_t observed_generation) const {
@@ -32,8 +32,9 @@ struct SessionSnapshot {
         if (state == observed_state && protocol_generation == observed_generation) {
             return can_run_packet_handler();
         }
-        return observed_state == ProtocolState::Handshake && (state == ProtocolState::Status || state == ProtocolState::Login)
-            && protocol_generation > 0 && observed_generation == protocol_generation - 1;
+        const bool successor = (observed_state == ProtocolState::Handshake && (state == ProtocolState::Status || state == ProtocolState::Login))
+            || (observed_state == ProtocolState::Login && (state == ProtocolState::Configuration || state == ProtocolState::Play));
+        return successor && protocol_generation > 0 && observed_generation == protocol_generation - 1;
     }
 };
 

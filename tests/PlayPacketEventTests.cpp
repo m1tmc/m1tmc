@@ -37,6 +37,15 @@ struct ProxySessionTestAccess {
             session.compression_threshold = 8;
         }
     }
+    static void inspect(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) {
+        session.inspect_received_data(bytes, direction);
+    }
+    static std::optional<std::vector<std::byte>> boundary(ProxySession& session, std::span<const std::byte> bytes) {
+        return session.process_client_encryption_boundary(bytes);
+    }
+    static std::optional<std::vector<std::byte>> encrypted(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) {
+        return session.process_agent_encrypted_data(bytes, direction);
+    }
     static std::optional<std::vector<std::byte>> receive(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) {
         return session.process_intercepted_data(bytes, direction);
     }
@@ -66,6 +75,107 @@ using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
+
+void test_login_transport_observation() {
+    for (const bool registered : {false, true}) {
+        boost::asio::io_context context;
+        auto keys = std::make_shared<m1tmc::AgentKeyStore>();
+        const auto session = std::make_shared<m1tmc::ProxySession>(boost::asio::ip::tcp::socket(context), context,
+            m1tmc::UpstreamTarget{"unused", 25565, {}}, m1tmc::ProxyMode::AgentIntercept, nullptr, keys);
+        vector<PlayPacketEvent> events;
+        session->set_packet_observer([&](const auto& event) { events.push_back(event); });
+        const auto frame = [](const MinecraftPacket& packet, bool compressed = false) {
+            const auto data = *m1tmc::encode_minecraft_packet(packet);
+            return *m1tmc::encode_minecraft_frame(compressed ? *m1tmc::encode_compressed_packet(data, 8) : data);
+        };
+        const auto handshake = *m1tmc::encode_minecraft_frame(*m1tmc::encode_handshake_packet({772, "fixture", 25565, m1tmc::HandshakeIntent::Login}));
+        require(m1tmc::ProxySessionTestAccess::receive(*session, handshake, PacketDirection::ClientToServer) == handshake, "Login setup must preserve the framed Handshake.");
+        auto start = m1tmc::test::encode_minecraft_string("Fixture");
+        start.resize(start.size() + 16);
+        const auto login = frame({0, start});
+        require(m1tmc::ProxySessionTestAccess::receive(*session, login, PacketDirection::ClientToServer) == login
+            && events.back().original.name == "login_start", "Login Start must be observed and forwarded unchanged.");
+        const auto request = frame({1, {byte{0}, byte{1}, byte{42}, byte{1}, byte{43}, byte{1}}});
+        require(m1tmc::ProxySessionTestAccess::receive(*session, request, PacketDirection::ServerToClient) == request
+            && events.back().original.name == "encryption_request", "The real server Encryption Request must remain inspectable without exposing secrets to stdout.");
+        m1tmc::MinecraftSharedSecret secret{};
+        secret.fill(byte{0x3a});
+        const vector<byte> encrypted_secret{byte{44}};
+        if (registered) {
+            require(keys->store({1, *m1tmc::fingerprint_agent_secret(encrypted_secret), secret}), "The fixture must register one legitimate matching agent key.");
+        }
+        auto client = *m1tmc::AesCfb8Cipher::create_encryptor(secret);
+        auto upstream = *m1tmc::AesCfb8Cipher::create_decryptor(secret);
+        auto server = *m1tmc::AesCfb8Cipher::create_encryptor(secret);
+        auto downstream = *m1tmc::AesCfb8Cipher::create_decryptor(secret);
+        const auto response = frame({1, {byte{1}, byte{44}, byte{1}, byte{45}}});
+        const auto tail = frame({127, {byte{71}}});
+        auto combined = response;
+        const auto encrypted_tail = *client.process(tail);
+        combined.insert(combined.end(), encrypted_tail.begin(), encrypted_tail.end());
+        const auto before = events.size();
+        m1tmc::ProxySessionTestAccess::inspect(*session, combined, PacketDirection::ClientToServer);
+        require(events.size() == before + 1 && events.back().original.name == "encryption_response",
+            "The plaintext Encryption Response must be observed once, and encrypted trailing bytes must not be parsed as plaintext.");
+        if (!registered) {
+            require(session->is_closed() && !session->snapshot(7).encrypted, "Without a legitimate agent key no encrypted Login observations may be fabricated.");
+            continue;
+        }
+        const auto forwarded = m1tmc::ProxySessionTestAccess::boundary(*session, combined);
+        require(forwarded && std::equal(response.begin(), response.end(), forwarded->begin())
+            && upstream.process(std::span(*forwarded).subspan(response.size())) == tail && events.size() == before + 2
+            && events.back().original.payload == vector<byte>{byte{71}} && !events.back().original.name,
+            "The real encryption boundary must preserve the plaintext prefix and decrypt, observe and re-encrypt the tail exactly once.");
+        vector<byte> success(16);
+        const auto username = m1tmc::test::encode_minecraft_string("Fixture");
+        success.insert(success.end(), username.begin(), username.end());
+        success.push_back(byte{0});
+        if (m1tmc::get_protocol_definition(772)->login_layout.strict_error_handling) {
+            success.push_back(byte{0});
+        }
+        auto server_data = frame({3, {byte{8}}});
+        const auto success_frame = frame({2, success}, true);
+        server_data.insert(server_data.end(), success_frame.begin(), success_frame.end());
+        const auto ciphertext = *server.process(server_data);
+        const auto first = m1tmc::ProxySessionTestAccess::encrypted(*session, std::span(ciphertext).first(2), PacketDirection::ServerToClient);
+        const auto rest = m1tmc::ProxySessionTestAccess::encrypted(*session, std::span(ciphertext).subspan(2), PacketDirection::ServerToClient);
+        require(first && first->empty() && rest && downstream.process(*rest) == server_data && events.back().original.name == "login_success"
+            && events.back().original.payload == success && session->snapshot(7).compression_threshold == 8,
+            "Set Compression and a coalesced compressed Login Success must be observed in plaintext while preserving encrypted forwarding.");
+        auto client_data = frame({3, {}}, true);
+        const auto configuration = frame({127, {byte{72}}}, true);
+        client_data.insert(client_data.end(), configuration.begin(), configuration.end());
+        const auto output = m1tmc::ProxySessionTestAccess::encrypted(*session, *client.process(client_data), PacketDirection::ClientToServer);
+        require(output && upstream.process(*output) == client_data && events[events.size() - 2].original.name == "login_acknowledged"
+            && events[events.size() - 2].original.context.state == ProtocolState::Login && events[events.size() - 2].protocol_generation == 1
+            && events.back().original.context.state == ProtocolState::Configuration && events.back().protocol_generation == 2,
+            "A compressed encrypted Login acknowledgement must retain its original state before subsequent Configuration frames.");
+        for (const auto& event : events) {
+            if (event.original.context.state == ProtocolState::Login) {
+                const auto value = m1tmc::experiment_packet_value(event);
+                require(value && value->at("state") == "login" && value->at("decodeStatus") == "unknown"
+                    && value->at("payload").size() == event.original.payload.size() && value->at("fields").empty(),
+                    "Login inputs must retain owned raw data and metadata without inventing structured fields.");
+            }
+        }
+        require(!session->can_inject(), "Login observation must not grant injection readiness after a Configuration transition.");
+        session->stop();
+        context.poll();
+    }
+    for (const auto& packet : {MinecraftPacket{3, {}}, MinecraftPacket{0, {byte{0}}}}) {
+        boost::asio::io_context context;
+        const auto session = std::make_shared<m1tmc::ProxySession>(boost::asio::ip::tcp::socket(context), context,
+            m1tmc::UpstreamTarget{"unused", 25565, {}}, m1tmc::ProxyMode::AgentIntercept, nullptr, nullptr);
+        vector<PlayPacketEvent> events;
+        session->set_packet_observer([&](const auto& event) { events.push_back(event); });
+        const auto handshake = *m1tmc::encode_minecraft_frame(*m1tmc::encode_handshake_packet({772, "fixture", 25565, m1tmc::HandshakeIntent::Login}));
+        m1tmc::ProxySessionTestAccess::receive(*session, handshake, PacketDirection::ClientToServer);
+        const auto frame = *m1tmc::encode_minecraft_frame(*m1tmc::encode_minecraft_packet(packet));
+        require(!m1tmc::ProxySessionTestAccess::receive(*session, frame, PacketDirection::ClientToServer)
+            && session->is_closed() && events.back().decode_error && events.back().original.context.state == ProtocolState::Login,
+            "Malformed Login Start and out-of-order Login Acknowledged must remain fatal and carry ineligible observation provenance.");
+    }
+}
 
 void test_early_transport_observation() {
     boost::asio::io_context context;
@@ -452,6 +562,7 @@ void test_concurrent_publishers_and_close() {
 
 int main() {
     test_explicit_packet_provenance();
+    test_login_transport_observation();
     test_early_transport_observation();
     test_configuration_transport_observation();
     test_interception_write_receipts();

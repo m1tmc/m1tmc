@@ -2,6 +2,7 @@
 
 #include "protocol/login/LoginPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -14,6 +15,41 @@ using std::cout;
 using std::int32_t;
 using std::move;
 using std::osyncstream;
+
+void ProxySession::inspect_login_frame(const MinecraftFrame& frame, PacketDirection direction) {
+    const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Login, direction};
+    auto packet = decode_minecraft_packet(frame.packet_data);
+    if (!packet) {
+        osyncstream(cout) << "Login packet identifier could not be decoded.\n";
+        handle_inspection_failure();
+        return;
+    }
+    auto event = play_event_source.make_received_event(move(*packet), context);
+    const auto identifiers = get_login_packet_identifiers(context);
+    const bool from_client = direction == PacketDirection::ClientToServer;
+    if (identifiers) {
+        const auto id = event.original.identifier;
+        const bool invalid_order = from_client
+            ? (id == identifiers->encryption_response && !encryption_request_received) || (id == identifiers->acknowledged && !login_success_received)
+            : (id == identifiers->encryption_request && encryption_request_received) || (id == identifiers->set_compression && set_compression_received)
+                || (id == identifiers->success && login_success_received);
+        if (invalid_order) {
+            event.decode_error = PacketValidationError::InvalidPacketData;
+        }
+    }
+    const bool invalid = !identifiers || event.decode_error.has_value();
+    publish_event(move(event));
+    if (invalid) {
+        osyncstream(cout) << "Login packet was malformed, unsupported or out of order.\n";
+        handle_inspection_failure();
+        return;
+    }
+    if (from_client) {
+        inspect_client_login_frame(frame);
+    } else {
+        inspect_server_login_frame(frame);
+    }
+}
 
 void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
@@ -57,7 +93,6 @@ void ProxySession::inspect_login_start(const MinecraftFrame& frame) {
 
     osyncstream(cout)
         << "Client -> server LOGIN START\n"
-        << "  Username: " << login_start->username << '\n'
         << "  UUID:     " << (login_start->player_uuid ? "16 bytes" : "absent") << '\n';
 }
 
@@ -220,7 +255,7 @@ void ProxySession::inspect_encryption_request(const MinecraftFrame& frame) {
     encryption_request_received = true;
     osyncstream(cout)
         << "Server -> client ENCRYPTION REQUEST\n"
-        << "  Server ID:           \"" << request->server_identifier << "\"\n"
+        << "  Server ID:           " << request->server_identifier.size() << " bytes\n"
         << "  Public key:          " << request->public_key.size() << " bytes\n"
         << "  Verify token:        " << request->verify_token.size() << " bytes\n"
         << "  Should authenticate: " << (request->should_authenticate ? "yes" : "no") << '\n';

@@ -121,6 +121,7 @@ private:
     void inspect_handshake_frame(const MinecraftFrame& frame);
     void inspect_status_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_client_login_frame(const MinecraftFrame& frame);
+    void inspect_login_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_login_start(const MinecraftFrame& frame);
     void inspect_encryption_response(const MinecraftFrame& frame);
     void enable_agent_encryption(const EncryptionResponsePacket& response);

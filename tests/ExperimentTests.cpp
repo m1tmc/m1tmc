@@ -230,6 +230,44 @@ void test_handshake_packet_handlers() {
     }
 }
 
+void test_owned_login_packet_handlers() {
+    using m1tmc::ProtocolState;
+    for (unsigned variant = 0; variant < 6; ++variant) {
+        boost::asio::io_context context;
+        m1tmc::PlayPacketEventSource events;
+        const auto protocol = variant == 1 ? 47 : 772;
+        m1tmc::SessionSnapshot session{7, variant == 1 ? ProtocolState::Play : ProtocolState::Configuration, protocol, false, false};
+        session.identity = events.identity();
+        session.protocol_generation = 2;
+        ExperimentRunner runner(context, {}, {}, {}, {}, [&](auto) { return std::optional{session}; });
+        m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
+            events.make_received_event({127, {std::byte{9}}}, {protocol, ProtocolState::Login, PacketDirection::ServerToClient})};
+        input.packet.protocol_generation = 1;
+        const string source = "protocol " + std::to_string(protocol) + "\nevent-packet packet\n"
+            "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
+        runner.run(7, protocol, source, &input);
+        require(runner.snapshot().run_id == 1, "Owned Login packets must be accepted in the immediate live Configuration or legacy Play successor.");
+        if (variant == 2) {
+            input.state->invalidate();
+        } else if (variant == 3) {
+            runner.closed_observer()(7);
+        } else if (variant == 4) {
+            ++session.protocol_generation;
+        } else if (variant == 5) {
+            runner.stop();
+        }
+        context.run();
+        if (variant < 2) {
+            require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed
+                && runner.snapshot().session_values->at("state:state").at("value") == "login",
+                "Deferred native processing must retain the Login packet's original state.");
+        } else {
+            require(!runner.snapshot().active() && !runner.snapshot().session_values && !input.state->available(),
+                "Stop, Disarm, disconnect and incompatible later generations must prevent stale Login commits.");
+        }
+    }
+}
+
 void test_configuration_packet_handlers() {
     boost::asio::io_context context;
     m1tmc::PlayPacketEventSource events;
@@ -270,8 +308,13 @@ void test_configuration_packet_handlers() {
         runner.run(7, 772, source, &input);
         require(runner.snapshot().run_id == accepted, "A wrong-state packet must never enter a Configuration handler.");
         session.state = m1tmc::ProtocolState::Login;
+        input.state = std::make_shared<m1tmc::ExperimentEventState>();
         runner.run(7, 772, source, &input);
-        require(runner.snapshot().run_id == accepted, "Login must remain outside this observation-only execution slice.");
+        context.restart();
+        context.run();
+        require(runner.snapshot().run_id == accepted + 1 && runner.snapshot().phase == m1tmc::ExperimentPhase::Completed
+            && runner.snapshot().session_values->at("state:state").at("value") == "login",
+            "Unknown Login layouts must now support observation-only native metadata and raw access.");
         session.state = m1tmc::ProtocolState::Configuration;
         input.packet.original.context.state = session.state;
         input.state = std::make_shared<m1tmc::ExperimentEventState>();
@@ -1908,6 +1951,7 @@ int main() {
     test_native_inputs();
     test_packet_event_state();
     test_handshake_packet_handlers();
+    test_owned_login_packet_handlers();
     test_configuration_packet_handlers();
     test_structured_state();
     test_collection_iteration();

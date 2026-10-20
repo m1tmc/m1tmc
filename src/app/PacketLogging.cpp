@@ -86,7 +86,7 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
     }
 
     osyncstream output(cout);
-    output << get_direction_name(observation.context.direction) << " PLAY packet\n";
+    output << get_direction_name(observation.context.direction) << (observation.context.state == ProtocolState::Login ? " LOGIN packet\n" : " PLAY packet\n");
 
     if (observation.name) {
         output << "  Name:    " << *observation.name << '\n';
@@ -97,7 +97,7 @@ void log_play_packet_observation(const PlayPacketObservation& observation, PlayL
     output << "  ID:      " << observation.identifier << '\n'
            << "  Payload: " << observation.payload.size() << " bytes\n";
 
-    if (!observation.payload.empty()) {
+    if (!observation.payload.empty() && observation.context.state != ProtocolState::Login) {
         output << "  Hex:     " << encode_hex_preview(observation.payload) << '\n';
     }
 }
@@ -137,7 +137,8 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
         return;
     }
     if (event.decode_error) {
-        osyncstream(cout) << get_direction_name(direction) << " Play packet failed validation.\n";
+        osyncstream(cout) << get_direction_name(direction)
+            << (event.original.context.state == ProtocolState::Login ? " Login packet failed validation.\n" : " Play packet failed validation.\n");
         return;
     }
     log_play_packet_observation(event.original, log_mode);

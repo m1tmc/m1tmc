@@ -81,6 +81,32 @@ void test_writer_writes_json_lines() {
     std::filesystem::remove(capture_path);
 }
 
+void test_login_capture_redaction() {
+    const path file = std::filesystem::temp_directory_path() / "m1tmc-login-capture-metadata-test.jsonl";
+    auto writer = create_play_packet_capture_writer(file);
+    require(writer.has_value(), "The Login metadata capture fixture must open.");
+    PlayPacketEventSource source;
+    auto payload = m1tmc::test::encode_minecraft_string("PrivateFixture");
+    payload.resize(payload.size() + 16);
+    const auto event = source.make_received_event({0, payload}, {772, ProtocolState::Login, PacketDirection::ClientToServer});
+    const auto local = json::parse(serialize_play_packet_event_json(event));
+    require(local["original"]["payload_hex"].is_string() && local["original"]["name"] == "login_start",
+        "Explicit local serialization must preserve Login raw inspection and known names.");
+    require((*writer)->write(event).has_value() && (*writer)->flush().has_value(), "A full-mode capture must safely write Login metadata.");
+    ifstream input(file);
+    string line;
+    std::getline(input, line);
+    const auto saved = json::parse(line);
+    require(saved["payload_mode"] == "metadata" && saved["original"]["payload_size"] == payload.size()
+        && saved["original"]["name"] == "login_start" && !saved["original"].contains("payload_hex") && !saved["original"].contains("decoded"),
+        "Automatic capture must never persist Login payloads even when full capture was configured before Login observation existed.");
+    require(line.find(local["original"]["payload_hex"].get<string>()) == string::npos && event.original.payload == payload,
+        "Metadata redaction must omit sensitive bytes without mutating the in-memory observation.");
+    input.close();
+    writer->reset();
+    std::filesystem::remove(file);
+}
+
 void test_writer_reports_stream_failures() {
     PlayPacketCaptureWriter writer(ofstream{});
     PlayPacketEventSource source;
@@ -298,6 +324,7 @@ void test_concurrent_file_limit() {
 
 int main() {
     test_writer_writes_json_lines();
+    test_login_capture_redaction();
     test_capture_options();
     test_filtering_and_metadata_output();
     test_file_limit();

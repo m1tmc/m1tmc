@@ -69,10 +69,10 @@ string_view processing_status(const PlayPacketEvent& event) {
 }
 
 string packet_record(int32_t identifier, span<const byte> payload, const PacketContext& context,
-    CapturePayloadMode mode) {
+    CapturePayloadMode mode, std::optional<string_view> observed_name = {}) {
     ordered_json record;
     record["id"] = identifier;
-    const auto name = get_play_packet_name(identifier, context);
+    const auto name = observed_name ? observed_name : get_play_packet_name(identifier, context);
     record["name"] = name ? ordered_json(*name) : ordered_json(nullptr);
     record["payload_size"] = payload.size();
     if (mode == CapturePayloadMode::Metadata) {
@@ -163,7 +163,7 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event, CapturePay
         return record.dump();
     }
 
-    const string original_packet = packet_record(original.identifier, original.payload, original.context, payload_mode);
+    const string original_packet = packet_record(original.identifier, original.payload, original.context, payload_mode, original.name);
     append_processing_fields(record, event);
     const string result_packet = event.decode_error ? "null" : "{\"ref\":\"original\"}";
     string encoded = record.dump();
