@@ -119,8 +119,9 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
         if (session.number != number) {
             continue;
         }
-        if (!session.protocol || (event ? !session.can_run_packet_handler() : !session.ready || !session.encrypted || session.state != ProtocolState::Play)) {
-            return unexpected("Execution requires a ready encrypted Play session, or an observation-only packet handler bound to Configuration.");
+        if (!session.protocol || (event ? !event->packet.protocol_generation || !session.can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
+            : !session.ready || !session.encrypted || session.state != ProtocolState::Play)) {
+            return unexpected("Execution requires a ready encrypted Play session, or an eligible observation-only packet handler.");
         }
         const auto before = experiment->snapshot().run_id;
         const auto result = experiment->run(number, *session.protocol, source, event);

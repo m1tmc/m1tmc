@@ -220,14 +220,12 @@ void ProxySession::inspect_frame(const MinecraftFrame& frame, PacketDirection di
         case ProtocolState::Handshake:
             if (from_client) {
                 inspect_handshake_frame(frame);
+            } else if (auto packet = decode_minecraft_packet(frame.packet_data)) {
+                publish_event(play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, direction}));
             }
             return;
         case ProtocolState::Status:
-            if (from_client) {
-                inspect_client_status_frame(frame);
-            } else {
-                inspect_server_status_frame(frame);
-            }
+            inspect_status_frame(frame, direction);
             return;
         case ProtocolState::Login:
             if (from_client) {
@@ -247,6 +245,12 @@ void ProxySession::inspect_frame(const MinecraftFrame& frame, PacketDirection di
 
 void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     const auto handshake_result = decode_handshake_packet(frame.packet_data);
+    if (handshake_result) {
+        client_protocol_version = handshake_result->protocol_version;
+    }
+    if (auto packet = decode_minecraft_packet(frame.packet_data)) {
+        publish_event(play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, PacketDirection::ClientToServer}));
+    }
 
     if (!handshake_result) {
         osyncstream(cout) << "Handshake inspection failed because the packet was malformed or unsupported.\n";
@@ -255,8 +259,6 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     }
 
     const HandshakePacket& handshake_packet = *handshake_result;
-
-    client_protocol_version = handshake_packet.protocol_version;
 
     if (!supports_protocol_for_mode(proxy_mode, handshake_packet.protocol_version)) {
         osyncstream(cout)
@@ -289,39 +291,35 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     }
 }
 
-void ProxySession::inspect_client_status_frame(const MinecraftFrame& frame) {
-    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
-
-    if (!packet_type_result) {
-        osyncstream(cout) << "Client -> server Status packet could not be decoded.\n";
+void ProxySession::inspect_status_frame(const MinecraftFrame& frame, PacketDirection direction) {
+    if (direction == PacketDirection::ServerToClient) {
+        observe_fingerprint(frame);
+    }
+    auto packet = decode_minecraft_packet(frame.packet_data);
+    if (!packet) {
+        osyncstream(cout) << get_packet_direction_name(direction) << " Status packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
-
-    if (*packet_type_result == StatusPacketType::StatusInformation) {
-        const auto status_request_result = decode_status_request_packet(frame.packet_data);
-
-        if (!status_request_result) {
-            osyncstream(cout) << "Client -> server Status Request was malformed.\n";
-            handle_inspection_failure();
-            return;
+    auto event = play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Status, direction});
+    const bool invalid = event.decode_error.has_value() || !event.original.name;
+    osyncstream(cout) << get_packet_direction_name(direction) << " Status: " << event.original.name.value_or("unknown") << '\n';
+    if (!invalid && event.original.identifier == STATUS_PING_PACKET_IDENTIFIER) {
+        const auto ping = decode_status_ping_packet(frame.packet_data);
+        if (ping) {
+            osyncstream(cout) << "  Payload: " << ping->payload << '\n';
         }
-
-        osyncstream(cout) << "Client -> server STATUS REQUEST\n";
-        return;
+    } else if (!invalid && direction == PacketDirection::ServerToClient) {
+        const auto response = decode_status_response_packet(frame.packet_data);
+        if (response) {
+            osyncstream(cout) << "  JSON: " << response->response_json << '\n';
+        }
     }
-
-    const auto ping_result = decode_status_ping_packet(frame.packet_data);
-
-    if (!ping_result) {
-        osyncstream(cout) << "Client -> server Status Ping was malformed.\n";
+    publish_event(move(event));
+    if (invalid) {
+        osyncstream(cout) << "Status packet was malformed or unsupported.\n";
         handle_inspection_failure();
-        return;
     }
-
-    osyncstream(cout)
-        << "Client -> server STATUS PING\n"
-        << "  Payload: " << ping_result->payload << '\n';
 }
 
 void ProxySession::inspect_configuration_frame(const MinecraftFrame& frame, PacketDirection direction) {
@@ -423,45 +421,6 @@ void ProxySession::handle_inspection_failure() {
     }
 
     disable_frame_inspection();
-}
-
-void ProxySession::inspect_server_status_frame(const MinecraftFrame& frame) {
-    observe_fingerprint(frame);
-    const auto packet_type_result = decode_status_packet_type(frame.packet_data);
-
-    if (!packet_type_result) {
-        osyncstream(cout) << "Server -> client Status packet could not be decoded.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    if (*packet_type_result == StatusPacketType::Ping) {
-        const auto pong_result = decode_status_ping_packet(frame.packet_data);
-
-        if (!pong_result) {
-            osyncstream(cout) << "Server -> client Status Pong was malformed.\n";
-            handle_inspection_failure();
-            return;
-        }
-
-        osyncstream(cout)
-            << "Server -> client STATUS PONG\n"
-            << "  Payload: " << pong_result->payload << '\n';
-
-        return;
-    }
-
-    const auto status_response_result = decode_status_response_packet(frame.packet_data);
-
-    if (!status_response_result) {
-        osyncstream(cout) << "Server -> client Status Response was malformed.\n";
-        handle_inspection_failure();
-        return;
-    }
-
-    osyncstream(cout)
-        << "Server -> client STATUS RESPONSE\n"
-        << "  JSON: " << status_response_result->response_json << '\n';
 }
 
 optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> plaintext_data, PacketDirection direction) {

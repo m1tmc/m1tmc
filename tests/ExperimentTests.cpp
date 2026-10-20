@@ -4,6 +4,8 @@
 #include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "protocol/HandshakePacketEncoder.hpp"
+#include "protocol/MinecraftPacketDecoder.hpp"
 #include <algorithm>
 #include <boost/asio/post.hpp>
 #include <bit>
@@ -173,6 +175,58 @@ void test_packet_event_state() {
     require(runner.snapshot().run_id == cached_run && !input.state->available(), "A cached event program must never permit a different reviewed source to reuse retained state.");
     for (const auto* forbidden : {"send c2s 52 0000", "await c2s 52 1000", "packet original c2s 52 0000"}) {
         require(!parse_experiment_script(source + forbidden), "Packet handlers must reject all unsupported transmission and Await operations during whole-script preflight.");
+    }
+}
+
+void test_handshake_packet_handlers() {
+    using m1tmc::ProtocolState;
+    for (unsigned variant = 0; variant < 7; ++variant) {
+        boost::asio::io_context context;
+        m1tmc::PlayPacketEventSource events;
+        m1tmc::SessionSnapshot session{7, variant == 1 ? ProtocolState::Login : ProtocolState::Status, 772, false, false};
+        session.identity = events.identity();
+        session.protocol_generation = 1;
+        unsigned sends = 0;
+        ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+        const auto packet = *m1tmc::decode_minecraft_packet(*m1tmc::encode_handshake_packet({772, "example", 25565, variant == 1 ? m1tmc::HandshakeIntent::Login : m1tmc::HandshakeIntent::Status}));
+        m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
+            events.make_received_event(packet, {772, ProtocolState::Handshake, PacketDirection::ClientToServer})};
+        input.packet.protocol_generation = 0;
+        const string source = "protocol 772\nevent-packet packet\n"
+            "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
+        runner.run(7, 772, source, &input);
+        require(runner.snapshot().run_id == 1, "An owned Handshake packet must be accepted after the same live session advances once to Status or Login.");
+        switch (variant) {
+            case 0:
+            case 1:
+                break;
+            case 2:
+                runner.stop();
+                break;
+            case 3:
+                input.state->invalidate();
+                break;
+            case 4:
+                runner.closed_observer()(7);
+                break;
+            case 5:
+                session.identity = "replacement";
+                break;
+            case 6:
+                ++session.protocol_generation;
+                break;
+        }
+        context.run();
+        const auto view = runner.snapshot();
+        if (variant <= 1) {
+            require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values
+                && view.session_values->at("state:state").at("value") == "handshake",
+                "Native values must retain the observed Handshake state rather than substituting its successor state.");
+        } else {
+            require(!view.session_values && !input.state->available() && !view.active(),
+                "Stop, Disarm, close, replacement and further generation changes must prevent stale observation commits.");
+        }
+        require(sends == 0, "The owned-observation exception must never send packets.");
     }
 }
 
@@ -1853,6 +1907,7 @@ int main() {
     test_packet_input_values();
     test_native_inputs();
     test_packet_event_state();
+    test_handshake_packet_handlers();
     test_configuration_packet_handlers();
     test_structured_state();
     test_collection_iteration();

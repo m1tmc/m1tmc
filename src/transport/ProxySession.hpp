@@ -119,7 +119,7 @@ private:
     void handle_inspection_failure();
     void inspect_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_handshake_frame(const MinecraftFrame& frame);
-    void inspect_client_status_frame(const MinecraftFrame& frame);
+    void inspect_status_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_client_login_frame(const MinecraftFrame& frame);
     void inspect_login_start(const MinecraftFrame& frame);
     void inspect_encryption_response(const MinecraftFrame& frame);
@@ -128,7 +128,6 @@ private:
     void inspect_configuration_frame(const MinecraftFrame& frame, PacketDirection direction);
     void inspect_play_frame(const MinecraftFrame& frame, PacketDirection direction);
     bool inspect_play_state_change(const MinecraftPacket& packet, const PacketContext& context);
-    void inspect_server_status_frame(const MinecraftFrame& frame);
     void inspect_server_login_frame(const MinecraftFrame& frame);
     void inspect_encryption_request(const MinecraftFrame& frame);
     void inspect_set_compression(const MinecraftFrame& frame);

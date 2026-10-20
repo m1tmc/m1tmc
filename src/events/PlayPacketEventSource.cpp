@@ -3,6 +3,9 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
+#include "protocol/HandshakePacketDecoder.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
+#include "protocol/status/StatusPacketDecoder.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -42,6 +45,27 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
         event.decode_error = checked.error();
     }
     auto name = get_play_packet_name(packet.identifier, context);
+    if ((context.state == ProtocolState::Handshake && context.direction == PacketDirection::ClientToServer && packet.identifier == HANDSHAKE_PACKET_IDENTIFIER)
+        || (context.state == ProtocolState::Status && (packet.identifier == STATUS_INFORMATION_PACKET_IDENTIFIER || packet.identifier == STATUS_PING_PACKET_IDENTIFIER))) {
+        const auto data = encode_minecraft_packet(packet);
+        bool valid = false;
+        if (context.state == ProtocolState::Handshake) {
+            name = "handshake";
+            valid = data && decode_handshake_packet(*data).has_value();
+        } else if (packet.identifier == STATUS_PING_PACKET_IDENTIFIER) {
+            name = context.direction == PacketDirection::ClientToServer ? "ping" : "pong";
+            valid = data && decode_status_ping_packet(*data).has_value();
+        } else if (context.direction == PacketDirection::ClientToServer) {
+            name = "status_request";
+            valid = data && decode_status_request_packet(*data).has_value();
+        } else {
+            name = "status_response";
+            valid = data && decode_status_response_packet(*data).has_value();
+        }
+        if (!valid) {
+            event.decode_error = PacketValidationError::InvalidPacketData;
+        }
+    }
     if (context.state == ProtocolState::Configuration && get_finish_configuration_identifier(context) == packet.identifier) {
         name = "finish_configuration";
         const auto decoded = decode_finish_configuration_packet(packet, context);

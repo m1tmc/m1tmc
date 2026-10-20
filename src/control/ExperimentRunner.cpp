@@ -49,10 +49,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return true;
         }
         const auto current = read_session(session);
-        const bool ready = current && (event_state ? current->can_run_packet_handler() && current->state == binding->state
+        const bool ready = current && (event_state ? current->can_process_packet_handler(binding->state, binding->protocol_generation)
             : current->ready && current->encrypted && current->state == ProtocolState::Play);
         return ready && current->protocol == binding->protocol
-            && current->number == binding->number && current->identity == binding->identity && current->protocol_generation == binding->protocol_generation;
+            && current->number == binding->number && current->identity == binding->identity
+            && (event_state || current->protocol_generation == binding->protocol_generation);
     }
 
     bool emit(string line) {
@@ -938,11 +939,16 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     if (calls || inputs || event) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || binding->protocol != protocol_version
-            || (event ? !binding->can_run_packet_handler() : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
+            || (event ? !event->packet.protocol_generation || !binding->can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
+                : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
             if (event && event->state) {
                 event->state->invalidate();
             }
-            return "Typed workflows require a current eligible session reader; non-Play execution supports Configuration packet handlers only.";
+            return "Typed workflows require a current eligible session reader; non-Play execution is observation-only.";
+        }
+        if (event) {
+            binding->state = event->packet.original.context.state;
+            binding->protocol_generation = *event->packet.protocol_generation;
         }
     }
     nlohmann::json packet;
