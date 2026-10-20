@@ -91,6 +91,14 @@ public:
             read(*parameters, depth + 1);
             return;
         }
+        if ((kind == "registryEntryHolder" || kind == "registryEntryHolderSet") && parameters) {
+            conditions.insert("registry holder branch requires runtime resolution");
+            if (kind == "registryEntryHolderSet") {
+                read(parameters->at("base").at("type"), depth + 1);
+            }
+            read(parameters->at("otherwise").at("type"), depth + 1);
+            return;
+        }
         if (kind == "entityMetadataLoop" && parameters) {
             conditions.insert("metadata entries require runtime resolution");
             read(parameters->at("type"), depth + 1);

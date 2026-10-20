@@ -294,6 +294,13 @@ expected<vector<byte>, string> encode_packed_value(const PacketFieldEncoding& en
 
 expected<vector<byte>, string> encode_integer_value(const PacketFieldEncoding& encoding, string_view value, const vector<byte>& payload) {
     const string& kind = encoding.kind;
+    if (kind == "registry_id") {
+        const auto id = parse_integer_bits(value, 31, false);
+        if (!id || *id == static_cast<uint64_t>(numeric_limits<int32_t>::max())) {
+            return unexpected("Registry IDs require an integer in 0..2147483646.");
+        }
+        return encode_varint(static_cast<int32_t>(*id + 1));
+    }
     uint64_t encoded = 0;
     if (kind == "bool" || kind == "bit") {
         if (value != "true" && value != "false") {
@@ -360,7 +367,7 @@ string packet_field_value_type(const PacketFieldEncoding& encoding) {
         return "string";
     }
     if (kind == "i8" || kind == "i16" || kind == "i32" || kind == "i64" || kind == "u8" || kind == "u16" || kind == "u32" || kind == "u64"
-        || kind == "f32" || kind == "f64" || kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u") {
+        || kind == "f32" || kind == "f64" || kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u" || kind == "registry_id") {
         return "number";
     }
     return {};

@@ -1545,6 +1545,38 @@ void test_packet_replacement() {
     event.original.payload.clear();
     const auto unsupported = rule.offer({32767, {}}, context, 18, frame, {}, now, &event);
     require(unsupported.frame == frame && unsupported.completion && !*unsupported.completion && !rule.active(), "Unknown layouts must not acquire a field encoder.");
+    for (const auto protocol : {766, 772}) {
+        const m1tmc::PacketContext metadata_context{protocol, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto id = m1tmc::test::play_packet_identifier(protocol, metadata_context.direction, "entity_metadata");
+        const auto type = protocol == 766 ? std::byte{26} : std::byte{30};
+        const MinecraftPacket metadata{id, {std::byte{42}, std::byte{17}, type, std::byte{3}, std::byte{255}}};
+        const json value{{"get", "/fields/metadata[0].value.variantId"}, {"type", "number"}, {"input", incoming}};
+        m1tmc::PacketReplacementRequest request{metadata};
+        const auto parsed = m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true},
+            {"field", "metadata[0].value.variantId"}, {"value", {{"operation", "add"}, {"inputs", json::array({value, 1})}}}});
+        require(parsed.has_value(), "Registry field calculations must meet the existing inline rule validation.");
+        request.rule = *parsed;
+        auto observed = slot_event();
+        observed.origin = m1tmc::PlayPacketOrigin::Received;
+        observed.original = {metadata_context, id, {}, metadata.payload};
+        PacketReplacement transformation;
+        const auto permission = std::make_shared<std::atomic<bool>>(true);
+        require(transformation.arm(request, metadata_context, 100, now, permission).has_value(), "Registry-aware native interception must use the existing immutable rule path.");
+        for (const auto compression : {std::optional<std::int32_t>{}, std::optional<std::int32_t>{1}}) {
+            const auto wire = *m1tmc::encode_injected_packet(metadata, metadata_context, compression);
+            const auto modified = transformation.offer(metadata, metadata_context, 50, wire, compression, now, &observed);
+            auto expected = metadata;
+            expected.payload[3] = std::byte{4};
+            require(modified.replacement && modified.replacement->payload == expected.payload
+                && modified.frame == *m1tmc::encode_injected_packet(expected, metadata_context, compression) && transformation.active(),
+                "Incoming registry values must drive native edits and produce one correctly framed replacement with or without compression.");
+            permission->store(false);
+            require(transformation.offer(metadata, metadata_context, 51, wire, compression, now, &observed).frame == wire && !transformation.active(),
+                "Cancelling the same rule must preserve the next original packet.");
+            permission->store(true);
+            require(transformation.arm(request, metadata_context, 100, now, permission).has_value(), "A later explicit arm must retain registry codec compatibility.");
+        }
+    }
     const m1tmc::PacketContext clientbound{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
     const auto difficulty_id = m1tmc::test::play_packet_identifier(772, PacketDirection::ServerToClient, "difficulty");
     m1tmc::PacketReplacementRequest difficulty{difficulty_id, {std::byte{1}, std::byte{0}}};

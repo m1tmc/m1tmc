@@ -132,6 +132,15 @@ void test_metadata_and_history() {
     require(!current(unknown).observations.contains("Health") && current(unknown).observations.contains("Metadata #9"),
         "A matching metadata index without a known entity layout must remain a raw field.");
 
+    EntityTracker variants;
+    variants.record(spawn(1));
+    auto variant = health(2);
+    variant.original.payload.pop_back();
+    variant.original.payload.insert(variant.original.payload.end(), {byte{99}, byte{30}, byte{4}, byte{255}});
+    variants.record(variant);
+    require(current(variants).observations.at("Health").value == "17.5" && current(variants).observations.at("Metadata #99").value.find("variantId") != string::npos,
+        "A registry-valued metadata entry must preserve existing health and generic observation evidence without guessing its entity-specific meaning.");
+
     tracker.record(packet(6, "entity_destroy", {byte{1}, byte{42}}));
     tracker.record(spawn(7));
 

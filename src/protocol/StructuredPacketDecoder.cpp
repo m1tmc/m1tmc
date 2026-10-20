@@ -197,6 +197,8 @@ public:
             read_switch(field, *parameters, symbols, depth);
         } else if (kind == "option" && parameters) {
             read_option(field, *parameters, symbols, depth);
+        } else if ((kind == "registryEntryHolder" || kind == "registryEntryHolderSet") && parameters) {
+            read_registry_holder(field, *parameters, symbols, depth, kind == "registryEntryHolderSet");
         } else if (kind == "entityMetadataLoop" && parameters) {
             read_metadata(field, *parameters, symbols, depth);
         } else if (kind == "topBitSetTerminatedArray" && parameters) {
@@ -509,6 +511,52 @@ private:
         if (kind == "pstring" && parameters.value("countType", string{}) == "varint") {
             field.encoding = PacketFieldEncoding{"string", field.offset, position - field.offset, 0, 0, {}};
         }
+    }
+
+    void read_registry_holder(PacketField& field, const json& parameters, Symbols& symbols, size_t depth, bool set) {
+        auto tag = read("varint", "tag", symbols, depth + 1);
+        if (stopped) {
+            return;
+        }
+        if (*tag.integer < 0) {
+            fail(StructuredDecodeStatus::Malformed, "Negative registry holder tag");
+            return;
+        }
+        if (!set && *tag.integer != 0) {
+            tag.name = parameters.at("baseName").get<string>();
+            tag.type = "registry id";
+            --*tag.integer;
+            tag.value = to_string(*tag.integer);
+            tag.encoding = PacketFieldEncoding{"registry_id", tag.offset, tag.length, 0, 0, {}};
+            field.value = "registry reference";
+            field.children.push_back(move(tag));
+            return;
+        }
+        if (!set || *tag.integer == 0) {
+            const auto& branch = parameters.at(set ? "base" : "otherwise");
+            field.value = set ? "registry tag" : "inline value";
+            field.children.push_back(read(branch.at("type"), branch.at("name").get<string>(), symbols, depth + 1));
+            return;
+        }
+        const auto count = static_cast<size_t>(*tag.integer - 1);
+        PacketField entries;
+        entries.name = parameters.at("otherwise").at("name").get<string>();
+        entries.type = "array";
+        entries.offset = position;
+        entries.value = to_string(count) + " entries";
+        if (count > limits.entries) {
+            fail(StructuredDecodeStatus::Partial, "Registry set inspection limit reached");
+        } else {
+            for (size_t index = 0; index < count && !stopped; ++index) {
+                auto entry = read(parameters.at("otherwise").at("type"), "[" + to_string(index) + "]", symbols, depth + 2);
+                if (!stopped && entry.integer && *entry.integer < 0) {
+                    fail(StructuredDecodeStatus::Malformed, "Negative registry set entry");
+                }
+                entries.children.push_back(move(entry));
+            }
+        }
+        entries.length = position - entries.offset;
+        field.children.push_back(move(entries));
     }
 
     void read_bitflags(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {

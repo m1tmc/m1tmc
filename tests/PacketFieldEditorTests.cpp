@@ -1,6 +1,7 @@
 #include "TestSupport.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/PacketFieldMap.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -88,6 +89,136 @@ void test_scalars_and_flags() {
     require(edited && (*edited)[0] == byte{0xff} && (*edited)[3] == byte{0xc0} && (*edited)[7] == byte{10} && (*edited)[8] == byte{7},
         "Packed coordinates must preserve adjacent coordinates and trailing fields.");
     require(!edit_packet_field(packed, S2C, "location.x=33554432"), "Packed signed coordinate width must be enforced.");
+}
+
+void test_registry_metadata() {
+    using nlohmann::json;
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        if (definition.version < 766) {
+            continue;
+        }
+        const PacketContext context{definition.version, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto& mappings = m1tmc::get_play_packet_schema(definition.version)->at("types").at("entityMetadataEntry")[1][1]["type"][1]["mappings"];
+        const auto variant = std::find_if(mappings.begin(), mappings.end(), [](const auto& name) { return name == "painting_variant"; });
+        require(variant != mappings.end(), "The selected version must declare its metadata variant type.");
+        const auto type = static_cast<byte>(std::stoi(variant.key()));
+        const auto id = m1tmc::test::play_packet_identifier(definition.version, context.direction, "entity_metadata");
+        const MinecraftPacket original{id, {byte{42}, byte{17}, type, byte{128}, byte{1}, byte{255}}};
+        const auto mapped = m1tmc::make_packet_field_map(original, context);
+        const string path = "metadata[0].value.variantId";
+        const auto entry = std::find_if(mapped.fields.begin(), mapped.fields.end(), [&](const auto& field) { return field.path == path; });
+        require(mapped.status == m1tmc::StructuredDecodeStatus::Complete && entry != mapped.fields.end() && entry->value == "127"
+            && entry->offset == 3 && entry->length == 2, "Version-specific registry references must expose zero-based IDs and their complete VarInt byte range.");
+        require(m1tmc::edit_packet_fields(original, context, {{path, 127}}) == original.payload, "Unchanged registry references must round-trip byte-for-byte.");
+        const auto edited = m1tmc::edit_packet_fields(original, context, {{"entityId", 99}, {path, 300}});
+        require(edited && *edited == vector<byte>{byte{99}, byte{17}, type, byte{173}, byte{2}, byte{255}}, "Atomic reference edits must encode the ID offset and preserve metadata key, type and terminator.");
+        for (const json& invalid : {json(-1), json(2147483647), json(1.5), json(true)}) {
+            require(!m1tmc::edit_packet_fields(original, context, {{path, invalid}}), "Registry IDs must reject negative, overflowing, fractional and incompatible values.");
+        }
+        MinecraftPacket inline_value{id, {byte{42}, byte{17}, type, byte{0}}};
+        m1tmc::test::append_big_endian(inline_value.payload, 2, 4);
+        m1tmc::test::append_big_endian(inline_value.payload, 3, 4);
+        inline_value.payload.insert(inline_value.payload.end(), {byte{1}, byte{'x'}, byte{0}, byte{0}, byte{255}});
+        const string inline_path = "metadata[0].value.variantData.";
+        const auto fields = m1tmc::make_packet_field_map(inline_value, context);
+        const auto asset = std::find_if(fields.fields.begin(), fields.fields.end(), [&](const auto& field) { return field.path == inline_path + "assetId"; });
+        require(fields.status == m1tmc::StructuredDecodeStatus::Complete && asset != fields.fields.end() && asset->offset == 12 && asset->length == 2,
+            "Inline variants must retain exact string-prefix boundaries and all optional fields.");
+        const auto changed = m1tmc::edit_packet_fields(inline_value, context, {{inline_path + "width", 7}, {inline_path + "assetId", "minecraft:art"}});
+        require(changed && changed->at(7) == byte{7} && std::equal(inline_value.payload.begin() + 8, inline_value.payload.begin() + 12, changed->begin() + 8)
+            && vector<byte>(changed->end() - 3, changed->end()) == vector<byte>{byte{0}, byte{0}, byte{255}}, "Numeric and string assignments must preserve untouched height, option tags and metadata terminator.");
+        require(decode_packet_structure({id, *changed}, context).status == m1tmc::StructuredDecodeStatus::Complete, "Edited inline variants must decode completely again.");
+        for (size_t size = 0; size < inline_value.payload.size(); ++size) {
+            require(decode_packet_structure({id, vector<byte>(inline_value.payload.begin(), inline_value.payload.begin() + size)}, context).status == m1tmc::StructuredDecodeStatus::Malformed,
+                "Every truncated inline metadata payload must fail safely.");
+        }
+        auto malformed = original;
+        malformed.payload = {byte{42}, byte{17}, type, byte{255}, byte{255}, byte{255}, byte{255}, byte{15}, byte{255}};
+        require(decode_packet_structure(malformed, context).status == m1tmc::StructuredDecodeStatus::Malformed, "Negative holder tags must not become registry IDs.");
+        malformed = inline_value;
+        malformed.payload.push_back(byte{0});
+        require(!m1tmc::edit_packet_fields(malformed, context, {{inline_path + "width", 7}}), "Trailing unknown bytes must prevent structured reconstruction.");
+        require(decode_packet_structure(original, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, context.direction}).status == m1tmc::StructuredDecodeStatus::Unknown,
+            "Unsupported versions must not borrow a known metadata layout.");
+    }
+}
+
+void test_registry_sets_and_items() {
+    const PacketContext context{766, ProtocolState::Play, PacketDirection::ServerToClient};
+    const auto id = m1tmc::test::play_packet_identifier(766, context.direction, "entity_metadata");
+    MinecraftPacket wolf{id, {byte{42}, byte{17}, byte{23}, byte{0}, byte{1}, byte{'w'}, byte{1}, byte{'t'}, byte{1}, byte{'a'}, byte{3}, byte{4}, byte{130}, byte{1}, byte{255}}};
+    const string path = "metadata[0].value.variantData.biome.ids[1]";
+    const auto fields = m1tmc::make_packet_field_map(wolf, context);
+    const auto found = std::find_if(fields.fields.begin(), fields.fields.end(), [&](const auto& field) { return field.path == path; });
+    require(fields.status == m1tmc::StructuredDecodeStatus::Complete && found != fields.fields.end() && found->offset == 12 && found->length == 2 && found->value == "130",
+        "Registry sets must retain explicit element IDs without applying the holder's ID bias to them.");
+    const auto edited = m1tmc::edit_packet_fields(wolf, context, {{path, 131}});
+    require(edited && edited->at(12) == byte{131}, "Existing list entries must be editable through their scalar encoder.");
+    const auto negative = m1tmc::edit_packet_fields(wolf, context, {{path, -1}});
+    const auto structural = m1tmc::edit_packet_fields(wolf, context, {{"metadata[0].value.variantData.biome", 1}});
+    require(!negative && !structural,
+        "Invalid registry elements and structural tag/count changes must be rejected atomically.");
+    for (size_t size = 0; size < wolf.payload.size(); ++size) {
+        require(decode_packet_structure({id, vector<byte>(wolf.payload.begin(), wolf.payload.begin() + size)}, context).status == m1tmc::StructuredDecodeStatus::Malformed,
+            "Truncated inline registry sets must never be treated as an empty collection.");
+    }
+    auto empty = wolf;
+    empty.payload.resize(10);
+    empty.payload.insert(empty.payload.end(), {byte{1}, byte{255}});
+    require(decode_packet_structure(empty, context).status == m1tmc::StructuredDecodeStatus::Complete, "An explicitly encoded empty set must remain distinct from unavailable data.");
+    auto limited = wolf;
+    limited.payload[10] = byte{130};
+    limited.payload[11] = byte{1};
+    require(decode_packet_structure(limited, context).status == m1tmc::StructuredDecodeStatus::Partial, "Large registry sets must stop at existing inspection budgets.");
+    auto tagged = wolf;
+    tagged.payload.resize(10);
+    tagged.payload.push_back(byte{0});
+    const auto tag = m1tmc::test::encode_minecraft_string("minecraft:is_forest");
+    tagged.payload.insert(tagged.payload.end(), tag.begin(), tag.end());
+    tagged.payload.push_back(byte{255});
+    const auto renamed = m1tmc::edit_packet_fields(tagged, context, {{"metadata[0].value.variantData.biome.name", "minecraft:is_taiga"}});
+    require(decode_packet_structure(tagged, context).status == m1tmc::StructuredDecodeStatus::Complete && renamed.has_value(),
+        "Tag-named sets must reuse strict UTF-8 strings and their existing encoder.");
+    tagged.payload[12] = byte{255};
+    require(decode_packet_structure(tagged, context).status == m1tmc::StructuredDecodeStatus::Malformed, "Invalid registry tag UTF-8 must be rejected.");
+    for (const auto protocol : {766, 769, 772, 775}) {
+        const PacketContext item_context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto& types = m1tmc::get_play_packet_schema(protocol)->at("types");
+        const auto& mappings = types.at("SlotComponentType")[1]["mappings"];
+        const auto instrument = std::find_if(mappings.begin(), mappings.end(), [](const auto& name) { return name == "instrument"; });
+        require(instrument != mappings.end(), "Selected item schemas must declare their own component identity.");
+        MinecraftPacket item{m1tmc::test::play_packet_identifier(protocol, item_context.direction, "entity_equipment"),
+            {byte{42}, byte{0}, byte{1}, byte{100}, byte{1}, byte{0}, static_cast<byte>(std::stoi(instrument.key()))}};
+        const bool wrapped = types.at("SlotComponent")[1][1]["type"][1]["fields"]["instrument"][0] == "container";
+        if (wrapped) {
+            item.payload.push_back(byte{1});
+        }
+        item.payload.push_back(byte{3});
+        const auto decoded = m1tmc::make_packet_field_map(item, item_context);
+        const auto reference = std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.path.ends_with(".instrumentId"); });
+        require(decoded.status == m1tmc::StructuredDecodeStatus::Complete && reference != decoded.fields.end() && reference->value == "2",
+            "Equipment must resolve its versioned item-count, component ID and optional holder wrapper layouts.");
+        const auto changed = m1tmc::edit_packet_fields(item, item_context, {{reference->path, 300}});
+        require(changed && std::equal(item.payload.begin(), item.payload.end() - 1, changed->begin()) && changed->at(changed->size() - 2) == byte{173} && changed->back() == byte{2},
+            "Variable-length instrument edits must preserve every untouched equipment byte.");
+        auto truncated = item;
+        truncated.payload.pop_back();
+        require(decode_packet_structure(truncated, item_context).status == m1tmc::StructuredDecodeStatus::Malformed, "Equipment must not accept a missing holder value.");
+        if (protocol <= 769) {
+            const PacketContext creative_context{protocol, ProtocolState::Play, PacketDirection::ClientToServer};
+            auto creative = item;
+            creative.identifier = m1tmc::test::play_packet_identifier(protocol, creative_context.direction, "set_creative_slot");
+            creative.payload[0] = byte{0};
+            creative.payload[1] = byte{5};
+            const auto decoded = m1tmc::make_packet_field_map(creative, creative_context);
+            const auto reference = std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.path.ends_with(".instrumentId"); });
+            require(decoded.status == m1tmc::StructuredDecodeStatus::Complete && reference != decoded.fields.end(),
+                "Serverbound creative slots must expose their declared structured instrument component.");
+            const auto changed = m1tmc::edit_packet_fields(creative, creative_context, {{reference->path, 3}});
+            require(changed.has_value(),
+                "Clientbound equipment and serverbound creative slots must use their own packet identities and declared item schemas.");
+        }
+    }
 }
 
 void test_variable_width_and_structure() {
@@ -220,6 +351,8 @@ void test_field_conditions() {
 
 int main() {
     test_scalars_and_flags();
+    test_registry_metadata();
+    test_registry_sets_and_items();
     test_variable_width_and_structure();
     test_structured_assignments();
     test_invalid_encoding_descriptors();

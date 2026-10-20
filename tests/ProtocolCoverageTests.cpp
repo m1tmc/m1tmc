@@ -69,6 +69,9 @@ void test_registry_coverage() {
 
             require(row.status == SchemaCoverage::Supported, "NBT-only packets must have no static type blockers.");
         }
+        if (row.name == "profileless_chat") {
+            require(row.status == SchemaCoverage::Conditional, "Registry-backed chat types must report their runtime branch, not an unsupported primitive.");
+        }
         if (row.status == SchemaCoverage::Conditional) {
             saw_runtime_condition = true;
         }
