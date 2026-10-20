@@ -13,6 +13,7 @@
 namespace m1tmc {
 
 inline constexpr std::size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
+inline constexpr std::size_t MAXIMUM_NATIVE_BYTE_VALUE_BYTES = 4 * 1024;
 
 bool experiment_list_literal(const nlohmann::json& value);
 

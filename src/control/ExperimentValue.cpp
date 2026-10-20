@@ -314,6 +314,9 @@ expected<string, string> experiment_collection_type(string_view operation, strin
     if (!experiment_input_placeholder(value_type)) {
         return unexpected("Unsupported collection element type.");
     }
+    if ((operation == "slice" || operation == "replace") && input_type == "bytes") {
+        return "bytes";
+    }
     if (operation == "empty" && (input_type == "list" || input_type == "object")) {
         return string(input_type);
     }
@@ -429,6 +432,9 @@ expected<string, string> experiment_operation_type(string_view operation, string
     if ((operation == "and" || operation == "or" || operation == "not") && input_type == "boolean") {
         return "boolean";
     }
+    if (operation == "concat" && input_type == "bytes") {
+        return "bytes";
+    }
     if ((operation == "concat" && input_type == "string") || (operation == "to_string" && (input_type == "number" || input_type == "boolean"))) {
         return "string";
     }
@@ -469,6 +475,13 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         if (!value.is_object()) {
             return unexpected("Input requires a scalar, list literal, numeric variable, or native operation.");
+        }
+        if (value.size() == 1 && value.contains("bytes")) {
+            const auto& bytes = value["bytes"];
+            if (!experiment_input_matches(bytes, "bytes") || bytes.size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+                return unexpected("Byte literals require at most 4096 integer bytes in 0..255.");
+            }
+            return bytes;
         }
         if (value.size() == 1 && value.contains("packet") && value["packet"].is_string()) {
             const auto name = value["packet"].get<string>();
@@ -544,7 +557,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 return unexpected(output_type.error());
             }
             const auto& arguments = value["inputs"];
-            const size_t count = operation == "empty" ? 0 : operation == "length" ? 1 : operation == "put" ? 3 : 2;
+            const size_t count = operation == "empty" ? 0 : operation == "length" ? 1 : operation == "replace" ? 4 : (operation == "put" || operation == "slice") ? 3 : 2;
             if (arguments.size() != count) {
                 return unexpected("Incorrect collection input count.");
             }
@@ -561,6 +574,37 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             if (!experiment_input_matches(values[0], type)) {
                 return unexpected("Collection input differs from its port type.");
+            }
+            if (operation == "slice" || operation == "replace") {
+                for (size_t index = 1; index <= 2; ++index) {
+                    if (!values[index].is_number() || values[index].get<double>() < 0
+                        || values[index].get<double>() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES
+                        || std::floor(values[index].get<double>()) != values[index].get<double>()) {
+                        return unexpected("Byte offset and length require integers within 0..4096.");
+                    }
+                }
+                if (values[0].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES || (operation == "replace"
+                    && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
+                    return unexpected("Byte operations require Bytes inputs within 4096 bytes.");
+                }
+                if (validate_only) {
+                    return json::array();
+                }
+                const auto offset = static_cast<size_t>(values[1].get<double>());
+                const auto length = static_cast<size_t>(values[2].get<double>());
+                if (offset > values[0].size() || length > values[0].size() - offset) {
+                    return unexpected("Byte range exceeds the input payload.");
+                }
+                if (operation == "slice") {
+                    return json(values[0].begin() + offset, values[0].begin() + offset + length);
+                }
+                if (values[0].size() - length + values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+                    return unexpected("Byte replacement exceeds 4096 bytes.");
+                }
+                auto result = std::move(values[0]);
+                result.erase(result.begin() + offset, result.begin() + offset + length);
+                result.insert(result.begin() + offset, values[3].begin(), values[3].end());
+                return result;
             }
             if ((operation == "append" || operation == "put") && !experiment_input_matches(values.back(), value_type)) {
                 return unexpected("Collection element differs from its port type.");
@@ -681,7 +725,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (!right) {
             return unexpected(right.error());
         }
-        if ((type == "number" && !right->is_number()) || (type == "boolean" && !right->is_boolean()) || (type == "string" && !right->is_string())) {
+        if ((type == "number" && !right->is_number()) || (type == "boolean" && !right->is_boolean()) || (type == "string" && !right->is_string()) || (type == "bytes" && !experiment_input_matches(*right, "bytes"))) {
             return unexpected("Operation inputs must have the same type.");
         }
         if (operation == "equal") {
@@ -695,6 +739,14 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         if (operation == "or") {
             return json(left->get<bool>() || right->get<bool>());
+        }
+        if (operation == "concat" && type == "bytes") {
+            if (left->size() + right->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+                return unexpected("Byte concatenation exceeds 4096 bytes.");
+            }
+            auto result = *left;
+            result.insert(result.end(), right->begin(), right->end());
+            return result;
         }
         if (operation == "contains" || operation == "concat") {
             const auto& a = left->get_ref<const string&>();

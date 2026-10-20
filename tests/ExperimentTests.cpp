@@ -345,6 +345,29 @@ void test_native_inputs() {
     require(!evaluate_experiment_input(operation("equal", 1, true), {}), "Comparison must reject mismatched types.");
     require(!evaluate_experiment_input(operation("divide", 1, 0), {}), "Division by zero must fail explicitly.");
     require(!evaluate_experiment_input(operation("multiply", 9007199254740991.0, 2), {}), "Native arithmetic must enforce existing numeric limits.");
+    const json bytes{{"bytes", json::array({0, 128, 255, 3})}};
+    const json suffix{{"bytes", json::array({4, 0})}};
+    const auto range = [](const string& operation, const json& arguments) {
+        return json{{"collection", operation}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", arguments}};
+    };
+    const auto slice = range("slice", json::array({bytes, 1, 2}));
+    require(evaluate_experiment_input(slice, {}).value() == json::array({128, 255}), "Byte slices must use exact zero-based offset and length without string conversions.");
+    const auto joined = operation("concat", slice, suffix);
+    require(evaluate_experiment_input(joined, {}).value() == json::array({128, 255, 4, 0}), "Byte concatenation must preserve binary values including zero and high bits.");
+    const auto replaced = range("replace", json::array({bytes, 1, 2, suffix}));
+    require(evaluate_experiment_input(replaced, {}).value() == json::array({0, 4, 0, 3}), "Range replacement must preserve bytes before and after the selected range.");
+    const json empty{{"bytes", json::array()}};
+    require(evaluate_experiment_input(range("replace", json::array({bytes, 4, 0, suffix})), {}).value() == json::array({0, 128, 255, 3, 4, 0}), "An empty end range must support insertion.");
+    require(evaluate_experiment_input(range("replace", json::array({bytes, 0, 4, empty})), {}).value().empty(), "Replacing the complete range with empty Bytes must delete it.");
+    require(evaluate_experiment_input(range("slice", json::array({bytes, 4, 0})), {}).value().empty(), "An empty slice at the end must be valid.");
+    for (const auto& arguments : {json::array({bytes, -1, 1}), json::array({bytes, 0.5, 1}), json::array({bytes, 3, 2}), json::array({bytes, 5, 0})}) {
+        require(!evaluate_experiment_input(range("slice", arguments), {}), "Invalid offsets, fractional indices and overrunning byte ranges must fail explicitly.");
+    }
+    require(!evaluate_experiment_input(json{{"bytes", json::array({256})}}, {}) && !evaluate_experiment_input(json{{"bytes", json::array({1.5})}}, {}), "Byte literals must reject out-of-range and floating-point elements.");
+    const json full{{"bytes", json(std::vector<unsigned>(m1tmc::MAXIMUM_NATIVE_BYTE_VALUE_BYTES, 255))}};
+    require(evaluate_experiment_input(full, {}).has_value() && !evaluate_experiment_input(operation("concat", full, suffix), {}), "The exact 4 KiB byte boundary must be usable without permitting oversized intermediates.");
+    require(!evaluate_experiment_input(range("replace", json::array({full, 0, 0, suffix})), {}), "Range insertion must enforce the same byte result budget.");
+    require(!evaluate_experiment_input(range("replace", json::array({bytes, 0, 1, "x"})), {}), "Byte replacement must reject text instead of coercing it.");
     const auto convert = [](const string& name, const json& value) {
         return json{{"operation", name}, {"inputs", json::array({value})}};
     };
@@ -1554,6 +1577,52 @@ void test_packet_replacement() {
     duplicated.push_back(assignments[0]);
     require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"edits", duplicated}}),
         "Duplicate assignments must fail before a rule can arm.");
+    const json payload_input{{"get", "/payload"}, {"type", "bytes"}, {"input", incoming}};
+    const json first_payload_byte{{"collection", "slice"}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", json::array({payload_input, 0, 1})}};
+    const json raw_value{{"operation", "concat"}, {"inputs", json::array({first_payload_byte, json{{"bytes", json::array({0, 255})}}})}};
+    for (const auto protocol : {47, 772}) {
+        for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+            const m1tmc::PacketContext bound{protocol, m1tmc::ProtocolState::Play, direction};
+            for (const auto identifier : {32767, 32766}) {
+                for (const bool continuous : {false, true}) {
+                    m1tmc::PacketReplacementRequest raw{identifier, {}};
+                    const auto parsed = m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", continuous}, {"payload", raw_value}});
+                    require(parsed.has_value(), "Raw rules must validate without a packet schema or live packet.");
+                    raw.rule = *parsed;
+                    const auto permission = std::make_shared<std::atomic<bool>>(true);
+                    require(rule.arm(raw, bound, 100, now, permission).has_value(), "Raw rules must arm through existing identity and permission checks.");
+                    event.original = {bound, identifier, {}, {std::byte{128}, std::byte{7}}};
+                    const MinecraftPacket actual{identifier, event.original.payload};
+                    const auto original_frame = *m1tmc::encode_injected_packet(actual, bound, {});
+                    const auto expected = *m1tmc::encode_injected_packet({identifier, {std::byte{128}, std::byte{0}, std::byte{255}}}, bound, {});
+                    for (unsigned iteration = 0; iteration < 2; ++iteration) {
+                        const auto result = rule.offer(actual, bound, 40 + iteration, original_frame, {}, now, &event);
+                        const bool modifies = continuous || iteration == 0;
+                        require(result.frame == (modifies ? expected : original_frame) && result.replacement.has_value() == modifies
+                            && (!result.replacement || result.replacement->identifier == identifier), "Raw editing must preserve the packet ID and forward exactly one rebuilt frame, consuming only a one-shot.");
+                    }
+                    if (continuous) {
+                        permission->store(false);
+                        const auto cancelled = rule.offer(actual, bound, 42, original_frame, {}, now, &event);
+                        require(cancelled.frame == original_frame && !rule.active(), "Cancellation must revoke raw decisions before the next forwarding commit.");
+                    }
+                    rule.cancel();
+                    raw.rule->payload = json{{"collection", "slice"}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", json::array({payload_input, 0, 3})}};
+                    require(rule.arm(raw, bound, 100, now).has_value(), "Actual range bounds must be checked against the arriving packet.");
+                    const auto invalid = rule.offer(actual, bound, 43, original_frame, {}, now, &event);
+                    require(invalid.frame == original_frame && !invalid.replacement && invalid.completion && !*invalid.completion && !rule.active(), "Out-of-bounds raw editing must fail open and revoke without partial replacement.");
+                }
+            }
+        }
+    }
+    auto ambiguous = json{{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"payload", raw_value}, {"edits", assignments}};
+    require(!m1tmc::parse_packet_replacement_rule(ambiguous), "Raw payload and structured assignments must not be combined ambiguously.");
+    request.packet = original;
+    request.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true}, {"payload", json{{"bytes", json::array({255})}}}});
+    event.original = {context, original.identifier, {}, original.payload};
+    require(rule.arm(request, context, 100, now).has_value(), "Known raw payloads retain existing envelope and packet validation.");
+    const auto invalid_layout = rule.offer(original, context, 44, frame, {}, now, &event);
+    require(invalid_layout.frame == frame && !invalid_layout.replacement && !rule.active(), "Raw mode must not weaken known packet validators.");
     require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", {{"variable", "x"}}}, {"decision", "drop"}, {"continuous", true}}),
         "Inline rules must reject state or external execution dependencies before arming.");
 

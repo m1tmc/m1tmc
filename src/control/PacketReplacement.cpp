@@ -28,9 +28,9 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             return unexpected("Interception requires a rule object within 8192 bytes.");
         }
         const bool modifies = value.value("decision", string{}) == "modify";
-        const std::size_t properties = modifies ? (value.contains("edits") ? 5 : 6) : 4;
+        const std::size_t properties = modifies ? ((value.contains("edits") || value.contains("payload")) ? 5 : 6) : 4;
         if (value.size() != properties) {
-            return unexpected("Interception requires input, condition, decision and continuous; Modify also requires field assignments.");
+            return unexpected("Interception requires input, condition, decision and continuous; Modify also requires field assignments or a Bytes payload.");
         }
         PacketReplacementRule rule;
         rule.input = value.at("input").get<string>();
@@ -40,7 +40,9 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
         if (!experiment_name(rule.input) || (rule.decision != "pass" && rule.decision != "drop" && rule.decision != "modify")) {
             return unexpected("Interception requires a named packet input and Pass, Drop or Modify decision.");
         }
-        if (rule.decision == "modify") {
+        if (rule.decision == "modify" && value.contains("payload")) {
+            rule.payload = value.at("payload");
+        } else if (rule.decision == "modify") {
             const auto edits = value.contains("edits") ? value.at("edits") : json::array({json{{"field", value.at("field")}, {"value", value.at("value")}}});
             if (!edits.is_array() || edits.empty() || edits.size() > MAXIMUM_PACKET_FIELD_ASSIGNMENTS) {
                 return unexpected("Modify requires 1..16 structured assignments.");
@@ -64,6 +66,22 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             }
             if (!expression.is_object()) {
                 return expression.is_primitive() && !expression.is_null();
+            }
+            if (expression.size() == 1 && expression.contains("bytes")) {
+                return experiment_input_matches(expression["bytes"], "bytes") && expression["bytes"].size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES;
+            }
+            if (expression.size() == 4 && expression.contains("collection") && expression.contains("type")
+                && expression.contains("valueType") && expression.contains("inputs") && expression["inputs"].is_array()) {
+                const auto operation = expression["collection"].get<string>();
+                if (expression["type"] != "bytes" || (operation != "slice" && operation != "replace" && operation != "length" && operation != "lookup")) {
+                    return false;
+                }
+                for (const auto& input : expression["inputs"]) {
+                    if (!self(self, input, depth + 1)) {
+                        return false;
+                    }
+                }
+                return true;
             }
             if (expression.size() == 1 && expression.contains("packet")) {
                 rule.reads_packet = true;
@@ -99,6 +117,15 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
                 return unexpected(replacement ? "Modify requires a number, boolean or string field value." : replacement.error());
             }
         }
+        if (rule.payload) {
+            if (!bounded(bounded, *rule.payload, 0)) {
+                return unexpected("Raw payloads share the 64-expression and depth-8 limits.");
+            }
+            const auto payload = evaluate_experiment_input(*rule.payload, {}, true, inputs);
+            if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+                return unexpected(payload ? "Raw Modify requires Bytes within 4096 bytes." : payload.error());
+            }
+        }
         return rule;
     } catch (const json::exception&) {
         return unexpected("Invalid interception rule properties or types.");
@@ -124,8 +151,13 @@ expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& se
     auto validated = selected;
     if (selected.rule) {
         const auto& rule = *selected.rule;
+        if (rule.payload && !rule.edits.empty()) {
+            return unexpected("Choose raw payload replacement or structured assignments, not both.");
+        }
         nlohmann::json source{{"input", rule.input}, {"condition", rule.condition}, {"decision", rule.decision}, {"continuous", rule.continuous}};
-        if (rule.decision == "modify") {
+        if (rule.payload) {
+            source["payload"] = *rule.payload;
+        } else if (rule.decision == "modify") {
             source["edits"] = nlohmann::json::array();
             for (const auto& edit : rule.edits) {
                 source["edits"].push_back({{"field", edit.field}, {"value", edit.value}});
@@ -218,7 +250,18 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         predicate_matched = condition->get<bool>();
         decision = predicate_matched ? rule.decision : "pass";
         replacement = outgoing;
-        if (decision == "modify") {
+        if (decision == "modify" && rule.payload) {
+            const auto payload = evaluate_experiment_input(*rule.payload, {}, false, inputs);
+            if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_PAYLOAD_BYTES) {
+                fail(payload ? "Raw Modify requires Bytes within 4 KiB" : payload.error());
+                return result;
+            }
+            replacement.payload.clear();
+            replacement.payload.reserve(payload->size());
+            for (const auto& value : *payload) {
+                replacement.payload.push_back(static_cast<byte>(value.get<unsigned>()));
+            }
+        } else if (decision == "modify") {
             vector<PacketFieldAssignment> assignments;
             for (const auto& edit : rule.edits) {
                 auto value = evaluate_experiment_input(edit.value, {}, false, inputs);

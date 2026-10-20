@@ -27,6 +27,7 @@ struct PacketReplacementRule {
     bool continuous = false;
     bool reads_packet = false;
     std::vector<PacketFieldAssignment> edits;
+    std::optional<nlohmann::json> payload;
 };
 
 std::expected<PacketReplacementRule, std::string> parse_packet_replacement_rule(const nlohmann::json& value);
