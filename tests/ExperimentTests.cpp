@@ -1396,6 +1396,57 @@ void test_packet_replacement() {
     const json incoming{{"packet", "incoming"}};
     const json first_byte{{"get", "/payload/0"}, {"type", "number"}, {"input", incoming}};
     const json predicate{{"operation", "equal"}, {"inputs", json::array({first_byte, 5})}};
+    const json slot_input{{"get", "/fields/slotId"}, {"type", "number"}, {"input", incoming}};
+    const json slot_is_three{{"operation", "equal"}, {"inputs", json::array({slot_input, 3})}};
+    for (const string decision : {"pass", "drop", "modify"}) {
+        json configuration{{"input", "incoming"}, {"condition", slot_is_three}, {"decision", decision}, {"continuous", false}};
+        if (decision == "modify") {
+            configuration["field"] = "slotId";
+            configuration["value"] = 4;
+        }
+        m1tmc::PacketReplacementRequest selected{original};
+        selected.rule = *m1tmc::parse_packet_replacement_rule(configuration);
+        require(rule.arm(selected, context, 100, now).has_value(), "Conditional one-shot decisions must arm without consuming an event.");
+        auto event = slot_event();
+        event.origin = m1tmc::PlayPacketOrigin::Received;
+        for (unsigned value = 0; value < 3; ++value) {
+            event.original.payload = {std::byte{0}, static_cast<std::byte>(value)};
+            const std::vector<std::byte> original_frame{std::byte{3}, std::byte{52}, std::byte{0}, static_cast<std::byte>(value)};
+            const auto passed = rule.offer({52, event.original.payload}, context, 20 + value, original_frame, {}, now + std::chrono::milliseconds(value * 40), &event);
+            require(passed.frame == original_frame && !passed.completion && !passed.replacement && passed.decision.empty() && rule.active()
+                && rule.deadline() == now + std::chrono::milliseconds(100),
+                "False predicates must forward unchanged without completing, consuming or extending a one-shot arm.");
+        }
+        event.original.payload = {std::byte{0}, std::byte{3}};
+        const std::vector<std::byte> matched_frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{3}};
+        const auto accepted = rule.offer({52, event.original.payload}, context, 23, matched_frame, {}, now + std::chrono::milliseconds(99), &event);
+        const auto expected_frame = decision == "drop" ? std::vector<std::byte>{} : decision == "modify"
+            ? std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{4}} : matched_frame;
+        require(accepted.frame == expected_frame && accepted.completion && **accepted.completion == 23 && !rule.active(),
+            "The first qualifying Pass, Drop or Modify must consume exactly one arm.");
+        const auto later = rule.offer({52, event.original.payload}, context, 24, matched_frame, {}, now + std::chrono::milliseconds(99), &event);
+        require(later.frame == matched_frame && !later.completion && !later.replacement, "A second qualifying packet must pass after the one-shot has been consumed.");
+        require(rule.arm(selected, context, 100, now).has_value(), "The deadline test must start with a fresh arm.");
+        event.original.payload = {std::byte{0}, std::byte{2}};
+        const std::vector<std::byte> false_frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{2}};
+        for (const auto elapsed : {1, 50, 99}) {
+            const auto ignored = rule.offer({52, event.original.payload}, context, 25, false_frame, {}, now + std::chrono::milliseconds(elapsed), &event);
+            require(ignored.frame == false_frame && !ignored.completion && rule.active(), "Repeated false predicates must leave the original deadline running.");
+        }
+        event.original.payload = {std::byte{0}, std::byte{3}};
+        const auto expired = rule.offer({52, event.original.payload}, context, 26, matched_frame, {}, now + std::chrono::milliseconds(100), &event);
+        require(expired.frame == matched_frame && expired.completion && !*expired.completion && !rule.active(),
+            "Even a qualifying packet at the exact deadline must pass unchanged and revoke the expired one-shot.");
+        const auto allowed = std::make_shared<std::atomic<bool>>(true);
+        require(rule.arm(selected, context, 100, now, allowed).has_value(), "A cancelled one-shot must not inherit earlier acceptance.");
+        event.original.payload = {std::byte{0}, std::byte{2}};
+        rule.offer({52, event.original.payload}, context, 27, false_frame, {}, now, &event);
+        allowed->store(false);
+        event.original.payload = {std::byte{0}, std::byte{3}};
+        const auto revoked = rule.offer({52, event.original.payload}, context, 28, matched_frame, {}, now, &event);
+        require(revoked.frame == matched_frame && revoked.completion && !*revoked.completion && !rule.active(),
+            "Cancellation after false predicates must still prevent the first qualifying decision.");
+    }
     for (const auto protocol : {47, 772}) {
         for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
             const m1tmc::PacketContext bound{protocol, m1tmc::ProtocolState::Play, direction};

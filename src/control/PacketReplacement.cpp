@@ -170,6 +170,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     };
     MinecraftPacket replacement = request->packet;
     string decision = "modify";
+    bool predicate_matched = true;
     if (request->rule) {
         const auto& rule = *request->rule;
         if (!event || event->origin != PlayPacketOrigin::Received || event->injected || event->delivery || event->interception || event->replay_of || event->draft_id
@@ -193,7 +194,8 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
             fail(condition ? "Interception condition must be boolean" : condition.error());
             return result;
         }
-        decision = condition->get<bool>() ? rule.decision : "pass";
+        predicate_matched = condition->get<bool>();
+        decision = predicate_matched ? rule.decision : "pass";
         replacement = outgoing;
         if (decision == "modify") {
             const auto value = evaluate_experiment_input(rule.value, {}, false, inputs);
@@ -220,6 +222,9 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     }
     if (permission && !permission->load()) {
         fail("Replacement cancelled");
+        return result;
+    }
+    if (request->rule && !request->rule->continuous && !predicate_matched) {
         return result;
     }
     if (decision == "modify") {
