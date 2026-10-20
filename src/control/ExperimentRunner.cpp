@@ -227,10 +227,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             stop();
             return;
         }
-        phase = Phase::Running;
-        cancel_timer();
         const auto& step = script.steps[armed_step - 1];
         if (!current_session()) {
+            cancel(session);
             fail(step, "Replacement session or protocol generation changed.", false);
             return;
         }
@@ -239,8 +238,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         ++replaced;
+        if (step.input && step.input->value("continuous", false)) {
+            status = "interception armed: " + to_string(replaced) + " decisions staged; socket writes and acceptance unconfirmed";
+            return;
+        }
+        phase = Phase::Running;
+        cancel_timer();
         status = "running";
-        if (emit("Script line " + to_string(step.line) + ": replacement staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.")) {
+        if (emit("Script line " + to_string(step.line) + ": forwarding decision staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.")) {
             schedule(SCRIPT_SEND_SPACING_MS);
         }
     }
@@ -263,13 +268,24 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, "Replacement control is unavailable.");
             return;
         }
-        const auto target = templates.at(step.name);
+        PacketReplacementRequest request{step.packet};
+        PacketDirection direction = step.direction;
+        if (step.input) {
+            request.rule = *parse_packet_replacement_rule(*step.input);
+        } else {
+            const auto& target = templates.at(step.name);
+            request.packet = target.packet;
+            direction = target.direction;
+        }
+        if (!permission) {
+            permission = std::make_shared<std::atomic<bool>>(true);
+        }
         phase = Phase::AwaitingReplacement;
         status = "waiting for replacement at line " + to_string(step.line);
         const uint64_t armed_generation = generation;
         const size_t armed_step = next_step;
         const auto replace_packet = replace;
-        const auto armed = replace_packet(session, target.packet, target.direction, step.wait_ms,
+        const auto armed = replace_packet(session, request, direction, step.wait_ms,
             [weak = weak_from_this(), armed_generation, armed_step](expected<uint64_t, string> result) {
                 if (const auto self = weak.lock()) {
                     self->replacement_finished(move(result), armed_generation, armed_step);
@@ -286,6 +302,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        if (request.rule && request.rule->continuous) {
+            status = "continuous interception armed; Stop disarms future decisions";
+            emit("Script " + status + ". No socket writes or destination acceptance confirmed.");
+            return;
+        }
         timer.expires_after(std::chrono::milliseconds(step.wait_ms));
         timer.async_wait([self = shared_from_this(), armed_generation, armed_step](const error_code& error) {
             if (!error) {
@@ -719,7 +740,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             phase = Phase::Completed;
             cancel_javascript();
             status = "completed";
-            emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " replacements staged. Minecraft acceptance is not confirmed.");
+            emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " forwarding decisions staged. Minecraft acceptance is not confirmed.");
             return;
         }
         source_step = next_step + 1;

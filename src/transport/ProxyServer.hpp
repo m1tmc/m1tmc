@@ -69,7 +69,7 @@ public:
     InterceptionSnapshot interception_snapshot(std::uint64_t number);
     std::string interception_command(std::uint64_t number, const InterceptionCommand& command);
     std::expected<std::uint64_t, std::string> script_send(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = {});
-    std::expected<void, std::string> script_replace(std::uint64_t number, const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission = {});
+    std::expected<void, std::string> script_replace(std::uint64_t number, const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission = {});
     void cancel_script_replacement(std::uint64_t number);
 
 private:

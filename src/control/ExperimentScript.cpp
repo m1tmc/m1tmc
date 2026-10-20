@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <nlohmann/json.hpp>
 
 namespace m1tmc {
@@ -170,6 +171,10 @@ public:
             }
             script.steps.push_back(move(step));
         }
+        if (std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) { return step.action == ExperimentAction::Replace && step.input.has_value(); })
+            && script.steps.size() != 1) {
+            return unexpected("Inline interception must be the only script operation.");
+        }
         if (script.steps.empty() || (!script.sends && !has_packet_inputs)) {
             return unexpected("Script requires at least one send.");
         }
@@ -293,6 +298,41 @@ private:
         }
         if (action == "capture" || action == "let" || action == "set-value") {
             return parse_variable_command(step, action, argument);
+        }
+        if (action == "intercept") {
+            istringstream tokens(argument);
+            string direction;
+            string identifier;
+            string timeout;
+            tokens >> direction >> identifier >> timeout;
+            const auto selector = parse_packet_selector(direction, identifier);
+            if (!selector || !parse_unsigned_integer(timeout, step.wait_ms) || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
+                return unexpected("Use intercept <c2s|s2c> <packet-id> <100..10000 timeout-ms> <rule-json>.");
+            }
+            string source;
+            std::getline(tokens >> std::ws, source);
+            nlohmann::json value;
+            try {
+                value = nlohmann::json::parse(source, [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+                    if (depth > 24) {
+                        throw std::runtime_error("Interception JSON exceeds its nesting limit.");
+                    }
+                    return true;
+                }, false);
+            } catch (const std::runtime_error&) {
+                return unexpected("Interception JSON exceeds its nesting limit.");
+            }
+            const auto rule = parse_packet_replacement_rule(value);
+            if (!rule) {
+                return unexpected(rule.error());
+            }
+            step.action = ExperimentAction::Replace;
+            step.direction = selector->direction;
+            step.packet.identifier = selector->identifier;
+            step.input = value;
+            ++script.sends;
+            script.duration_ms += rule->continuous ? 0 : step.wait_ms;
+            return {};
         }
         if (action == "replace-next") {
             return replace_next(step, argument);

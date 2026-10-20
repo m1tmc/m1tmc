@@ -248,7 +248,7 @@ void ConnectionService::start_experiments() {
         return server->script_send(session, packet, direction);
     };
     const auto record_trace = [this](const string& line) { record_script_trace(line); };
-    const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ReplacementPermission permission) {
+    const auto replace_packet = [server](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ReplacementPermission permission) {
         return server->script_replace(session, packet, direction, timeout, move(completion), move(permission));
     };
     const auto cancel_replacement = [server](uint64_t session) {

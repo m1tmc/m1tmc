@@ -79,7 +79,7 @@ void ProxySession::schedule_interception_timeout() {
     });
 }
 
-expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction,
+expected<void, string> ProxySession::arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
     uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission) {
     if (!can_inject()) {
         return unexpected("Replacement requires an active encrypted Play session with a supported protocol.");
@@ -89,7 +89,7 @@ expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacke
     }
 
     const PacketContext context{*client_protocol_version, protocol_state, direction};
-    if (is_play_state_transition_packet(packet.identifier, context)) {
+    if (is_play_state_transition_packet(packet.packet.identifier, context)) {
         return unexpected("Protocol state-transition packets cannot be replaced by scripts.");
     }
     const auto armed = script_replacement.arm(packet, context, timeout_ms, PacketReplacement::Clock::now(), move(permission));
@@ -97,6 +97,9 @@ expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacke
         return armed;
     }
     replacement_completion = move(completion);
+    if (packet.rule && packet.rule->continuous) {
+        return {};
+    }
     interception_timer.expires_at(script_replacement.deadline());
     const shared_ptr<ProxySession> session = shared_from_this();
     interception_timer.async_wait([session](const error_code& error) {
@@ -149,11 +152,15 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     vector<byte> frame, vector<byte>& output) {
     const PacketContext context = event.original.context;
     const uint64_t sequence = event.sequence;
-    auto result = script_replacement.offer(outgoing, context, sequence, move(frame), compression_threshold, PacketReplacement::Clock::now());
+    auto result = script_replacement.offer(outgoing, context, sequence, move(frame), compression_threshold, PacketReplacement::Clock::now(), &event);
     ReplacementCompletion completion;
     if (result.completion) {
-        cancel_interception_timeout();
-        completion = move(replacement_completion);
+        if (script_replacement.active()) {
+            completion = replacement_completion;
+        } else {
+            cancel_interception_timeout();
+            completion = move(replacement_completion);
+        }
     }
 
     publish_event(move(event));
@@ -168,7 +175,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
         return;
     }
 
-    const string action = result.replacement ? "script_replaced" : "script_replacement_failed";
+    const string action = result.decision.empty() ? "script_replacement_failed" : result.decision;
     auto decision = play_event_source.make_interception_event(context, outgoing.identifier, sequence, action, 0, 0);
     decision.interception->replacement = move(result.replacement);
     publish_event(move(decision));

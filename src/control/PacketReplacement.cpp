@@ -1,5 +1,8 @@
 #include "control/PacketReplacement.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "control/ExperimentValue.hpp"
 
 #include <utility>
 
@@ -17,42 +20,128 @@ using std::uint64_t;
 using std::unexpected;
 using std::vector;
 
-expected<void, string> PacketReplacement::arm(const MinecraftPacket& replacement, const PacketContext& context,
+expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nlohmann::json& value) {
+    using nlohmann::json;
+    try {
+        if (!value.is_object() || value.dump().size() > 8192 || value.size() != (value.value("decision", string{}) == "modify" ? 6 : 4)) {
+            return unexpected("Interception requires a bounded rule with input, condition, decision and continuous; Modify also requires field and value.");
+        }
+        PacketReplacementRule rule;
+        rule.input = value.at("input").get<string>();
+        rule.condition = value.at("condition");
+        rule.decision = value.at("decision").get<string>();
+        rule.continuous = value.at("continuous").get<bool>();
+        if (!experiment_name(rule.input) || (rule.decision != "pass" && rule.decision != "drop" && rule.decision != "modify")) {
+            return unexpected("Interception requires a named packet input and Pass, Drop or Modify decision.");
+        }
+        if (rule.decision == "modify") {
+            rule.field = value.at("field").get<string>();
+            rule.value = value.at("value");
+            if (rule.field.empty() || rule.field.size() > 256 || rule.field.find('=') != string::npos) {
+                return unexpected("Modify requires a supported field path of 1..256 bytes.");
+            }
+        }
+        unsigned nodes = 0;
+        const auto bounded = [&](const auto& self, const json& expression, unsigned depth) -> bool {
+            if (++nodes > 64 || depth > 8) {
+                return false;
+            }
+            if (!expression.is_object()) {
+                return expression.is_primitive() && !expression.is_null();
+            }
+            if (expression.size() == 1 && expression.contains("packet")) {
+                rule.reads_packet = true;
+                return expression["packet"] == rule.input;
+            }
+            if (expression.size() == 3 && expression.contains("get") && expression.contains("type") && expression.contains("input")) {
+                return self(self, expression["input"], depth + 1);
+            }
+            if (expression.size() == 2 && expression.contains("operation") && expression.contains("inputs") && expression["inputs"].is_array()) {
+                for (const auto& input : expression["inputs"]) {
+                    if (!self(self, input, depth + 1)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return false;
+        };
+        if (!bounded(bounded, rule.condition, 0) || (rule.decision == "modify" && !bounded(bounded, rule.value, 0))) {
+            return unexpected("Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
+        }
+        const ExperimentInputs inputs{{rule.input, json::object()}};
+        const auto condition = evaluate_experiment_input(rule.condition, {}, true, inputs);
+        if (!condition || !condition->is_boolean()) {
+            return unexpected(condition ? "Interception condition must be boolean." : condition.error());
+        }
+        if (rule.decision == "modify") {
+            const auto replacement = evaluate_experiment_input(rule.value, {}, true, inputs);
+            if (!replacement || !replacement->is_number()) {
+                return unexpected(replacement ? "Modify requires a numeric field value." : replacement.error());
+            }
+        }
+        return rule;
+    } catch (const json::exception&) {
+        return unexpected("Invalid interception rule properties or types.");
+    }
+}
+
+expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& selected, const PacketContext& context,
     uint64_t timeout_ms, Clock::time_point now, ReplacementPermission allowed) {
     if (allowed && !allowed->load()) {
         return unexpected("Replacement was cancelled before arming.");
     }
-    if (replacement_packet) {
+    if (request) {
         return unexpected("A script replacement is already armed.");
     }
     if (timeout_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || timeout_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
         return unexpected("Replacement timeout must be 100..10000 milliseconds.");
     }
+    const auto& replacement = selected.packet;
     if (replacement.payload.size() > MAXIMUM_PAYLOAD_BYTES) {
         return unexpected("Script replacements are limited to 4 KiB.");
     }
 
-    const auto encoded = encode_injected_packet(replacement, context, nullopt);
-    if (!encoded) {
-        return unexpected(encoded.error());
+    auto validated = selected;
+    if (selected.rule) {
+        const auto& rule = *selected.rule;
+        nlohmann::json source{{"input", rule.input}, {"condition", rule.condition}, {"decision", rule.decision}, {"continuous", rule.continuous}};
+        if (rule.decision == "modify") {
+            source["field"] = rule.field;
+            source["value"] = rule.value;
+        }
+        const auto valid = parse_packet_replacement_rule(source);
+        if (!valid) {
+            return unexpected(valid.error());
+        }
+        validated.rule = *valid;
+        if (context.state != ProtocolState::Play || !is_supported_interception_protocol(context.protocol_version)
+            || (context.direction != PacketDirection::ClientToServer && context.direction != PacketDirection::ServerToClient)
+            || replacement.identifier < 0 || is_play_state_transition_packet(replacement.identifier, context)) {
+            return unexpected("Interception requires a nonnegative packet ID in Play.");
+        }
+    } else {
+        const auto encoded = encode_injected_packet(replacement, context, nullopt);
+        if (!encoded) {
+            return unexpected(encoded.error());
+        }
+        const auto decoded = decode_packet_structure(replacement, context);
+        if (decoded.status == StructuredDecodeStatus::Malformed) {
+            return unexpected("Replacement packet layout is malformed.");
+        }
     }
-    const auto decoded = decode_packet_structure(replacement, context);
-    if (decoded.status == StructuredDecodeStatus::Malformed) {
-        return unexpected("Replacement packet layout is malformed.");
-    }
-
     permission = move(allowed);
-    replacement_packet = replacement;
+    request = move(validated);
     selected_context = context;
-    replacement_deadline = now + milliseconds(timeout_ms);
+    replacement_deadline = selected.rule && selected.rule->continuous ? Clock::time_point::max() : now + milliseconds(timeout_ms);
     return {};
 }
 
 PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing, const PacketContext& context,
-    uint64_t sequence, vector<byte> frame, optional<int32_t> compression, Clock::time_point now) {
+    uint64_t sequence, vector<byte> frame, optional<int32_t> compression, Clock::time_point now, const PlayPacketEvent* event) {
     PacketReplacementResult result;
     result.frame = move(frame);
-    if (!replacement_packet) {
+    if (!request) {
         return result;
     }
     if (permission && !permission->load()) {
@@ -70,26 +159,85 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         result.completion = unexpected("Replacement protocol context changed; packet forwarded unchanged.");
         return result;
     }
-    if (context.direction != selected_context.direction || outgoing.identifier != replacement_packet->identifier) {
+    if (context.direction != selected_context.direction || outgoing.identifier != request->packet.identifier) {
         return result;
     }
 
-    const auto encoded = encode_injected_packet(*replacement_packet, context, compression);
-    if (!encoded) {
-        result.completion = unexpected("Replacement encoding failed; packet forwarded unchanged: " + encoded.error());
-    } else if (permission && !permission->load()) {
-        result.completion = unexpected("Replacement cancelled; packet forwarded unchanged.");
-    } else {
-        result.frame = *encoded;
-        result.replacement = *replacement_packet;
-        result.completion = sequence;
+    const auto fail = [&](const string& message) {
+        result.completion = unexpected(message + "; packet forwarded unchanged.");
+        result.decision = "script_replacement_failed";
+        cancel();
+    };
+    MinecraftPacket replacement = request->packet;
+    string decision = "modify";
+    if (request->rule) {
+        const auto& rule = *request->rule;
+        if (!event || event->origin != PlayPacketOrigin::Received || event->injected || event->delivery || event->interception || event->replay_of || event->draft_id
+            || outgoing.payload.size() > MAXIMUM_PAYLOAD_BYTES || event->original.identifier != outgoing.identifier
+            || event->original.context.protocol_version != context.protocol_version || event->original.context.state != context.state
+            || event->original.context.direction != context.direction || event->original.payload != outgoing.payload) {
+            fail("Interception requires an original received packet within 4 KiB");
+            return result;
+        }
+        ExperimentInputs inputs;
+        if (rule.reads_packet) {
+            auto packet = experiment_packet_value(*event);
+            if (!packet) {
+                fail(packet.error());
+                return result;
+            }
+            inputs.emplace(rule.input, move(*packet));
+        }
+        const auto condition = evaluate_experiment_input(rule.condition, {}, false, inputs);
+        if (!condition || !condition->is_boolean()) {
+            fail(condition ? "Interception condition must be boolean" : condition.error());
+            return result;
+        }
+        decision = condition->get<bool>() ? rule.decision : "pass";
+        replacement = outgoing;
+        if (decision == "modify") {
+            const auto value = evaluate_experiment_input(rule.value, {}, false, inputs);
+            if (!value || !value->is_number()) {
+                fail(value ? "Modify requires a number" : value.error());
+                return result;
+            }
+            const auto edited = edit_packet_field(outgoing, context, rule.field + "=" + format_experiment_value(value->get<double>()));
+            if (!edited) {
+                fail(edited.error());
+                return result;
+            }
+            replacement.payload = *edited;
+        }
     }
-    cancel();
+    optional<vector<byte>> encoded;
+    if (decision == "modify") {
+        const auto frame = encode_injected_packet(replacement, context, compression);
+        if (!frame || replacement.payload.size() > MAXIMUM_PAYLOAD_BYTES) {
+            fail(frame ? "Replacement exceeds 4 KiB" : frame.error());
+            return result;
+        }
+        encoded = *frame;
+    }
+    if (permission && !permission->load()) {
+        fail("Replacement cancelled");
+        return result;
+    }
+    if (decision == "modify") {
+        result.frame = move(*encoded);
+        result.replacement = move(replacement);
+    } else if (decision == "drop") {
+        result.frame.clear();
+    }
+    result.decision = decision == "modify" ? "script_replaced" : decision == "drop" ? "script_dropped" : "script_passed";
+    result.completion = sequence;
+    if (!request->rule || !request->rule->continuous) {
+        cancel();
+    }
     return result;
 }
 
 bool PacketReplacement::active() const {
-    return replacement_packet.has_value();
+    return request.has_value();
 }
 
 PacketReplacement::Clock::time_point PacketReplacement::deadline() const {
@@ -97,7 +245,7 @@ PacketReplacement::Clock::time_point PacketReplacement::deadline() const {
 }
 
 void PacketReplacement::cancel() {
-    replacement_packet.reset();
+    request.reset();
     permission.reset();
 }
 

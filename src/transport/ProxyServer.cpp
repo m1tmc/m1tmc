@@ -196,7 +196,7 @@ expected<uint64_t, string> ProxyServer::script_send(uint64_t number, const Minec
     return session->queue_injected_packet(packet, direction, replay_of);
 }
 
-expected<void, string> ProxyServer::script_replace(uint64_t number, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission) {
+expected<void, string> ProxyServer::script_replace(uint64_t number, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission) {
     const auto session = active_session(number);
     if (!session) {
         return unexpected("Session is no longer active or does not exist.");
