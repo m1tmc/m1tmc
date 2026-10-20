@@ -80,7 +80,7 @@ void ProxySession::schedule_interception_timeout() {
 }
 
 expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction,
-    uint64_t timeout_ms, ReplacementCompletion completion) {
+    uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission) {
     if (!can_inject()) {
         return unexpected("Replacement requires an active encrypted Play session with a supported protocol.");
     }
@@ -92,7 +92,7 @@ expected<void, string> ProxySession::arm_script_replacement(const MinecraftPacke
     if (is_play_state_transition_packet(packet.identifier, context)) {
         return unexpected("Protocol state-transition packets cannot be replaced by scripts.");
     }
-    const auto armed = script_replacement.arm(packet, context, timeout_ms, PacketReplacement::Clock::now());
+    const auto armed = script_replacement.arm(packet, context, timeout_ms, PacketReplacement::Clock::now(), move(permission));
     if (!armed) {
         return armed;
     }

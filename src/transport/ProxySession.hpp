@@ -59,7 +59,7 @@ public:
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
-    std::expected<void, std::string> arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion);
+    std::expected<void, std::string> arm_script_replacement(const MinecraftPacket& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission = {});
     void cancel_script_replacement();
     void enable_history();
     DraftWorkspaceSnapshot draft_snapshot() const;

@@ -111,7 +111,7 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
     return proxy ? proxy->entity_alias_server(number) : std::nullopt;
 }
 
-expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event) {
+expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
     if (!proxy || !experiment) {
         return unexpected("Start the proxy before running a script.");
     }
@@ -124,7 +124,7 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
             return unexpected("Execution requires a ready encrypted Play session, or an eligible observation-only packet handler.");
         }
         const auto before = experiment->snapshot().run_id;
-        const auto result = experiment->run(number, *session.protocol, source, event);
+        const auto result = experiment->run(number, *session.protocol, source, event, move(permission));
         const auto after = experiment->snapshot();
         if (after.run_id == before) {
             return unexpected(result);
@@ -248,8 +248,8 @@ void ConnectionService::start_experiments() {
         return server->script_send(session, packet, direction);
     };
     const auto record_trace = [this](const string& line) { record_script_trace(line); };
-    const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion) {
-        return server->script_replace(session, packet, direction, timeout, move(completion));
+    const auto replace_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ReplacementPermission permission) {
+        return server->script_replace(session, packet, direction, timeout, move(completion), move(permission));
     };
     const auto cancel_replacement = [server](uint64_t session) {
         server->cancel_script_replacement(session);

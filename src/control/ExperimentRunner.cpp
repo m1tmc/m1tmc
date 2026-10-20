@@ -79,6 +79,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         if (number != session || !active()) {
             return;
         }
+        if (permission) {
+            permission->store(false);
+        }
         phase = Phase::Failed;
         ++generation;
         cancel_timer();
@@ -110,6 +113,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void fail(const ExperimentStep& step, const string& reason, bool operation_failure = true) {
+        if (permission) {
+            permission->store(false);
+        }
         phase = Phase::Failed;
         failure_line = operation_failure ? step.line : 0;
         if (event_state) {
@@ -217,9 +223,17 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         if (phase != Phase::AwaitingReplacement || generation != armed_generation || next_step != armed_step) {
             return;
         }
+        if (permission && !permission->load()) {
+            stop();
+            return;
+        }
         phase = Phase::Running;
         cancel_timer();
         const auto& step = script.steps[armed_step - 1];
+        if (!current_session()) {
+            fail(step, "Replacement session or protocol generation changed.", false);
+            return;
+        }
         if (!result) {
             fail(step, result.error());
             return;
@@ -260,7 +274,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 if (const auto self = weak.lock()) {
                     self->replacement_finished(move(result), armed_generation, armed_step);
                 }
-            });
+            }, permission);
         if (generation != armed_generation || next_step != armed_step || phase == Phase::Stopped || phase == Phase::Failed) {
             return;
         }
@@ -610,6 +624,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void advance() {
+        if (permission && !permission->load()) {
+            stop();
+            return;
+        }
         waiting_for_delay = false;
         if (event_state && !event_state->available()) {
             fail(script.steps[next_step ? next_step - 1 : 0], "Packet event subscription was invalidated. No later steps or state commits will run.", false);
@@ -817,6 +835,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void stop() {
+        if (permission) {
+            permission->store(false);
+        }
         if (event_state) {
             event_state->invalidate();
         }
@@ -839,6 +860,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Replace replace;
     CancelReplacement cancel;
     Session read_session;
+    ReplacementPermission permission;
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
     ExperimentVariables variables;
@@ -905,7 +927,10 @@ std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
     };
 }
 
-string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event) {
+string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
+    if (permission && !permission->load()) {
+        return "Execution was cancelled before acceptance.";
+    }
     if (!session) {
         return "A positive session number is required.";
     }
@@ -1008,6 +1033,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         return "This build has no JavaScript runtime; nothing executed.";
 #endif
     }
+    state->permission = move(permission);
     state->binding = binding;
     state->start(session, *script, event ? event->state : nullptr, std::move(packet));
     return "Script started for session " + to_string(session) + ". Stop cancels future steps.";

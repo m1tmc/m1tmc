@@ -18,7 +18,10 @@ using std::unexpected;
 using std::vector;
 
 expected<void, string> PacketReplacement::arm(const MinecraftPacket& replacement, const PacketContext& context,
-    uint64_t timeout_ms, Clock::time_point now) {
+    uint64_t timeout_ms, Clock::time_point now, ReplacementPermission allowed) {
+    if (allowed && !allowed->load()) {
+        return unexpected("Replacement was cancelled before arming.");
+    }
     if (replacement_packet) {
         return unexpected("A script replacement is already armed.");
     }
@@ -38,6 +41,7 @@ expected<void, string> PacketReplacement::arm(const MinecraftPacket& replacement
         return unexpected("Replacement packet layout is malformed.");
     }
 
+    permission = move(allowed);
     replacement_packet = replacement;
     selected_context = context;
     replacement_deadline = now + milliseconds(timeout_ms);
@@ -49,6 +53,11 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     PacketReplacementResult result;
     result.frame = move(frame);
     if (!replacement_packet) {
+        return result;
+    }
+    if (permission && !permission->load()) {
+        cancel();
+        result.completion = unexpected("Replacement cancelled; packet forwarded unchanged.");
         return result;
     }
     if (now >= replacement_deadline) {
@@ -68,6 +77,8 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     const auto encoded = encode_injected_packet(*replacement_packet, context, compression);
     if (!encoded) {
         result.completion = unexpected("Replacement encoding failed; packet forwarded unchanged: " + encoded.error());
+    } else if (permission && !permission->load()) {
+        result.completion = unexpected("Replacement cancelled; packet forwarded unchanged.");
     } else {
         result.frame = *encoded;
         result.replacement = *replacement_packet;
@@ -87,6 +98,7 @@ PacketReplacement::Clock::time_point PacketReplacement::deadline() const {
 
 void PacketReplacement::cancel() {
     replacement_packet.reset();
+    permission.reset();
 }
 
 }

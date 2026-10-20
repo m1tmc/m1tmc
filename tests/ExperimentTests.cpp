@@ -1378,6 +1378,20 @@ void test_packet_replacement() {
 
     require(compressed.frame == std::vector<std::byte>{std::byte{4}, std::byte{0}, std::byte{52}, std::byte{0}, std::byte{0}},
         "Replacement must respect the compression envelope.");
+    auto permission = std::make_shared<std::atomic<bool>>(false);
+    require(!rule.arm(replacement, context, 100, now, permission), "Cancelled submissions must never arm a forwarding replacement.");
+    permission = std::make_shared<std::atomic<bool>>(true);
+    require(rule.arm(replacement, context, 100, now, permission).has_value(), "A reviewed replacement must accept its own cancellation scope.");
+    permission->store(false);
+    const auto cancelled = rule.offer(original, context, 9, frame, {}, now);
+    require(cancelled.frame == frame && !cancelled.replacement && cancelled.completion && !*cancelled.completion && !rule.active(),
+        "Source cancellation before the forwarding decision must preserve the original even before a queued Stop runs.");
+    const auto next_permission = std::make_shared<std::atomic<bool>>(true);
+    require(rule.arm(replacement, context, 100, now, next_permission).has_value(), "A later arm must accept an independent permission.");
+    permission->store(false);
+    require(rule.offer(original, context, 10, frame, {}, now).replacement.has_value() && next_permission->load(),
+        "An old cancellation token must not invalidate a later arm.");
+
 }
 
 void test_replacement_runner() {
@@ -1392,7 +1406,7 @@ void test_replacement_runner() {
         context,
         [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
         [](string) {},
-        [&](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done) -> std::expected<void, string> {
+        [&](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done, m1tmc::ReplacementPermission) -> std::expected<void, string> {
             require(session == 7 && packet.identifier == 52 && direction == PacketDirection::ClientToServer && timeout == 100,
                 "Replacement must bind the exact session, template and deadline.");
 
@@ -1462,6 +1476,19 @@ void test_replacement_runner() {
          }) {
         require(!parse_experiment_script(invalid), "Invalid replacement syntax must fail.");
     }
+    const auto previous_run = runner.snapshot().run_id;
+    auto permission = std::make_shared<std::atomic<bool>>(false);
+    runner.run(7, 772, fixture.source, nullptr, permission);
+    require(runner.snapshot().run_id == previous_run, "A source-invalidated queued submission must not be accepted.");
+    permission = std::make_shared<std::atomic<bool>>(true);
+    runner.run(7, 772, fixture.source, nullptr, permission);
+    permission->store(false);
+    const auto previous_arms = arms;
+    context.restart();
+    context.poll();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && arms == previous_arms,
+        "Cancellation before the first scheduled step must prevent preparation and arming without becoming an execution failure.");
+
 }
 
 void test_inline_replacement_completion() {
@@ -1473,7 +1500,7 @@ void test_inline_replacement_completion() {
         context,
         [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
         [](string) {},
-        [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done) -> expected<void, string> {
+        [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ReplacementPermission) -> expected<void, string> {
             ++replacements;
             done(42);
             done(43);
@@ -1499,7 +1526,7 @@ void test_completion_from_previous_step() {
         context,
         [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
         [](string) {},
-        [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done) -> expected<void, string> {
+        [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ReplacementPermission) -> expected<void, string> {
             completions.push_back(std::move(done));
             return {};
         },
@@ -1876,7 +1903,7 @@ void test_session_closure_cancels_pending_steps() {
                     ++messages;
                 }
             },
-            [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done) -> expected<void, string> {
+            [&](uint64_t, const MinecraftPacket&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ReplacementPermission) -> expected<void, string> {
                 completion = std::move(done);
                 return {};
             },
