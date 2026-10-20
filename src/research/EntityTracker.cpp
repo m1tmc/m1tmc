@@ -74,12 +74,15 @@ optional<int32_t> entity_identifier(const PacketField* field) {
     return static_cast<int32_t>(value);
 }
 
-optional<double> coordinate(const PacketField* field, const vector<byte>& payload) {
+optional<double> coordinate(const PacketField* field, const vector<byte>& payload, bool block_position) {
     if (!field || !field->encoding) {
         return {};
     }
     if (field->encoding->kind == "i32" && field->integer) {
-        return static_cast<double>(*field->integer) / 32;
+        return static_cast<double>(*field->integer) / (block_position ? 1 : 32);
+    }
+    if (block_position && field->encoding->kind == "packed_i" && field->integer) {
+        return static_cast<double>(*field->integer);
     }
     if (field->encoding->kind != "f64" || field->length != 8 || field->offset > payload.size() || payload.size() - field->offset < 8) {
         return {};
@@ -737,11 +740,13 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
         return;
     }
     EntityPosition position;
+    const auto* location = packet_name == "spawn_entity_painting" ? find_field(packet.fields, "location") : nullptr;
+    const auto& position_fields = location ? location->children : packet.fields;
     const string_view fields[]{delta ? "dX" : "x", delta ? "dY" : "y", delta ? "dZ" : "z"};
     double* coordinates[]{&position.x, &position.y, &position.z};
     const double previous[]{entity.position ? entity.position->x : 0, entity.position ? entity.position->y : 0, entity.position ? entity.position->z : 0};
     for (size_t index = 0; index < 3; ++index) {
-        const auto field = find_field(packet.fields, fields[index]);
+        const auto field = find_field(position_fields, fields[index]);
         if (delta) {
             if (!field || !field->integer || !field->encoding || (field->encoding->kind != "i8" && field->encoding->kind != "i16")) {
                 entity.position_issue = "Unsupported relative position encoding";
@@ -750,7 +755,7 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
             const double scale = field->encoding->kind == "i8" ? 32 : 4096;
             *coordinates[index] = *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
         } else {
-            const auto value = coordinate(field, event.original.payload);
+            const auto value = coordinate(field, event.original.payload, location != nullptr);
             if (!value) {
                 entity.position_issue = "Position fields unavailable or non-finite";
                 return;

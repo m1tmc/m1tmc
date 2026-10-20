@@ -130,7 +130,7 @@ public:
         }
 
         static const set<string> primitive_types{
-            "varint", "varlong", "bool", "UUID", "void",
+            "varint", "varlong", "bool", "UUID", "void", "lpVec3",
             "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64",
             "anonymousNbt", "anonOptionalNbt", "nbt", "optionalNbt"
         };

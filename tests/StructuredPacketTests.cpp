@@ -1,5 +1,6 @@
 #include "TestSupport.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
@@ -101,6 +102,41 @@ void test_movement() {
     require(result.status == StructuredDecodeStatus::Complete && field(result.fields, "teleportId").value == "7", "Clientbound position must use its own schema.");
     require(field(field(result.fields, "flags").children, "x").value == "true" && field(field(result.fields, "flags").children, "yawDelta").value == "true",
         "Relative flags must be visible rather than presented as absolute positions.");
+}
+
+void test_packed_velocity() {
+    const std::pair<vector<byte>, string> samples[]{
+        {{byte{0}}, "0 / 0 / 0"},
+        {{byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}}, "1 / 0 / -1"},
+        {{byte{245}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{1}}, "5 / 0 / -5"},
+        {{byte{247}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{255}, byte{255}, byte{255}, byte{255}, byte{15}}, "17179869183 / 0 / -17179869183"}
+    };
+    for (const auto protocol : {773, 774, 775}) {
+        const PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto id = m1tmc::test::play_packet_identifier(protocol, context.direction, "entity_velocity");
+        for (const auto& [bytes, expected] : samples) {
+            vector<byte> payload{byte{42}};
+            payload.insert(payload.end(), bytes.begin(), bytes.end());
+            const auto decoded = decode_packet_structure({id, payload}, context);
+            const auto& velocity = field(decoded.fields, "velocity");
+            require(decoded.status == StructuredDecodeStatus::Complete && velocity.value == expected && velocity.offset == 1 && velocity.length == bytes.size() && !velocity.encoding,
+                "Packed velocity must decode zero, quantized and unsigned extended scales with one exact read-only envelope range.");
+            const auto edited = m1tmc::edit_packet_field({id, payload}, context, "entityId=99");
+            require(edited && edited->front() == byte{99} && std::equal(edited->begin() + 1, edited->end(), payload.begin() + 1)
+                && !m1tmc::edit_packet_field({id, payload}, context, "velocity=1"), "Scalar editing must preserve packed velocity bytes without inventing a vector encoder.");
+            for (size_t size = 0; size < payload.size(); ++size) {
+                const auto truncated = decode_packet_structure({id, vector<byte>(payload.begin(), payload.begin() + size)}, context);
+                require(truncated.status == StructuredDecodeStatus::Malformed, "Every truncated velocity envelope must be rejected.");
+                ranges(truncated.fields, size);
+            }
+            payload.push_back(byte{0});
+            require(decode_packet_structure({id, payload}, context).status == StructuredDecodeStatus::Malformed, "Packed velocity must not hide unknown trailing bytes.");
+        }
+        auto overflow = samples[3].first;
+        overflow.back() = byte{16};
+        overflow.insert(overflow.begin(), byte{42});
+        require(decode_packet_structure({id, overflow}, context).status == StructuredDecodeStatus::Malformed, "Extended scales must retain the existing strict VarInt overflow checks.");
+    }
 }
 
 void test_other_layouts() {
@@ -352,6 +388,7 @@ void test_versioned_entity_metadata() {
 
 int main() {
     test_movement();
+    test_packed_velocity();
     test_other_layouts();
     test_item_component_counts();
     test_custom_payload_and_unknown();

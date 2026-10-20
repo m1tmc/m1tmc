@@ -219,6 +219,8 @@ public:
             read_variable_integer(field, kind);
         } else if (kind == "UUID") {
             read_uuid(field);
+        } else if (kind == "lpVec3") {
+            read_packed_vector(field, symbols, depth);
         } else if (kind == "restBuffer") {
             field.value = to_string(bytes.size() - position) + " opaque bytes: " + byte_text(bytes.subspan(position), false);
             position = bytes.size();
@@ -663,6 +665,41 @@ private:
                 break;
             }
         }
+    }
+
+    void read_packed_vector(PacketField& field, Symbols& symbols, size_t depth) {
+        if (!available(1)) {
+            return;
+        }
+        const uint64_t first = fixed(1);
+        if (first == 0) {
+            field.value = "0 / 0 / 0";
+            return;
+        }
+        if (!available(5)) {
+            return;
+        }
+        const uint64_t second = fixed(1);
+        const uint64_t upper = fixed(4);
+        const uint64_t packed = first | (second << 8) | (upper << 16);
+        uint64_t scale = first & 3;
+        if (first & 4) {
+            const auto extension = read("varint", "scale", symbols, depth + 1);
+            if (stopped) {
+                return;
+            }
+            scale |= static_cast<uint64_t>(static_cast<uint32_t>(*extension.integer)) << 2;
+        }
+        ostringstream text;
+        text << setprecision(numeric_limits<double>::max_digits10);
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (axis != 0) {
+                text << " / ";
+            }
+            const auto quantized = min((packed >> (3 + 15 * axis)) & 32767, uint64_t{32766});
+            text << (static_cast<double>(quantized) * 2 / 32766 - 1) * static_cast<double>(scale);
+        }
+        field.value = text.str();
     }
 
     void read_uuid(PacketField& field) {

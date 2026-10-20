@@ -3,6 +3,7 @@
 #include "protocol/EntityType.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <algorithm>
@@ -284,6 +285,44 @@ void test_position_validation_and_recovery() {
 
         require(current(legacy, 42).position->x == -0.5 && current(legacy, 42).position->z == 12.25 - (protocol <= 47 ? 1.0 / 32 : 1.0 / 4096),
             "Legacy byte and modern short deltas must retain their version-specific scale and sign.");
+    }
+}
+
+void test_modern_spawn_identification() {
+    for (const int32_t protocol : {773, 774, 775}) {
+        EntityTracker tracker;
+        const int32_t types[]{protocol == 773 ? 147 : 150, protocol == 773 ? 53 : 54, protocol == 773 ? 151 : 155};
+        const string names[]{"zombie", "fox", "player"};
+        const vector<byte> velocities[]{{byte{0}}, {byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}},
+            {byte{245}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{1}}};
+        for (unsigned index = 0; index < 3; ++index) {
+            vector<byte> payload{byte{42}};
+            const auto identity = uuid(index + 1);
+            payload.insert(payload.end(), identity.begin(), identity.end());
+            varint(payload, types[index]);
+            for (const double coordinate : {12.5, 64.0, -10.25}) {
+                fixed(payload, std::bit_cast<uint64_t>(coordinate), 8);
+            }
+            payload.insert(payload.end(), velocities[index].begin(), velocities[index].end());
+            payload.insert(payload.end(), 4, byte{0});
+            auto observed = packet(index * 2 + 1, "spawn_entity", payload, PacketDirection::ServerToClient, protocol);
+            tracker.record(observed);
+            const auto entity = current(tracker, 42);
+            require(entity.type_name == names[index] && entity.type_id == types[index] && entity.state == EntityState::Spawned
+                && entity.uuid && entity.uuid->ends_with(std::to_string(index + 1)) && entity.position && entity.position->x == 12.5 && entity.position->y == 64 && entity.position->z == -10.25,
+                "Complete packed-velocity spawns must establish version-correct identity, UUID and absolute position.");
+            require(entity.generation == index + 1 && entity.observations.empty(), "Reusing a numeric ID must start an independent lifetime without stale observations.");
+            ++observed.sequence;
+            observed.original.payload.pop_back();
+            tracker.record(observed);
+            require(current(tracker, 42).generation == entity.generation && !current(tracker, 42).position_issue.empty(),
+                "A truncated spawn must not publish a fabricated new lifetime or leave its previous position trustworthy.");
+        }
+        tracker.record(teleport(20, 42, 1, 2, 3, 0, true, protocol));
+        require(current(tracker, 42).position_issue.empty() && current(tracker, 42).position->x == 1, "A subsequent absolute sync must restore the existing lifetime's position evidence.");
+        tracker.record(packet(21, "entity_destroy", {byte{1}, byte{42}}, PacketDirection::ServerToClient, protocol));
+        require(tracker.snapshot().entries.empty() && tracker.snapshot({}, true).entries.size() == 3,
+            "Despawn must close the current lifetime while keeping bounded earlier lifetime evidence inspectable.");
     }
 }
 
@@ -708,10 +747,17 @@ void test_versioned_profiles_and_spawns() {
             painting.push_back(byte{0});
         }
         painting.insert(painting.end(), protocol == 5 ? 16 : 9, byte{0});
+        const auto painting_context = m1tmc::PacketContext{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        const auto painting_id = m1tmc::test::play_packet_identifier(protocol, painting_context.direction, "spawn_entity_painting");
+        const auto positioned = m1tmc::edit_packet_fields({painting_id, painting}, painting_context, {{"location.x", -3}, {"location.y", 64}, {"location.z", 7}});
+        require(positioned.has_value(), "The existing painting layout must expose its validated block-coordinate encoders.");
+        painting = *positioned;
         tracker.record(packet(2, "spawn_entity_painting", painting, PacketDirection::ServerToClient, protocol));
 
         require(current(tracker, 9).state == EntityState::Spawned && current(tracker, 9).uuid.has_value() == (protocol > 47),
             "Painting spawns must retain the UUID and location envelope their protocol actually sends.");
+        require(current(tracker, 9).position && current(tracker, 9).position->x == -3 && current(tracker, 9).position->y == 64 && current(tracker, 9).position->z == 7,
+            "Painting locations must retain signed block coordinates rather than applying movement fixed-point scaling.");
 
         if (protocol <= 47) {
             vector<byte> object{byte{10}, byte{3}};
@@ -854,6 +900,7 @@ int main() {
     try {
         test_identity_and_reuse();
         test_types_and_positions();
+        test_modern_spawn_identification();
         test_position_validation_and_recovery();
         test_profiles_and_references();
         test_world_and_local_identity();
