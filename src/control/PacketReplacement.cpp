@@ -5,6 +5,7 @@
 #include "control/ExperimentValue.hpp"
 
 #include <utility>
+#include <set>
 
 namespace m1tmc {
 
@@ -23,8 +24,13 @@ using std::vector;
 expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nlohmann::json& value) {
     using nlohmann::json;
     try {
-        if (!value.is_object() || value.dump().size() > 8192 || value.size() != (value.value("decision", string{}) == "modify" ? 6 : 4)) {
-            return unexpected("Interception requires a bounded rule with input, condition, decision and continuous; Modify also requires field and value.");
+        if (!value.is_object() || value.dump().size() > 8192) {
+            return unexpected("Interception requires a rule object within 8192 bytes.");
+        }
+        const bool modifies = value.value("decision", string{}) == "modify";
+        const std::size_t properties = modifies ? (value.contains("edits") ? 5 : 6) : 4;
+        if (value.size() != properties) {
+            return unexpected("Interception requires input, condition, decision and continuous; Modify also requires field assignments.");
         }
         PacketReplacementRule rule;
         rule.input = value.at("input").get<string>();
@@ -35,10 +41,20 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             return unexpected("Interception requires a named packet input and Pass, Drop or Modify decision.");
         }
         if (rule.decision == "modify") {
-            rule.field = value.at("field").get<string>();
-            rule.value = value.at("value");
-            if (rule.field.empty() || rule.field.size() > 256 || rule.field.find('=') != string::npos) {
-                return unexpected("Modify requires a supported field path of 1..256 bytes.");
+            const auto edits = value.contains("edits") ? value.at("edits") : json::array({json{{"field", value.at("field")}, {"value", value.at("value")}}});
+            if (!edits.is_array() || edits.empty() || edits.size() > MAXIMUM_PACKET_FIELD_ASSIGNMENTS) {
+                return unexpected("Modify requires 1..16 structured assignments.");
+            }
+            std::set<string> fields;
+            for (const auto& edit : edits) {
+                if (!edit.is_object() || edit.size() != 2) {
+                    return unexpected("Each assignment requires field and value.");
+                }
+                const auto field = edit.at("field").get<string>();
+                if (field.empty() || field.size() > 256 || field.find_first_of("= \t\r\n") != string::npos || !fields.insert(field).second) {
+                    return unexpected("Modify requires distinct supported field paths of 1..256 bytes.");
+                }
+                rule.edits.push_back({field, edit.at("value")});
             }
         }
         unsigned nodes = 0;
@@ -66,7 +82,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             }
             return false;
         };
-        if (!bounded(bounded, rule.condition, 0) || (rule.decision == "modify" && !bounded(bounded, rule.value, 0))) {
+        if (!bounded(bounded, rule.condition, 0)) {
             return unexpected("Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
         }
         const ExperimentInputs inputs{{rule.input, json::object()}};
@@ -74,10 +90,13 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
         if (!condition || !condition->is_boolean()) {
             return unexpected(condition ? "Interception condition must be boolean." : condition.error());
         }
-        if (rule.decision == "modify") {
-            const auto replacement = evaluate_experiment_input(rule.value, {}, true, inputs);
-            if (!replacement || !replacement->is_number()) {
-                return unexpected(replacement ? "Modify requires a numeric field value." : replacement.error());
+        for (const auto& edit : rule.edits) {
+            if (!bounded(bounded, edit.value, 0)) {
+                return unexpected("Inline assignments share the 64-expression and depth-8 limits.");
+            }
+            const auto replacement = evaluate_experiment_input(edit.value, {}, true, inputs);
+            if (!replacement || (!replacement->is_number() && !replacement->is_boolean() && !replacement->is_string())) {
+                return unexpected(replacement ? "Modify requires a number, boolean or string field value." : replacement.error());
             }
         }
         return rule;
@@ -107,8 +126,10 @@ expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& se
         const auto& rule = *selected.rule;
         nlohmann::json source{{"input", rule.input}, {"condition", rule.condition}, {"decision", rule.decision}, {"continuous", rule.continuous}};
         if (rule.decision == "modify") {
-            source["field"] = rule.field;
-            source["value"] = rule.value;
+            source["edits"] = nlohmann::json::array();
+            for (const auto& edit : rule.edits) {
+                source["edits"].push_back({{"field", edit.field}, {"value", edit.value}});
+            }
         }
         const auto valid = parse_packet_replacement_rule(source);
         if (!valid) {
@@ -198,12 +219,16 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         decision = predicate_matched ? rule.decision : "pass";
         replacement = outgoing;
         if (decision == "modify") {
-            const auto value = evaluate_experiment_input(rule.value, {}, false, inputs);
-            if (!value || !value->is_number()) {
-                fail(value ? "Modify requires a number" : value.error());
-                return result;
+            vector<PacketFieldAssignment> assignments;
+            for (const auto& edit : rule.edits) {
+                auto value = evaluate_experiment_input(edit.value, {}, false, inputs);
+                if (!value) {
+                    fail(value.error());
+                    return result;
+                }
+                assignments.push_back({edit.field, move(*value)});
             }
-            const auto edited = edit_packet_field(outgoing, context, rule.field + "=" + format_experiment_value(value->get<double>()));
+            const auto edited = edit_packet_fields(outgoing, context, assignments, MAXIMUM_PAYLOAD_BYTES);
             if (!edited) {
                 fail(edited.error());
                 return result;

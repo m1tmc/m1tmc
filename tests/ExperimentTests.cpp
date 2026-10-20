@@ -1520,6 +1520,40 @@ void test_packet_replacement() {
     const auto pass = rule.offer({32767, {}}, context, 20, frame, {}, now, &event);
     require(pass.frame == frame && pass.completion && *pass.completion && pass.decision == "script_passed" && !rule.active(),
         "One-shot Pass must preserve exact framing and consume only its own rule.");
+    const json difficulty_value{{"get", "/fields/difficulty"}, {"type", "number"}, {"input", incoming}};
+    const json locked{{"get", "/fields/difficultyLocked"}, {"type", "boolean"}, {"input", incoming}};
+    const json assignments = json::array({
+        {{"field", "difficultyLocked"}, {"value", {{"operation", "not"}, {"inputs", json::array({locked})}}}},
+        {{"field", "difficulty"}, {"value", {{"operation", "add"}, {"inputs", json::array({difficulty_value, 1})}}}}
+    });
+    difficulty.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true}, {"edits", assignments}});
+    require(rule.arm(difficulty, clientbound, 100, now).has_value(), "Multiple typed assignments must use the existing native interception rule.");
+    event.original = {clientbound, difficulty_id, {}, difficulty.packet.payload};
+    const auto difficulty_frame = *m1tmc::encode_injected_packet(difficulty.packet, clientbound, {});
+    for (unsigned iteration = 0; iteration < 2; ++iteration) {
+        const auto modified = rule.offer(difficulty.packet, clientbound, 30 + iteration, difficulty_frame, {}, now, &event);
+        require(modified.replacement && modified.replacement->payload == std::vector<std::byte>{std::byte{2}, std::byte{1}} && rule.active(),
+            "Numeric and Boolean results must come from each original packet, without retaining edits from previous decisions.");
+    }
+    rule.cancel();
+    difficulty.rule->edits[1].value = 9;
+    require(rule.arm(difficulty, clientbound, 100, now).has_value(), "Incoming field ranges remain validated at the forwarding decision.");
+    const auto rejected = rule.offer(difficulty.packet, clientbound, 32, difficulty_frame, {}, now, &event);
+    require(rejected.frame == difficulty_frame && !rejected.replacement && rejected.completion && !*rejected.completion && !rule.active(),
+        "An invalid second field must revoke the rule and forward the complete original, never the first partial edit.");
+    m1tmc::PacketReplacementRequest rename{m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "name_item"), {std::byte{1}, std::byte{'a'}}};
+    const json name{{"get", "/fields/name"}, {"type", "string"}, {"input", incoming}};
+    rename.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false},
+        {"edits", json::array({{{"field", "name"}, {"value", {{"operation", "concat"}, {"inputs", json::array({name, "\"\n"})}}}}})}});
+    event.original = {context, rename.packet.identifier, {}, rename.packet.payload};
+    require(rule.arm(rename, context, 100, now).has_value(), "String calculations must not require a numeric conversion.");
+    const auto renamed = rule.offer(rename.packet, context, 33, *m1tmc::encode_injected_packet(rename.packet, context, {}), {}, now, &event);
+    require(renamed.replacement && renamed.replacement->payload == m1tmc::test::encode_minecraft_string("a\"\n") && !rule.active(),
+        "A native string operation must edit the actual incoming string through the shared encoder and consume one-shot once.");
+    auto duplicated = assignments;
+    duplicated.push_back(assignments[0]);
+    require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"edits", duplicated}}),
+        "Duplicate assignments must fail before a rule can arm.");
     require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", {{"variable", "x"}}}, {"decision", "drop"}, {"continuous", true}}),
         "Inline rules must reject state or external execution dependencies before arming.");
 

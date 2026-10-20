@@ -135,6 +135,42 @@ void test_variable_width_and_structure() {
     require(!edit_packet_field(rename, C2S, string(8193, 'x')), "Field edit input must be bounded.");
 }
 
+void test_structured_assignments() {
+    MinecraftPacket position{m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "position"), vector<byte>(25)};
+    position.payload.back() = byte{0x82};
+    const auto edited = m1tmc::edit_packet_fields(position, C2S, {{"x", 101.5}, {"flags.onGround", true}, {"flags.hasHorizontalCollision", false}});
+    require(edited && edited->back() == byte{0x81} && std::equal(edited->begin() + 8, edited->end() - 1, position.payload.begin() + 8),
+        "Multiple numeric and disjoint Boolean bit edits must preserve every unedited byte and reserved bit.");
+    require(decode_packet_structure({position.identifier, *edited}, C2S).fields.front().value == "101.5", "The complete edited packet must decode to its assigned value.");
+    require(!m1tmc::edit_packet_fields(position, C2S, {{"x", 1}, {"x", 2}}), "Duplicate field writes must be rejected.");
+    require(!m1tmc::edit_packet_fields(position, C2S, {{"flags.raw", 0}, {"flags.onGround", true}}), "A whole flag word and one of its bits must not be assigned together.");
+    const auto invalid_type = m1tmc::edit_packet_fields(position, C2S, {{"x", 1}, {"flags.onGround", 1}});
+    require(!invalid_type && position.payload.back() == byte{0x82},
+        "A later incompatible assignment must reject the entire edit without mutating the original packet.");
+    const MinecraftPacket rename{m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "name_item"), {byte{1}, byte{'a'}}};
+    const string name = string(128, 'x') + "\"\n\xc3\xa9";
+    require(m1tmc::edit_packet_fields(rename, C2S, {{"name", name}}) == m1tmc::test::encode_minecraft_string(name),
+        "Typed strings must retain exact UTF-8 and escaping while rebuilding variable-width length prefixes.");
+    const PacketContext older{47, ProtocolState::Play, PacketDirection::ClientToServer};
+    MinecraftPacket settings{m1tmc::test::play_packet_identifier(47, PacketDirection::ClientToServer, "settings"), m1tmc::test::encode_minecraft_string("en_US")};
+    settings.payload.insert(settings.payload.end(), {byte{8}, byte{0}, byte{1}, byte{0xa5}});
+    const string locale(128, 'x');
+    auto expected_settings = m1tmc::test::encode_minecraft_string(locale);
+    expected_settings.insert(expected_settings.end(), {byte{4}, byte{0}, byte{0}, byte{0xa5}});
+    require(m1tmc::edit_packet_fields(settings, older, {{"locale", locale}, {"chatColors", false}, {"viewDistance", 4}}) == expected_settings,
+        "String growth must relocate later numeric and Boolean edits while retaining untouched fields under the selected version's schema.");
+    require(!m1tmc::edit_packet_fields(rename, C2S, {{"name", string(1, static_cast<char>(0xff))}}), "Invalid UTF-8 must return a validation error rather than escaping the host API.");
+    require(!m1tmc::edit_packet_fields(rename, C2S, {{"name", string(128, 'x')}}, 32), "Intermediate structured payloads must respect the caller's bounded payload budget.");
+    MinecraftPacket keep_alive{m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "keep_alive"), vector<byte>(8)};
+    const auto exact = m1tmc::edit_packet_fields(keep_alive, C2S, {{"keepAliveId", numeric_limits<std::int64_t>::min()}});
+    require(exact && exact->front() == byte{0x80} && exact->back() == byte{0}, "Integer assignments must preserve full-width JSON integers without floating-point conversion.");
+    require(!m1tmc::edit_packet_fields(keep_alive, C2S, {{"keepAliveId", 1.5}}), "Fractional values must not be truncated into integer fields.");
+    const auto unknown = m1tmc::edit_packet_fields({0x7fff, {}}, C2S, {{"x", 1}});
+    const auto malformed = m1tmc::edit_packet_fields({position.identifier, {}}, C2S, {{"x", 1}});
+    require(!unknown && !malformed,
+        "Unknown and malformed layouts must reject structured assignment.");
+}
+
 void test_invalid_encoding_descriptors() {
     const vector<byte> payload(9, byte{0xaa});
     const vector<PacketFieldEncoding> encodings{{"packed_u", 0, 1, 1, numeric_limits<size_t>::max(), {}},
@@ -185,6 +221,7 @@ void test_field_conditions() {
 int main() {
     test_scalars_and_flags();
     test_variable_width_and_structure();
+    test_structured_assignments();
     test_invalid_encoding_descriptors();
     test_field_conditions();
 }

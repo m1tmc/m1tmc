@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/PacketInjection.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 #include "events/PlayPacketEvent.hpp"
 #include <nlohmann/json.hpp>
 
@@ -25,8 +26,7 @@ struct PacketReplacementRule {
     std::string decision = "pass";
     bool continuous = false;
     bool reads_packet = false;
-    std::string field;
-    nlohmann::json value = 0;
+    std::vector<PacketFieldAssignment> edits;
 };
 
 std::expected<PacketReplacementRule, std::string> parse_packet_replacement_rule(const nlohmann::json& value);

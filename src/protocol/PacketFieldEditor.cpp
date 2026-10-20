@@ -2,11 +2,14 @@
 
 #include "codec/VarInt.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/PacketValidation.hpp"
 
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <set>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -346,6 +349,110 @@ expected<vector<byte>, string> encode_integer_value(const PacketFieldEncoding& e
     return bytes;
 }
 
+}
+
+string packet_field_value_type(const PacketFieldEncoding& encoding) {
+    const auto& kind = encoding.kind;
+    if (kind == "bool" || kind == "bit") {
+        return "boolean";
+    }
+    if (kind == "string" || kind == "nbt_string" || kind == "UUID") {
+        return "string";
+    }
+    if (kind == "i8" || kind == "i16" || kind == "i32" || kind == "i64" || kind == "u8" || kind == "u16" || kind == "u32" || kind == "u64"
+        || kind == "f32" || kind == "f64" || kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u") {
+        return "number";
+    }
+    return {};
+}
+
+expected<vector<byte>, string> edit_packet_fields(const MinecraftPacket& packet, const PacketContext& context, const vector<PacketFieldAssignment>& assignments, size_t payload_limit) {
+    if (assignments.empty() || assignments.size() > MAXIMUM_PACKET_FIELD_ASSIGNMENTS) {
+        return unexpected("Structured editing requires 1..16 assignments.");
+    }
+    if (payload_limit > MAXIMUM_PAYLOAD_BYTES || packet.payload.size() > payload_limit) {
+        return unexpected("Structured packet exceeds its payload limit.");
+    }
+    const auto decoded = decode_packet_structure(packet, context);
+    if (decoded.status != StructuredDecodeStatus::Complete) {
+        return unexpected("Structured editing requires a fully decoded packet layout.");
+    }
+    std::set<string> assigned;
+    vector<const PacketFieldEncoding*> encodings;
+    vector<string> expressions;
+    for (const auto& assignment : assignments) {
+        if (assignment.field.empty() || assignment.field.size() > 256 || assignment.field.find_first_of("= \t\r\n") != string::npos || !assigned.insert(assignment.field).second) {
+            return unexpected("Structured assignments require distinct supported field paths.");
+        }
+        const PacketField* field = nullptr;
+        bool ambiguous = false;
+        locate_field(decoded.fields, assignment.field, {}, field, ambiguous);
+        if (ambiguous || !field || !field->encoding) {
+            return unexpected("Structured assignment requires an existing unambiguous writable field.");
+        }
+        const auto& encoding = *field->encoding;
+        const auto type = packet_field_value_type(encoding);
+        const auto& value = assignment.value;
+        if ((type == "number" && !value.is_number()) || (type == "boolean" && !value.is_boolean())
+            || (type == "string" && !value.is_string()) || type.empty()) {
+            return unexpected("Assignment value type differs from the field encoder: " + assignment.field);
+        }
+        for (const auto* previous : encodings) {
+            if (encoding.offset < previous->offset + previous->length && previous->offset < encoding.offset + encoding.length) {
+                bool disjoint_bits = false;
+                if (encoding.offset == previous->offset && encoding.length == previous->length && encoding.bits && previous->bits
+                    && encoding.bits < 64 && previous->bits < 64 && encoding.shift < 64 && previous->shift < 64
+                    && encoding.bits <= 64 - encoding.shift && previous->bits <= 64 - previous->shift) {
+                    const uint64_t mask = ((uint64_t{1} << encoding.bits) - 1) << encoding.shift;
+                    const uint64_t previous_mask = ((uint64_t{1} << previous->bits) - 1) << previous->shift;
+                    disjoint_bits = (mask & previous_mask) == 0;
+                }
+                if (!disjoint_bits) {
+                    return unexpected("Structured assignments overlap or write the same field more than once.");
+                }
+            }
+        }
+        string literal;
+        if (value.is_string() && encoding.kind == "UUID") {
+            literal = value.get<string>();
+        } else if (value.is_number_float() && encoding.kind != "f32" && encoding.kind != "f64") {
+            const double number = value.get<double>();
+            if (!isfinite(number) || std::floor(number) != number || std::abs(number) > 9007199254740991.0) {
+                return unexpected("Integer fields require an exact integer value.");
+            }
+            literal = std::to_string(static_cast<std::int64_t>(number));
+        } else {
+            try {
+                literal = value.dump();
+            } catch (const json::exception&) {
+                return unexpected("Field value has invalid text encoding.");
+            }
+        }
+        if (literal.size() > MAXIMUM_EDIT_CHARACTERS || assignment.field.size() + 1 > MAXIMUM_EDIT_CHARACTERS - literal.size()) {
+            return unexpected("Structured assignment exceeds 8192 characters.");
+        }
+        const auto encoded = encode_packet_field_value(encoding, literal, packet.payload);
+        if (!encoded) {
+            return unexpected(encoded.error());
+        }
+        encodings.push_back(&encoding);
+        expressions.push_back(assignment.field + "=" + literal);
+    }
+    MinecraftPacket edited = packet;
+    for (const auto& expression : expressions) {
+        auto payload = edit_packet_field(edited, context, expression);
+        if (!payload) {
+            return unexpected(payload.error());
+        }
+        if (payload->size() > payload_limit) {
+            return unexpected("Structured assignment exceeds its payload limit.");
+        }
+        edited.payload = std::move(*payload);
+    }
+    if (!validate_play_packet(edited, context)) {
+        return unexpected("Structured assignments failed packet validation.");
+    }
+    return std::move(edited.payload);
 }
 
 expected<vector<byte>, string> encode_packet_field_value(const PacketFieldEncoding& encoding, string_view value, const vector<byte>& payload) {
