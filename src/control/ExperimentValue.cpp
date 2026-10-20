@@ -388,8 +388,10 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
         {"origin", event.origin == PlayPacketOrigin::Received ? "received" : event.origin == PlayPacketOrigin::Injected ? "injected" : "synthetic"},
         {"payloadSize", original.payload.size()}, {"payload", json::array()}, {"decodeStatus", status}, {"decodeMessage", decoded.message},
         {"fields", json::object()}, {"unavailableFields", json::object()}};
+    auto& payload = result["payload"].get_ref<json::array_t&>();
+    payload.reserve(original.payload.size());
     for (const auto byte : original.payload) {
-        result["payload"].push_back(std::to_integer<unsigned>(byte));
+        payload.emplace_back(std::to_integer<unsigned>(byte));
     }
     if (status == "complete") {
         std::set<string> seen;
@@ -450,6 +452,17 @@ expected<string, string> experiment_operation_type(string_view operation, string
 expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs) {
     using nlohmann::json;
     size_t nodes = 0;
+    const auto packet_input = [&](const json& value) -> expected<const json*, string> {
+        const auto& name = value["packet"].get_ref<const string&>();
+        if (!experiment_name(name)) {
+            return unexpected("Invalid packet input name.");
+        }
+        const auto found = inputs.find(name);
+        if (found == inputs.end()) {
+            return unexpected("Packet input has not been observed on this execution path.");
+        }
+        return &found->second;
+    };
     const auto evaluate = [&](const auto& self, const json& value, unsigned depth) -> expected<json, string> {
         if (++nodes > MAXIMUM_EXPRESSION_NODES || depth > MAXIMUM_EXPRESSION_DEPTH) {
             return unexpected("Input exceeds its nesting or operation limit.");
@@ -484,15 +497,11 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return bytes;
         }
         if (value.size() == 1 && value.contains("packet") && value["packet"].is_string()) {
-            const auto name = value["packet"].get<string>();
-            const auto found = inputs.find(name);
-            if (!experiment_name(name)) {
-                return unexpected("Invalid packet input name.");
+            const auto packet = packet_input(value);
+            if (!packet) {
+                return unexpected(packet.error());
             }
-            if (found == inputs.end()) {
-                return unexpected("Packet input has not been observed on this execution path.");
-            }
-            return found->second;
+            return **packet;
         }
         if (value.size() == 3 && value.contains("get") && value["get"].is_string() && value.contains("input") && value.contains("type") && value["type"].is_string()) {
             const auto path = value["get"].get<string>();
@@ -501,9 +510,25 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             if (!placeholder || path.size() > 1024 || path.empty() || path.front() != '/') {
                 return unexpected("Read value requires a supported type and a JSON pointer of 1..1024 bytes.");
             }
-            const expected<json, string> input = self(self, value["input"], depth + 1);
-            if (!input) {
-                return unexpected(input.error());
+            const auto& source = value["input"];
+            json evaluated;
+            const json* input = nullptr;
+            if (source.is_object() && source.size() == 1 && source.contains("packet") && source["packet"].is_string()) {
+                if (++nodes > MAXIMUM_EXPRESSION_NODES || depth + 1 > MAXIMUM_EXPRESSION_DEPTH) {
+                    return unexpected("Input exceeds its nesting or operation limit.");
+                }
+                const auto packet = packet_input(source);
+                if (!packet) {
+                    return unexpected(packet.error());
+                }
+                input = *packet;
+            } else {
+                auto result = self(self, source, depth + 1);
+                if (!result) {
+                    return unexpected(result.error());
+                }
+                evaluated = std::move(*result);
+                input = &evaluated;
             }
             try {
                 const json::json_pointer pointer(path);

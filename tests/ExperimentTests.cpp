@@ -750,6 +750,24 @@ void test_packet_input_values() {
     const m1tmc::ExperimentInputs inputs{{"first", *value}};
     const json read{{"get", "/fields/slotId"}, {"type", "number"}, {"input", {{"packet", "first"}}}};
     require(evaluate_experiment_input(read, {}, false, inputs).value() == 5, "Read value must extract a real typed packet field.");
+    const json payload_read{{"get", "/payload"}, {"type", "bytes"}, {"input", {{"packet", "first"}}}};
+    auto selected_payload = evaluate_experiment_input(payload_read, {}, false, inputs);
+    require(selected_payload && *selected_payload == json::array({0, 5}), "Packet reads must return the exact selected bytes.");
+    (*selected_payload)[1] = 9;
+    require(inputs.at("first").at("payload")[1] == 5, "Editing a returned value must not mutate the immutable packet input.");
+    auto unbound = read;
+    unbound["input"]["packet"] = "absent";
+    require(!evaluate_experiment_input(unbound, {}, false, inputs) && !evaluate_experiment_input(unbound, {}, true, inputs),
+        "Direct packet reads must preserve missing-input checks during execution and validation.");
+    unbound["input"]["packet"] = "invalid name";
+    require(!evaluate_experiment_input(unbound, {}, false, inputs), "Direct packet reads must preserve input-name validation.");
+    json nested_read{{"packet", "first"}};
+    for (unsigned depth = 0; depth < 16; ++depth) {
+        nested_read = json{{"get", "/fields"}, {"type", "object"}, {"input", std::move(nested_read)}};
+    }
+    require(evaluate_experiment_input(nested_read, {}, true, inputs).has_value(), "A packet reference at the expression depth limit must remain valid.");
+    nested_read = json{{"get", "/fields"}, {"type", "object"}, {"input", std::move(nested_read)}};
+    require(!evaluate_experiment_input(nested_read, {}, true, inputs), "Borrowing a packet input must not bypass the shared expression depth limit.");
     const json mixed{{"operation", "not_equal"}, {"inputs", json::array({json{{"packet", "first"}}, "text"})}};
     require(!evaluate_experiment_input(mixed, {}, false, inputs), "Native comparisons must reject packet objects rather than treating unsupported types as strings.");
     auto missing = read;
@@ -1623,6 +1641,24 @@ void test_packet_replacement() {
     require(rule.arm(request, context, 100, now).has_value(), "Known raw payloads retain existing envelope and packet validation.");
     const auto invalid_layout = rule.offer(original, context, 44, frame, {}, now, &event);
     require(invalid_layout.frame == frame && !invalid_layout.replacement && !rule.active(), "Raw mode must not weaken known packet validators.");
+    request.packet = {32767, {}};
+    request.rule->payload = payload_input;
+    MinecraftPacket maximum{32767, std::vector<std::byte>(4096)};
+    for (std::size_t index = 0; index < maximum.payload.size(); ++index) {
+        maximum.payload[index] = static_cast<std::byte>(index % 256);
+    }
+    event.original = {context, maximum.identifier, {}, maximum.payload};
+    const auto maximum_frame = *m1tmc::encode_injected_packet(maximum, context, {});
+    require(rule.arm(request, context, 100, now).has_value(), "A raw rule must retain the existing 4 KiB payload bound.");
+    const auto maximum_result = rule.offer(maximum, context, 45, maximum_frame, {}, now, &event);
+    require(maximum_result.replacement && maximum_result.replacement->payload == maximum.payload && maximum_result.frame == maximum_frame,
+        "Reading and forwarding a maximum-size raw payload must preserve every byte and the original envelope.");
+    maximum.payload.push_back(std::byte{1});
+    event.original.payload = maximum.payload;
+    const auto oversized_frame = *m1tmc::encode_injected_packet(maximum, context, {});
+    const auto oversized_result = rule.offer(maximum, context, 46, oversized_frame, {}, now, &event);
+    require(oversized_result.frame == oversized_frame && !oversized_result.replacement && oversized_result.completion && !*oversized_result.completion && !rule.active(),
+        "An oversized incoming packet must fail open and revoke before building an interception value.");
     require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", {{"variable", "x"}}}, {"decision", "drop"}, {"continuous", true}}),
         "Inline rules must reject state or external execution dependencies before arming.");
 
