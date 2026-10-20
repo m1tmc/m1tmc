@@ -182,6 +182,93 @@ void test_recorded_inputs() {
         "Existing execution budgets must bound offline loops without invoking network actions.");
 }
 
+void test_recorded_values() {
+    using nlohmann::json;
+    m1tmc::PlayPacketEventSource events;
+    const auto event = events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
+    const auto record = *m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(event, m1tmc::CapturePayloadMode::Full));
+    const json item{{"iteration", "items"}, {"output", "item"}, {"type", "number"}};
+    const json total{{"state", "total"}, {"type", "number"}};
+    const json condition{{"operation", "greater"}, {"inputs", {item, 1}}};
+    const json increment{{"operation", "add"}, {"inputs", {total, item}}};
+    const json object{{"collection", "put"}, {"type", "object"}, {"valueType", "boolean"},
+        {"inputs", {json{{"collection", "empty"}, {"type", "object"}, {"valueType", "boolean"}, {"inputs", json::array()}}, "flag", true}}};
+    const json read{{"get", "/flag"}, {"input", object}, {"type", "boolean"}};
+    const std::string source = "protocol 772\nevent-packet packet\nstore total number 0\nforeach items number 3 [1,2,3]\nif-input " + condition.dump()
+        + "\nstore total number " + increment.dump() + "\nelse\nstore total number " + total.dump() + "\nendif\nendfor\n"
+        "store flag boolean true\nstore text string \"hello\"\nstore bytes bytes {\"bytes\":[0,255]}\nstore list list [true,\"x\",3]\nstore object object " + object.dump() + "\nstore read boolean " + read.dump() + "\n";
+    boost::asio::io_context context;
+    ExperimentRunner runner(context, {}, {});
+    require(runner.run_recorded(source, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "Value tracing must use the real native runner.");
+    require(runner.snapshot().trace->entries.empty(), "Preparing an invocation must not fabricate evaluated values before its native steps execute.");
+    context.run();
+    const auto traced = runner.snapshot();
+    require(traced.phase == ExperimentPhase::Completed && traced.result_values->at("state:total").at("value") == 5 && traced.trace && !traced.trace->omitted,
+        "Tracing must preserve actual conditional collection execution and its computed result.");
+    std::vector<bool> decisions;
+    std::vector<std::size_t> indices;
+    std::map<std::string, json> assigned;
+    std::size_t previous_step = 0;
+    for (const auto& entry : traced.trace->entries) {
+        require(entry.step >= previous_step && entry.line > 0 && !entry.truncated, "Recorded evaluations must retain statement order and source location.");
+        previous_step = entry.step;
+        if (entry.kind == "condition") {
+            decisions.push_back(entry.value.get<bool>());
+            indices.push_back(entry.loops[0]["index"].get<std::size_t>());
+        }
+        if (entry.kind.starts_with("assigned ")) {
+            assigned[entry.kind.substr(9)] = entry.value;
+        }
+    }
+    require(decisions == std::vector<bool>{false, true, true} && indices == std::vector<std::size_t>{0, 1, 2}, "Repeated condition evaluations must preserve outcomes and zero-based loop context.");
+    require(assigned["flag"].is_boolean() && assigned["text"] == "hello" && assigned["bytes"] == json({0,255})
+        && assigned["list"] == json({true,"x",3}) && assigned["object"] == json{{"flag", true}}, "Trace previews must preserve native boolean, string, byte, list and object values.");
+    require(assigned["read"] == true && std::any_of(traced.trace->entries.begin(), traced.trace->entries.end(), [](const auto& entry) {
+        return entry.path == "/input/inputs/0" && entry.value.is_object();
+    }), "Nested Read value inputs must use expression paths independently of the selected field path.");
+    require(runner.run_recorded(source, record, std::make_shared<m1tmc::ExperimentEventState>()).has_value(), "The same algorithm must remain executable without recording.");
+    context.restart();
+    context.run();
+    require(!runner.snapshot().trace && *runner.snapshot().result_values == *traced.result_values, "Recording is opt-in and must not change results or retain a previous trace.");
+    const json divide{{"operation", "divide"}, {"inputs", {1, 0}}};
+    const json failed{{"operation", "add"}, {"inputs", {divide, 2}}};
+    const auto failure = "protocol 772\nevent-packet packet\nstore failed number " + failed.dump() + "\n";
+    require(runner.run_recorded(failure, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A valid expression must fail only when actually evaluated.");
+    context.restart();
+    context.run();
+    const auto error = runner.snapshot();
+    require(error.phase == ExperimentPhase::Failed && error.trace->failure_line == error.failure_source_line && error.trace->failure_path == "/inputs/0",
+        "The first failing native subexpression must retain its exact path rather than attributing the propagated parent error.");
+    std::string large;
+    for (unsigned index = 0; index < 1000; ++index) {
+        large += "€";
+    }
+    const auto bounded = "protocol 772\nbudget 1024\nevent-packet packet\nstore text string " + json(large).dump()
+        + "\nstore total number 0\nforeach items number 128 " + json(std::vector<int>(128, 1)).dump() + "\nstore total number " + increment.dump() + "\nendfor\n";
+    require(runner.run_recorded(bounded, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A larger algorithm must remain valid under existing execution budgets.");
+    context.restart();
+    context.run();
+    const auto limited = runner.snapshot();
+    require(limited.phase == ExperimentPhase::Completed && limited.result_values->at("state:total").at("value") == 128
+        && limited.trace->entries.size() <= 256 && limited.trace->bytes <= 64 * 1024 && limited.trace->omitted > 0, "Trace limits must truncate diagnostics without truncating workflow execution.");
+    const auto text = std::find_if(limited.trace->entries.begin(), limited.trace->entries.end(), [](const auto& entry) { return entry.kind == "assigned text"; });
+    require(text != limited.trace->entries.end() && text->truncated && text->value.is_string() && text->value.get<std::string>().size() <= 128 && !text->value.dump().empty(),
+        "Long UTF-8 strings must retain a valid typed preview and explicit truncation.");
+    require(runner.run_recorded(bounded + "store failed number " + failed.dump() + "\n", record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A bounded recording must preserve later failure attribution.");
+    context.restart();
+    context.run();
+    require(runner.snapshot().phase == ExperimentPhase::Failed && runner.snapshot().trace->omitted > 0 && runner.snapshot().trace->failure_path == "/inputs/0",
+        "Exhausting value previews must not discard the exact failing expression location.");
+    require(runner.run_recorded(source, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "Cancellation must operate on an independent recorded invocation.");
+    context.restart();
+    context.poll_one();
+    runner.stop();
+    const auto stopped = runner.snapshot();
+    context.run();
+    require(stopped.phase == ExperimentPhase::Stopped && !stopped.trace->failure_line && !stopped.failure_source_line && runner.snapshot().trace->entries.size() == stopped.trace->entries.size(),
+        "Stop must not create failure evidence or allow late evaluations into a finished trace.");
+}
+
 }
 
 int main() {
@@ -191,6 +278,7 @@ int main() {
         test_branch_stop(true);
         test_failed_condition();
         test_recorded_inputs();
+        test_recorded_values();
         std::puts("PASS: entered and skipped branch evidence, repeated occurrences, stop and reset");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

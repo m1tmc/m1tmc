@@ -30,6 +30,48 @@ using std::to_string;
 using std::uint64_t;
 using std::unexpected;
 
+namespace {
+
+string trace_text(std::string_view text, size_t maximum) {
+    size_t end = std::min(text.size(), maximum);
+    while (end < text.size() && end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) {
+        --end;
+    }
+    return string(text.substr(0, end));
+}
+
+nlohmann::json trace_preview(const nlohmann::json& value, size_t& remaining, unsigned depth, bool& truncated) {
+    if (!remaining || depth > 3) {
+        truncated = true;
+        return value.is_array() ? nlohmann::json::array() : value.is_object() ? nlohmann::json::object() : nlohmann::json{};
+    }
+    --remaining;
+    if (value.is_string()) {
+        const auto& text = value.get_ref<const string&>();
+        truncated = truncated || text.size() > 128;
+        return trace_text(text, 128);
+    }
+    if (!value.is_structured()) {
+        return value;
+    }
+    auto result = value.is_array() ? nlohmann::json::array() : nlohmann::json::object();
+    for (auto entry = value.begin(); entry != value.end(); ++entry) {
+        if (!remaining || (value.is_object() && entry.key().size() > 128)) {
+            truncated = true;
+            break;
+        }
+        auto preview = trace_preview(*entry, remaining, depth + 1, truncated);
+        if (value.is_array()) {
+            result.push_back(std::move(preview));
+        } else {
+            result[entry.key()] = std::move(preview);
+        }
+    }
+    return result;
+}
+
+}
+
 struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     using Phase = ExperimentPhase;
 
@@ -43,6 +85,63 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     bool active() const {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
+    }
+
+    void record_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
+        if (!trace) {
+            return;
+        }
+        if (kind == "expression" && !error.empty() && !trace->failure_line) {
+            trace->failure_line = current_line;
+            trace->failure_path = path;
+        }
+        if (trace->entries.size() == 256 || trace->bytes >= 64 * 1024) {
+            ++trace->omitted;
+            return;
+        }
+        ExperimentTraceEntry entry;
+        entry.line = current_line;
+        entry.step = executed_steps;
+        entry.kind = kind;
+        entry.path = path;
+        entry.type = type;
+        entry.error = trace_text(error, 512);
+        entry.truncated = error.size() > entry.error.size();
+        size_t remaining = 32;
+        entry.value = trace_preview(value, remaining, 0, entry.truncated);
+        entry.loops = nlohmann::json::array();
+        for (const auto& loop : loops) {
+            nlohmann::json context{{"line", script.steps[loop.start].line}};
+            context[loop.name.empty() ? "bodiesEntered" : "index"] = loop.index;
+            entry.loops.push_back(std::move(context));
+        }
+        const auto bytes = entry.value.dump().size() + entry.loops.dump().size() + kind.size() + path.size() + type.size() + entry.error.size() + 256;
+        if (bytes > 64 * 1024 - trace->bytes) {
+            ++trace->omitted;
+            return;
+        }
+        trace->bytes += bytes;
+        trace->entries.push_back(std::move(entry));
+    }
+
+    void record_expression(const string& path, const nlohmann::json& expression, const expected<nlohmann::json, string>& value) {
+        string type;
+        if (expression.is_object() && expression.contains("type") && expression.at("type").is_string()) {
+            type = expression.at("type").get<string>();
+            if (expression.contains("collection")) {
+                const auto output = experiment_collection_type(expression.at("collection").get<string>(), type, expression.at("valueType").get<string>());
+                type = output ? *output : string{};
+            }
+        } else if (expression.is_array()) {
+            type = "list";
+        } else if (value) {
+            type = value->is_number() ? "number" : value->is_array() ? "bytes" : string(value->type_name());
+        }
+        if (value) {
+            record_value("expression", *value, type, path);
+        } else {
+            record_value("expression", {}, type, path, value.error());
+        }
     }
 
     bool current_session() const {
@@ -114,6 +213,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void fail(const ExperimentStep& step, const string& reason, bool operation_failure = true) {
+        record_value("failure", {}, {}, {}, reason);
         if (permission) {
             permission->store(false);
         }
@@ -331,7 +431,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<bool, string> input_condition(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables, false, inputs);
+        const auto result = evaluate_experiment_input(expression, variables, false, inputs, input_observer);
         if (!result) {
             return unexpected(result.error());
         }
@@ -342,7 +442,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<double, string> input_number(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables, false, inputs);
+        const auto result = evaluate_experiment_input(expression, variables, false, inputs, input_observer);
         if (!result) {
             return unexpected(result.error());
         }
@@ -358,6 +458,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, result.error());
             return;
         }
+        record_value("condition", *result, "boolean");
         if (!*result) {
             skip_to(step.jump);
         } else if (step.jump && script.steps[step.jump - 1].action == ExperimentAction::Else) {
@@ -426,10 +527,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void store_variable(const ExperimentStep& step) {
         if (step.initialize && inputs.contains("state:" + step.name)) {
+            record_value("kept variable " + step.name, inputs.at("state:" + step.name).at("value"), step.field);
             schedule(0);
             return;
         }
-        auto value = evaluate_experiment_input(*step.input, variables, false, inputs);
+        auto value = evaluate_experiment_input(*step.input, variables, false, inputs, input_observer);
         if (!value || !experiment_input_matches(*value, step.field)) {
             fail(step, value ? "Run variable input differs from its declared type." : value.error());
             return;
@@ -439,6 +541,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, retained.error());
             return;
         }
+        record_value("assigned " + step.name, inputs.at("state:" + step.name).at("value"), step.field);
         schedule(0);
     }
 
@@ -457,11 +560,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(script.steps[loop.start], retained.error());
             return false;
         }
+        record_value("iteration", inputs.at("loop:" + loop.name), "object");
         return true;
     }
 
     void begin_loop(const ExperimentStep& step) {
-        auto items = evaluate_experiment_input(*step.input, variables, false, inputs);
+        auto items = evaluate_experiment_input(*step.input, variables, false, inputs, input_observer);
         if (!items || !experiment_input_matches(*items, "list")) {
             fail(step, items ? "For each requires a list." : items.error());
             return;
@@ -497,6 +601,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             fail(step, result.error());
             return;
         }
+        record_value("condition", *result, "boolean");
         const auto start = next_step - 1;
         const bool entered = !loops.empty() && loops.back().start == start;
         if (!*result) {
@@ -540,6 +645,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         variables[step.name] = *value;
+        record_value("assigned " + step.name, *value, "number");
         if (emit("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(*value))) {
             schedule(0);
         }
@@ -828,6 +934,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #endif
         variables.clear();
         result_values.reset();
+        trace = record_values ? std::make_shared<ExperimentTrace>() : nullptr;
+        input_observer = trace ? ExperimentInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); }) : ExperimentInputObserver{};
         clear_inputs();
         event_state = std::move(retained);
         if (event_state) {
@@ -903,6 +1011,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentInputs inputs;
     std::shared_ptr<ExperimentEventState> event_state;
     bool recorded = false;
+    bool record_values = false;
+    std::shared_ptr<ExperimentTrace> trace;
+    ExperimentInputObserver input_observer;
     std::shared_ptr<const ExperimentInputs> result_values;
     std::vector<Loop> loops;
     size_t executed_steps = 0;
@@ -1077,6 +1188,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     state->permission = move(permission);
     state->binding = binding;
     state->recorded = false;
+    state->record_values = false;
     state->start(session, *script, event ? event->state : nullptr, std::move(packet));
     return "Script started for session " + to_string(session) + ". Stop cancels future steps.";
 }
@@ -1095,7 +1207,7 @@ expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScrip
     return {};
 }
 
-expected<void, string> ExperimentRunner::run_recorded(string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained) {
+expected<void, string> ExperimentRunner::run_recorded(string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values) {
     if (state->active()) {
         return unexpected("A calculation is already running.");
     }
@@ -1165,6 +1277,7 @@ expected<void, string> ExperimentRunner::run_recorded(string_view source, const 
     state->binding.reset();
     state->permission.reset();
     state->recorded = true;
+    state->record_values = record_values;
     state->start(0, *script, std::move(retained), std::move(*packet));
     return {};
 }
@@ -1200,6 +1313,7 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.queued = state->queued;
     result.replaced = state->replaced;
     result.result_values = state->result_values;
+    result.trace = state->trace;
     result.message = state->status;
     bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket || state->phase == ExperimentPhase::AwaitingReplacement || state->waiting_for_delay;
 #ifdef M1TMC_HAS_JAVASCRIPT

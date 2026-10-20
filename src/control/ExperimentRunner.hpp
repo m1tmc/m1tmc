@@ -45,6 +45,26 @@ struct ExperimentEventInvocation {
     PlayPacketEvent packet;
 };
 
+struct ExperimentTraceEntry {
+    std::size_t line = 0;
+    std::size_t step = 0;
+    std::string kind;
+    std::string path;
+    std::string type;
+    nlohmann::json value;
+    nlohmann::json loops;
+    bool truncated = false;
+    std::string error;
+};
+
+struct ExperimentTrace {
+    std::vector<ExperimentTraceEntry> entries;
+    std::size_t bytes = 0;
+    std::size_t omitted = 0;
+    std::size_t failure_line = 0;
+    std::string failure_path;
+};
+
 struct ExperimentSnapshot {
     std::uint64_t run_id = 0;
     std::uint64_t session = 0;
@@ -64,6 +84,7 @@ struct ExperimentSnapshot {
     std::vector<ExperimentStepState> step_states;
     std::shared_ptr<const ExperimentInputs> session_values;
     std::shared_ptr<const ExperimentInputs> result_values;
+    std::shared_ptr<const ExperimentTrace> trace;
     std::size_t active_source_line = 0;
     std::size_t failure_source_line = 0;
     bool active() const {
@@ -85,7 +106,7 @@ public:
     std::string status() const;
     ExperimentSnapshot snapshot() const;
     std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ReplacementPermission permission = {});
-    std::expected<void, std::string> run_recorded(std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained);
+    std::expected<void, std::string> run_recorded(std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values = false);
     static std::expected<void, std::string> validate_recorded(const ExperimentScript& script);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
     std::function<void(std::uint64_t)> closed_observer();

@@ -500,7 +500,7 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer) {
     using nlohmann::json;
     size_t nodes = 0;
     const auto packet_input = [&](const json& value) -> expected<const json*, string> {
@@ -514,7 +514,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         return &found->second;
     };
-    const auto evaluate = [&](const auto& self, const json& value, unsigned depth) -> expected<json, string> {
+    const auto evaluate_value = [&](const auto& self, const json& value, unsigned depth, const string& path) -> expected<json, string> {
         if (++nodes > MAXIMUM_EXPRESSION_NODES || depth > MAXIMUM_EXPRESSION_DEPTH) {
             return unexpected("Input exceeds its nesting or operation limit.");
         }
@@ -555,10 +555,10 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return **packet;
         }
         if (value.size() == 3 && value.contains("get") && value["get"].is_string() && value.contains("input") && value.contains("type") && value["type"].is_string()) {
-            const auto path = value["get"].get<string>();
+            const auto field_path = value["get"].get<string>();
             const auto type = value["type"].get<string>();
             const auto placeholder = experiment_input_placeholder(type);
-            if (!placeholder || path.size() > 1024 || path.empty() || path.front() != '/') {
+            if (!placeholder || field_path.size() > 1024 || field_path.empty() || field_path.front() != '/') {
                 return unexpected("Read value requires a supported type and a JSON pointer of 1..1024 bytes.");
             }
             const auto& source = value["input"];
@@ -574,7 +574,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 }
                 input = *packet;
             } else {
-                auto result = self(self, source, depth + 1);
+                auto result = self(self, source, depth + 1, observer ? path + "/input" : path);
                 if (!result) {
                     return unexpected(result.error());
                 }
@@ -582,17 +582,17 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 input = &evaluated;
             }
             try {
-                const json::json_pointer pointer(path);
+                const json::json_pointer pointer(field_path);
                 if (validate_only) {
                     return *placeholder;
                 }
                 const auto& selected = input->at(pointer);
                 if (!experiment_input_matches(selected, type)) {
-                    return unexpected("Value type differs from the selected port type at " + path + ".");
+                    return unexpected("Value type differs from the selected port type at " + field_path + ".");
                 }
                 return selected;
             } catch (const json::exception&) {
-                return unexpected("Value path is missing or invalid: " + path);
+                return unexpected("Value path is missing or invalid: " + field_path);
             }
         }
         if (value.size() == 3 && value.contains("iteration") && value["iteration"].is_string() && value.contains("output") && value["output"].is_string()
@@ -639,7 +639,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             json values = json::array();
             for (const auto& argument : arguments) {
-                auto result = self(self, argument, depth + 1);
+                auto result = self(self, argument, depth + 1, observer ? path + "/inputs/" + std::to_string(values.size()) : path);
                 if (!result) {
                     return unexpected(result.error());
                 }
@@ -760,7 +760,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (inputs.size() != (experiment_operation_unary(operation) ? 1 : 2)) {
             return unexpected("Incorrect operation input count.");
         }
-        const expected<json, string> left = self(self, inputs[0], depth + 1);
+        const expected<json, string> left = self(self, inputs[0], depth + 1, observer ? path + "/inputs/0" : path);
         if (!left) {
             return unexpected(left.error());
         }
@@ -797,7 +797,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             return json(*checked);
         }
-        const expected<json, string> right = self(self, inputs[1], depth + 1);
+        const expected<json, string> right = self(self, inputs[1], depth + 1, observer ? path + "/inputs/1" : path);
         if (!right) {
             return unexpected(right.error());
         }
@@ -865,7 +865,14 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         return json(*checked);
     };
-    return evaluate(evaluate, expression, 0);
+    const auto evaluate = [&](const auto& self, const json& value, unsigned depth, const string& path) -> expected<json, string> {
+        auto result = evaluate_value(self, value, depth, path);
+        if (observer && !validate_only) {
+            observer(path, value, result);
+        }
+        return result;
+    };
+    return evaluate(evaluate, expression, 0, {});
 }
 
 bool experiment_name(string_view name) {

@@ -5,6 +5,7 @@
 #include "protocol/PacketContext.hpp"
 
 #include <expected>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <map>
 #include <string>
@@ -31,7 +32,8 @@ std::expected<nlohmann::json, std::string> experiment_packet_value(const Capture
 
 bool experiment_operation_unary(std::string_view operation);
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
-std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {});
+using ExperimentInputObserver = std::function<void(const std::string&, const nlohmann::json&, const std::expected<nlohmann::json, std::string>&)>;
+std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {}, const ExperimentInputObserver& observer = {});
 
 bool experiment_name(std::string_view name);
 std::expected<double, std::string> evaluate_experiment_value(std::string_view expression, const ExperimentVariables& variables, bool validate_only = false);
