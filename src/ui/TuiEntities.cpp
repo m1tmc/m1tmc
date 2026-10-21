@@ -720,7 +720,6 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = string(packet_view ? "Entities | original packet" : "Entities") + (paused ? " | paused snapshot" : " | live");
-    page.status.push_back("Received originals only | injected sends excluded | last-observed positions");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
     if (history_id) {
@@ -766,8 +765,8 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     if (message.empty() && !alias_error.empty()) {
         page.message = alias_error;
     }
-    page.shortcuts = {"Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history),
-        "Arrows/j/k select | { } details | Space live/pause | Tab connection | Esc packets"};
+    page.secondary.lines.push_back("Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history));
+    page.shortcuts = {"Arrows select | { } details | Esc back"};
     page.actions = {{"Enter Timeline", '\r', selection}, {"/ Filter", '/'}, {include_closed ? "a Open lifetimes" : "a Include closed", 'a'},
         {"x Clear filter", 'x'}, {paused ? "Space Resume live" : "Space Pause view", ' '}};
     if (packet_view) {

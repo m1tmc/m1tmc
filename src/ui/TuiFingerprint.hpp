@@ -63,7 +63,6 @@ private:
     std::string view_name() const;
     std::string snapshot_label() const;
     std::string source_label() const;
-    std::string finding_label(const FingerprintFinding& finding) const;
     std::string input_prompt() const;
     void render_footer(TuiPage& page, std::size_t width) const;
     void open_comparison();

@@ -459,7 +459,7 @@ string TuiRepeater::describe_send(uint64_t id) const {
         }
         return "Last send #" + to_string(send.sequence) + ": " + status + " | acceptance unknown";
     }
-    return "Last send: none | s opens confirmation; Enter sends once";
+    return {};
 }
 
 void TuiRepeater::scroll_to(size_t offset) {
@@ -472,7 +472,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     }
     TuiPage page;
     page.resizable = true;
-    page.title = "Repeater | " + to_string(workspace.drafts.size()) + "/32 temporary drafts";
+    page.title = "Repeater | " + to_string(workspace.drafts.size()) + " local drafts";
     page.status = connection_status.empty() ? vector<string>{session ? "Current connection" : "No connection"} : connection_status;
     page.primary.title = "Local drafts";
     page.primary.wrap = false;
@@ -496,7 +496,10 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     page.secondary.offset = detail_offset;
     const auto* draft = selected_draft();
     if (draft) {
-        page.status.push_back(describe_send(draft->id));
+        const auto send = describe_send(draft->id);
+        if (!send.empty()) {
+            page.status.push_back(send);
+        }
         page.secondary.lines = wrap_terminal_lines(describe_draft(*draft), 4096);
     } else {
         page.primary.lines = {"No drafts in this session."};
@@ -504,13 +507,13 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.secondary.lines = {"Create an editable packet snapshot:", "1. Open F1 Packets and select a packet.", "2. Choose n New draft.", "3. Edit here; s then Enter sends once.", "Drafts stay in memory and expire with their session."};
     }
     page.message = message;
-    page.shortcuts = {"Edits stay local. Drafts expire when their session closes.", "Arrows select a draft | [ ] scroll details | Tab changes connection | Esc packets"};
-    page.actions = {{"E Edit field", 'E'}, {"e Edit hex", 'e'}, {"J Edit JSON", 'J'}, {"u Inspect bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset draft", 'r'}, {"x Delete draft", 'x'}, {"M Mutations", 'M'}};
+    page.shortcuts = {"Edits stay local | Arrows select | { } details | Esc back"};
+    page.actions = {{"E Fields", 'E'}, {"e Hex", 'e'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset", 'r'}, {"x Delete", 'x'}, {"M Mutations", 'M'}};
     for (auto& action : page.actions) {
         action.enabled = draft != nullptr;
     }
     if (!draft) {
-        page.actions.insert(page.actions.begin(), {"v Open packets", 'v'});
+        page.actions = {{"v Open packets", 'v'}};
     }
     if (input_mode == InputMode::FieldSelection) {
         page.primary.title = "Packet fields | Enter selects a field";

@@ -630,25 +630,45 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     const size_t width = columns;
     if (inspector.visible) {
         auto page = inspector.render(rows, width);
-        page.actions.push_back({"Esc Back", TERMINAL_KEY_ESCAPE});
-        if (page.secondary.title.empty()) {
-            page.primary.title += " | { } scroll";
-        } else {
-            page.secondary.title += " | { } scroll";
-        }
         return page;
     }
     TuiPage page;
-    page.title = "m1tmc | OFFLINE CAPTURE | READ ONLY | ";
+    page.title = "OFFLINE CAPTURE | Read-only | ";
     if (baseline) {
         page.title += "baseline L" + to_string(baseline->line) + ' ' + string(capture_payload_name(baseline->variant)) + " | ";
     }
     page.title += index.name();
-    page.status.push_back("Indexed " + to_string(index.entries().size()) + '/' + to_string(index.stats().records) + " valid | invalid " + to_string(index.stats().invalid) + " | matches " + to_string(matches.size()) + (index.limited() || index.stats().io_error ? " | INCOMPLETE INDEX" : files.reload ? " | r reload snapshot" : " | reopen to refresh"));
-    page.status.push_back("Session " + options.session.value_or("all") + " | " + (options.direction ? direction(*options.direction) : "both") + " | ID " + (options.identifier ? packet_id(*options.identifier) : "all") + " | name " + (name_filter.empty() ? "all" : name_filter) + " | hidden " + to_string(hidden_types.size()));
-    page.status.push_back("Event " + (options.event ? options.event->substr(CAPTURE_EVENT_PREFIX_CHARACTERS) : "all") + " | seq " + (options.sequence ? to_string(*options.sequence) : "all") + " | byte view: " + string(capture_payload_name(payload_variant)));
+    page.status.push_back(to_string(matches.size()) + " matches / " + to_string(index.entries().size()) + " records" +
+        (index.limited() || index.stats().io_error ? " | Incomplete index" : "") +
+        (index.stats().invalid ? " | " + to_string(index.stats().invalid) + " invalid records (? details)" : ""));
+    string filters;
+    if (options.session) {
+        const auto found = std::ranges::find(index.sessions(), *options.session);
+        filters = found == index.sessions().end() ? "Unavailable recorded connection" : "Recorded connection " + to_string(found - index.sessions().begin() + 1);
+    }
+    if (options.direction) {
+        filters += " | " + string(direction(*options.direction));
+    }
+    if (options.identifier) {
+        filters += " | ID " + packet_id(*options.identifier);
+    }
+    if (!name_filter.empty()) {
+        filters += " | Name: " + name_filter;
+    }
+    if (options.event) {
+        filters += " | " + options.event->substr(CAPTURE_EVENT_PREFIX_CHARACTERS);
+    }
+    if (options.sequence) {
+        filters += " | Packet #" + to_string(*options.sequence);
+    }
+    if (!hidden_types.empty()) {
+        filters += " | " + to_string(hidden_types.size()) + " hidden types";
+    }
+    if (!filters.empty()) {
+        page.status.push_back("Filters: " + (filters.starts_with(" | ") ? filters.substr(3) : filters));
+    }
     if (options.hex) {
-        page.status.back() = "Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B) | checked " + to_string(search_position) + '/' + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status();
+        page.status.push_back("Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B) | checked " + to_string(search_position) + '/' + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status());
     }
     vector<string> content = details;
     if (comparison_view) {
@@ -674,7 +694,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             "Mouse: click rows to select; wheel scrolls the pane under the pointer.",
             "{ / } scroll details, including byte interpretations and packed-bit masks.",
             "[ ] scroll details; Esc cancels input first, otherwise returns to the list.",
-            "Tab cycles sessions (including all); d cycles direction; o cycles event type.",
+            "Tab chooses a recorded connection (or all); d direction; o event type.",
             "f filters packet ID (decimal or 0xHEX); / searches original packet names.",
             "ID filters match original/result/replacement IDs; filters combine with AND.",
             "h hides selected original ID for its version/direction; x clears hidden types.",
@@ -710,11 +730,12 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             content.insert(content.end(), index.problems().begin(), index.problems().end());
         }
     }
-    page.primary.title = "Indexed records";
+    page.stacked = width < 110;
+    page.primary.title = "Recorded packets";
     page.primary.wrap = false;
     page.message = message;
-    page.shortcuts = {"Tab session | d direction | o event | h hide | a clear | v variant", "b baseline | c compare | p hex | w scope | { } details | Esc | q quit"};
-    page.actions = {{"Enter Details", '\r'}, {"u Bytes", 'u'}, {"/ Name", '/'}, {"f ID", 'f'}, {"i Statistics", 'i'}, {"? Help", '?'}};
+    page.shortcuts = {"Arrows select | { } details | Tab recorded connection | Esc back"};
+    page.actions = {{"Enter Details", '\r'}, {"u Bytes", 'u'}, {"/ Name", '/'}, {"f ID", 'f'}, {"p Find bytes", 'p'}, {"i Statistics", 'i'}, {"? Help", '?'}};
     if (editing != Input::None) {
         const string label = input_label() + ": ";
         const size_t available = width > label.size() + 1 ? width - label.size() - 1 : 0;
@@ -723,13 +744,14 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     if (!detail_view && !help_view && !statistics_view && !comparison_view) {
-        const size_t visible = tui_panel_rows(page, rows);
+        const size_t visible = page.stacked ? min(size_t{4}, std::max(size_t{1}, tui_panel_rows(page, rows) / 3)) : tui_panel_rows(page, rows);
+        page.primary_rows = visible;
         const size_t first = selected >= visible ? selected - visible + 1 : 0;
         page.primary.selected = selected - first;
         page.primary.selectable = true;
         for (size_t row = first; row < matches.size() && row - first < visible; ++row) {
             const auto& entry = index.entries()[matches[row]];
-            page.primary.lines.push_back("L" + to_string(entry.location.line) + " S" + to_string(entry.session + 1) + " #" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)));
+            page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)) + (index.sessions().size() > 1 && !options.session ? " | recorded connection " + to_string(entry.session + 1) : ""));
         }
         if (matches.empty()) {
             if (index.entries().empty()) {
@@ -742,7 +764,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             }
             page.primary.selectable = false;
         }
-        page.secondary.title = "Selected record | { } scroll";
+        page.secondary.title = "Selected packet | " + string(capture_payload_name(payload_variant));
         page.secondary.lines = content;
         page.secondary.offset = detail_offset;
         page.primary_columns = width / 3;
@@ -777,7 +799,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             page.actions.push_back({"r Reload capture", 'r'});
         }
         if (files.home) {
-            page.shortcuts.back() = "O open | r reload | F10 Home | q close capture";
+            page.shortcuts.back() = "Arrows select | { } details | F10 Home | q close capture";
         }
     }
     return page;

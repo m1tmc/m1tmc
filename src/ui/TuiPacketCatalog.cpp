@@ -118,7 +118,7 @@ void TuiPacketCatalog::follow_session() {
         protocol = session->protocol;
         rebuild();
     }
-    message = "Following the selected session protocol when available.";
+    message = "Following the selected connection protocol when available.";
 }
 
 void TuiPacketCatalog::cycle_phase() {
@@ -138,7 +138,7 @@ void TuiPacketCatalog::clear_filters() {
     phase.reset();
     direction.reset();
     filter_entries();
-    message = "Catalog search, phase and direction filters cleared.";
+    message = "Catalog search, state and direction filters cleared.";
 }
 
 void TuiPacketCatalog::navigate(int offset) {
@@ -178,8 +178,8 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     page.title = "Packets | Catalog";
     page.status = connection_status;
     const auto definition = protocol ? get_protocol_definition(*protocol) : nullptr;
-    page.status.push_back("Reference: " + (protocol ? to_string(*protocol) : string("unknown")) + (definition ? " (" + string(definition->releases) + ')' : "") + (following_session ? " | Follow session" : " | Manual reference"));
-    page.status.push_back("Search: " + (query.empty() ? string("any") : query) + " | Phase: " + phase_name(phase) + " | Direction: " + direction_name(direction));
+    page.status.push_back("Reference: " + (protocol ? to_string(*protocol) : string("unknown")) + (definition ? " (" + string(definition->releases) + ')' : "") + (following_session ? " | Following connection" : " | Manual reference"));
+    page.status.push_back("State: " + phase_name(phase) + " | Direction: " + direction_name(direction) + (query.empty() ? "" : " | Search: " + query));
     page.primary.title = "Known packet types | " + to_string(matches.size()) + "/" + to_string(entries.size());
     page.primary.wrap = false;
     page.primary.selectable = !matches.empty();
@@ -202,10 +202,10 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
         detail.push_back("n copies a retained example into Repeater; nothing is sent.");
         const auto packet = make_packet_template(*entry);
         template_available = packet.has_value();
-        detail.push_back(packet ? "t creates a " + to_string(packet->payload.size()) + "-byte template with zero placeholders." : packet.error());
-        detail.push_back("Templates require review: IDs, coordinates and other values are not supplied by the session.");
+        detail.push_back(packet ? "t creates a " + to_string(packet->payload.size()) + "-byte editable template. Review its defaults before sending." : packet.error());
+        detail.push_back("Templates require review: IDs, coordinates and other values are not supplied by the connection.");
         if (!can_create_draft()) {
-            detail.push_back("Creating a draft requires a matching active Play session.");
+            detail.push_back("Creating a draft requires a matching active Play connection.");
         }
         detail.push_back("");
         detail.push_back("Field layout:");
@@ -213,10 +213,10 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
         detail.insert(detail.end(), fields.begin(), fields.end());
     }
     detail.push_back("");
-    detail.push_back("Coverage: all bundled Play names; other phases list the core packets known to this engine, not their complete protocol inventories.");
+    detail.push_back("Coverage: all bundled Play names; other states list the core packets known to this engine, not their complete protocol inventories.");
     detail.push_back("Layouts may contain runtime conditions or opaque data. A known type is not a guarantee that every field can be edited.");
-    detail.push_back("Protocol browsing changes only this reference. Retained examples come from the selected session and ignore Live filters.");
-    detail.push_back("Search matches names, phase, direction or hex ID. p selects a protocol; P follows the selected session again.");
+    detail.push_back("Protocol browsing changes only this reference. Retained examples come from the selected connection and ignore Live filters.");
+    detail.push_back("Search matches names, state, direction or hex ID. p selects a protocol; P follows the selected connection again.");
     string supported = "Supported protocol numbers:";
     for (const auto& item : supported_protocols()) {
         supported += " " + to_string(item.version);
@@ -229,7 +229,7 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     page.secondary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {"Reference only | Drafts stay local; sending still requires confirmation"};
-    page.actions = {{"/ Search", '/'}, {"s Phase", 's'}, {"d Direction", 'd'}, {"p Protocol", 'p'}, {"P Follow session", 'P'}, {"a Clear filters", 'a'}, {"n From retained", 'n', can_create_draft()}, {"t Create template", 't', can_create_draft() && template_available}};
+    page.actions = {{"/ Search", '/'}, {"s State", 's'}, {"d Direction", 'd'}, {"p Protocol", 'p'}, {"P Follow connection", 'P'}, {"a Clear filters", 'a'}, {"n From retained", 'n', can_create_draft()}, {"t Create template", 't', can_create_draft() && template_available}};
     page.primary_rows = min({max(size_t{1}, matches.size()), size_t{8}, max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }

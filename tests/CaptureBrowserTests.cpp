@@ -159,9 +159,13 @@ void test_browser_navigation() {
 
     require(browser.match_count() == 3 && contains(screen_lines(browser.render(120, 40)), "OFFLINE CAPTURE"), "Browser must show all indexed records initially.");
 
+    const auto compact = screen_lines(browser.render(80, 24));
+    require(contains(compact, "Recorded packets") && contains(compact, "Selected packet | original") && contains(compact, "p Find bytes"),
+        "A narrow capture must stack readable list/details panes and expose payload search.");
+
     browser.key('u');
 
-    require(contains(screen_lines(browser.render(120, 40)), "BYTE INSPECTOR"), "Full capture bytes must open in the inspector.");
+    require(contains(screen_lines(browser.render(120, 40)), "Bytes |"), "Full capture bytes must open in the inspector.");
 
     browser.back();
 
@@ -412,7 +416,7 @@ void test_semantic_byte_view() {
     view.escape("\x1b[B");
     auto screen = screen_lines(browser.render(80, 24));
 
-    require(contains(screen, "FIELDS") && contains(screen, "location.x = 915") && contains(screen, "@4=c0") && contains(screen, "{c0}"),
+    require(contains(screen, "Decoded field") && contains(screen, "location.x = 915") && contains(screen, "@4=c0") && contains(screen, "{c0}"),
         "Offline captures must share field selection and packed-bit highlighting with live packets.");
 
     view.escape("\x1b[F");
@@ -469,14 +473,14 @@ void test_mouse_controls_and_large_lists() {
     view.escape(mouse_at(frame, "u Bytes", 35));
     const auto hovered = browser.render(80, 24);
 
-    require(hovered != frame && !contains(screen_lines(hovered), "BYTE INSPECTOR"), "Offline action buttons must highlight on hover without opening a view.");
+    require(hovered != frame && !contains(screen_lines(hovered), "Bytes |"), "Offline action buttons must highlight on hover without opening a view.");
 
     click(browser, hovered, "#2 ");
     frame = browser.render(80, 24);
     click(browser, frame, "u Bytes");
     const auto bytes = screen_lines(browser.render(80, 24));
 
-    require(contains(bytes, "BYTE INSPECTOR") && contains(bytes, "Value: 5") && !contains(bytes, "No entries."),
+    require(contains(bytes, "Bytes |") && contains(bytes, "Value: 5") && !contains(bytes, "No entries."),
         "The offline Bytes button must show the selected value in a compact pane without an empty second panel.");
 
     browser.back();
@@ -501,7 +505,7 @@ void test_mouse_controls_and_large_lists() {
     browser.render(40, 10);
     click(browser, valid, "u Bytes");
 
-    require(!contains(screen_lines(browser.render(80, 24)), "BYTE INSPECTOR"), "A resize fallback must invalidate the offline browser's old controls.");
+    require(!contains(screen_lines(browser.render(80, 24)), "Bytes |"), "A resize fallback must invalidate the offline browser's old controls.");
 
     std::ifstream saved(file.path, std::ios::binary);
     const string contents((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());

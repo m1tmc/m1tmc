@@ -117,6 +117,12 @@ void test_packet_colors() {
 }
 
 void test_divider_geometry() {
+    const auto wrapped = m1tmc::wrap_terminal_lines("Select a packet and inspect its fields", 20);
+    require(wrapped.size() == 2 && wrapped.front() == "Select a packet and " && wrapped.back() == "inspect its fields",
+        "Narrow panels should wrap at a nearby space without losing text or splitting words.");
+    const auto hex = m1tmc::wrap_terminal_lines("000102030405", 6);
+    require(hex == std::vector<string>{"000102", "030405"}, "Unbroken byte sequences must retain exact bounded chunks.");
+
     TuiPage page;
     page.title = "Resizable panes";
     page.primary.title = "List";

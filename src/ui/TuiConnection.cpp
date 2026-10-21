@@ -276,7 +276,7 @@ Element TuiConnection::screen_view() {
     }
     string message = notice;
     if (message.empty() && !workbench_available()) {
-        message = "Start the proxy to inspect live sessions in Workbench.";
+        message = "Start the proxy, then join Minecraft through it to inspect traffic.";
     }
     auto message_color = Color(Color::Default);
     if (notice_error) {
@@ -289,14 +289,12 @@ Element TuiConnection::screen_view() {
 
 Element TuiConnection::home_view() {
     string active_mode = settings.mode;
-    string agent_socket = settings.agent_socket;
     string capture = "Off";
     if (settings.capture_enabled) {
         capture = settings.capture_path;
     }
     if (!current.mode.empty()) {
         active_mode = current.mode;
-        agent_socket = current.agent_socket;
         capture = current.capture;
     }
     string server = "Not configured";
@@ -320,18 +318,14 @@ Element TuiConnection::home_view() {
     lines.push_back(value("Capture", capture));
     lines.push_back(separator());
     if (active_mode == "agent-intercept") {
-        lines.push_back(paragraph("Agent intercept reads encrypted online sessions using the Java agent. The agent and proxy must use the same socket path."));
-        if (agent_socket.empty()) {
-            agent_socket = "Set a path under Advanced settings";
-        }
-        lines.push_back(value("Agent socket", agent_socket));
+        lines.push_back(paragraph("For online inspection, launch Minecraft with the m1tmc Java agent."));
     } else if (active_mode == "relay") {
         lines.push_back(paragraph("Relay forwards traffic unchanged. Encrypted Play traffic remains opaque."));
     } else {
         lines.push_back(paragraph("Offline intercept is for servers that do not require online authentication."));
     }
     if (workbench_available()) {
-        lines.push_back(paragraph("Connect Minecraft to " + current.listen + ". Select Workbench to inspect the available sessions."));
+        lines.push_back(paragraph("Connect Minecraft to " + current.listen + ". Open Workbench to inspect traffic."));
     }
     lines.push_back(filler());
     lines.push_back(home_controls->Render());

@@ -119,7 +119,7 @@ void test_recovery_and_reload() {
     settle(files);
     auto frame = files.render(120, 40);
 
-    require(contains(frame, "Indexed 2/2 valid") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
+    require(contains(frame, "2 matches / 2 records") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
 
     files.key('/');
     type(files, "q");
@@ -136,7 +136,7 @@ void test_recovery_and_reload() {
 
     files.back();
 
-    require(contains(files.render(120, 40), "Indexed 2/2 valid"), "Escape after a reload failure must restore the old snapshot.");
+    require(contains(files.render(120, 40), "2 matches / 2 records"), "Escape after a reload failure must restore the old snapshot.");
 
     const auto empty = directory.root / "empty.jsonl";
     std::ofstream(empty).close();
@@ -149,7 +149,7 @@ void test_recovery_and_reload() {
     settle(files);
     frame = files.render(120, 40);
 
-    require(contains(frame, "invalid 1") && contains(frame, "No supported capture records"),
+    require(contains(frame, "1 invalid records") && contains(frame, "No supported capture records"),
         "A file with only invalid records must offer diagnostics rather than claim that filters hid valid data.");
 
     files.key('?');
@@ -169,12 +169,12 @@ void test_cancel_and_initial_filters() {
     TuiCaptureFiles files(options);
     settle(files);
 
-    require(contains(files.render(120, 40), "matches 1"), "The first CLI open must preserve supplied filters.");
+    require(contains(files.render(120, 40), "1 matches"), "The first CLI open must preserve supplied filters.");
 
     files.key('r');
     settle(files);
 
-    require(contains(files.render(120, 40), "matches 2"), "Explicit reload must reset stale file-specific filters.");
+    require(contains(files.render(120, 40), "2 matches"), "Explicit reload must reset stale file-specific filters.");
 
     files.key('b');
     files.open();

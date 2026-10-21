@@ -549,11 +549,10 @@ vector<string> TuiModel::connection_status() const {
     vector<string> lines;
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
-        lines.push_back(current->connection_label());
+        lines.push_back(current->connection_label() + (current->ready ? " | Sending: ready" : current->inspecting ? " | Sending: unavailable" : " | Relay mode"));
         if (sessions.size() > 1) {
             lines.push_back("Connection " + to_string(static_cast<size_t>(current - sessions.data()) + 1) + " of " + to_string(sessions.size()) + " | Tab chooses another connection");
         }
-        lines.push_back("Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode") + " | Sending: " + (current->ready ? "ready" : "unavailable"));
     } else {
         lines.push_back(sessions.empty() ? "No active connection. Join Minecraft through the proxy." : "Choose a connection with Tab before using packet actions.");
     }
@@ -566,6 +565,7 @@ vector<string> TuiModel::status_lines() const {
     lines.insert(lines.end(), connection.begin(), connection.end());
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
+        lines.push_back("Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode"));
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
         lines.push_back("Bytes to server: " + to_string(current->client_bytes) + " | bytes to client: " + to_string(current->server_bytes));
     }
@@ -605,7 +605,7 @@ vector<string> TuiModel::packet_details() const {
     if (history.entries.empty()) {
         const auto* current = session ? find_session(*session) : nullptr;
         if (!current) {
-            return {"No connection selected.", "Start the proxy from Home, then join Minecraft through it."};
+            return sessions.empty() ? vector<string>{"No connection selected.", "Join Minecraft through the proxy to see traffic."} : vector<string>{"Choose a connection with Tab.", "Packet actions use only the chosen connection."};
         }
         if (bookmarks_only) {
             return {"No pinned packets match this view.", "b pins a selected packet; B returns to all packets.", "Pins survive history eviction, but expire with their session.", "Ctrl+F reviews filters; a clears them."};
@@ -767,8 +767,8 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     if (watch_traffic) {
         page.title = paused ? "Packets | Watched traffic paused" : "Packets | Following watched traffic";
         page.status.push_back("Watching: " + type_description(watches[selected_type]));
-    } else {
-        page.status.push_back("Filters: " + (summary.empty() ? string("none | Ctrl+F opens display filters") : summary));
+    } else if (!summary.empty()) {
+        page.status.push_back("Filters: " + summary);
     }
     page.primary.title = string(bookmarks_only ? "Pinned packets" : "Latest packets") + " | " + to_string(history.entries.size()) + " shown / " + to_string(history.retained) + " retained";
     page.primary.wrap = false;
@@ -796,15 +796,15 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.secondary.lines = filters_visible ? filter_details() : packet_details();
     page.secondary.offset = detail_offset;
     page.message = message;
-    page.shortcuts = {bookmarks_only ? "Pins stay in memory until unpinned or their session closes." : "c2s: client to server | s2c: server to client | * injected packet", "Tab changes connection | [ ] scroll details | F8 retention and capture status"};
-    page.actions = {{paused ? "Space Resume view" : "Space Pause view", ' '}, {"n New draft", 'n'}, {"u Inspect bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS}, {"b Pin packet", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned packets", 'B'}};
+    page.shortcuts = {bookmarks_only ? "Pins expire on disconnect | Arrows select | { } details" : "Arrows select | { } scroll details | Esc back"};
+    page.actions = {{paused ? "Space Follow live" : "Space Pause", ' '}, {"n New draft", 'n'}, {"u Bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS}, {"b Pin", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned", 'B'}};
     if (bookmarks_only) {
         page.actions.erase(page.actions.begin());
     }
     if (!history.entries.empty() && is_bookmarked(history.entries[selected].sequence)) {
         for (auto& action : page.actions) {
             if (action.key == 'b') {
-                action.label = "b Unpin packet";
+                action.label = "b Unpin";
             }
         }
     }
@@ -815,12 +815,12 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
             }
         }
     }
-    page.actions.push_back({"h Hide from Live", 'h', !history.entries.empty()});
+    page.actions.push_back({"h Hide type", 'h', !history.entries.empty()});
     page.actions.push_back({"w Watch type", 'w', !history.entries.empty()});
     if (watch_traffic) {
         std::erase_if(page.actions, [](const TuiAction& action) { return action.key == TERMINAL_KEY_FILTERS || action.key == 'B'; });
         page.actions.push_back({"Enter Type list", '\r'});
-        page.shortcuts = {"Watched traffic ignores Live filters and hidden types. Esc returns to Watchlist.", "Tab changes connection | [ ] scroll details | Uses existing bounded history"};
+        page.shortcuts = {"Arrows select | { } details | Esc returns to Watchlist"};
     }
     if (filters_visible) {
         page.shortcuts.front() = "Filters combine; only this list changes. Traffic and file capture continue.";

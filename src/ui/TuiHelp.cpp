@@ -7,10 +7,9 @@ using std::vector;
 
 vector<string> TuiWorkspace::help_lines() const {
     vector<string> lines{
-        "Esc cancels active input; otherwise it goes back.",
-        "? closes help. q or Ctrl+D quits; Ctrl+C stops the proxy.",
-        "Mouse: click rows; wheel scrolls; drag pane borders. Ctrl+L: layout/colors.",
-        "{ / } scroll details without changing the selected packet or field.",
+        "Arrows select; { } scroll details. Esc goes back; ? closes help.",
+        "Mouse: click selects, wheel scrolls, drag borders resizes.",
+        "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.",
         ""
     };
     if (mutations.visible) {
@@ -48,33 +47,31 @@ vector<string> TuiWorkspace::help_lines() const {
         switch (page) {
             case Page::Packets:
                 lines.insert(lines.end(), {
-                    "Packets: 1 Live, 2 Hidden types, 3 Watchlist, 4 Catalog.",
-                    "Catalog: / searches names/hex IDs; s phase; d direction; a clear.",
-                    "Catalog: p selects a protocol; P follows the session protocol.",
-                    "Catalog: n copies a retained example; t makes a supported template.",
-                    "Templates contain zero placeholders; review them before sending.",
-                    "Catalog has all bundled Play names and a core subset of other phases.",
-                    "Hidden lists type rules, not hidden traffic; r restores, c restores all.",
-                    "w watches a selected packet type; W edits the watchlist IDs.",
-                    "Watchlist: Enter opens the selected type's traffic; Esc returns.",
-                    "Watched traffic ignores Live filters and hidden types.",
-                    "Type rules are shared across sessions, use Play IDs, and are not saved.",
-                    "Arrows/j/k pause this view on a packet. Space follows live again.",
-                    "Pausing the view does not pause forwarding or file capture.",
-                    "b: pin/unpin this packet. B: pinned packets / all packets.",
-                    "Pins keep bytes in memory, ignore hidden types, and expire with the session.",
-                    "Tab: next active connection. [ ]: details. u: inspect bytes.",
-                    "n: new local draft in Repeater. Creating a draft sends nothing.",
-                    "Ctrl+F: display-filter controls, also available by mouse.",
-                    "/: name contains. f: packet ID. d: direction. o: source.",
-                    "z: size min:max. h: hide from Live. x: edit hidden type IDs.",
-                    "Example exclusions: s2c:0x26,c2s:0x1b; bare IDs hide both ways.",
-                    "Blank input clears one filter; a clears all. Filters combine.",
-                    "Filters change this list only; traffic and capture continue.",
-                    "Pins survive history eviction; use file capture to save traffic to disk.",
+                    "Arrows/j/k select a packet. Space follows live traffic again.",
+                    "Pausing the view never pauses forwarding or file capture.",
+                    "u: inspect bytes and fields. n: create an unsent Repeater draft.",
+                    "Ctrl+F: display filters. /: name; f: ID; d: direction; o: source.",
+                    "z: size min:max. Blank clears one filter; a clears all filters.",
+                    "Filters combine and affect only this list, not traffic or capture.",
                     "c2s: client to server. s2c: server to client. *: injected packet.",
-                    "Encryption shows the connection state; Sending shows availability.",
-                    "Outside Catalog: v/t/S/E/F open Repeater/Intercept/Scripts/Entities/Server."
+                    "Tab chooses another active connection when several are available.",
+                    "b: pin/unpin this packet. B: pinned packets / all packets.",
+                    "Pins survive history eviction, but expire with their connection.",
+                    "F8: connection, retention and file capture status.",
+                    "",
+                    "Packet views: 1 Live, 2 Hidden types, 3 Watchlist, 4 Catalog.",
+                    "h hides a Play type from Live. Hidden: r restores, c restores all.",
+                    "x edits hidden IDs, e.g. s2c:0x26,c2s:0x1b; bare IDs hide both ways.",
+                    "w watches a Play type; W edits the watchlist IDs.",
+                    "Watchlist: Enter opens the type's traffic; Esc returns.",
+                    "Watched traffic ignores Live filters and hidden types.",
+                    "Type rules are shared across connections and are not saved.",
+                    "",
+                    "Catalog: / searches names/hex IDs; s state; d direction; a clear.",
+                    "p selects a protocol; P follows the chosen connection's protocol.",
+                    "n copies a retained example; t creates a supported unsent template.",
+                    "Review template defaults before sending. Unknown layouts stay raw.",
+                    "Catalog includes bundled Play names and a subset of other states."
                 });
                 break;
             case Page::Repeater:
@@ -84,8 +81,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "F1 Packets, select a packet, then n creates a draft here.",
                     "Arrows/j/k: draft. [ ]: details. u: inspect or edit bytes.",
                     "E: choose a field, Enter, edit its value. e: hex. J: NBT/text or JSON.",
-                    "Nested examples: location.x=-1, flags.onGround=true.",
-                    "Strings use JSON quotes. Typed edits preserve the field layout.",
+                    "Field values: enter text without quotes; choose true/false for booleans.",
                     "Documents: arrows/Home/End/Delete; Enter newline; Ctrl+S apply.",
                     "Ctrl+U clears; Ctrl+R restores. Esc cancels document edits.",
                     "c: compare. r: reset. x: delete. M: mutation previews.",
@@ -201,6 +197,11 @@ vector<string> TuiWorkspace::help_lines() const {
     }
     lines.insert(lines.end(), {
         "",
+        "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Scripts, F5 Entities,",
+        "F6 Server, F7 Logs, F8 Status, F9 Runs. F10 Home; F11 Settings; F12 Stop proxy.",
+        "Tab changes the live connection only when a choice is needed.",
+        "Paste into editors: use the terminal paste command (bracketed paste supported).",
+        "q or Ctrl+D quits; Ctrl+C stops the proxy.",
         "Ctrl+L: layout controls, reset pane sizes, and toggle packet-family colors.",
         "Release a divider to save this view's width or height proportion.",
         "Esc, keys, workspace switches and terminal resize cancel an active drag.",

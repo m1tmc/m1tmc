@@ -236,6 +236,12 @@ vector<string> wrap_terminal_lines(string_view text, size_t width) {
         const auto newline = text.find('\n');
         const auto line = text.substr(0, newline);
         auto count = tui_character_at_column(line, width);
+        if (count > 0 && count < line.size()) {
+            const auto space = line.rfind(' ', count - 1);
+            if (space != string_view::npos && space > count / 2) {
+                count = space + 1;
+            }
+        }
         if (count == 0 && !line.empty()) {
             count = tui_next_character(line, 0);
         }

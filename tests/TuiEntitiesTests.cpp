@@ -366,7 +366,7 @@ void test_lifetimes_and_filters() {
 
     auto screen = render_test_page(browser.render(30, 160), 160, 30);
 
-    require(contains(screen, "Received originals only") && contains(screen, "Name evidence: player_info @ sequence 4"),
+    require(contains(screen, "Observed details") && contains(screen, "Name evidence: player_info @ sequence 4"),
         "Identity details must show the source of the name and observation policy.");
 
     browser.key('a');
@@ -477,7 +477,7 @@ void test_pause_and_session_changes() {
     browser.key('/');
     browser.refresh(std::nullopt);
 
-    require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() && contains(render_test_page(browser.render(30, 160), 160, 30), "No active session"),
+    require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() && contains(render_test_page(browser.render(30, 160), 160, 30), "No active connection"),
         "Session closure must clear even paused snapshots and active input.");
 
     browser.close();

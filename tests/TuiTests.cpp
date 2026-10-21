@@ -283,7 +283,7 @@ void test_packet_status_and_pane_layout() {
     model.refresh({session}, empty);
     auto page = model.render(79, 24);
 
-    require(contains_line(page.status, "Encryption: not enabled") && contains_line(page.status, "Sending: unavailable") &&
+    require(contains_line(model.status_lines(), "Encryption: not enabled") && contains_line(page.status, "Sending: unavailable") &&
                 contains_line(page.secondary.lines, "Waiting for Play packets."),
         "Login status must not imply encrypted or send-ready traffic.");
 
@@ -300,6 +300,7 @@ void test_packet_status_and_pane_layout() {
     session.ready = true;
     session.protocol = 772;
     model.refresh({session}, empty);
+    require(model.connection_status().size() == 1, "A single connection must use a compact summary; encryption details remain on Status.");
     m1tmc::TuiPageAreas areas;
     page = model.render(79, 24);
     m1tmc::render_tui_page(page, 79, 24, &areas);
@@ -485,7 +486,7 @@ void test_log_view() {
     const auto empty = render_test_page(empty_view.render(24, log), 80, 24);
 
     require(std::ranges::any_of(empty, [](const auto& line) { return line.contains("No application output retained yet."); }) &&
-                std::ranges::any_of(empty, [](const auto& line) { return line.contains("Application-wide output"); }),
+                std::ranges::any_of(empty, [](const auto& line) { return line.contains("Proxy output (all connections)"); }),
         "Empty logs must explain their state and application-wide scope.");
 
     for (int index = 0; index < 300; ++index) {

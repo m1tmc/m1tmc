@@ -503,9 +503,12 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     if (!session) {
         page.title += " | no connection";
     }
-    page.status = {"Runner: " + (access.status ? access.status() : "unavailable"), "Directory: " + access.directory.string()};
+    page.status = {"Run: " + (access.status ? access.status() : "unavailable")};
+    if (file_view && !access.directory.empty()) {
+        page.status.push_back("Directory: " + access.directory.string());
+    }
     page.message = message;
-    page.shortcuts = {"Tab chooses a connection | Esc packets | Buffer retained; a running script keeps its original connection"};
+    page.shortcuts = {"Arrows scroll | Esc back | Unsaved edits are retained"};
     page.primary.wrap = false;
     if (file_view) {
         page.primary.title = "Saved scripts";
@@ -534,16 +537,17 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         const size_t end = count - trace_offset;
         page.primary.offset = end > visible ? end - visible : 0;
     } else {
-        page.primary.title = editing ? "EDIT | script buffer" : "Script buffer";
+        page.primary.title = editing ? "Editing script" : "Script buffer";
         render_buffer(page, columns);
     }
-    page.actions = {{"n New script", 'n', text == saved}, {"e Edit buffer", 'e'}, {"s Save script", 's'},
-        {file_view ? "f Script buffer" : "f Saved scripts", 'f'}, {"d Discard edits", 'd', text != saved},
-        {"v Validate", 'v', static_cast<bool>(access.check)},
-        {"r Run script", 'r', !file_view && !trace_view && session.has_value() && text == saved && !name.empty() && static_cast<bool>(access.run)},
-        {"x Stop run", 'x', static_cast<bool>(access.stop)}, {trace_view ? "t Script buffer" : "t Run trace", 't'}};
     if (file_view) {
-        page.actions.insert(page.actions.begin(), {"Enter Open script", '\r', !files.empty()});
+        page.actions = {{"Enter Open script", '\r', !files.empty()}, {"n New script", 'n', text == saved}, {"f Script buffer", 'f'}};
+    } else {
+        page.actions = {{"n New script", 'n', text == saved}, {"e Edit", 'e'}, {"s Save", 's'},
+            {"f Saved scripts", 'f'}, {"d Discard", 'd', text != saved},
+            {"v Validate", 'v', static_cast<bool>(access.check)},
+            {"r Run", 'r', !trace_view && session.has_value() && text == saved && !name.empty() && static_cast<bool>(access.run)},
+            {"x Stop", 'x', static_cast<bool>(access.stop)}, {trace_view ? "t Script buffer" : "t Trace", 't'}};
     }
     if (naming) {
         page.prompt = "Save name (without .m1t): " + input;

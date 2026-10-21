@@ -666,7 +666,7 @@ void TuiWorkspace::create_catalog_draft(bool from_template) {
     }
     select_page(Page::Repeater);
     if (from_template) {
-        repeater.message = "Created local template with zero placeholders. Review values before sending.";
+        repeater.message = "Created local template. Review its defaults before sending.";
     }
 }
 
@@ -915,7 +915,8 @@ bool TuiWorkspace::key(unsigned char value) {
         edit_active_input(value);
         return false;
     }
-    if (value == TERMINAL_KEY_LAYOUT && !help && !inspector.visible && !mutations.visible) {
+    if (value == TERMINAL_KEY_LAYOUT && !inspector.visible && !mutations.visible) {
+        help = false;
         layout_controls = !layout_controls;
         return false;
     }
@@ -1024,6 +1025,9 @@ TuiPage TuiWorkspace::render_info(size_t rows, size_t columns) {
     page_view.actions = {{"? Help", '?'}};
     if (help) {
         page_view.actions.front().label = "? Close help";
+        if (!inspector.visible && !mutations.visible) {
+            page_view.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
+        }
     }
     static_cast<void>(rows);
     static_cast<void>(columns);
@@ -1100,16 +1104,8 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     if (page != Page::Intercept && !held.empty()) {
         result.status.insert(result.status.begin(), held);
     }
-    if (!result.secondary.title.empty() && !input_active()) {
-        result.secondary.title += " | { } scroll";
-    } else if (result.primary.wrap && !result.primary.selectable && !input_active()) {
-        result.primary.title += " | { } scroll";
-    }
     if (!help && !input_active() && page != Page::Status) {
         result.actions.push_back({"? Help", '?'});
-    }
-    if (layout_available && !layout_controls) {
-        result.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
     }
     apply_preferences(result, columns, rows);
     return result;

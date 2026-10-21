@@ -357,15 +357,13 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     if (workspace.held) {
         page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms");
         page.status.push_back("Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) + "/" + to_string(workspace.maximum_bytes) + " bytes");
-    } else {
-        page.status.push_back(workspace.armed ? "Waiting for the next matching outgoing packet." : "a sets a rule. Opening from a selected packet prefills its type.");
     }
     page.primary.title = workspace.edited ? "EDITED locally" : "Outgoing held packet";
     page.primary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - 2));
     if (!workspace.held) {
         page.primary.title = "One-shot interception";
         if (!session) {
-            page.primary.lines = {"No active connection selected.", "Start the proxy and connect Minecraft, then choose a session with Tab."};
+            page.primary.lines = {"No active connection selected.", "Join Minecraft through the proxy. Tab chooses when several connections are active."};
         } else if (!workspace.ready) {
             page.primary.lines = {"Interception is unavailable for this session.", "The session must support inspected Play traffic before a rule can be armed."};
         } else {
@@ -388,11 +386,11 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     }
     page.primary.offset = detail_offset;
     page.message = message;
-    page.shortcuts = {"Timeout/overflow/disable: discard edits and forward originals.", "[ ] details | Tab connection | Esc packets"};
+    page.shortcuts = {"Timeout or Disable forwards originals | { } details | Esc leaves rule active"};
     const bool held = workspace.ready && workspace.held.has_value();
-    page.actions = {{"a Set rule", 'a', session.has_value() && workspace.ready}, {"e Edit hex", 'e', held}, {"E Edit field", 'E', held},
-        {"u Inspect bytes", 'u', held}, {comparing ? "c Show edited" : "c Compare", 'c', held}, {"f Forward", 'f', held},
-        {"d Drop", 'd', held}, {"x Disable rule", 'x', workspace.ready && (workspace.armed || held)}, {"r Reset edits", 'r', held}};
+    page.actions = {{"a Set rule", 'a', session.has_value() && workspace.ready}, {"e Hex", 'e', held}, {"E Field", 'E', held},
+        {"u Bytes", 'u', held}, {comparing ? "c Show edited" : "c Compare", 'c', held}, {"f Forward", 'f', held},
+        {"d Drop", 'd', held}, {"x Disable", 'x', workspace.ready && (workspace.armed || held)}, {"r Reset", 'r', held}};
     if (editing) {
         const string label = input_label();
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;

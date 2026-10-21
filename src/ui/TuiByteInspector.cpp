@@ -501,8 +501,10 @@ void TuiByteInspector::escape(string_view sequence) {
 void TuiByteInspector::render_header(TuiPage& page) const {
     const auto& bytes = entry.packet.payload;
     const size_t selected = selection_size();
-    page.title = "BYTE INSPECTOR | " + string(field_mode ? "FIELDS" : "BYTES") + " | session " + to_string(session) + " | " + label;
-    page.status.push_back("Name: " + packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(entry.packet.identifier) + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes");
+    page.title = string(draft ? "Bytes | Local draft | " : "Bytes | Read-only snapshot | ") + label;
+    std::ostringstream identity;
+    identity << "0x" << std::hex << entry.packet.identifier;
+    page.status.push_back(packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identity.str() + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes");
     page.status.push_back("Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates");
     string status = "unknown";
     switch (fields.status) {
@@ -654,8 +656,6 @@ void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selecte
     page.actions = {{"f Fields/bytes", 'f'}, {"i Candidates", 'i'}, {"t Endian", 't'}, {"u Back", 'u'}};
     if (draft) {
         page.actions.insert(page.actions.begin(), {{"e Edit", 'e'}, {"c Compare", 'c'}});
-    } else {
-        page.shortcuts.push_back("Read-only snapshot | u back | Esc packets");
     }
     if (comparing) {
         page.shortcuts = {"O original | E edited | * differs at same offset | -- missing | c back"};

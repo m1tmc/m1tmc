@@ -323,7 +323,7 @@ void test_editor_and_send_cancellation() {
     type(ui, "0005");
     ui.back();
 
-    require(fixture.drafts.find(1)->packet.payload.back() == byte{0} && contains(screen_lines(ui.render(80, 24)), "BYTE INSPECTOR"),
+    require(fixture.drafts.find(1)->packet.payload.back() == byte{0} && contains(screen_lines(ui.render(80, 24)), "Bytes |"),
         "Byte-editor cancellation must preserve the draft and inspector.");
 
     ui.back();
@@ -560,8 +560,8 @@ void test_packet_filter_controls_and_pins() {
     ui.refresh();
     auto frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Encryption: enabled") && contains(screen_lines(frame), "Inspecting packets") && contains(screen_lines(frame), "Sending: ready"),
-        "Packet status must identify connection encryption, inspection and sending separately.");
+    require(contains(screen_lines(frame), "Sending: ready") && !contains(screen_lines(frame), "Encryption:"),
+        "Packet browsing must show sending readiness without repeating technical status.");
 
     click(ui, frame, "Ctrl+F Filters");
     frame = ui.render(80, 24);
@@ -616,18 +616,18 @@ void test_packet_filter_controls_and_pins() {
 
     ui.back();
     frame = ui.render(80, 24);
-    click(ui, frame, "b Pin packet");
+    click(ui, frame, "b Pin");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "[pin]") && contains(screen_lines(frame), "b Unpin packet"), "The selected packet must visibly show whether it is pinned.");
+    require(contains(screen_lines(frame), "[pin]") && contains(screen_lines(frame), "b Unpin"), "The selected packet must visibly show whether it is pinned.");
 
-    click(ui, frame, "B Pinned packets");
+    click(ui, frame, "B Pinned");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Pinned packets | Temporary") && contains(screen_lines(frame), "expire") && !contains(screen_lines(frame), "Space Resume view"),
+    require(contains(screen_lines(frame), "Pinned packets | Temporary") && contains(screen_lines(frame), "expire") && !contains(screen_lines(frame), "Space Follow live"),
         "Pinned views must explain their session lifetime and omit ineffective live/pause controls.");
 
-    click(ui, frame, "b Unpin packet");
+    click(ui, frame, "b Unpin");
     frame = ui.render(80, 24);
 
     require(contains(screen_lines(frame), "No matching pins.") && fixture.sends == 0 && fixture.script_runs == 0,
@@ -674,7 +674,7 @@ void test_packet_subsections() {
     require(contains(screen_lines(frame), "Following watched traffic") && contains(screen_lines(frame), "1 c2s"),
         "Opening a watched type must show its traffic even when hidden from Live.");
 
-    click(ui, frame, "u Inspect bytes");
+    click(ui, frame, "u Bytes");
     ui.back();
 
     require(contains(screen_lines(ui.render(80, 24)), "Watched traffic paused"), "Closing the inspector must return to the watched stream.");
@@ -782,7 +782,7 @@ void test_packet_catalog_workflow() {
 
     require(contains(screen_lines(frame), "[template]") && fixture.drafts.find(1)->source_sequence == 0 && fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{0}},
         "Template creation must create a labeled local draft with valid placeholder bytes and no invented source packet.");
-    require(contains(screen_lines(frame), "zero placeholders") && fixture.sends == 0, "Template creation must explain placeholder values and send nothing.");
+    require(contains(screen_lines(frame), "Review its defaults") && fixture.sends == 0, "Template creation must explain placeholder values and send nothing.");
 
     ui.key('J');
     ui.key(21);
@@ -838,7 +838,7 @@ void test_packet_catalog_workflow() {
     ui.key('d');
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Phase: Handshake") && contains(screen_lines(frame), "Handshake c2s 0x0 handshake"),
+    require(contains(screen_lines(frame), "State: Handshake") && contains(screen_lines(frame), "Handshake c2s 0x0 handshake"),
         "Phase and direction filters must include known non-Play types.");
 
     ui.key('n');
@@ -962,7 +962,8 @@ void test_remaining_workspace_layouts() {
 
     require(contains(screen_lines(frame), "No saved scripts."), "An empty Scripts directory must explain how to create a script.");
 
-    click(ui, frame, "r Run script");
+    require(!contains(screen_lines(frame), "r Run"), "The file list must offer file actions rather than an irrelevant Run button.");
+    ui.key('r');
 
     require(fixture.script_runs == 0, "The file browser must never execute an unopened script.");
 
@@ -972,7 +973,7 @@ void test_remaining_workspace_layouts() {
 
     ui.escape(keys[6]);
 
-    require(contains(screen_lines(ui.render(80, 24)), "Application-wide output"), "Logs must identify their scope independently of the selected session.");
+    require(contains(screen_lines(ui.render(80, 24)), "Proxy output (all connections)"), "Logs must identify their scope independently of the selected session.");
 
     ui.escape(keys[4]);
     fixture.sessions.clear();
@@ -1079,6 +1080,8 @@ void test_pane_dragging_and_preferences() {
     require(pane_divider(reloaded.render(120, 40)).x == restored_wide.x, "A new workbench must reload saved pane proportions.");
 
     frame = ui.render(120, 40);
+    click(ui, frame, "? Help");
+    frame = ui.render(120, 40);
     click(ui, frame, "Ctrl+L Layout");
     frame = ui.render(120, 40);
 
@@ -1160,6 +1163,8 @@ void test_packet_and_repeater_responsive_layout() {
 
     require(contains(screen_lines(frame), "[original]") && contains(screen_lines(frame), "Sending: ready") && contains(screen_lines(frame), "Edits stay local"),
         "Repeater must distinguish source bytes, connection readiness and local editing.");
+    require(contains(screen_lines(frame), "slotId: 0") && !contains(screen_lines(frame), "Last send: none"),
+        "At 80 columns the draft field must be visible without scrolling past duplicate status.");
 
     ui.key('e');
     ui.key(21);
@@ -1300,7 +1305,8 @@ void test_mouse_navigation_and_actions() {
 
     require(contains(screen_lines(empty_repeater), "[F2 Repeater]"), "Mouse clicks must open the corresponding workspace.");
 
-    click(ui, empty_repeater, "s Send once");
+    require(!contains(screen_lines(empty_repeater), "s Send once"), "An empty Repeater must not offer an unusable send action.");
+    ui.key('s');
 
     require(fixture.sends == 0, "A disabled send button must not act when there is no draft.");
 
@@ -1309,7 +1315,7 @@ void test_mouse_navigation_and_actions() {
 
     require(fixture.drafts.snapshot().size() == 1 && fixture.sends == 0, "The Draft button must create a local draft without sending.");
 
-    click(ui, ui.render(120, 30), "e Edit hex");
+    click(ui, ui.render(120, 30), "e Hex");
     const auto editing = ui.render(120, 30);
     click(ui, editing, "F3 Intercept");
     const auto blocked = screen_lines(ui.render(120, 30));

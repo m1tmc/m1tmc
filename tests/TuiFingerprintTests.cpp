@@ -219,7 +219,7 @@ void test_completion_request_navigation() {
     browser.key('r');
     auto screen = render_test_page(browser.render(50, 200), 200, 50);
 
-    require(contains(screen, "BYTE INSPECTOR") && contains(screen, "matched request") && contains(screen, "c2s"),
+    require(contains(screen, "Bytes |") && contains(screen, "matched request") && contains(screen, "c2s"),
         "Request inspection must open the retained client sample rather than the server reply.");
 
     browser.key('e');
@@ -344,7 +344,7 @@ void test_signature_evidence_navigation() {
     auto screen = render_test_page(browser.render(50, 200), 200, 50);
 
     require(contains(screen, "Confidence: low") && contains(screen, "Signature: vulcan.command") && contains(screen, "Matched: command.root=") &&
-                contains(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") && contains(screen, "findings 1 | evidence 1"),
+                contains(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") && browser.render(50, 200).primary.lines.size() == 1 && candidate->evidence_ids.size() == 1,
         "Signature details must expose confidence, exact input, primary reference and the matching original evidence count.");
 
     browser.key('\r');
@@ -386,9 +386,11 @@ void test_categories_and_readable_findings() {
     const auto initial = fixture.collector.snapshot();
     auto page = browser.render(40, 180);
 
+    require(std::ranges::none_of(page.primary.lines, [](const auto& line) { return line.starts_with("Server claim |") || line.starts_with("Inference ("); }),
+        "Finding rows must lead with useful facts, with classification retained in details.");
     require(page.sections.size() == 5 && page.sections.front().active && page.primary.title == "All findings",
         "Server categories must expose an active all-findings view by default.");
-    require(contains(page.status, "Target: \"example.org:25565\"") && contains(page.secondary.lines, "retained source connection"),
+    require(contains(page.secondary.lines, "Target: \"example.org:25565\"") && contains(page.secondary.lines, "retained source connection"),
         "The target and source session meaning must be explicit.");
 
     for (const auto& [key, kind] : {std::pair{'2', FingerprintFindingKind::Observed}, {'3', FingerprintFindingKind::Advertised}, {'4', FingerprintFindingKind::Inferred}}) {
@@ -410,7 +412,7 @@ void test_categories_and_readable_findings() {
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
     page = browser.render(40, 180);
 
-    require(contains(page.primary.lines, "Inference (low) | Software family: Paper | Recorded connection 1") &&
+    require(contains(page.primary.lines, "Unverified: Software family: Paper | Recorded connection 1") &&
                 contains(page.secondary.lines, "Confidence: low (weak hint; still unverified)") && contains(page.secondary.lines, "not a measured probability"),
         "A weak Status inference must identify its field, source and uncertainty in plain language.");
 
@@ -571,7 +573,7 @@ void test_owned_packets_and_read_only_bytes() {
     browser.key('u');
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
 
-    require(contains(screen, "BYTE INSPECTOR") && contains(screen, "state=configuration"),
+    require(contains(screen, "Bytes |") && contains(screen, "state=configuration"),
         "Configuration byte inspection must identify its actual state and custom-payload envelope.");
 
     browser.key('u');
@@ -615,7 +617,7 @@ void test_filters_and_live_updates() {
     browser.key('/');
     type(browser, "pApEr\n");
 
-    require(browser.selected_finding() && contains(render_test_page(browser.render(40, 180), 180, 40), "filter: pApEr"), "Finding filtering must accept case-insensitive values.");
+    require(browser.selected_finding() && contains(render_test_page(browser.render(40, 180), 180, 40), "Filter: pApEr"), "Finding filtering must accept case-insensitive values.");
 
     browser.key('e');
 
@@ -833,7 +835,7 @@ void test_saved_snapshots_and_comparison() {
     browser.key('u');
     browser.key('l');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"),
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes |"),
         "Byte navigation must retain its l key rather than unexpectedly jump to live findings.");
 
     browser.key('u');
