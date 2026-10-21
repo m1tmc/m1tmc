@@ -83,7 +83,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "s then Enter: send once. Editing and resetting send nothing.",
                     "F1 Packets, select a packet, then n creates a draft here.",
                     "Arrows/j/k: draft. [ ]: details. u: inspect or edit bytes.",
-                    "E: field path=value. e: hex. J: complete NBT/text or packet JSON.",
+                    "E: choose a field, Enter, edit its value. e: hex. J: NBT/text or JSON.",
                     "Nested examples: location.x=-1, flags.onGround=true.",
                     "Strings use JSON quotes. Typed edits preserve the field layout.",
                     "Documents: arrows/Home/End/Delete; Enter newline; Ctrl+S apply.",

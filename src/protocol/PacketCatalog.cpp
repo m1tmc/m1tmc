@@ -147,6 +147,31 @@ public:
             }
             return true;
         }
+        if (value.is_array() && type == "option") {
+            return append(1);
+        }
+        if (value.is_array() && type == "pstring") {
+            return value[1].value("countType", string{}) == "varint" && append(1);
+        }
+        if (value.is_array() && type == "array") {
+            const auto& parameters = value[1];
+            if (parameters.contains("countType")) {
+                return build(parameters.at("countType"), depth + 1);
+            }
+            if (!parameters.contains("count") || !parameters.at("count").is_number_unsigned()) {
+                return false;
+            }
+            const auto count = parameters.at("count").get<size_t>();
+            if (count > MAXIMUM_TEMPLATE_NODES) {
+                return false;
+            }
+            for (size_t index = 0; index < count; ++index) {
+                if (!build(parameters.at("type"), depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
         if (value.is_array() && (type == "bitflags" || type == "mapper")) {
             if (type == "mapper" && !value[1].at("mappings").contains("0")) {
                 return false;
@@ -310,11 +335,11 @@ expected<MinecraftPacket, string> make_packet_template(const PacketCatalogEntry&
     }
     CatalogSchema schema(entry);
     if (!schema.definition || !schema.build(*schema.definition)) {
-        return unexpected("No automatic template for this layout. Use a retained example.");
+        return unexpected("This layout needs observed packet data. Create a draft from a captured packet with the same protocol and direction.");
     }
     MinecraftPacket packet{entry.identifier, move(schema.payload)};
     if (decode_packet_structure(packet, entry.context).status != StructuredDecodeStatus::Complete || !validate_play_packet(packet, entry.context)) {
-        return unexpected("Placeholder values do not satisfy this layout. Use a retained example.");
+        return unexpected("Defaults cannot produce a complete valid packet. Create a draft from a captured packet of this type.");
     }
     return packet;
 }

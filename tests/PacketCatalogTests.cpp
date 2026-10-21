@@ -4,6 +4,7 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/PacketValidation.hpp"
 #include "protocol/PacketJsonEditor.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
@@ -107,6 +108,25 @@ void test_templates_and_unknown_contexts() {
     const auto edited = m1tmc::edit_packet_json(*packet, held.context, "{\"slotId\":5}");
 
     require(edited && *edited == vector<byte>{byte{0}, byte{5}}, "Catalog templates must work with the existing packet JSON editor.");
+
+    for (const auto protocol : {47, 769, 772, 773}) {
+        const auto catalog = packet_catalog(protocol);
+        const auto slot = find(catalog, PacketDirection::ClientToServer, "held_item_slot");
+        const auto defaults = make_packet_template(slot);
+        require(defaults && defaults->payload == vector<byte>{byte{0}, byte{0}}, "Held slot defaults must be complete for each version's actual C2S identity.");
+        require(m1tmc::edit_packet_field(*defaults, slot.context, "slotId=4") == vector<byte>{byte{0}, byte{4}}, "Defaults must support strict native editing without raw initialization.");
+    }
+    const auto legacy = packet_catalog(47);
+    const auto chat = find(legacy, PacketDirection::ClientToServer, "chat");
+    const auto text = make_packet_template(chat);
+    require(text && text->payload == vector<byte>{byte{0}}, "A supported string template must include its length prefix, even when empty.");
+    const auto message = m1tmc::edit_packet_field(*text, chat.context, "message=\"hello\"");
+    require(message && *message == vector<byte>{byte{5}, byte{'h'}, byte{'e'}, byte{'l'}, byte{'l'}, byte{'o'}}, "A variable-length default must edit through the shared encoder.");
+    const auto resource = find(legacy, PacketDirection::ClientToServer, "resource_pack_receive");
+    auto response = *make_packet_template(resource);
+    response.payload.back() = byte{1};
+    const auto hash = m1tmc::edit_packet_field(response, resource.context, "hash=\"abc\"");
+    require(hash && *hash == vector<byte>{byte{3}, byte{'a'}, byte{'b'}, byte{'c'}, byte{1}}, "Changing a variable-length field must preserve the following field exactly.");
 
     const auto layout = packet_catalog_structure(held);
 

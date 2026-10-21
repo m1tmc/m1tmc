@@ -6,6 +6,7 @@
 
 #include "control/DraftWorkspace.hpp"
 #include "ui/TuiDocumentEditor.hpp"
+#include "protocol/PacketFieldMap.hpp"
 
 namespace m1tmc {
 
@@ -36,6 +37,7 @@ private:
     enum class InputMode {
         None,
         HexEdit,
+        FieldSelection,
         FieldEdit,
         SendConfirmation
     };
@@ -58,6 +60,9 @@ private:
     bool comparing = false;
     InputMode input_mode = InputMode::None;
     std::string input;
+    PacketFieldMap fields;
+    std::size_t selected_field = 0;
+    std::optional<PacketDraft> field_source;
 };
 
 std::expected<std::vector<std::byte>, std::string> parse_draft_hex(std::string_view text);

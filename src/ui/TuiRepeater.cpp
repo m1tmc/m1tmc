@@ -3,6 +3,9 @@
 #include "control/PacketInspection.hpp"
 #include "control/PacketHex.hpp"
 #include "codec/Hex.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "protocol/PacketDocumentEditor.hpp"
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <sstream>
@@ -61,6 +64,8 @@ const PacketDraft* TuiRepeater::selected_draft() const {
 void TuiRepeater::cancel_input() {
     document.cancel();
     input_mode = InputMode::None;
+    fields = {};
+    field_source.reset();
     input.clear();
     text_input.reset();
 }
@@ -146,6 +151,10 @@ void TuiRepeater::create(const PacketHistoryEntry& entry) {
 }
 
 void TuiRepeater::move_selection(int offset) {
+    if (input_mode == InputMode::FieldSelection) {
+        selected_field = static_cast<size_t>(clamp(static_cast<long long>(selected_field) + offset, 0LL, fields.fields.empty() ? 0LL : static_cast<long long>(fields.fields.size() - 1)));
+        return;
+    }
     if (workspace.drafts.empty() || input_active()) {
         return;
     }
@@ -229,6 +238,14 @@ void TuiRepeater::apply_document() {
 }
 
 void TuiRepeater::escape(string_view sequence) {
+    if (input_mode == InputMode::FieldSelection) {
+        if (sequence == "\x1b[A" || sequence == "\x1bOA") {
+            move_selection(-1);
+        } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
+            move_selection(1);
+        }
+        return;
+    }
     document.escape(sequence);
 }
 
@@ -258,7 +275,17 @@ void TuiRepeater::edit_key(unsigned char value) {
             return;
         }
         if (input_mode == InputMode::FieldEdit) {
-            if (!change_selected(DraftAction::EditField, {}, input)) {
+            const auto* draft = selected_draft();
+            if (!draft || !field_source || draft->id != field_source->id || draft->packet.identifier != field_source->packet.identifier
+                || draft->packet.payload != field_source->packet.payload || draft->context.protocol_version != field_source->context.protocol_version
+                || draft->context.state != field_source->context.state || draft->context.direction != field_source->context.direction || selected_field >= fields.fields.size()) {
+                message = "Draft changed while choosing a field. Cancel and reopen Edit field.";
+                return;
+            }
+            const auto& field = fields.fields[selected_field];
+            const bool text = field.encoding && (field.encoding->kind == "string" || field.encoding->kind == "nbt_string");
+            const auto value = text ? nlohmann::json(input).dump() : input;
+            if (!change_selected(DraftAction::EditField, {}, field.path + "=" + value)) {
                 return;
             }
         } else {
@@ -304,6 +331,43 @@ void TuiRepeater::key(unsigned char value) {
                 send_selected();
             }
             return;
+        case InputMode::FieldSelection:
+            if (value == 'j' || value == 'k') {
+                move_selection(value == 'j' ? 1 : -1);
+            } else if (value == '\r' || value == '\n') {
+                const auto& field = fields.fields[selected_field];
+                if (!field.encoding || packet_field_value_type(*field.encoding).empty()) {
+                    message = "This structural or opaque field has no supported encoder. Choose an editable field.";
+                    return;
+                }
+                input = field.value;
+                if (field.encoding->kind == "string" || field.encoding->kind == "nbt_string") {
+                    const auto text = read_packet_document(field_source->packet, field_source->context, field.path);
+                    if (!text) {
+                        message = text.error();
+                        return;
+                    }
+                    const auto decoded = nlohmann::json::parse(text->text, nullptr, false);
+                    if (text->format == PacketDocumentFormat::Json) {
+                        input = text->text;
+                    } else if (decoded.is_string()) {
+                        input = decoded.get<string>();
+                    } else {
+                        message = "This string requires the typed document editor (J).";
+                        return;
+                    }
+                } else {
+                    for (const auto& [number, label] : field.encoding->choices) {
+                        if (field.value == label + " (" + number + ")") {
+                            input = label;
+                        }
+                    }
+                }
+                text_input.reset();
+                input_mode = InputMode::FieldEdit;
+                message.clear();
+            }
+            return;
         case InputMode::HexEdit:
         case InputMode::FieldEdit:
             edit_key(value);
@@ -322,9 +386,16 @@ void TuiRepeater::key(unsigned char value) {
             document.open(*draft);
             break;
         case 'E':
-            input.clear();
-            text_input.reset();
-            input_mode = InputMode::FieldEdit;
+            fields = make_packet_field_map(draft->packet, draft->context);
+            if (fields.status != StructuredDecodeStatus::Complete || fields.fields.empty()) {
+                message = fields.status == StructuredDecodeStatus::Malformed ? "Payload is incomplete or invalid. Create a valid catalog template or use a complete captured packet."
+                    : "No complete structured layout is available. Supported raw edits remain in e Edit hex.";
+                break;
+            }
+            field_source = *draft;
+            selected_field = 0;
+            input_mode = InputMode::FieldSelection;
+            message = "Choose a field, then enter its value. Nothing sent.";
             break;
         case 'e':
             input = draft->packet.payload.empty() ? "-" : encode_packet_hex(draft->packet.payload);
@@ -434,21 +505,45 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     }
     page.message = message;
     page.shortcuts = {"Edits stay local. Drafts expire when their session closes.", "Arrows select a draft | [ ] scroll details | Tab changes connection | Esc packets"};
-    page.actions = {{"e Edit hex", 'e'}, {"E Edit field", 'E'}, {"J Edit JSON", 'J'}, {"u Inspect bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset draft", 'r'}, {"x Delete draft", 'x'}, {"M Mutations", 'M'}};
+    page.actions = {{"E Edit field", 'E'}, {"e Edit hex", 'e'}, {"J Edit JSON", 'J'}, {"u Inspect bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset draft", 'r'}, {"x Delete draft", 'x'}, {"M Mutations", 'M'}};
     for (auto& action : page.actions) {
         action.enabled = draft != nullptr;
     }
     if (!draft) {
         page.actions.insert(page.actions.begin(), {"v Open packets", 'v'});
     }
+    if (input_mode == InputMode::FieldSelection) {
+        page.primary.title = "Packet fields | Enter selects a field";
+        page.primary.lines.clear();
+        page.primary.highlights.clear();
+        page.secondary.offset = 0;
+        page.primary.selected = selected_field;
+        page.primary.selectable = true;
+        for (const auto& field : fields.fields) {
+            const bool writable = field.encoding && !packet_field_value_type(*field.encoding).empty();
+            page.primary.lines.push_back(field.path + " = " + field.value + (writable ? "" : " [read-only]"));
+        }
+        const auto& field = fields.fields[selected_field];
+        page.secondary.lines = {"Field: " + field.path, "Type: " + field.type, "Current value: " + field.value};
+        if (field.encoding) {
+            for (const auto& [number, label] : field.encoding->choices) {
+                page.secondary.lines.push_back(label + " (" + number + ")");
+            }
+            if (packet_field_value_type(*field.encoding) == "boolean") {
+                page.secondary.lines.push_back("Values: true or false");
+            }
+        }
+        page.actions = {{"Enter Edit value", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {"Arrows select a field | Enter edits its value | Strings do not require quotes"};
+    }
     if (input_mode == InputMode::HexEdit || input_mode == InputMode::FieldEdit) {
         string label = "Hex (Ctrl+U clear): ";
         if (input_mode == InputMode::FieldEdit) {
-            label = "Field path=value: ";
+            label = "Set " + fields.fields[selected_field].path + " = ";
         }
         const size_t available = columns > label.size() ? columns - label.size() : 0;
         page.prompt = label + tui_text_tail(input, available);
-        page.shortcuts = {"Enter saves locally | Esc cancels | Ctrl+U clears | Strings use JSON quotes"};
+        page.shortcuts = {"Enter saves locally | Esc cancels | Ctrl+U clears | Enter string text without quotes"};
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (input_mode == InputMode::SendConfirmation && draft) {
         const string target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";

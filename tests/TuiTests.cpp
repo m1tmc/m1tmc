@@ -980,22 +980,29 @@ void test_typed_repeater_edit() {
     repeater.refresh(1);
     repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
     auto type = [&](string_view expression) {
+        repeater.key(27);
         repeater.key('E');
+        require(contains_line(render_test_page(repeater.render(24, 100), 100, 24), "slotId ="), "Typed editing must offer decoded fields without a manual path.");
+        repeater.key('\r');
+        repeater.key(21);
         for (const unsigned char character : expression) {
             repeater.key(character);
         }
         repeater.key('\r');
     };
-    type("slotId=5");
+    type("5");
 
     require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must save locally without sending.");
 
-    type("slotId=9");
+    type("9");
 
     require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must retain existing packet validation and roll back invalid values.");
 
+    repeater.key(27);
     repeater.key('E');
-    for (unsigned char c : string("slotId=2")) {
+    repeater.key('\r');
+    repeater.key(21);
+    for (unsigned char c : string("2")) {
         repeater.paste_character(c);
     }
     repeater.paste_character('\r');
@@ -1007,14 +1014,28 @@ void test_typed_repeater_edit() {
 
     require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Escape must cancel typed edits.");
 
+    repeater.key(27);
     repeater.key('E');
-    for (unsigned char c : string("slotId=1")) {
+    repeater.key('\r');
+    repeater.key(21);
+    for (unsigned char c : string("1")) {
         repeater.key(c);
     }
     repeater.refresh(2);
     repeater.key('\r');
 
     require(fixture.store.find(1)->packet.payload[1] == byte{5}, "Session switches must cancel typed edits.");
+    repeater.refresh(1);
+    repeater.create({8, {47, ProtocolState::Play, PacketDirection::ClientToServer}, {1, {byte{0}}}, false});
+    repeater.key('E');
+    repeater.key('\r');
+    repeater.key(21);
+    for (const unsigned char character : string("hello")) {
+        repeater.key(character);
+    }
+    repeater.key('\r');
+    require(fixture.store.find(2)->packet.payload == vector<byte>{byte{5}, byte{'h'}, byte{'e'}, byte{'l'}, byte{'l'}, byte{'o'}} && fixture.sent == 0,
+        "The field picker must encode plain string input without JSON quotes or sending.");
 }
 
 void test_structured_inspection_view() {
