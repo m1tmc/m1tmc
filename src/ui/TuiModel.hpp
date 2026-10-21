@@ -17,7 +17,7 @@ enum class TuiPacketView { Live, Hidden, Watchlist, Catalog };
 
 class TuiModel {
 public:
-    void refresh(std::vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history);
+    void refresh(std::vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history, std::optional<std::int32_t> protocol = {});
     void next_session();
     void move_selection(int offset);
     void toggle_pause();

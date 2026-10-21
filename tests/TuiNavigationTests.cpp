@@ -75,7 +75,7 @@ PlayPacketEvent packet(uint64_t sequence, unsigned char slot) {
 }
 
 struct Fixture {
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true},
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Login, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, false, false},
         {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     PacketHistory history;
     PacketDraftStore drafts;
@@ -239,7 +239,7 @@ void test_navigation_and_help() {
     ui.escape(keys[7]);
     ui.key('\t');
 
-    require(contains(screen_lines(ui.render(80, 24)), "Session 1 |"), "Tab on Status must update the selected session.");
+    require(contains(screen_lines(ui.render(80, 24)), "Connection 1 of 2"), "Tab on Status must update the selected connection without exposing its internal ID.");
     require(ui.key('q'), "q must quit outside an editor.");
 }
 
@@ -432,7 +432,7 @@ void test_script_buffer_and_resize() {
     ui.refresh();
     ui.back();
 
-    require(contains(screen_lines(ui.render(80, 24)), "No active session"), "Session closure must release the displayed packet snapshot.");
+    require(contains(screen_lines(ui.render(80, 24)), "No active connection"), "Session closure must release the displayed packet snapshot.");
 }
 
 void click(TuiWorkspace& ui, const string& frame, string_view label, size_t occurrence = 0) {
@@ -979,7 +979,7 @@ void test_remaining_workspace_layouts() {
     ui.refresh();
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No matching entity lifetimes.") && contains(screen_lines(frame), "No active session."),
+    require(contains(screen_lines(frame), "No matching entity lifetimes.") && contains(screen_lines(frame), "No active connection."),
         "A disconnected Entity view must show both an empty list and the reason.");
     require(fixture.sends == 0 && fixture.script_runs == 0 && fixture.interception_commands == 0, "Layout and empty-state navigation must remain passive.");
 }

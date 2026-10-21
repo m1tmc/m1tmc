@@ -45,6 +45,12 @@ ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarg
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
     }
+    error_code error;
+    const auto endpoint = client_socket.remote_endpoint(error);
+    if (!error) {
+        const auto address = endpoint.address().to_string();
+        client_address = (endpoint.address().is_v6() ? "[" + address + "]" : address) + ":" + std::to_string(endpoint.port());
+    }
 }
 
 void ProxySession::connect_to_server() {
@@ -262,6 +268,7 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.inspecting = client_frame_inspection_enabled && server_frame_inspection_enabled;
     result.protocol_generation = protocol_generation;
     result.identity = play_event_source.identity();
+    result.client_address = client_address;
     return result;
 }
 

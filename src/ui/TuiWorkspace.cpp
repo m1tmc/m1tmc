@@ -199,7 +199,7 @@ void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem
 
 void TuiWorkspace::refresh() {
     view_dirty = true;
-    model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history);
+    model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history, page == Page::Scripts ? scripts.execution_protocol() : std::nullopt);
     catalog.refresh(model.sessions, model.session);
     scripts.refresh(model.session);
     repeater.refresh(model.session);
@@ -603,7 +603,7 @@ void TuiWorkspace::edit_filter(unsigned char value) {
 
 void TuiWorkspace::create_draft() {
     if (!model.session) {
-        model.message = "Select a packet in an active session.";
+        model.message = "Select a packet in an active connection.";
         return;
     }
     if (page == Page::Entities) {
@@ -632,7 +632,7 @@ void TuiWorkspace::create_draft() {
 void TuiWorkspace::create_catalog_draft(bool from_template) {
     const auto entry = catalog.selected_packet();
     if (!entry || !model.session || !catalog.can_create_draft()) {
-        catalog.message = "Select a Play type matching the active session protocol.";
+        catalog.message = "Select a Play type matching the active connection protocol.";
         return;
     }
     std::optional<PacketHistoryEntry> source;
@@ -1010,7 +1010,7 @@ bool TuiWorkspace::key(unsigned char value) {
 
 TuiPage TuiWorkspace::render_info(size_t rows, size_t columns) {
     TuiPage page_view;
-    page_view.title = help ? "Help | current workspace" : "Status | selected session and capture";
+    page_view.title = help ? "Help | current workspace" : "Status | connection and capture";
     page_view.primary.title = help ? "Workspace controls" : "Connection and capture status";
     page_view.primary.lines = help ? help_lines() : model.status_lines();
     if (!help) {
@@ -1020,7 +1020,7 @@ TuiPage TuiWorkspace::render_info(size_t rows, size_t columns) {
         page_view.primary.lines.insert(page_view.primary.lines.end(), extra.begin(), extra.end());
     }
     page_view.primary.offset = info_offset;
-    page_view.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Tab session | Esc packets"};
+    page_view.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Tab connection | Esc packets"};
     page_view.actions = {{"? Help", '?'}};
     if (help) {
         page_view.actions.front().label = "? Close help";
@@ -1056,6 +1056,10 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
             case Page::Campaigns: result = campaigns.render(rows, columns); break;
             case Page::Logs: result = log_view.render(rows, logs); break;
             case Page::Status: break;
+        }
+        if (page == Page::Scripts || page == Page::Intercept || page == Page::Entities) {
+            const auto connection = model.connection_status();
+            result.status.insert(result.status.begin(), connection.begin(), connection.end());
         }
     }
     if (filter_kind) {

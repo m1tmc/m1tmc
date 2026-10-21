@@ -78,7 +78,7 @@ void test_model() {
     TuiModel model;
     model.refresh(sessions, read);
 
-    require(model.session == 2 && model.history.entries.front().sequence == 2, "Initial selection should follow the newest active session.");
+    require(model.session == 1 && model.history.entries.front().sequence == 2, "The only ready Play connection should be selected automatically.");
 
     model.move_selection(1);
     history.record(packet(3, PacketDirection::ClientToServer, 0x34));
@@ -117,13 +117,13 @@ void test_model() {
 
     model.next_session();
 
-    require(model.session == 1 && !model.paused && model.history.entries.empty(), "Changing sessions must discard the old view.");
+    require(model.session == 2 && !model.paused && model.history.entries.empty(), "Changing sessions must discard the old view.");
 
     model.refresh(sessions, read);
     model.toggle_pause();
-    model.refresh({sessions.back()}, read);
+    model.refresh({sessions.front()}, read);
 
-    require(model.session == 2 && !model.paused, "Closing the selected session must clear its paused view.");
+    require(model.session == 1 && !model.paused, "Closing the selected session must clear its paused view.");
 
     model.refresh({}, read);
 
@@ -131,6 +131,25 @@ void test_model() {
     require(terminal_text("ok\x1b[2J\n\r\t", 64) == "ok?[2J???", "Terminal controls from displayed data must be neutralized.");
     require(terminal_text("abcdef", 3) == "abc", "Displayed text must respect its width limit.");
 
+    auto concurrent = sessions;
+    concurrent.back().state = ProtocolState::Play;
+    concurrent.back().ready = true;
+    concurrent.back().encrypted = true;
+    model.refresh(concurrent, read);
+    require(!model.session && contains_line(model.connection_status(), "Choose a connection"),
+        "Several compatible connections must require an explicit choice.");
+    model.next_session();
+    model.refresh(concurrent, read);
+    require(model.session == 1, "Tab must select a connection without running an action.");
+    model.refresh({}, read);
+    concurrent.front().number = 99;
+    concurrent.front().protocol = 769;
+    model.refresh(concurrent, read, 772);
+    require(model.session == 2, "Script selection must automatically resolve the only compatible protocol.");
+    model.refresh({}, read);
+    model.refresh({concurrent.front()}, read);
+    require(model.session == 99 && !contains_line(model.connection_status(), "99"),
+        "Reconnection must follow the new connection without exposing its internal number.");
     model.refresh(sessions, read);
     const auto screen = render_test_page(model.render(80, 24), 80, 24);
 
@@ -214,7 +233,7 @@ void test_analysis_filters_and_bookmarks() {
     evicting.record(packet(1, PacketDirection::ClientToServer, 0x34));
     model.refresh(sessions, read);
     model.toggle_bookmark();
-    model.refresh({sessions.back()}, read);
+    model.refresh({sessions.front()}, read);
     model.toggle_bookmarks();
 
     require(model.history.entries.size() == 1, "Closing one session must preserve other sessions' bookmarks with the same sequence.");

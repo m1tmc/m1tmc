@@ -410,7 +410,7 @@ void test_categories_and_readable_findings() {
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
     page = browser.render(40, 180);
 
-    require(contains(page.primary.lines, "Inference (low) | Software family: Paper | Session 1") &&
+    require(contains(page.primary.lines, "Inference (low) | Software family: Paper | Recorded connection 1") &&
                 contains(page.secondary.lines, "Confidence: low (weak hint; still unverified)") && contains(page.secondary.lines, "not a measured probability"),
         "A weak Status inference must identify its field, source and uncertainty in plain language.");
 
@@ -514,7 +514,7 @@ void test_findings_and_closed_sessions() {
     browser.open();
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
 
-    require(contains(screen, "Server | Findings") && contains(screen, "All retained sessions"),
+    require(contains(screen, "Server | Findings") && contains(screen, "All retained connections"),
         "The browser must include retained closed Status and active Play sessions by default.");
 
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
@@ -546,17 +546,17 @@ void test_findings_and_closed_sessions() {
 
     browser.key('\t');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Session 1") && browser.selected_finding()->session == 1,
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Recorded connection 1") && browser.selected_finding()->session == 1,
         "Tab must include a retained Status session that is no longer active.");
 
     browser.key('\t');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Session 2") && browser.selected_finding()->session == 2,
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Recorded connection 2") && browser.selected_finding()->session == 2,
         "Tab must keep findings scoped to one selected retained session.");
 
     browser.key('\t');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "All retained sessions"), "Tab must cycle back to the all-session view.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "All retained connections"), "Tab must cycle back to the all-session view.");
 }
 
 void test_owned_packets_and_read_only_bytes() {

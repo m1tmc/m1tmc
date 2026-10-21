@@ -189,6 +189,7 @@ private:
     std::uint64_t protocol_timeout_generation = 0;
     std::chrono::steady_clock::time_point last_activity;
     UpstreamTarget upstream_target;
+    std::string client_address;
     std::array<std::byte, RELAY_BUFFER_SIZE> client_receive_buffer{};
     std::array<std::byte, RELAY_BUFFER_SIZE> server_receive_buffer{};
     MinecraftFrameDecoder client_frame_decoder;

@@ -20,6 +20,29 @@ struct SessionSnapshot {
     bool inspecting = true;
     std::uint64_t protocol_generation = 0;
     std::string identity = {};
+    std::string client_address = {};
+    std::string connection_label() const {
+        const char* phase = "Unknown";
+        switch (state) {
+            case ProtocolState::Handshake:
+                phase = "Handshake";
+                break;
+            case ProtocolState::Status:
+                phase = "Status";
+                break;
+            case ProtocolState::Login:
+                phase = "Login";
+                break;
+            case ProtocolState::Configuration:
+                phase = "Configuration";
+                break;
+            case ProtocolState::Play:
+                phase = "Play";
+                break;
+        }
+        return (client_address.empty() ? std::string("Minecraft connection") : "Minecraft " + client_address)
+            + " | " + phase + (protocol ? " | protocol " + std::to_string(*protocol) : " | negotiating protocol");
+    }
     bool can_run_packet_handler() const {
         return protocol && inspecting && !identity.empty()
             && (state == ProtocolState::Handshake || state == ProtocolState::Status || state == ProtocolState::Login || state == ProtocolState::Configuration

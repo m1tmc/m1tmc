@@ -96,6 +96,12 @@ path default_script_directory() {
 }
 
 TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {}
+
+std::optional<std::int32_t> TuiScripts::execution_protocol() const {
+    const auto script = parse_experiment_script(text);
+    return script ? std::optional<std::int32_t>(script->protocol_version) : std::nullopt;
+}
+
 void TuiScripts::refresh(optional<uint64_t> value) {
     session = value;
 }
@@ -494,10 +500,12 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     if (text != saved) {
         page.title += " *unsaved*";
     }
-    page.title += " | selected session " + (session ? std::to_string(*session) : "none");
+    if (!session) {
+        page.title += " | no connection";
+    }
     page.status = {"Runner: " + (access.status ? access.status() : "unavailable"), "Directory: " + access.directory.string()};
     page.message = message;
-    page.shortcuts = {"Tab session | Esc packets | Buffer retained; a running script continues"};
+    page.shortcuts = {"Tab chooses a connection | Esc packets | Buffer retained; a running script keeps its original connection"};
     page.primary.wrap = false;
     if (file_view) {
         page.primary.title = "Saved scripts";

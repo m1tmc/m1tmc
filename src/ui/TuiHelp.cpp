@@ -63,7 +63,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Pausing the view does not pause forwarding or file capture.",
                     "b: pin/unpin this packet. B: pinned packets / all packets.",
                     "Pins keep bytes in memory, ignore hidden types, and expire with the session.",
-                    "Tab: next active session. [ ]: details. u: inspect bytes.",
+                    "Tab: next active connection. [ ]: details. u: inspect bytes.",
                     "n: new local draft in Repeater. Creating a draft sends nothing.",
                     "Ctrl+F: display-filter controls, also available by mouse.",
                     "/: name contains. f: packet ID. d: direction. o: source.",
@@ -118,7 +118,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
                     "r: run the saved buffer on the selected session; it may send packets.",
                     "x: stop future script steps. The runner is shared across sessions.",
-                    "Tab: next active session. d: discard unsaved changes (confirm).",
+                    "Tab: next active connection. d: discard unsaved changes (confirm).",
                     "Esc leaves editing; a second Esc returns to packets.",
                     "The unsaved buffer is retained. Leaving the tab does not stop a run.",
                     "Save and validate do not execute; r is the explicit run action."
@@ -143,7 +143,7 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Timeline summaries describe that event; lifetime details show latest values.",
                     "Removed/reused IDs and world resets close lifetimes; no identity is carried over.",
                     "a: open/all lifetimes. x: clear. [ ]: lifetime. { }: details.",
-                    "b: previous entity view. Tab: active session. Space: live/pause.",
+                    "b: previous entity view. Tab: active connection. Space: live/pause.",
                     "Identity comes from received originals; injected sends are excluded."
                 });
                 break;
@@ -158,11 +158,11 @@ vector<string> TuiWorkspace::help_lines() const {
                     "Neither confidence level verifies installation or gives a probability.",
                     "Enter: supporting evidence, then original reply. r: request bytes.",
                     "u: byte inspector. b: previous view. [ ]: details. /: filter.",
-                    "Tab: retained session, or before/after during comparison.",
+                    "Tab: retained connection, or before/after during comparison.",
                     "e: all evidence. a: all sessions. Space: live/pause.",
                     "s: export scope. o: open saved. c: compare. l: live data.",
                     "Export/compare use all evidence in the session scope, regardless of filters.",
-                    "Session numbers identify source connections; closed connections stay retained.",
+                    "Recorded connections include closed observations; live packet tools stay separate.",
                     "Confidence measures inference; a channel alone does not prove a plugin.",
                     "Not observed in a sample does not prove absence or removal."
                 });
@@ -193,7 +193,7 @@ vector<string> TuiWorkspace::help_lines() const {
                 lines.insert(lines.end(), {
                     "Session and capture status",
                     "Current session, crypto/compression, filters, retention and capture.",
-                    "Tab: next active session. Arrows or PgUp/PgDn: scroll.",
+                    "Tab: next active connection. Arrows or PgUp/PgDn: scroll.",
                     "No packets are sent by opening this screen."
                 });
                 break;

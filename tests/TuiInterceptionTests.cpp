@@ -178,7 +178,7 @@ void test_confirmations() {
         view.key(key);
 
         require(view.input_active() && fixture.commands.empty(), "Release must require explicit confirmation.");
-        require(contains(render_test_page(view.render(24, 160), 160, 24), "session 2 sequence 42"), "Confirmation must show both session and held sequence.");
+        require(contains(render_test_page(view.render(24, 160), 160, 24), "packet sequence 42"), "Confirmation must identify the reviewed packet without exposing an internal session number.");
 
         view.key(27);
 

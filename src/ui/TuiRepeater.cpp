@@ -118,7 +118,7 @@ void TuiRepeater::refresh(optional<uint64_t> current_session) {
         comparing = false;
         message.clear();
         if (session) {
-            message = "Session changed; pending edit/send cancelled.";
+            message = "Connection changed; pending edit/send cancelled.";
         }
         session = current_session;
     }
@@ -165,7 +165,7 @@ void TuiRepeater::scroll(int offset) {
 
 bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, string expression) {
     if (!session || !selected || !access.change) {
-        message = "Select a draft in an active session.";
+        message = "Select a draft in an active connection.";
         return false;
     }
 
@@ -197,7 +197,7 @@ bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, stri
 
 void TuiRepeater::send_selected() {
     if (!session || !selected || !access.send) {
-        message = "Select a draft in an active session.";
+        message = "Select a draft in an active connection.";
         return;
     }
 
@@ -402,7 +402,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     TuiPage page;
     page.resizable = true;
     page.title = "Repeater | " + to_string(workspace.drafts.size()) + "/32 temporary drafts";
-    page.status = connection_status.empty() ? vector<string>{"Session " + (session ? to_string(*session) : "none")} : connection_status;
+    page.status = connection_status.empty() ? vector<string>{session ? "Current connection" : "No connection"} : connection_status;
     page.primary.title = "Local drafts";
     page.primary.wrap = false;
     page.primary.selectable = true;
@@ -433,7 +433,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.secondary.lines = {"Create an editable packet snapshot:", "1. Open F1 Packets and select a packet.", "2. Choose n New draft.", "3. Edit here; s then Enter sends once.", "Drafts stay in memory and expire with their session."};
     }
     page.message = message;
-    page.shortcuts = {"Edits stay local. Drafts expire when their session closes.", "Arrows select a draft | [ ] scroll details | Tab changes session | Esc packets"};
+    page.shortcuts = {"Edits stay local. Drafts expire when their session closes.", "Arrows select a draft | [ ] scroll details | Tab changes connection | Esc packets"};
     page.actions = {{"e Edit hex", 'e'}, {"E Edit field", 'E'}, {"J Edit JSON", 'J'}, {"u Inspect bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset draft", 'r'}, {"x Delete draft", 'x'}, {"M Mutations", 'M'}};
     for (auto& action : page.actions) {
         action.enabled = draft != nullptr;
@@ -452,7 +452,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (input_mode == InputMode::SendConfirmation && draft) {
         const string target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";
-        page.prompt = "SEND draft " + to_string(draft->id) + " to " + target + " in session " + to_string(*session) + "?";
+        page.prompt = "SEND draft " + to_string(draft->id) + " to " + target + " on the current connection?";
         page.shortcuts = {"Enter sends once | Esc cancels | Minecraft acceptance is not confirmed"};
         page.actions = {{"Enter Send once", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }

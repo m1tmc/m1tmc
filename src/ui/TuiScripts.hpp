@@ -33,6 +33,7 @@ public:
     bool input_active() const;
     void cancel_input();
     void refresh(std::optional<std::uint64_t> session);
+    std::optional<std::int32_t> execution_protocol() const;
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);

@@ -348,7 +348,7 @@ void TuiInterception::scroll_to(size_t offset) {
 
 TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     TuiPage page;
-    page.title = "Intercept | session " + (session ? to_string(*session) : "none");
+    page.title = session ? "Intercept | current connection" : "Intercept | waiting for a connection";
     string state = "State: " + state_label();
     if (workspace.held || workspace.armed) {
         state += " | " + selector(workspace.direction, workspace.identifier);
@@ -365,7 +365,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     if (!workspace.held) {
         page.primary.title = "One-shot interception";
         if (!session) {
-            page.primary.lines = {"No active session selected.", "Start the proxy and connect Minecraft, then choose a session with Tab."};
+            page.primary.lines = {"No active connection selected.", "Start the proxy and connect Minecraft, then choose a session with Tab."};
         } else if (!workspace.ready) {
             page.primary.lines = {"Interception is unavailable for this session.", "The session must support inspected Play traffic before a rule can be armed."};
         } else {
@@ -388,7 +388,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     }
     page.primary.offset = detail_offset;
     page.message = message;
-    page.shortcuts = {"Timeout/overflow/disable: discard edits and forward originals.", "[ ] details | Tab session | Esc packets"};
+    page.shortcuts = {"Timeout/overflow/disable: discard edits and forward originals.", "[ ] details | Tab connection | Esc packets"};
     const bool held = workspace.ready && workspace.held.has_value();
     page.actions = {{"a Set rule", 'a', session.has_value() && workspace.ready}, {"e Edit hex", 'e', held}, {"E Edit field", 'E', held},
         {"u Inspect bytes", 'u', held}, {comparing ? "c Show edited" : "c Compare", 'c', held}, {"f Forward", 'f', held},
@@ -400,7 +400,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         page.shortcuts = {"Enter applies locally | Ctrl+U clear | Esc cancel"};
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (confirmation) {
-        page.prompt = "Enter: " + confirmation_label() + " | session " + to_string(*session) + " sequence " + to_string(confirmed_sequence);
+        page.prompt = "Enter: " + confirmation_label() + " | reviewed packet sequence " + to_string(confirmed_sequence);
         page.shortcuts = {"Enter confirm | Esc cancel | Minecraft acceptance is not confirmed"};
         page.actions = {{"Enter Confirm", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }

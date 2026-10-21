@@ -245,7 +245,7 @@ void TuiEntities::refresh(optional<uint64_t> next_session) {
         paused = false;
         filter.clear();
         include_closed = false;
-        message = next_session ? "Session changed; entity selection cleared." : "Session closed; entity snapshots cleared.";
+        message = next_session ? "Connection changed; entity selection cleared." : "Connection closed; entity snapshots cleared.";
     }
     if (!paused && !input_active()) {
         reload();
@@ -719,7 +719,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     TuiPage page;
     page.resizable = true;
     page.stacked = columns < 110;
-    page.title = string(packet_view ? "Entities | original packet" : "Entities") + " | session " + (session ? to_string(*session) : "none") + (paused ? " | paused snapshot" : " | live");
+    page.title = string(packet_view ? "Entities | original packet" : "Entities") + (paused ? " | paused snapshot" : " | live");
     page.status.push_back("Received originals only | injected sends excluded | last-observed positions");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
@@ -759,7 +759,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     } else if (session) {
         page.secondary.lines = {"Entity tracking unavailable for this session."};
     } else {
-        page.secondary.lines = {"No active session. Entity snapshots were cleared."};
+        page.secondary.lines = {"No active connection. Entity snapshots were cleared."};
     }
     page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles));
     page.message = message;
@@ -767,7 +767,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.message = alias_error;
     }
     page.shortcuts = {"Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history),
-        "Arrows/j/k select | { } details | Space live/pause | Tab session | Esc packets"};
+        "Arrows/j/k select | { } details | Space live/pause | Tab connection | Esc packets"};
     page.actions = {{"Enter Timeline", '\r', selection}, {"/ Filter", '/'}, {include_closed ? "a Open lifetimes" : "a Include closed", 'a'},
         {"x Clear filter", 'x'}, {paused ? "Space Resume live" : "Space Pause view", ' '}};
     if (packet_view) {

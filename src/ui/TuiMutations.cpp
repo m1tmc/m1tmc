@@ -551,7 +551,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
         page.status.front() = "Written " + to_string(written) + '/' + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued) + " | skipped " + to_string(skipped) + " | response " + to_string(campaign->options.response_ms) + " ms";
     }
     if (source) {
-        page.status.push_back("Session " + to_string(session.value_or(0)) + " | source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch");
+        page.status.push_back("Connection-bound source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch");
     }
     page.status.push_back("Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text));
     if (batch) {

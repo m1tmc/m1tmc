@@ -132,7 +132,7 @@ vector<string> lines(string_view text) {
 
 vector<string> evidence_lines(const FingerprintEvidence& evidence) {
     auto result = lines(describe_fingerprint_packet(evidence));
-    result[0] = "Evidence #" + to_string(evidence.id) + " | Session " + to_string(evidence.first.session) + " | first original server packet";
+    result[0] = "Evidence #" + to_string(evidence.id) + " | Source provenance: " + to_string(evidence.first.session) + " | first original server packet";
     result[1] = field_label(fingerprint_signal_name(evidence.signal)) + ": " + escaped_value(evidence.value) + " | observations=" + to_string(evidence.observations);
     return result;
 }
@@ -960,7 +960,7 @@ string TuiFingerprint::source_label() const {
     if (archive) {
         return "Saved target: " + escaped_value(archive->target) + " | saved_at_unix_us=" + to_string(archive->saved_at_unix_us);
     }
-    return access.target.empty() ? "Session numbers identify retained connections, including closed ones." : "Target: " + escaped_value(access.target) + " | Tab selects a retained source session.";
+    return access.target.empty() ? "Retained observations include closed connections; they do not select a live execution target." : "Target: " + escaped_value(access.target) + " | Tab chooses retained connection observations.";
 }
 
 string TuiFingerprint::finding_label(const FingerprintFinding& finding) const {
@@ -984,7 +984,7 @@ string TuiFingerprint::input_prompt() const {
 
 void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
     page.message = message;
-    page.shortcuts = {"j/k arrows | [ ] details | Space live/pause | Tab session | Esc packets"};
+    page.shortcuts = {"j/k arrows | [ ] details | Space live/pause | Tab connection | Esc packets"};
     page.actions = {{"Enter Evidence", '\r', selected_finding() != nullptr}, {"e All evidence", 'e'}, {"/ Filter", '/'}, {"x Clear filter", 'x'}, {"s Export snapshot", 's'}, {"o Open saved", 'o'}, {"c Compare", 'c'}, {"l Live data", 'l'}};
     if (view == View::Packet) {
         page.actions = {{"u Reply bytes", 'u'}, {"r Request bytes", 'r'}, {"b Evidence", 'b'}, {"l Live", 'l'}};
@@ -1033,7 +1033,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
             page.status.front() = "Name: " + name + " | s2c | protocol " + to_string(pinned->first.context.protocol_version) + " | " + to_string(pinned->sample.payload.size()) + " payload bytes";
         }
         page.actions = {{"u Details", 'u'}, {"r Request bytes", 'r'}, {"b Back", 'b'}};
-        page.shortcuts = {"Read-only snapshot | Tab session/before-after | Esc packets"};
+        page.shortcuts = {"Read-only snapshot | Tab connection/before-after | Esc packets"};
         return page;
     }
     TuiPage page;
@@ -1041,9 +1041,13 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     page.stacked = columns < 110;
     page.title = "Server | " + view_name() + snapshot_label();
     page.status.push_back(view == View::Findings ? category_description() : "Supporting original traffic | Enter shows the first retained packet");
-    string source = "All retained sessions";
+    const auto recorded_connection = [this](uint64_t number) {
+        const auto found = std::find(sessions.begin(), sessions.end(), number);
+        return found == sessions.end() ? string("Recorded connection") : "Recorded connection " + to_string(found - sessions.begin() + 1);
+    };
+    string source = "All retained connections";
     if (session) {
-        source = "Session " + to_string(session);
+        source = recorded_connection(session);
     }
     page.status.push_back(source + " | findings " + to_string(finding_rows.size()) + " | evidence " + to_string(evidence_rows.size()) + " | filter: " + (filter.empty() ? "any" : filter));
     if (comparison_evidence) {
@@ -1059,12 +1063,12 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     if (view == View::Findings) {
         for (const auto row : finding_rows) {
             const auto& finding = findings.findings[row];
-            page.primary.lines.push_back(finding_label(finding) + " | " + field_label(finding.key) + ": " + finding.value + " | Session " + to_string(finding.session));
+            page.primary.lines.push_back(finding_label(finding) + " | " + field_label(finding.key) + ": " + finding.value + " | " + recorded_connection(finding.session));
         }
     } else {
         for (const auto row : evidence_rows) {
             const auto& evidence = evidence_snapshot().entries[row];
-            page.primary.lines.push_back("Evidence #" + to_string(evidence.id) + " | " + field_label(fingerprint_signal_name(evidence.signal)) + ": " + evidence.value + " | Session " + to_string(evidence.first.session));
+            page.primary.lines.push_back("Evidence #" + to_string(evidence.id) + " | " + field_label(fingerprint_signal_name(evidence.signal)) + ": " + evidence.value + " | " + recorded_connection(evidence.first.session));
         }
     }
     if (page.primary.lines.empty()) {
