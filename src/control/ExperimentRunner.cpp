@@ -87,6 +87,38 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
     }
 
+    ExperimentTraceEntry preview_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
+        ExperimentTraceEntry entry;
+        entry.line = current_line;
+        entry.step = executed_steps;
+        entry.kind = kind;
+        entry.path = path;
+        entry.type = type;
+        entry.error = trace_text(error, 512);
+        entry.truncated = error.size() > entry.error.size();
+        size_t remaining = 32;
+        entry.value = trace_preview(value, remaining, 0, entry.truncated);
+        entry.value_size = value.is_structured() || value.is_string() ? value.size() : 0;
+        if (value.is_string()) {
+            entry.value_size = value.get_ref<const string&>().size();
+        }
+        if (type == "object" && value.contains("payloadSize") && value.contains("protocolVersion") && value.contains("id")) {
+            for (const auto* key : {"id", "name", "direction", "state", "protocolVersion", "sessionId", "sequence", "protocolGeneration", "payloadSize", "origin"}) {
+                if (value.contains(key)) {
+                    size_t budget = 2;
+                    entry.value[key] = trace_preview(value.at(key), budget, 0, entry.truncated);
+                }
+            }
+        }
+        entry.loops = nlohmann::json::array();
+        for (const auto& loop : loops) {
+            nlohmann::json context{{"line", script.steps[loop.start].line}};
+            context[loop.name.empty() ? "bodiesEntered" : "index"] = loop.index;
+            entry.loops.push_back(std::move(context));
+        }
+        return entry;
+    }
+
     void record_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
         if (!trace) {
             return;
@@ -99,22 +131,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             ++trace->omitted;
             return;
         }
-        ExperimentTraceEntry entry;
-        entry.line = current_line;
-        entry.step = executed_steps;
-        entry.kind = kind;
-        entry.path = path;
-        entry.type = type;
-        entry.error = trace_text(error, 512);
-        entry.truncated = error.size() > entry.error.size();
-        size_t remaining = 32;
-        entry.value = trace_preview(value, remaining, 0, entry.truncated);
-        entry.loops = nlohmann::json::array();
-        for (const auto& loop : loops) {
-            nlohmann::json context{{"line", script.steps[loop.start].line}};
-            context[loop.name.empty() ? "bodiesEntered" : "index"] = loop.index;
-            entry.loops.push_back(std::move(context));
-        }
+        auto entry = preview_value(kind, value, type, path, error);
         const auto bytes = entry.value.dump().size() + entry.loops.dump().size() + kind.size() + path.size() + type.size() + entry.error.size() + 256;
         if (bytes > 64 * 1024 - trace->bytes) {
             ++trace->omitted;
@@ -525,6 +542,26 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return {};
     }
 
+    void observe_values() {
+        if (script.observations.empty()) {
+            return;
+        }
+        auto values = std::make_shared<ExperimentShownValues>();
+        const auto previous_line = current_line;
+        for (const auto& [line, observation] : script.observations) {
+            current_line = line;
+            const auto& [type, expression] = observation;
+            const auto value = evaluate_experiment_input(expression, variables, false, inputs, input_observer);
+            const auto error = !value ? value.error() : !experiment_input_matches(*value, type) ? string("Connected value has an incompatible type.") : string{};
+            const nlohmann::json unavailable;
+            const auto& preview = value && error.empty() ? *value : unavailable;
+            (*values)[line] = std::make_shared<const ExperimentTraceEntry>(preview_value("show_any", preview, type, {}, error));
+            record_value("show_any", preview, type, {}, error);
+        }
+        current_line = previous_line;
+        shown_values = std::move(values);
+    }
+
     void store_variable(const ExperimentStep& step) {
         if (step.initialize && inputs.contains("state:" + step.name)) {
             record_value("kept variable " + step.name, inputs.at("state:" + step.name).at("value"), step.field);
@@ -757,12 +794,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         waiting_for_delay = false;
+        const ExperimentStep empty;
+        const auto& previous = script.steps.empty() ? empty : script.steps[next_step ? next_step - 1 : 0];
         if (event_state && !event_state->available()) {
-            fail(script.steps[next_step ? next_step - 1 : 0], "Packet event subscription was invalidated. No later steps or state commits will run.", false);
+            fail(previous, "Packet event subscription was invalidated. No later steps or state commits will run.", false);
             return;
         }
         if (!current_session()) {
-            fail(script.steps[next_step ? next_step - 1 : 0], "Workflow session or protocol generation changed. No later steps will run.", false);
+            fail(previous, "Workflow session or protocol generation changed. No later steps will run.", false);
             return;
         }
         if (pending_packet_input) {
@@ -830,6 +869,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
         if (next_step == script.steps.size()) {
+            observe_values();
             if (recorded) {
                 ExperimentInputs values;
                 for (const auto& [key, value] : inputs) {
@@ -934,6 +974,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #endif
         variables.clear();
         result_values.reset();
+        shown_values.reset();
         trace = record_values ? std::make_shared<ExperimentTrace>() : nullptr;
         input_observer = trace ? ExperimentInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); }) : ExperimentInputObserver{};
         clear_inputs();
@@ -1013,6 +1054,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     bool recorded = false;
     bool record_values = false;
     std::shared_ptr<ExperimentTrace> trace;
+    std::shared_ptr<const ExperimentShownValues> shown_values;
     ExperimentInputObserver input_observer;
     std::shared_ptr<const ExperimentInputs> result_values;
     std::vector<Loop> loops;
@@ -1106,7 +1148,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
-    const bool inputs = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
+    const bool inputs = !script->observations.empty() || std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
     if ((!script->event_input.empty()) != (event != nullptr)) {
         return "Packet event handlers require the actual triggering packet and an explicit event-state lifetime.";
     }
@@ -1314,6 +1356,7 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.replaced = state->replaced;
     result.result_values = state->result_values;
     result.trace = state->trace;
+    result.shown_values = state->shown_values;
     result.message = state->status;
     bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket || state->phase == ExperimentPhase::AwaitingReplacement || state->waiting_for_delay;
 #ifdef M1TMC_HAS_JAVASCRIPT

@@ -55,7 +55,10 @@ struct ExperimentTraceEntry {
     nlohmann::json loops;
     bool truncated = false;
     std::string error;
+    std::size_t value_size = 0;
 };
+
+using ExperimentShownValues = std::map<std::size_t, std::shared_ptr<const ExperimentTraceEntry>>;
 
 struct ExperimentTrace {
     std::vector<ExperimentTraceEntry> entries;
@@ -85,6 +88,7 @@ struct ExperimentSnapshot {
     std::shared_ptr<const ExperimentInputs> session_values;
     std::shared_ptr<const ExperimentInputs> result_values;
     std::shared_ptr<const ExperimentTrace> trace;
+    std::shared_ptr<const ExperimentShownValues> shown_values;
     std::size_t active_source_line = 0;
     std::size_t failure_source_line = 0;
     bool active() const {

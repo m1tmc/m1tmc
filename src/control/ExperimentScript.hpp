@@ -81,6 +81,7 @@ struct ExperimentScript {
     std::size_t sends = 0;
     std::uint64_t duration_ms = 0;
     std::size_t execution_budget = DEFAULT_SCRIPT_EXECUTION_BUDGET;
+    std::map<std::size_t, std::pair<std::string, nlohmann::json>> observations;
 };
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);

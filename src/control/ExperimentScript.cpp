@@ -100,7 +100,7 @@ public:
                 argument = line.substr(split + 1);
             }
             if (action == "protocol") {
-                if (statements || protocol_declared) {
+                if (statements || protocol_declared || !script.observations.empty()) {
                     return unexpected("Line " + to_string(source.number) + ": Protocol must be declared once, before all commands.");
                 }
                 istringstream fields(argument);
@@ -121,7 +121,7 @@ public:
                 string value;
                 string extra;
                 uint64_t budget = 0;
-                if (statements || budget_declared || !(fields >> value) || (fields >> extra) || !parse_unsigned_integer(value, budget)
+                if (statements || budget_declared || !script.observations.empty() || !(fields >> value) || (fields >> extra) || !parse_unsigned_integer(value, budget)
                     || !budget || budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
                     return unexpected("Line " + to_string(source.number) + ": budget requires 1..16384 executed steps, once before commands.");
                 }
@@ -133,13 +133,31 @@ public:
                 istringstream tokens(argument);
                 string name;
                 string extra;
-                if (statements || !script.event_input.empty() || !(tokens >> name) || (tokens >> extra) || !experiment_name(name)) {
+                if (statements || !script.event_input.empty() || !script.observations.empty() || !(tokens >> name) || (tokens >> extra) || !experiment_name(name)) {
                     return unexpected("event-packet requires one named input before all commands.");
                 }
                 script.event_input = name;
                 inputs.emplace(name, nlohmann::json::object());
                 has_packet_inputs = true;
                 continue;
+            }
+            if (action == "show-any") {
+                istringstream tokens(argument);
+                string type;
+                string expression;
+                tokens >> type;
+                std::getline(tokens >> std::ws, expression);
+                auto value = nlohmann::json::parse(expression, nullptr, false);
+                const auto checked = evaluate_experiment_input(value, variables, true, inputs);
+                if (!branches.empty() || !loops.empty() || script.observations.size() == 32 || !checked
+                    || !experiment_input_matches(*checked, type)) {
+                    return unexpected("Line " + to_string(source.number) + ": Show Any requires an available native value after all workflow actions, within 32 observations.");
+                }
+                script.observations.emplace(source.number, std::pair{type, std::move(value)});
+                continue;
+            }
+            if (!script.observations.empty()) {
+                return unexpected("Show Any observations follow all workflow actions.");
             }
             if (++statements > MAXIMUM_SCRIPT_STATEMENTS) {
                 return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 statements.");
@@ -172,10 +190,10 @@ public:
             script.steps.push_back(move(step));
         }
         if (std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) { return step.action == ExperimentAction::Replace && step.input.has_value(); })
-            && script.steps.size() != 1) {
+            && (script.steps.size() != 1 || !script.observations.empty())) {
             return unexpected("Inline interception must be the only script operation.");
         }
-        if (script.steps.empty() || (!script.sends && !has_packet_inputs)) {
+        if (script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs))) {
             return unexpected("Script requires at least one send.");
         }
         if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
