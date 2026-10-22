@@ -91,12 +91,12 @@ std::optional<EntityAliasServer> ProxyServer::entity_alias_server(uint64_t numbe
     return active_session(number) ? std::optional<EntityAliasServer>{{target.host, target.port}} : std::nullopt;
 }
 
-EntitySnapshot ProxyServer::entity_snapshot(uint64_t number, string_view filter, bool include_removed) const {
+EntitySnapshot ProxyServer::entity_snapshot(uint64_t number, string_view filter, bool include_removed, std::size_t maximum_entries) const {
     const auto session = active_session(number);
     if (!session) {
         return {};
     }
-    return session->entity_snapshot(filter, include_removed);
+    return session->entity_snapshot(filter, include_removed, maximum_entries);
 }
 
 EntityHistorySnapshot ProxyServer::entity_history_snapshot(uint64_t number, int32_t id, uint64_t generation) const {

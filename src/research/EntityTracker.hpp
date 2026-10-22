@@ -143,7 +143,7 @@ public:
     void set_local_profile(std::string name, const std::array<std::byte, 16>& uuid);
     void record(const PlayPacketEvent& event);
     void record_gap(std::uint64_t sequence, std::string_view reason);
-    EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false) const;
+    EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
 
 private:

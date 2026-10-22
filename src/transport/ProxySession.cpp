@@ -279,11 +279,11 @@ PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& 
     return packet_history->snapshot(filter);
 }
 
-EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed) const {
+EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed, std::size_t maximum_entries) const {
     if (!entity_tracker) {
         return {};
     }
-    return entity_tracker->snapshot(filter, include_removed);
+    return entity_tracker->snapshot(filter, include_removed, maximum_entries);
 }
 
 EntityHistorySnapshot ProxySession::entity_history_snapshot(int32_t id, uint64_t generation) const {

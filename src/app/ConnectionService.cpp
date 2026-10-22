@@ -99,8 +99,8 @@ uint64_t ConnectionService::next_session_number() const {
     return proxy ? proxy->next_session_number() : 0;
 }
 
-EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed) const {
-    return proxy ? proxy->entity_snapshot(number, filter, include_removed) : EntitySnapshot{};
+EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {
+    return proxy ? proxy->entity_snapshot(number, filter, include_removed, maximum_entries) : EntitySnapshot{};
 }
 
 EntityHistorySnapshot ConnectionService::entity_history_snapshot(uint64_t number, std::int32_t id, uint64_t generation) const {

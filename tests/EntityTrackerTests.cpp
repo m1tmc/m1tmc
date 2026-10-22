@@ -799,7 +799,14 @@ void test_relationships_and_snapshot_limits() {
     const auto snapshot = many.snapshot();
 
     require(snapshot.matches == 60 && snapshot.entries.size() == 50, "A snapshot must disclose all matches while limiting its displayed entries.");
+    require(many.snapshot({}, false, 1024).entries.size() == 60, "Spatial snapshots may explicitly request more than fifty retained entities.");
+    require(many.snapshot({}, false, 0).entries.empty(), "Zero-sized snapshots must retain their match count without copying records.");
     require(snapshot.entries.front().id == 59 && snapshot.entries.back().id == 10, "Equal packet sequences must sort newer lifetimes first.");
+    EntityTracker spatial;
+    for (int32_t id = 0; id < 1100; ++id) {
+        spatial.record(spawn(1, id, static_cast<unsigned int>(id)));
+    }
+    require(spatial.snapshot({}, false, 100000).entries.size() == 1024, "Spatial snapshot requests must stay bounded even when callers request excessive capacity.");
     require(many.snapshot("id:invalid").entries.empty(), "An invalid explicit entity ID must produce no matches.");
     require(many.snapshot("name:").matches == 0, "An empty name query must select only named entities.");
 

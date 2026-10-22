@@ -31,7 +31,6 @@ namespace {
 
 constexpr size_t MAXIMUM_PROFILE_NAME_BYTES = 64;
 constexpr size_t MAXIMUM_ENTITY_SUMMARY_CHARACTERS = 384;
-constexpr size_t MAXIMUM_ENTITY_SNAPSHOT_ENTRIES = 50;
 constexpr size_t MAXIMUM_HISTORY_LIFETIMES = 20;
 constexpr size_t MAXIMUM_HISTORY_EVENTS = 40;
 constexpr StructuredDecodeLimits ENTITY_PACKET_LIMITS{.nodes = 8192, .depth = 32, .entries = 1024};
@@ -861,7 +860,7 @@ EntityTrackerStats EntityTracker::stats() const {
     return result;
 }
 
-EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed) const {
+EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed, std::size_t maximum_entries) const {
     EntitySnapshot result;
     result.enabled = true;
     result.stats = stats();
@@ -925,7 +924,7 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed)
         return left->last_sequence > right->last_sequence;
     });
     for (const EntityRecord* entity : selected) {
-        if (result.entries.size() == MAXIMUM_ENTITY_SNAPSHOT_ENTRIES) {
+        if (result.entries.size() >= std::min(maximum_entries, size_t{1024})) {
             break;
         }
         result.entries.push_back(*entity);
