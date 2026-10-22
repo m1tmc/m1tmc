@@ -99,6 +99,22 @@ uint64_t ConnectionService::next_session_number() const {
     return proxy ? proxy->next_session_number() : 0;
 }
 
+shared_ptr<const WorldSnapshot> ConnectionService::world_snapshot(uint64_t number) const {
+    if (!worlds) {
+        return {};
+    }
+    for (const auto& session : session_snapshots()) {
+        if (session.number == number && session.state == ProtocolState::Play && session.inspecting) {
+            const auto observed = worlds->snapshot(session.identity);
+            if (observed && observed->protocol_generation == session.protocol_generation && session.protocol && observed->protocol == *session.protocol) {
+                return observed;
+            }
+            return {};
+        }
+    }
+    return {};
+}
+
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {
     return proxy ? proxy->entity_snapshot(number, filter, include_removed, maximum_entries) : EntitySnapshot{};
 }
@@ -266,7 +282,9 @@ void ConnectionService::start_events() {
         javascript_loss = javascript->loss_sink();
     }
 #endif
-    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink](const PlayPacketEvent& event) mutable {
+    worlds = make_shared<WorldTracker>();
+    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink, world = worlds](const PlayPacketEvent& event) mutable {
+        world->record(event);
         if (javascript_sink) {
             javascript_sink(event);
         }
@@ -287,7 +305,19 @@ void ConnectionService::start_events() {
             osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
         }
         writer.reset();
-    }, javascript_reporter, javascript_sessions, javascript_loss);
+    }, [world = worlds, report = javascript_reporter] {
+        world->poll();
+        if (report) {
+            report();
+        }
+    }, javascript_sessions, [world = worlds, javascript_loss](bool lifecycle) {
+        if (!lifecycle) {
+            world->record_loss();
+        }
+        if (javascript_loss) {
+            javascript_loss(lifecycle);
+        }
+    });
 }
 
 void ConnectionService::start_experiments() {
@@ -413,6 +443,9 @@ vector<string> ConnectionService::status_lines() const {
 }
 
 void ConnectionService::stop_proxy() {
+    if (worlds) {
+        worlds->stop();
+    }
     string summary;
     cancel_startup();
     stop_javascript();
@@ -454,6 +487,7 @@ void ConnectionService::stop_proxy() {
     agent_key_deadline.reset();
     keys.reset();
     events.reset();
+    worlds.reset();
     capture.reset();
     connection_status = {};
     connection_status.message = summary.empty() ? "Proxy stopped." : move(summary);

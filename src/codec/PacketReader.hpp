@@ -22,6 +22,8 @@ public:
     std::expected<std::vector<std::byte>, PacketReaderError> read_bytes(std::size_t byte_count);
     std::expected<std::vector<std::byte>, PacketReaderError> read_byte_array(std::size_t maximum_byte_count);
     std::expected<bool, PacketReaderError> read_boolean();
+    std::expected<std::span<const std::byte>, PacketReaderError> read_span(std::size_t byte_count);
+    std::span<const std::byte> remaining() const;
     bool has_remaining_data() const;
 
 private:

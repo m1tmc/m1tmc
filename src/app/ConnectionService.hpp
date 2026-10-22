@@ -7,6 +7,7 @@
 #include "control/PacketCampaign.hpp"
 #include "transport/ProxyServer.hpp"
 #include "scripting/JavaScriptRuntime.hpp"
+#include "research/WorldTracker.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 
@@ -25,6 +26,7 @@ public:
     std::expected<std::uint64_t, std::string> send_packet_draft(std::uint64_t session, const PacketHistoryEntry& source, const std::vector<std::byte>& payload);
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t session) const;
     InterceptionSnapshot interception_snapshot(std::uint64_t session);
+    std::shared_ptr<const WorldSnapshot> world_snapshot(std::uint64_t session) const;
     EntitySnapshot entity_snapshot(std::uint64_t session, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t generation) const;
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t session) const;
@@ -55,6 +57,7 @@ protected:
     std::shared_ptr<boost::asio::steady_timer> agent_key_deadline;
     std::unique_ptr<AgentKeyReceiver> agent;
     std::shared_ptr<PlayPacketEventDispatcher> events;
+    std::shared_ptr<WorldTracker> worlds;
     std::unique_ptr<ProxyServer> proxy;
     std::vector<std::string> script_trace;
     std::unique_ptr<ExperimentRunner> experiment;

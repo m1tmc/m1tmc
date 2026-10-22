@@ -1015,6 +1015,17 @@ string_view decode_status_description(StructuredDecodeStatus status) {
 
 }
 
+StructuredPacket decode_nbt_structure(span<const byte> bytes, StructuredDecodeLimits limits) {
+    if (bytes.size() > limits.packet_bytes) {
+        return {StructuredDecodeStatus::Partial, {}, 0, "NBT input exceeds the inspection limit"};
+    }
+    static const json empty = json::object();
+    PacketStructureDecoder decoder(bytes, empty, empty, limits);
+    Symbols symbols;
+    auto root = decoder.read("anonymousNbt", "nbt", symbols);
+    return {decoder.status, {move(root)}, decoder.position, move(decoder.message)};
+}
+
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits) {
     StructuredPacket result;
     if (packet.payload.size() > limits.packet_bytes) {

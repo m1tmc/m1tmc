@@ -73,6 +73,7 @@ add_library(m1tmc_core STATIC
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
+    src/protocol/ChunkPacketDecoder.cpp
     src/protocol/CustomPayloadSchemas.cpp
     src/protocol/EntityType.cpp
     src/protocol/HandshakePacketDecoder.cpp
@@ -124,6 +125,7 @@ add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp
     src/research/EntityObservations.cpp
     src/research/EntityTracker.cpp
+    src/research/WorldTracker.cpp
     src/research/FingerprintAnalysis.cpp
     src/research/FingerprintArchive.cpp
     src/research/FingerprintCollector.cpp
@@ -262,6 +264,8 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     m1tmc_add_test(fingerprint_archive_tests tests/FingerprintArchiveTests.cpp m1tmc_workbench)
     m1tmc_add_test(fingerprint_tests tests/FingerprintTests.cpp m1tmc_research)
     m1tmc_add_test(fingerprint_analysis_tests tests/FingerprintAnalysisTests.cpp m1tmc_workbench)
+    m1tmc_add_test(world_tracker_tests tests/WorldTrackerTests.cpp m1tmc_research)
+    target_link_libraries(m1tmc_world_tracker_tests PRIVATE ZLIB::ZLIB)
     m1tmc_add_test(entity_tracker_tests tests/EntityTrackerTests.cpp m1tmc_research)
     m1tmc_add_test(entity_alias_tests tests/EntityAliasTests.cpp m1tmc_workbench)
     m1tmc_add_test(entity_observation_tests tests/EntityObservationTests.cpp m1tmc_research)

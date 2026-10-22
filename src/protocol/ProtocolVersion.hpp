@@ -38,6 +38,19 @@ struct LoginPacketLayout {
     bool strict_error_handling;
 };
 
+struct ChunkPacketLayout {
+    bool packed_length;
+    bool nbt_heightmaps;
+    std::int32_t registry_data;
+    std::uint16_t maximum_state;
+    std::uint16_t void_air;
+    std::uint16_t cave_air;
+    std::int32_t known_pack_offer;
+    std::int32_t known_pack_reply;
+    std::string_view core_version;
+    std::string_view alternate_core_version;
+};
+
 struct ProtocolDefinition {
     std::int32_t version;
     std::string_view releases;
@@ -52,6 +65,7 @@ struct ProtocolDefinition {
     std::string_view brand_channel;
     std::string_view registration_channel;
     bool short_custom_payload;
+    std::optional<ChunkPacketLayout> chunks = {};
 };
 
 std::span<const ProtocolDefinition> supported_protocols();

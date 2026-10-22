@@ -7960,6 +7960,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{true, true, 7, 27865, 13971, 13972, 14, 7, "1.21.4", {}},
     },
     ProtocolDefinition{
         .version = 770,
@@ -8053,6 +8054,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7, "1.21.7", "1.21.8"},
     },
     ProtocolDefinition{
         .version = 773,

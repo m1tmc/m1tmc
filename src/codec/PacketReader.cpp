@@ -101,19 +101,29 @@ expected<int64_t, PacketReaderError> PacketReader::read_signed_64_bit_integer() 
     return bit_cast<int64_t>(encoded_value);
 }
 
+expected<span<const byte>, PacketReaderError> PacketReader::read_span(size_t byte_count) {
+    if (packet_data.size() - current_position < byte_count) {
+        return unexpected(PacketReaderError::UnexpectedEndOfData);
+    }
+    const auto result = packet_data.subspan(current_position, byte_count);
+    current_position += byte_count;
+    return result;
+}
+
+span<const byte> PacketReader::remaining() const {
+    return packet_data.subspan(current_position);
+}
+
 bool PacketReader::has_remaining_data() const {
     return current_position < packet_data.size();
 }
 
 expected<vector<byte>, PacketReaderError> PacketReader::read_bytes(size_t byte_count) {
-    if (packet_data.size() - current_position < byte_count) {
-        return unexpected(PacketReaderError::UnexpectedEndOfData);
+    const auto bytes = read_span(byte_count);
+    if (!bytes) {
+        return unexpected(bytes.error());
     }
-
-    const auto bytes = packet_data.subspan(current_position, byte_count);
-    current_position += byte_count;
-
-    return vector<byte>(bytes.begin(), bytes.end());
+    return vector<byte>(bytes->begin(), bytes->end());
 }
 
 expected<vector<byte>, PacketReaderError> PacketReader::read_byte_array(size_t maximum_byte_count) {

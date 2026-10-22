@@ -1,0 +1,92 @@
+#pragma once
+
+#include "events/PlayPacketEvent.hpp"
+#include "protocol/ChunkPacketDecoder.hpp"
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+
+namespace m1tmc {
+
+struct WorldSnapshot {
+    std::string session;
+    std::int32_t protocol = 0;
+    std::uint64_t revision = 0;
+    std::uint64_t world = 0;
+    std::uint64_t dimension_sequence = 0;
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t loss_epoch = 0;
+    std::uint64_t rejected = 0;
+    std::uint64_t evicted = 0;
+    std::uint64_t ignored_updates = 0;
+    std::uint64_t decoded_chunks = 0;
+    std::uint64_t server_unloads = 0;
+    std::uint64_t not_retained = 0;
+    std::uint64_t block_updates = 0;
+    std::uint64_t mesh_rebuilds = 0;
+    std::uint64_t mesh_evictions = 0;
+    std::size_t pending_meshes = 0;
+    std::size_t deferred_meshes = 0;
+    WorldDimension dimension;
+    std::string world_name;
+    std::string message = "Waiting for observed dimension data";
+    std::vector<std::shared_ptr<const WorldChunk>> chunks;
+    std::size_t bytes = 0;
+    std::size_t mesh_bytes = 0;
+    const WorldChunk* chunk(std::int32_t x, std::int32_t z) const;
+    std::optional<std::uint16_t> block(std::int32_t x, std::int32_t y, std::int32_t z) const;
+};
+
+struct WorldTrackerLimits {
+    std::size_t sessions = 2;
+    std::size_t chunks = 1024;
+    std::size_t bytes = 128 * 1024 * 1024;
+    std::size_t faces_per_chunk = 32768;
+    std::size_t mesh_bytes = 64 * 1024 * 1024;
+};
+
+class WorldTracker {
+public:
+    explicit WorldTracker(WorldTrackerLimits limits = {});
+    void record(const PlayPacketEvent& event);
+    void record_loss();
+    void poll();
+    void stop();
+    std::shared_ptr<const WorldSnapshot> snapshot(const std::string& session) const;
+
+private:
+    using Coordinate = std::pair<std::int32_t, std::int32_t>;
+    struct State {
+        WorldSnapshot view;
+        std::vector<WorldDimension> dimensions;
+        std::map<Coordinate, std::shared_ptr<const WorldChunk>> chunks;
+        std::set<Coordinate> dirty;
+        std::optional<Coordinate> center;
+        std::set<std::string> offered_core;
+        bool known_core = false;
+        std::uint64_t touched = 0;
+    };
+    void publish(State& state);
+    void reset(State& state, const std::string& message, bool registry);
+    void configure(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol);
+    void enter_world(State& state, const PlayPacketEvent& event, bool login);
+    void replace(State& state, WorldChunk chunk, bool neighbors = true);
+    void remesh(State& state, Coordinate coordinate, const ChunkPacketLayout& layout);
+    void queue_mesh(State& state, Coordinate coordinate);
+    bool nearer(const State& state, Coordinate left, Coordinate right) const;
+    std::vector<Coordinate> mesh_candidates(State& state);
+    void trim(State& state, std::optional<Coordinate> incoming);
+    WorldTrackerLimits limits;
+    std::map<std::string, State> states;
+    std::uint64_t touched = 0;
+    std::atomic<std::uint64_t> loss_epoch{0};
+    std::atomic<bool> stopped{false};
+    std::uint64_t applied_loss = 0;
+    mutable std::mutex published_mutex;
+    std::map<std::string, std::shared_ptr<const WorldSnapshot>> published;
+};
+
+}
