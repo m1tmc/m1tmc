@@ -88,6 +88,17 @@ void test_script_results_survive_stop() {
 
     require(service.script_snapshot().run_id == run && service.script_snapshot().phase == m1tmc::ExperimentPhase::Stopped,
         "Repeated cleanup must preserve the terminal run result.");
+    const auto local = service.start_script(0, "protocol 769\nshow-any number 42\n");
+    require(local && *local > run && service.session_snapshots().empty(), "A stopped proxy must allow a local calculation without recycling the previous run identity.");
+    service.io_context().run();
+    require(service.script_snapshot().phase == m1tmc::ExperimentPhase::Completed && service.script_snapshot().shown_values->begin()->second->value == 42,
+        "Local calculations must retain the existing service's value evidence without a Minecraft session.");
+    service.stop_proxy();
+    const auto next = service.start_script(0, "protocol 769\nlet n = 1\nwait 1000\nshow-any number {\"variable\":\"n\"}\n");
+    require(next && *next > *local && service.stop_script(*local).contains("no longer matches") && service.script_snapshot().active(),
+        "Cleanup and a later local run must preserve monotonic run IDs and reject stale Stop requests.");
+    service.stop_script(*next);
+    require(!service.start_script(0, "protocol 769\nsend c2s 0x7fff -\n"), "Local execution must never acquire packet-sending permission.");
 }
 
 void test_start_stop_and_sessions() {
@@ -285,8 +296,11 @@ void test_capture_cannot_be_overwritten() {
 
 }
 
-int main() {
+int main(int argc, char** argv) {
     test_script_results_survive_stop();
+    if (argc == 2 && std::string_view(argv[1]) == "--scripts-only") {
+        return 0;
+    }
     test_start_stop_and_sessions();
     test_errors_and_cancelled_startup();
     test_capture_cannot_be_overwritten();

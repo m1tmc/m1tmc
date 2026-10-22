@@ -94,6 +94,45 @@ void test_parser() {
     require(!parse_experiment_script("javascript result {\"function\":\"() => ({value: 1})\",\"inputs\":{\"n\":\"missing\"},\"output\":\"value\"}\nsend c2s 0x34 0000"), "Uninitialized JavaScript inputs must fail before execution.");
 }
 
+void test_local_execution() {
+    boost::asio::io_context context;
+    unsigned network_accesses = 0;
+    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> {
+        ++network_accesses;
+        return 1;
+    }, {}, {}, {}, [&](auto) -> std::optional<m1tmc::SessionSnapshot> {
+        ++network_accesses;
+        return {};
+    });
+    for (const auto protocol : {47, 769, m1tmc::default_protocol_version()}) {
+        auto source = "protocol " + std::to_string(protocol) + "\nshow-any number {\"operation\":\"add\",\"inputs\":[20,22]}\n";
+        require(!m1tmc::experiment_requires_session(*parse_experiment_script(source)) && runner.run(0, protocol, source).contains("started locally"),
+            "Native calculations must be accepted without a connection or session reader for supported protocols.");
+        source.clear();
+        context.restart();
+        context.run();
+        const auto result = runner.snapshot();
+        require(result.phase == m1tmc::ExperimentPhase::Completed && result.session == 0 && result.shown_values->begin()->second->value == 42 && network_accesses == 0,
+            "Local execution must compute its immutable source without accessing network callbacks or fabricating a session.");
+    }
+    for (const auto& source : {"protocol 772\nsend c2s 0x7fff -\n", "protocol 772\nevent-packet packet\nshow-any number 1\n",
+             "protocol 772\nawait c2s 0x7fff 10\nsend c2s 0x7fff -\n", "protocol 772\nif 1 == 0\nsend c2s 0x7fff -\nendif\n"}) {
+        const auto parsed = parse_experiment_script(source);
+        const auto run = runner.snapshot().run_id;
+        require(parsed && m1tmc::experiment_requires_session(*parsed) && runner.run(0, 772, source).contains("compatible Minecraft connection") && runner.snapshot().run_id == run,
+            "Every network operation, including an unvisited branch, must be rejected before local execution starts.");
+    }
+    const string delayed = "protocol 772\nlet counter = 42\nwait 1000\nshow-any number {\"variable\":\"counter\"}\n";
+    require(runner.run(0, 772, delayed).contains("started locally"), "A local delayed calculation must remain cancellable.");
+    context.restart();
+    context.poll();
+    runner.closed_observer()(7);
+    require(runner.snapshot().active(), "Closing an unrelated Minecraft connection must not stop local execution.");
+    require(runner.stop() == "Local calculation stopped.", "Stop must identify the local run honestly.");
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && network_accesses == 0, "Cancelled local work must not produce late values or network actions.");
+}
+
 void test_packet_event_state() {
     using nlohmann::json;
     boost::asio::io_context context;
@@ -2027,7 +2066,7 @@ void test_buffer_run() {
             return ++sends;
         },
         [](string) {});
-    require(runner.run(0, 772, "send c2s 0x34 0005").contains("positive"), "Buffer runs must require a session.");
+    require(runner.run(0, 772, "send c2s 0x34 0005").contains("compatible Minecraft connection"), "Packet-sending buffer runs must still require a connection.");
     require(runner.run(7, 772, "invalid").contains("Line 1"), "Buffer syntax errors must be rejected without sending.");
 
     string source = "send c2s 0x34 0005";
@@ -2300,6 +2339,7 @@ int main() {
     test_packet_capture_edit_and_limits();
     test_buffer_run();
     test_parser();
+    test_local_execution();
     test_packet_replacement();
     test_replacement_runner();
     test_inline_replacement_completion();

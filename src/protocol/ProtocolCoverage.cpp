@@ -257,7 +257,7 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
     string_view direction = "both";
     string_view status = "all";
     string_view name;
-    int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    int32_t protocol_version = default_protocol_version();
 
     if (arguments.size() == 1 && arguments[0] == "--help") {
         output << HELP;

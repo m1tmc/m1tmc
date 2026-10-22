@@ -9,6 +9,7 @@
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiByteInspector.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/ExperimentScript.hpp"
 #include "control/PacketInterception.hpp"
 #include <algorithm>
 #include <boost/asio/signal_set.hpp>
@@ -1726,7 +1727,8 @@ void test_script_workspace() {
         return source.empty() ? "Empty" : "Valid";
     };
     access.run = [&](auto session, std::string_view source) {
-        require(session == 7, "TUI run must target the selected session.");
+        const auto parsed = m1tmc::parse_experiment_script(source);
+        require(session == (parsed && !m1tmc::experiment_requires_session(*parsed) ? 0 : 7), "TUI network runs must retain the selected connection; local calculations must use no session.");
 
         ++runs;
         executed = source;
@@ -1827,7 +1829,26 @@ void test_script_workspace() {
         reopened.open(std::nullopt);
         reopened.key('r');
 
-        require(runs == 4, "Running requires an explicit active session.");
+        require(runs == 4, "Network scripts still require an active connection.");
+    }
+    {
+        m1tmc::TuiScripts scripts(access);
+        scripts.open(std::nullopt);
+        scripts.key('n');
+        for (const auto value : std::string("protocol 769\nshow-any number 42\n")) {
+            scripts.paste(value);
+        }
+        scripts.key(5);
+        scripts.key('s');
+        for (const auto value : std::string("local")) {
+            scripts.paste(value);
+        }
+        scripts.key('\r');
+        const auto page = scripts.render(24, 80);
+        require(page.title.contains("local") && std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'r' && action.enabled; }),
+            "A saved native calculation must offer Run without a Minecraft connection.");
+        scripts.key('r');
+        require(runs == 5 && executed == "protocol 769\nshow-any number 42\n", "TUI local execution must submit the exact reviewed source without a fabricated session.");
     }
     {
         m1tmc::TuiScripts scripts(access);

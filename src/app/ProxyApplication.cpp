@@ -77,7 +77,8 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
     };
     scripts.run = [this](uint64_t number, string_view source) {
         const auto started = start_script(number, source);
-        return started ? string("Script started for session ") + to_string(number) + ". Stop cancels future steps." : started.error();
+        return started ? (number ? string("Script started for session ") + to_string(number) + ". Stop cancels future steps."
+            : string("Local calculation started. No Minecraft connection is used.")) : started.error();
     };
     scripts.stop = [this] {
         return stop_script();

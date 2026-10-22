@@ -900,6 +900,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             cancel_javascript();
             status = "completed";
             emit(recorded ? "Offline packet calculation completed; no network actions."
+                : !session ? "Local calculation completed; no network actions."
                 : "Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " forwarding decisions staged. Minecraft acceptance is not confirmed.");
             return;
         }
@@ -1122,9 +1123,6 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     if (permission && !permission->load()) {
         return "Execution was cancelled before acceptance.";
     }
-    if (!session) {
-        return "A positive session number is required.";
-    }
     if (state->active()) {
         return "A script is already running. Stop it before starting another.";
     }
@@ -1146,13 +1144,16 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     if (script->protocol_version != protocol_version) {
         return "Script protocol " + to_string(script->protocol_version) + " does not match session protocol " + to_string(protocol_version) + ".";
     }
+    if (!session && experiment_requires_session(*script)) {
+        return "This workflow uses live packet operations. Choose a compatible Minecraft connection.";
+    }
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
     const bool inputs = !script->observations.empty() || std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
     if ((!script->event_input.empty()) != (event != nullptr)) {
         return "Packet event handlers require the actual triggering packet and an explicit event-state lifetime.";
     }
-    if (calls || inputs || event) {
+    if (session && (calls || inputs || event)) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || binding->protocol != protocol_version
             || (event ? !event->packet.protocol_generation || !binding->can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
@@ -1232,7 +1233,8 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     state->recorded = false;
     state->record_values = false;
     state->start(session, *script, event ? event->state : nullptr, std::move(packet));
-    return "Script started for session " + to_string(session) + ". Stop cancels future steps.";
+    return session ? "Script started for session " + to_string(session) + ". Stop cancels future steps."
+        : "Script started locally. No Minecraft connection is used.";
 }
 
 expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScript& script) {
@@ -1332,11 +1334,11 @@ string ExperimentRunner::stop() {
         return "No script is running.";
     }
     state->stop();
-    return "Script stopped. Previously queued sends and staged replacements are not undone.";
+    return state->session ? "Script stopped. Previously queued sends and staged replacements are not undone." : "Local calculation stopped.";
 }
 
 string ExperimentRunner::status() const {
-    return "Script " + state->status + " | session=" + to_string(state->session)
+    return "Script " + state->status + (state->session ? " | session=" + to_string(state->session) : string(" | local"))
         + " | steps=" + to_string(state->next_step) + "/" + to_string(state->script.steps.size())
         + " | queued=" + to_string(state->queued) + " | replaced=" + to_string(state->replaced);
 }

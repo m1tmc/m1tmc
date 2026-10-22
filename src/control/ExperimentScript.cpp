@@ -18,6 +18,33 @@
 
 namespace m1tmc {
 
+bool experiment_requires_session(const ExperimentScript& script) {
+    if (!script.event_input.empty()) {
+        return true;
+    }
+    for (const auto& step : script.steps) {
+        switch (step.action) {
+            case ExperimentAction::Packet:
+            case ExperimentAction::Set:
+            case ExperimentAction::SetValue:
+            case ExperimentAction::Let:
+            case ExperimentAction::If:
+            case ExperimentAction::Else:
+            case ExperimentAction::Wait:
+            case ExperimentAction::JavaScript:
+            case ExperimentAction::Store:
+            case ExperimentAction::ForEach:
+            case ExperimentAction::EndForEach:
+            case ExperimentAction::While:
+            case ExperimentAction::EndWhile:
+                break;
+            default:
+                return true;
+        }
+    }
+    return false;
+}
+
 using std::expected;
 using std::istringstream;
 using std::move;

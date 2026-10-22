@@ -2,6 +2,7 @@
 #include "ProtocolCatalogData.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <map>
 #include <mutex>
 
@@ -30,6 +31,11 @@ bool valid_direction(PacketDirection direction) {
 
 span<const ProtocolDefinition> supported_protocols() {
     return DEFINITIONS;
+}
+
+int32_t default_protocol_version() {
+    const auto protocols = supported_protocols();
+    return std::max_element(protocols.begin(), protocols.end(), [](const auto& first, const auto& second) { return first.version < second.version; })->version;
 }
 
 const ProtocolDefinition* get_protocol_definition(int32_t protocol_version) {

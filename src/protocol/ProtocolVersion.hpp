@@ -55,6 +55,7 @@ struct ProtocolDefinition {
 };
 
 std::span<const ProtocolDefinition> supported_protocols();
+std::int32_t default_protocol_version();
 const ProtocolDefinition* get_protocol_definition(std::int32_t protocol_version);
 const LoginPacketIdentifiers* get_login_packet_identifiers(const PacketContext& context);
 bool is_supported_interception_protocol(std::int32_t protocol_version);

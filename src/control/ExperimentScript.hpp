@@ -85,6 +85,7 @@ struct ExperimentScript {
 };
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
+bool experiment_requires_session(const ExperimentScript& script);
 std::expected<ExperimentScript, std::string> load_experiment_script(const std::filesystem::path& path);
 
 }

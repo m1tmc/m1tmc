@@ -34,7 +34,7 @@ using std::string_view;
 using std::vector;
 
 void test_registry_coverage() {
-    const auto rows = audit_play_schema();
+    const auto rows = audit_play_schema(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8);
     const auto packet_count = m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES.size() + m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES.size();
 
     require(rows.size() == packet_count, "Every registered direction/ID must be audited.");
@@ -94,7 +94,7 @@ void test_registry_coverage() {
 void test_cli() {
     ostringstream output;
     ostringstream errors;
-    const vector<string_view> arguments{"--direction", "c2s", "--name", "held_item_slot"};
+    const vector<string_view> arguments{"--protocol", "772", "--direction", "c2s", "--name", "held_item_slot"};
 
     require(run_protocol_coverage(arguments, output, errors) == 0 && errors.str().empty(), "Valid filters must succeed.");
     require(output.str().contains("c2s 0x34 held_item_slot | supported") && output.str().contains("supported=1 conditional=0 gaps=0 missing=0"), "Filters and totals must agree.");

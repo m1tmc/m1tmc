@@ -112,28 +112,47 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
 }
 
 expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
-    if (!proxy || !experiment) {
-        return unexpected("Start the proxy before running a script.");
+    optional<std::int32_t> protocol;
+    if (!number) {
+        const auto parsed = parse_experiment_script(source);
+        if (!parsed) {
+            return unexpected(parsed.error());
+        }
+        if (event || experiment_requires_session(*parsed)) {
+            return unexpected("This workflow requires a compatible Minecraft connection.");
+        }
+        if (!experiment) {
+            start_experiments();
+        }
+        protocol = parsed->protocol_version;
+    } else {
+        if (!proxy || !experiment) {
+            return unexpected("Start the proxy before running a network workflow.");
+        }
+        for (const auto& session : proxy->session_snapshots()) {
+            if (session.number != number) {
+                continue;
+            }
+            if (!session.protocol || (event ? !event->packet.protocol_generation || !session.can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
+                : !session.ready || !session.encrypted || session.state != ProtocolState::Play)) {
+                return unexpected("Execution requires a ready encrypted Play session, or an eligible observation-only packet handler.");
+            }
+            protocol = session.protocol;
+            break;
+        }
+        if (!protocol) {
+            return unexpected("Connection is no longer active.");
+        }
     }
-    for (const auto& session : proxy->session_snapshots()) {
-        if (session.number != number) {
-            continue;
-        }
-        if (!session.protocol || (event ? !event->packet.protocol_generation || !session.can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
-            : !session.ready || !session.encrypted || session.state != ProtocolState::Play)) {
-            return unexpected("Execution requires a ready encrypted Play session, or an eligible observation-only packet handler.");
-        }
-        const auto before = experiment->snapshot().run_id;
-        const auto result = experiment->run(number, *session.protocol, source, event, move(permission));
-        const auto after = experiment->snapshot();
-        if (after.run_id == before) {
-            return unexpected(result);
-        }
-        script_trace.clear();
-        record_script_trace(result);
-        return after.run_id;
+    const auto before = experiment->snapshot().run_id;
+    const auto result = experiment->run(number, *protocol, source, event, move(permission));
+    const auto after = experiment->snapshot();
+    if (after.run_id == before) {
+        return unexpected(result);
     }
-    return unexpected("Session is no longer active.");
+    script_trace.clear();
+    record_script_trace(result);
+    return after.run_id;
 }
 
 expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ReplacementPermission permission) {
@@ -181,7 +200,7 @@ ExperimentSnapshot ConnectionService::script_snapshot() const {
     if (experiment && experiment->snapshot().run_id) {
         return experiment->snapshot();
     }
-    return last_script;
+    return {};
 }
 
 void ConnectionService::record_script_trace(const string& line) {
@@ -272,31 +291,43 @@ void ConnectionService::start_events() {
 }
 
 void ConnectionService::start_experiments() {
-    ProxyServer* server = proxy.get();
-    const auto send_packet = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) {
-        return server->script_send(session, packet, direction);
-    };
-    const auto record_trace = [this](const string& line) { record_script_trace(line); };
-    const auto replace_packet = [server](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ReplacementPermission permission) {
-        return server->script_replace(session, packet, direction, timeout, move(completion), move(permission));
-    };
-    const auto cancel_replacement = [server](uint64_t session) {
-        server->cancel_script_replacement(session);
-    };
-    const auto send_case = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
-        return server->script_send(session, packet, direction, source_sequence);
-    };
-    const auto read_session = [server](uint64_t number) -> optional<SessionSnapshot> {
-        for (const auto& session : server->session_snapshots()) {
-            if (session.number == number) {
-                return session;
+    const auto read_session = [this](uint64_t number) -> optional<SessionSnapshot> {
+        if (proxy) {
+            for (const auto& session : proxy->session_snapshots()) {
+                if (session.number == number) {
+                    return session;
+                }
             }
         }
         return {};
     };
-    experiment = make_unique<ExperimentRunner>(context, send_packet, record_trace, replace_packet, cancel_replacement, read_session);
+    if (!experiment) {
+        const auto send_packet = [this](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
+            return proxy ? proxy->script_send(session, packet, direction) : unexpected("Proxy stopped.");
+        };
+        const auto replace_packet = [this](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ReplacementPermission permission) -> expected<void, string> {
+            return proxy ? proxy->script_replace(session, packet, direction, timeout, move(completion), move(permission)) : unexpected("Proxy stopped.");
+        };
+        const auto cancel_replacement = [this](uint64_t session) {
+            if (proxy) {
+                proxy->cancel_script_replacement(session);
+            }
+        };
+        experiment = make_unique<ExperimentRunner>(context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session);
+    }
+    if (!proxy) {
+        return;
+    }
+    ProxyServer* server = proxy.get();
+    const auto send_case = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
+        return server->script_send(session, packet, direction, source_sequence);
+    };
     campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
-    proxy->set_packet_observer([this, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+    const auto generation = startup_generation;
+    proxy->set_packet_observer([this, generation, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+        if (generation != startup_generation) {
+            return;
+        }
         script(number, event);
         cases(number, event);
         const auto observer = packet_observer;
@@ -304,9 +335,11 @@ void ConnectionService::start_experiments() {
             observer(number, event);
         }
     });
-    proxy->set_session_closed_observer([script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
-        script(number);
-        cases(number);
+    proxy->set_session_closed_observer([this, generation, script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
+        if (generation == startup_generation) {
+            script(number);
+            cases(number);
+        }
     });
 }
 
@@ -416,10 +449,6 @@ void ConnectionService::stop_proxy() {
         summary += " Output events dropped: " + to_string(events->dropped_events()) + "; sink failures: " + to_string(events->sink_failures()) + '.';
     }
     campaign.reset();
-    if (experiment && experiment->snapshot().run_id) {
-        last_script = experiment->snapshot();
-    }
-    experiment.reset();
     proxy.reset();
     agent.reset();
     agent_key_deadline.reset();

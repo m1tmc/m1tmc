@@ -17,6 +17,7 @@
 #include "transport/ProxyPolicy.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -73,6 +74,8 @@ void test_registered_version() {
     const auto versions = supported_protocols();
 
     require(versions.size() == 47 && versions.front().version == 5 && versions.back().version == 775, "M20.2 must retain the pinned stable protocol catalog and its boundaries.");
+    require(m1tmc::default_protocol_version() == std::max_element(versions.begin(), versions.end(), [](const auto& first, const auto& second) { return first.version < second.version; })->version,
+        "Offline authoring must choose its default from registered versions rather than a fixed historical release.");
 
     const auto selected = get_protocol_definition(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8);
 

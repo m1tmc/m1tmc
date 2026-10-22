@@ -359,17 +359,20 @@ void TuiScripts::key(unsigned char value) {
                 message = access.check(text);
             }
             break;
-        case 'r':
+        case 'r': {
+            const auto script = parse_experiment_script(text);
+            const bool local = script && !experiment_requires_session(*script);
             if (file_view || trace_view) {
                 message = "Open the script editor before running.";
-            } else if (!session) {
+            } else if (!local && !session) {
                 message = "No active session selected.";
             } else if (text != saved || name.empty()) {
                 message = "Save the script before running.";
             } else if (access.run) {
-                message = access.run(*session, text);
+                message = access.run(local ? 0 : *session, text);
             }
             break;
+        }
         case 'x':
             if (access.stop) {
                 message = access.stop();
@@ -496,11 +499,15 @@ void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
 
 TuiPage TuiScripts::render(size_t rows, size_t columns) {
     TuiPage page;
+    const auto script = parse_experiment_script(text);
+    const bool local = script && !experiment_requires_session(*script);
     page.title = "Scripts | " + (name.empty() ? string("untitled") : name + ".m1t");
     if (text != saved) {
         page.title += " *unsaved*";
     }
-    if (!session) {
+    if (local) {
+        page.title += " | local";
+    } else if (!session) {
         page.title += " | no connection";
     }
     page.status = {"Run: " + (access.status ? access.status() : "unavailable")};
@@ -546,7 +553,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.actions = {{"n New script", 'n', text == saved}, {"e Edit", 'e'}, {"s Save", 's'},
             {"f Saved scripts", 'f'}, {"d Discard", 'd', text != saved},
             {"v Validate", 'v', static_cast<bool>(access.check)},
-            {"r Run", 'r', !trace_view && session.has_value() && text == saved && !name.empty() && static_cast<bool>(access.run)},
+            {"r Run", 'r', !trace_view && (local || session.has_value()) && text == saved && !name.empty() && static_cast<bool>(access.run)},
             {"x Stop", 'x', static_cast<bool>(access.stop)}, {trace_view ? "t Script buffer" : "t Trace", 't'}};
     }
     if (naming) {

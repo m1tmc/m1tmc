@@ -30,7 +30,7 @@ private:
     void rebuild();
     void filter_entries();
     std::optional<SessionSnapshot> session;
-    std::optional<std::int32_t> protocol = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+    std::optional<std::int32_t> protocol = default_protocol_version();
     std::optional<std::int32_t> loaded_protocol;
     bool following_session = true;
     bool loaded = false;

@@ -56,19 +56,21 @@ void test_invalid_handshake_intent() {
 }
 
 void test_handshake_round_trip() {
-    const HandshakePacket original_packet{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "server", 25565, HandshakeIntent::Login};
+    for (const auto protocol : {47, 769, m1tmc::default_protocol_version()}) {
+        const HandshakePacket original_packet{protocol, "server", 25565, HandshakeIntent::Login};
 
-    const auto encoded_packet = encode_handshake_packet(original_packet);
+        const auto encoded_packet = encode_handshake_packet(original_packet);
 
-    require(encoded_packet.has_value(), "Valid handshake should encode.");
+        require(encoded_packet.has_value(), "Valid handshake should encode.");
 
-    const auto decoded_packet = decode_handshake_packet(*encoded_packet);
+        const auto decoded_packet = decode_handshake_packet(*encoded_packet);
 
-    require(decoded_packet.has_value(), "Encoded handshake should decode.");
-    require(decoded_packet->protocol_version == original_packet.protocol_version, "Protocol version should survive round trip.");
-    require(decoded_packet->server_address == original_packet.server_address, "Server address should survive round trip.");
-    require(decoded_packet->server_port == original_packet.server_port, "Server port should survive round trip.");
-    require(decoded_packet->intent == original_packet.intent, "Handshake intent should survive round trip.");
+        require(decoded_packet.has_value(), "Encoded handshake should decode.");
+        require(decoded_packet->protocol_version == original_packet.protocol_version, "Protocol detection must retain the actual handshake version across supported releases.");
+        require(decoded_packet->server_address == original_packet.server_address, "Server address should survive round trip.");
+        require(decoded_packet->server_port == original_packet.server_port, "Server port should survive round trip.");
+        require(decoded_packet->intent == original_packet.intent, "Handshake intent should survive round trip.");
+    }
 }
 
 }

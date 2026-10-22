@@ -64,7 +64,6 @@ protected:
 
 private:
     ProxyServer::PacketObserver packet_observer;
-    ExperimentSnapshot last_script;
     void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);
