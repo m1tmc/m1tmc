@@ -449,8 +449,11 @@ void WorldTracker::replace(State& state, WorldChunk chunk, bool neighbors) {
     const Coordinate coordinate{chunk.x, chunk.z};
     const auto previous = state.chunks.find(coordinate);
     const bool retained = previous != state.chunks.end() && previous->second->status == WorldChunkStatus::Decoded;
-    if (chunk.status == WorldChunkStatus::Decoded && retained && !chunk.mesh) {
-        chunk.mesh = previous->second->mesh;
+    if (chunk.status == WorldChunkStatus::Decoded) {
+        chunk.loaded_sequence = retained ? previous->second->loaded_sequence : chunk.sequence;
+        if (retained && !chunk.mesh) {
+            chunk.mesh = previous->second->mesh;
+        }
     }
     state.chunks[coordinate] = make_shared<const WorldChunk>(std::move(chunk));
     trim(state, retained ? std::nullopt : std::optional{coordinate});

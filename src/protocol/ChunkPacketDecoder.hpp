@@ -42,6 +42,7 @@ struct WorldChunk {
     std::int32_t height = 0;
     WorldChunkStatus status = WorldChunkStatus::Unavailable;
     std::uint64_t sequence = 0;
+    std::uint64_t loaded_sequence = 0;
     std::vector<std::uint16_t> blocks;
     std::shared_ptr<const WorldMesh> mesh;
     std::size_t bytes() const;

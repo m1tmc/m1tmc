@@ -185,9 +185,11 @@ void check_full_column(int protocol) {
     require(snapshot->chunks.size() == 1 && snapshot->chunks.front()->blocks == decoded->blocks && !snapshot->chunks.front()->mesh->faces.empty(), "Published immutable chunks must contain real decoded blocks and bounded visible faces.");
     require(snapshot->chunks.front()->mesh->faces.size() <= 32768, "Dense terrain must respect its face budget.");
     const auto retained = snapshot;
+    require(snapshot->chunk(-3, 5)->loaded_sequence == 3, "A decoded column must retain its actual load observation identity.");
     tracker.record(event(protocol, "block_change", 4, update(-44, -44, 88, 0)));
     snapshot = tracker.snapshot("world-connection");
     require(snapshot->block(-44, -44, 88) == 0 && retained->block(-44, -44, 88) != 0, "Block updates must be atomic and preserve old immutable snapshots.");
+    require(snapshot->chunk(-3, 5)->loaded_sequence == 3, "Block changes must not change the chunk load identity.");
     require(snapshot->chunk(-3, 5)->mesh == retained->chunk(-3, 5)->mesh && snapshot->pending_meshes == 1,
         "A block update must preserve the old immutable mesh until its replacement is ready.");
     vector<byte> section;
@@ -208,19 +210,22 @@ void check_full_column(int protocol) {
     tracker.record(event(protocol, "block_change", 8, update(-44, -44, 88, 1)));
     require(tracker.snapshot("world-connection")->ignored_updates == 1, "Updates to missing chunks must not create fictitious complete sections.");
     tracker.record(event(protocol, "map_chunk", 9, raw));
+    require(tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 9, "Reloading an unloaded coordinate must create a distinct load identity even between GUI snapshots.");
+    tracker.record(event(protocol, "map_chunk", 10, raw));
+    require(tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 9, "A full replacement of a still-loaded chunk must retain its load identity.");
     auto broken = raw;
     broken.resize(raw.size() / 2);
-    tracker.record(event(protocol, "map_chunk", 10, broken));
+    tracker.record(event(protocol, "map_chunk", 11, broken));
     snapshot = tracker.snapshot("world-connection");
     require(snapshot->chunk(-3, 5)->status == WorldChunkStatus::Unavailable && !snapshot->block(-44, -44, 88), "Malformed replacement chunks must invalidate the old evidence rather than preserve stale blocks.");
-    tracker.record(event(protocol, "respawn", 11, respawn(source, 1, "minecraft:the_nether")));
+    tracker.record(event(protocol, "respawn", 12, respawn(source, 1, "minecraft:the_nether")));
     snapshot = tracker.snapshot("world-connection");
     require(snapshot->dimension.min_y == 0 && snapshot->dimension.height == 256 && snapshot->chunks.empty(), "Dimension transitions must discard old terrain and use the new registry bounds.");
     seed(tracker, source, "new-connection");
     require(tracker.snapshot("new-connection")->chunks.empty(), "A reconnect must not inherit another connection's chunks.");
     tracker.record_loss();
     require(tracker.snapshot("world-connection")->chunks.empty(), "Input loss must invalidate published evidence immediately, before queued work resumes.");
-    tracker.record(event(protocol, "map_chunk", 12, raw, "new-connection"));
+    tracker.record(event(protocol, "map_chunk", 13, raw, "new-connection"));
     require(tracker.snapshot("new-connection")->chunks.empty(), "Lost dimension observations must not be replaced with assumed defaults.");
     tracker.stop();
     require(!tracker.snapshot("world-connection"), "Stopping the owner must prevent stale snapshots from being reused.");
