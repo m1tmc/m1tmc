@@ -1,6 +1,7 @@
 #include "app/ConnectionService.hpp"
 
 #include <boost/asio/error.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/system/system_error.hpp>
 
 #include <exception>
@@ -66,6 +67,10 @@ ConnectionService::ConnectionService(ProxyOptions initial) : options(move(initia
 ConnectionService::~ConnectionService() {
     context.stop();
     stop_proxy();
+}
+
+void ConnectionService::set_block_observer(BlockObserver observer) {
+    block_observer = move(observer);
 }
 
 void ConnectionService::set_packet_observer(ProxyServer::PacketObserver observer) {
@@ -279,7 +284,37 @@ void ConnectionService::start_events() {
         javascript_loss = javascript->loss_sink();
     }
 #endif
-    worlds = make_shared<WorldTracker>();
+    WorldTracker::Observer world_observer;
+    if (block_observer) {
+        const auto generation = startup_generation;
+        auto pending = make_shared<std::atomic<size_t>>(0);
+        auto lost = make_shared<std::atomic<bool>>(false);
+        world_observer = [this, generation, pending, lost](WorldBlockObservation observed) {
+            if (pending->fetch_add(1) >= 32) {
+                --*pending;
+                *lost = true;
+                return;
+            }
+            boost::asio::post(context, [this, generation, pending, lost, observed = move(observed)] {
+                --*pending;
+                if (generation != startup_generation || !worlds) {
+                    return;
+                }
+                if (lost->exchange(false)) {
+                    worlds->record_loss();
+                }
+                if (block_observer) {
+                    for (const auto& session : session_snapshots()) {
+                        if (session.identity == observed.session) {
+                            block_observer(session.number, observed);
+                            break;
+                        }
+                    }
+                }
+            });
+        };
+    }
+    worlds = make_shared<WorldTracker>(WorldTrackerLimits{}, move(world_observer));
     events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink, world = worlds](const PlayPacketEvent& event) mutable {
         world->record(event);
         if (javascript_sink) {
@@ -344,7 +379,7 @@ void ConnectionService::start_experiments() {
             auto snapshot = proxy ? proxy->entity_snapshot(session, "id:" + to_string(id), false, 1) : EntitySnapshot{};
             return snapshot.entries.empty() ? std::nullopt : optional<EntityRecord>{move(snapshot.entries.front())};
         };
-        experiment = make_unique<ExperimentRunner>(context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session, read_entity);
+        experiment = make_unique<ExperimentRunner>(context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session, read_entity, [this](uint64_t session) { return world_snapshot(session); });
     }
     if (!proxy) {
         return;

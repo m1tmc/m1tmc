@@ -322,7 +322,19 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
     return result;
 }
 
-WorldTracker::WorldTracker(WorldTrackerLimits configured) : limits(configured) {
+bool current_world_block_observation(const WorldSnapshot& world, const WorldBlockObservation& event, const WorldBlockChange& change) {
+    if (world.session != event.session || world.protocol != event.protocol || world.protocol_generation != event.protocol_generation
+        || world.world != event.world || world.loss_epoch != event.loss_epoch || world.world_name != event.dimension
+        || !world.dimension.available || !event.sequence || event.sequence < change.loaded_sequence
+        || event.sequence > world.observation_sequence || change.previous == change.current) {
+        return false;
+    }
+    const auto* chunk = world.chunk(chunk_coordinate(change.position[0]), chunk_coordinate(change.position[2]));
+    return chunk && chunk->status == WorldChunkStatus::Decoded && chunk->loaded_sequence == change.loaded_sequence
+        && change.position[1] >= chunk->min_y && change.position[1] < chunk->min_y + chunk->height;
+}
+
+WorldTracker::WorldTracker(WorldTrackerLimits configured, Observer observer) : limits(configured), observer(std::move(observer)) {
     limits.sessions = std::min(limits.sessions, size_t{2});
     limits.chunks = std::min(limits.chunks, size_t{1024});
     limits.bytes = std::min(limits.bytes, size_t{128 * 1024 * 1024});
@@ -734,7 +746,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         applied_loss = epoch;
     }
     const auto& packet = event.original;
-    if (event.injected || event.delivery || event.interception || event.session_id.empty()
+    if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id || event.session_id.empty()
         || (packet.context.state != ProtocolState::Configuration && packet.context.state != ProtocolState::Play) || limits.sessions == 0) {
         return;
     }
@@ -765,6 +777,10 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     if (state.view.protocol && state.view.protocol != packet.context.protocol_version) {
         reset(state, "Protocol identity changed; waiting for fresh registry data", true);
     }
+    if (state.view.dimension.available && state.view.protocol_generation && event.protocol_generation
+        && state.view.protocol_generation != *event.protocol_generation) {
+        reset(state, "Protocol generation changed; waiting for fresh world data", false);
+    }
     state.view.protocol = packet.context.protocol_version;
     state.view.protocol_generation = event.protocol_generation.value_or(0);
     if (!definition->chunks) {
@@ -772,6 +788,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         publish(state);
         return;
     }
+    WorldBlockObservation observed;
     const auto& layout = *definition->chunks;
     if (packet.payload.size() > 2 * 1024 * 1024) {
         reset(state, "World packet exceeds the 2 MiB observation limit; reconnect to restore terrain", true);
@@ -854,6 +871,9 @@ void WorldTracker::record(const PlayPacketEvent& event) {
                     }
                     auto& chunk = item->second;
                     chunk.sequence = event.sequence;
+                    if (observer) {
+                        observed.changes.push_back({{update.x, update.y, update.z}, chunk.blocks[offset], update.state, chunk.loaded_sequence});
+                    }
                     chunk.blocks[offset] = update.state;
                     ++state.view.block_updates;
                     if (x == 0) {
@@ -878,7 +898,26 @@ void WorldTracker::record(const PlayPacketEvent& event) {
             }
         }
     }
+    state.view.observation_sequence = event.sequence;
     publish(state);
+    if (observer && packet.context.state == ProtocolState::Play) {
+        if (!observed.changes.empty()) {
+            observed.mapping = builtin_block_states();
+        }
+        observed.session = state.view.session;
+        observed.protocol = state.view.protocol;
+        observed.protocol_generation = state.view.protocol_generation;
+        observed.world = state.view.world;
+        observed.loss_epoch = applied_loss;
+        observed.dimension = state.view.world_name;
+        observed.release = state.view.release;
+        observed.sequence = event.sequence;
+        observed.elapsed_us = event.elapsed_us;
+        observed.timestamp_unix_us = event.timestamp_unix_us;
+        observed.packet_id = packet.identifier;
+        observed.packet_name = *name;
+        observer(std::move(observed));
+    }
 }
 
 }

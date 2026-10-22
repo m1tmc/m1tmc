@@ -23,6 +23,8 @@ public:
     std::expected<void, std::string> begin_start(const ProxySettings& settings, PlayLogMode log = PlayLogMode::All);
     void stop_proxy();
     void set_packet_observer(ProxyServer::PacketObserver observer);
+    using BlockObserver = std::function<void(std::uint64_t, const WorldBlockObservation&)>;
+    void set_block_observer(BlockObserver observer);
     std::expected<std::uint64_t, std::string> send_packet_draft(std::uint64_t session, const PacketHistoryEntry& source, const std::vector<std::byte>& payload);
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t session) const;
     InterceptionSnapshot interception_snapshot(std::uint64_t session);
@@ -68,6 +70,7 @@ protected:
 
 private:
     ProxyServer::PacketObserver packet_observer;
+    BlockObserver block_observer;
     void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);

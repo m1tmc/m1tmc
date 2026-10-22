@@ -91,6 +91,62 @@ vector<byte> respawn(const nlohmann::json& source, int dimension, const std::str
     return result;
 }
 
+void check_block_observations(int protocol) {
+    const auto source = fixture(protocol);
+    vector<m1tmc::WorldBlockObservation> observations;
+    WorldTracker tracker({}, [&](auto value) { observations.push_back(std::move(value)); });
+    seed(tracker, source);
+    tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+    require(observations.back().changes.empty(), "Initial chunk loading must only establish a block baseline.");
+    auto snapshot = tracker.snapshot("world-connection");
+    const auto initial = *snapshot->block(-48, 64, 80);
+    tracker.record(event(protocol, "block_change", 4, update(-48, 64, 80, initial)));
+    require(observations.back().changes.empty(), "An identical observation must never become a change event.");
+    for (const int state : {1, 0, 2, 0}) {
+        const auto previous = *tracker.snapshot("world-connection")->block(-48, 64, 80);
+        const auto sequence = observations.back().sequence + 1;
+        tracker.record(event(protocol, "block_change", sequence, update(-48, 64, 80, state)));
+        require(observations.back().changes.size() == (previous == state ? 0 : 1), "Placement and removal must emit only actual observed transitions.");
+        if (previous != state) {
+            const auto& change = observations.back().changes.front();
+            require(change.previous == previous && change.current == state && change.position == m1tmc::WorldBlockPosition{-48, 64, 80}
+                && m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), observations.back(), change),
+                "Owned transitions must retain exact states, signed coordinates and a current chunk lifetime.");
+        }
+    }
+    vector<byte> section;
+    fixed(section, (static_cast<uint64_t>(-3) & 0x3fffff) << 42 | uint64_t{5} << 20 | 4, 8);
+    integer(section, 3);
+    for (int state : {1, 2, 0}) {
+        auto value = (static_cast<uint64_t>(state) << 12);
+        do {
+            auto part = static_cast<unsigned char>(value & 127);
+            value >>= 7;
+            section.push_back(static_cast<byte>(part | (value ? 128 : 0)));
+        } while (value);
+    }
+    tracker.record(event(protocol, "multi_block_change", 20, section));
+    const auto batch = observations.back();
+    require(batch.changes.size() == 3 && batch.changes[0].previous == 0 && batch.changes[0].current == 1
+        && batch.changes[1].previous == 1 && batch.changes[1].current == 2 && batch.changes[2].current == 0,
+        "Multiple changes to one coordinate must survive snapshot coalescing, even when the final state is unchanged.");
+    const auto retained = batch.changes.front();
+    unload(tracker, protocol, -3, 5);
+    require(observations.back().changes.empty() && !m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), batch, retained),
+        "Unloading is not movement and must invalidate pending block evidence.");
+    tracker.record(event(protocol, "map_chunk", 10001, payload(source, "chunk")));
+    require(observations.back().changes.empty() && !m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), batch, retained),
+        "Reloading must establish a new chunk lifetime without reporting fabricated changes.");
+    tracker.record(event(protocol, "block_change", 10002, update(-48, 64, 80, initial == 1 ? 0 : 1)));
+    require(observations.back().changes.size() == 1, "Updates after reload must use the newly decoded baseline.");
+    const auto fresh = observations.back();
+    tracker.record_loss();
+    require(!m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), fresh, fresh.changes.front()),
+        "Loss must immediately invalidate owned evidence before the next packet or GUI refresh.");
+    tracker.record(event(protocol, "block_change", 10003, update(-48, 64, 80, 2)));
+    require(observations.back().changes.empty(), "Missing continuity must never invent a transition.");
+}
+
 void check_full_column(int protocol) {
     const auto source = fixture(protocol);
     const auto raw = payload(source, "chunk");
@@ -844,6 +900,8 @@ void check_block_identification_and_search() {
 
 int main() {
     try {
+        check_block_observations(769);
+        check_block_observations(772);
         check_regions();
         check_block_identification_and_search();
         check_full_column(769);

@@ -8,6 +8,7 @@
 #include <stop_token>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,7 @@ struct WorldSnapshot {
     std::string session;
     std::int32_t protocol = 0;
     std::uint64_t revision = 0;
+    std::uint64_t observation_sequence = 0;
     std::uint64_t world = 0;
     std::uint64_t dimension_sequence = 0;
     std::uint64_t protocol_generation = 0;
@@ -97,6 +99,32 @@ bool same_world_blocks(const WorldSnapshot& left, const WorldSnapshot& right);
 WorldBlockSearch search_world_blocks(std::shared_ptr<const WorldSnapshot> source, std::shared_ptr<const BlockStateMapping> mapping,
     const WorldBlockQuery& query, std::shared_ptr<const WorldBlockSearch> previous = {}, std::stop_token stop = {});
 
+struct WorldBlockChange {
+    WorldBlockPosition position{};
+    std::uint16_t previous = 0;
+    std::uint16_t current = 0;
+    std::uint64_t loaded_sequence = 0;
+};
+
+struct WorldBlockObservation {
+    std::string session;
+    std::int32_t protocol = 0;
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t world = 0;
+    std::uint64_t loss_epoch = 0;
+    std::string dimension;
+    std::string release;
+    std::uint64_t sequence = 0;
+    std::int64_t elapsed_us = 0;
+    std::int64_t timestamp_unix_us = 0;
+    std::int32_t packet_id = 0;
+    std::string packet_name;
+    std::vector<WorldBlockChange> changes;
+    std::shared_ptr<const BlockStateMapping> mapping;
+};
+
+bool current_world_block_observation(const WorldSnapshot& world, const WorldBlockObservation& event, const WorldBlockChange& change);
+
 struct WorldTrackerLimits {
     std::size_t sessions = 2;
     std::size_t chunks = 1024;
@@ -107,7 +135,8 @@ struct WorldTrackerLimits {
 
 class WorldTracker {
 public:
-    explicit WorldTracker(WorldTrackerLimits limits = {});
+    using Observer = std::function<void(WorldBlockObservation)>;
+    explicit WorldTracker(WorldTrackerLimits limits = {}, Observer observer = {});
     void record(const PlayPacketEvent& event);
     void record_loss();
     void poll();
@@ -137,6 +166,7 @@ private:
     std::vector<Coordinate> mesh_candidates(State& state);
     void trim(State& state, std::optional<Coordinate> incoming);
     WorldTrackerLimits limits;
+    Observer observer;
     std::map<std::string, State> states;
     std::uint64_t touched = 0;
     std::atomic<std::uint64_t> loss_epoch{0};

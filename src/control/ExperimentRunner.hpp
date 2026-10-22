@@ -7,6 +7,7 @@
 #include "events/PlayPacketEvent.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/WorldTracker.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <functional>
@@ -54,10 +55,16 @@ struct ExperimentSpatialInvocation {
     ExperimentRegion region;
 };
 
+struct ExperimentBlockInvocation {
+    WorldBlockObservation observation;
+    WorldBlockChange change;
+};
+
 struct ExperimentEventInvocation {
     std::shared_ptr<ExperimentEventState> state;
     PlayPacketEvent packet;
     std::optional<ExperimentSpatialInvocation> spatial = {};
+    std::optional<ExperimentBlockInvocation> block = {};
     bool eligible_session(const SessionSnapshot& session) const;
 };
 
@@ -119,7 +126,8 @@ public:
     using CancelReplacement = std::function<void(std::uint64_t)>;
     using Session = std::function<std::optional<SessionSnapshot>(std::uint64_t)>;
     using Entity = std::function<std::optional<EntityRecord>(std::uint64_t, std::int32_t)>;
-    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {}, Entity entity = {});
+    using World = std::function<std::shared_ptr<const WorldSnapshot>(std::uint64_t)>;
+    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {}, Entity entity = {}, World world = {});
     ~ExperimentRunner();
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;

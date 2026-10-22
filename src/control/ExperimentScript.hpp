@@ -81,6 +81,7 @@ struct ExperimentRegion {
     std::string dimension;
     bool entering = true;
     bool local_player = false;
+    bool block_changes = false;
     bool operator==(const ExperimentRegion&) const = default;
     bool contains(const std::array<double, 3>& position) const;
 };
