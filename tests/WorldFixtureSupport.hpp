@@ -10,6 +10,8 @@
 #include <nlohmann/json.hpp>
 #include <zlib.h>
 #include <algorithm>
+#include <bit>
+#include <array>
 #include <filesystem>
 
 namespace m1tmc::test::world {
@@ -96,6 +98,29 @@ inline void fixed(std::vector<std::byte>& bytes, std::uint64_t value, int size) 
     for (int index = size - 1; index >= 0; --index) {
         bytes.push_back(static_cast<std::byte>((value >> (index * 8)) & 255));
     }
+}
+
+inline PlayPacketEvent block_action(int protocol, const std::string& name, std::uint64_t sequence, std::array<std::int32_t, 3> position, int status = 0) {
+    std::vector<std::byte> data;
+    integer(data, name == "block_dig" ? status : 1);
+    fixed(data, (static_cast<std::uint64_t>(position[0]) & 0x3ffffff) << 38 | (static_cast<std::uint64_t>(position[2]) & 0x3ffffff) << 12
+        | (static_cast<std::uint64_t>(position[1]) & 4095), 8);
+    if (name == "block_dig") {
+        data.push_back(std::byte{1});
+    } else {
+        integer(data, 1);
+        for (const float value : {0.25f, 0.5f, 0.75f}) {
+            fixed(data, std::bit_cast<std::uint32_t>(value), 4);
+        }
+        data.push_back(std::byte{0});
+        data.push_back(std::byte{1});
+    }
+    integer(data, 123);
+    auto result = event(protocol, "map_chunk", sequence, {}, "world-connection");
+    result.original.context.direction = PacketDirection::ClientToServer;
+    result.original.identifier = play_packet_identifier(protocol, PacketDirection::ClientToServer, name);
+    result.original.payload = std::move(data);
+    return result;
 }
 
 }

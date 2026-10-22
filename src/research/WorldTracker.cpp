@@ -40,6 +40,77 @@ std::optional<string> field_text(const PacketField* value, const std::vector<std
     return result && !input.has_remaining_data() ? std::optional<string>{*result} : std::nullopt;
 }
 
+std::expected<std::optional<WorldBlockAction>, string> block_action(const PlayPacketEvent& event, bool digging) {
+    const auto& original = event.original;
+    if (event.decode_error || original.payload.size() > 256) {
+        return std::unexpected("Block action exceeds its supported layout limit");
+    }
+    const auto decoded = decode_packet_structure({original.identifier, original.payload}, original.context);
+    if (decoded.status != StructuredDecodeStatus::Complete) {
+        return std::unexpected("Block action layout is malformed or unsupported");
+    }
+    const auto integer = [&](const string& name) -> std::optional<int64_t> {
+        const auto* item = field(decoded.fields, name);
+        return item ? item->integer : std::nullopt;
+    };
+    const auto status = digging ? integer("status") : std::optional<int64_t>{0};
+    if (!status) {
+        return std::unexpected("Block action status is unavailable");
+    }
+    if (digging && (*status < 0 || *status > 2)) {
+        return std::optional<WorldBlockAction>{};
+    }
+    const auto* location = field(decoded.fields, "location");
+    const auto face = integer(digging ? "face" : "direction");
+    const auto sequence = integer("sequence");
+    if (!location || !face || *face < 0 || *face > 5 || !sequence || *sequence < 0) {
+        return std::unexpected("Block action target, face or sequence is unavailable");
+    }
+    WorldBlockAction action;
+    action.kind = digging ? "dig" : "interact";
+    action.details = {{"face", *face}, {"actionSequence", *sequence}};
+    for (size_t axis = 0; axis < 3; ++axis) {
+        const auto* coordinate = field(location->children, string(1, "xyz"[axis]));
+        if (!coordinate || !coordinate->integer || *coordinate->integer < std::numeric_limits<int32_t>::min()
+            || *coordinate->integer > std::numeric_limits<int32_t>::max()) {
+            return std::unexpected("Block target coordinates are unavailable");
+        }
+        action.position[axis] = static_cast<int32_t>(*coordinate->integer);
+    }
+    if (digging) {
+        const string phases[]{"start", "cancel", "finish"};
+        action.phase = phases[*status];
+        action.details["status"] = *status;
+    } else {
+        const auto hand = integer("hand");
+        if (!hand || (*hand != 0 && *hand != 1)) {
+            return std::unexpected("Block interaction hand is unavailable");
+        }
+        action.details["hand"] = *hand;
+        action.details["handName"] = *hand == 0 ? "main_hand" : "off_hand";
+        action.details["hitLocation"] = nlohmann::json::array();
+        for (const auto* name : {"cursorX", "cursorY", "cursorZ"}) {
+            const auto* value = field(decoded.fields, name);
+            if (!value || !value->encoding || value->encoding->kind != "f32") {
+                return std::unexpected("Block hit location is unavailable");
+            }
+            const auto number = nlohmann::json::parse(value->value, nullptr, false);
+            if (!number.is_number() || !std::isfinite(number.get<double>())) {
+                return std::unexpected("Block hit location must be finite");
+            }
+            action.details["hitLocation"].push_back(number);
+        }
+        for (const auto* name : {"insideBlock", "worldBorderHit"}) {
+            const auto* value = field(decoded.fields, name);
+            if (!value || !value->encoding || value->encoding->kind != "bool" || !value->integer) {
+                return std::unexpected("Block interaction flags are unavailable");
+            }
+            action.details[name] = *value->integer != 0;
+        }
+    }
+    return action;
+}
+
 bool core_version(const string& version, const ProtocolDefinition& protocol) {
     return std::find(protocol.minecraft_releases.begin(), protocol.minecraft_releases.end(), version) != protocol.minecraft_releases.end();
 }
@@ -325,8 +396,13 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
 bool current_world_block_observation(const WorldSnapshot& world, const WorldBlockObservation& event, const WorldBlockChange& change) {
     if (world.session != event.session || world.protocol != event.protocol || world.protocol_generation != event.protocol_generation
         || world.world != event.world || world.loss_epoch != event.loss_epoch || world.world_name != event.dimension
-        || !world.dimension.available || !event.sequence || event.sequence < change.loaded_sequence
-        || event.sequence > world.observation_sequence || change.previous == change.current) {
+        || !world.dimension.available || !event.sequence || event.sequence > world.observation_sequence) {
+        return false;
+    }
+    if (event.action) {
+        return (event.action->kind == "interact" || event.action->kind == "dig") && event.action->details.is_object();
+    }
+    if (event.sequence < change.loaded_sequence || change.previous == change.current) {
         return false;
     }
     const auto* chunk = world.chunk(chunk_coordinate(change.position[0]), chunk_coordinate(change.position[2]));
@@ -755,11 +831,13 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         return;
     }
     const auto name = get_play_packet_name(packet.identifier, packet.context);
+    const bool action_packet = observer && packet.context.state == ProtocolState::Play && packet.context.direction == PacketDirection::ClientToServer
+        && name && (*name == "block_place" || *name == "block_dig");
     const bool relevant = packet.context.state == ProtocolState::Configuration ? definition->chunks.has_value()
         && (packet.identifier == (packet.context.direction == PacketDirection::ServerToClient ? definition->chunks->known_pack_offer : definition->chunks->known_pack_reply)
             || (packet.context.direction == PacketDirection::ServerToClient && packet.identifier == definition->chunks->registry_data))
-        : packet.context.direction == PacketDirection::ServerToClient && name && (*name == "login" || *name == "respawn" || *name == "map_chunk"
-            || *name == "unload_chunk" || *name == "block_change" || *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration");
+        : action_packet || (packet.context.direction == PacketDirection::ServerToClient && name && (*name == "login" || *name == "respawn" || *name == "map_chunk"
+            || *name == "unload_chunk" || *name == "block_change" || *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration"));
     if (!relevant) {
         return;
     }
@@ -790,7 +868,17 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     }
     WorldBlockObservation observed;
     const auto& layout = *definition->chunks;
-    if (packet.payload.size() > 2 * 1024 * 1024) {
+    if (action_packet) {
+        if (state.view.dimension.available) {
+            const auto decoded = block_action(event, *name == "block_dig");
+            if (decoded) {
+                observed.action = *decoded;
+            } else {
+                ++state.view.rejected;
+                state.view.message = decoded.error();
+            }
+        }
+    } else if (packet.payload.size() > 2 * 1024 * 1024) {
         reset(state, "World packet exceeds the 2 MiB observation limit; reconnect to restore terrain", true);
         ++state.view.rejected;
     } else if (packet.context.state == ProtocolState::Configuration) {

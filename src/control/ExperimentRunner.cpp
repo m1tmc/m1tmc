@@ -1205,7 +1205,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     std::optional<SessionSnapshot> binding;
     const bool inputs = !script->observations.empty() || std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
     if (event && (script->region.has_value() != (event->spatial.has_value() || event->block.has_value())
-        || (event->spatial && event->block) || (script->region && script->region->block_changes != event->block.has_value()))) {
+        || (event->spatial && event->block) || (script->region && script->region->block_event() != event->block.has_value()))) {
         return "The event input does not match this workflow trigger.";
     }
     if ((!script->event_input.empty()) != (event != nullptr)) {
@@ -1235,29 +1235,47 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             const auto& change = event->block->change;
             const auto world = state->read_world ? state->read_world(session) : nullptr;
             const auto& region = *script->region;
-            if (!world || !current_world_block_observation(*world, observed, change) || observed.session != binding->identity
+            const auto& position = observed.action ? observed.action->position : change.position;
+            const bool kind_matches = region.block_changes ? !observed.action : observed.action && observed.action->kind == region.block_action;
+            if (!kind_matches || !world || !current_world_block_observation(*world, observed, change) || observed.session != binding->identity
                 || observed.protocol_generation != binding->protocol_generation || observed.protocol != protocol_version
-                || observed.dimension != region.dimension || !region.contains({static_cast<double>(change.position[0]), static_cast<double>(change.position[1]), static_cast<double>(change.position[2])})) {
+                || observed.dimension != region.dimension || !region.contains({static_cast<double>(position[0]), static_cast<double>(position[1]), static_cast<double>(position[2])})) {
                 event->state->invalidate();
-                return "Block event is stale or lacks a confirmed observed transition in the selected region.";
+                return "Block event is stale or does not match the observed target and event type.";
             }
-            const auto& mapping = observed.mapping;
-            const auto state_value = [&](std::uint16_t id) {
-                nlohmann::json value = {{"id", id}};
-                if (const auto* identity = mapping ? mapping->find(observed.protocol, id, observed.release) : nullptr) {
-                    value["name"] = identity->name;
-                    value["properties"] = identity->properties;
-                }
-                return value;
-            };
-            packet = {{"event", "block_change"}, {"position", change.position}, {"dimension", observed.dimension},
-                {"previousState", state_value(change.previous)}, {"newState", state_value(change.current)},
-                {"region", experiment_region_value(region)}, {"sequence", to_string(observed.sequence)},
-                {"elapsedUs", to_string(observed.elapsed_us)}, {"timestampUnixUs", to_string(observed.timestamp_unix_us)},
+            packet = {{"position", position}, {"dimension", observed.dimension}, {"region", experiment_region_value(region)},
+                {"sequence", to_string(observed.sequence)}, {"elapsedUs", to_string(observed.elapsed_us)}, {"timestampUnixUs", to_string(observed.timestamp_unix_us)},
                 {"session", observed.session}, {"protocolVersion", observed.protocol}, {"protocolGeneration", to_string(observed.protocol_generation)},
-                {"world", to_string(observed.world)}, {"chunkLifetime", to_string(change.loaded_sequence)},
-                {"observation", {{"packetId", observed.packet_id}, {"packet", observed.packet_name}, {"direction", "s2c"}}},
-                {"source", "observed block state transition"}};
+                {"world", to_string(observed.world)}, {"observation", {{"packetId", observed.packet_id}, {"packet", observed.packet_name}, {"state", "play"}}}};
+            if (observed.action) {
+                const auto& action = *observed.action;
+                packet["event"] = "block_" + action.kind;
+                packet["action"] = action.kind;
+                if (!action.phase.empty()) {
+                    packet["phase"] = action.phase;
+                }
+                packet["details"] = action.details;
+                packet["origin"] = "observed_client";
+                packet["outcome"] = "unconfirmed client attempt";
+                packet["observation"]["direction"] = "c2s";
+                packet["source"] = "observed client block action";
+            } else {
+                const auto& mapping = observed.mapping;
+                const auto state_value = [&](std::uint16_t id) {
+                    nlohmann::json value = {{"id", id}};
+                    if (const auto* identity = mapping ? mapping->find(observed.protocol, id, observed.release) : nullptr) {
+                        value["name"] = identity->name;
+                        value["properties"] = identity->properties;
+                    }
+                    return value;
+                };
+                packet["event"] = "block_change";
+                packet["previousState"] = state_value(change.previous);
+                packet["newState"] = state_value(change.current);
+                packet["chunkLifetime"] = to_string(change.loaded_sequence);
+                packet["observation"]["direction"] = "s2c";
+                packet["source"] = "observed block state transition";
+            }
         } else if (event->spatial) {
             const auto& observed = *event->spatial;
             const auto entity = state->read_entity ? state->read_entity(session, observed.entity.id) : std::nullopt;

@@ -91,6 +91,68 @@ vector<byte> respawn(const nlohmann::json& source, int dimension, const std::str
     return result;
 }
 
+void check_client_block_actions(int protocol) {
+    const auto source = fixture(protocol);
+    vector<m1tmc::WorldBlockObservation> observations;
+    WorldTracker tracker({}, [&](auto value) { observations.push_back(std::move(value)); });
+    auto input = m1tmc::test::world::block_action(protocol, "block_place", 1, {-48, 64, 80});
+    tracker.record(input);
+    require(!observations.back().action, "An action without an observed dimension must not become a spatial event.");
+    seed(tracker, source);
+    const auto world = tracker.snapshot("world-connection")->world;
+    input.sequence = 3;
+    const auto bytes = input.original.payload;
+    tracker.record(input);
+    const auto interaction = observations.back();
+    require(interaction.action && interaction.action->kind == "interact" && interaction.action->position == m1tmc::WorldBlockPosition{-48, 64, 80}
+        && interaction.action->details.at("hand") == 1 && interaction.action->details.at("face") == 1
+        && interaction.action->details.at("hitLocation") == nlohmann::json::array({0.25, 0.5, 0.75})
+        && interaction.action->details.at("insideBlock") == false && interaction.action->details.at("worldBorderHit") == true,
+        "The registered decoder must provide the actual targeted position, hand, face, hit and flag values.");
+    require(interaction.changes.empty() && input.original.payload == bytes && tracker.snapshot("world-connection")->chunks.empty()
+        && m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), interaction, {}),
+        "A client attempt must preserve input bytes and require only an observed world, without inventing terrain or a state change.");
+    std::uint64_t sequence = 3;
+    for (int status = 0; status <= 6; ++status) {
+        tracker.record(m1tmc::test::world::block_action(protocol, "block_dig", ++sequence, {-48, -5, 80}, status));
+        require(observations.back().action.has_value() == (status <= 2), "Drop, release-use and hand-swap actions must never be classified as digging.");
+        if (status <= 2) {
+            const std::string phase[]{"start", "cancel", "finish"};
+            require(observations.back().action->phase == phase[status] && observations.back().action->position[1] == -5,
+                "Digging phases and negative vertical targets must be preserved exactly.");
+        }
+    }
+    for (const auto size : {std::size_t{0}, std::size_t{5}, bytes.size() - 1, bytes.size() + 1, std::size_t{257}}) {
+        input.sequence = ++sequence;
+        input.original.payload = bytes;
+        input.original.payload.resize(size);
+        tracker.record(input);
+        require(!observations.back().action && tracker.snapshot("world-connection")->world == world,
+            "Malformed action layouts must not execute or destroy otherwise trustworthy world observations.");
+    }
+    input.original.payload = bytes;
+    input.original.payload[9] = std::byte{6};
+    input.sequence = ++sequence;
+    tracker.record(input);
+    require(!observations.back().action, "Invalid target faces must not be normalized into fabricated directions.");
+    input.original.payload = bytes;
+    input.original.payload[10] = std::byte{0x7f};
+    input.original.payload[11] = std::byte{0x80};
+    input.original.payload[12] = std::byte{0};
+    input.original.payload[13] = std::byte{0};
+    input.sequence = ++sequence;
+    tracker.record(input);
+    require(!observations.back().action, "Nonfinite hit coordinates must not enter typed Workflow values.");
+    auto use = input;
+    use.original.identifier = m1tmc::test::play_packet_identifier(protocol, m1tmc::PacketDirection::ClientToServer, "use_item");
+    const auto count = observations.size();
+    tracker.record(use);
+    require(observations.size() == count, "Use Item without a block target must remain outside block-interaction observation.");
+    tracker.record_loss();
+    require(!m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), interaction, {}),
+        "Owned client actions must not survive lost observation continuity.");
+}
+
 void check_block_observations(int protocol) {
     const auto source = fixture(protocol);
     vector<m1tmc::WorldBlockObservation> observations;
@@ -900,6 +962,9 @@ void check_block_identification_and_search() {
 
 int main() {
     try {
+        for (int protocol : {769, 770, 771, 772}) {
+            check_client_block_actions(protocol);
+        }
         check_block_observations(769);
         check_block_observations(772);
         check_regions();

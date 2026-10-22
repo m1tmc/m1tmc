@@ -5,6 +5,7 @@
 #include "protocol/BlockState.hpp"
 
 #include <array>
+#include <nlohmann/json.hpp>
 #include <stop_token>
 
 #include <atomic>
@@ -106,6 +107,13 @@ struct WorldBlockChange {
     std::uint64_t loaded_sequence = 0;
 };
 
+struct WorldBlockAction {
+    WorldBlockPosition position{};
+    std::string kind;
+    std::string phase;
+    nlohmann::json details;
+};
+
 struct WorldBlockObservation {
     std::string session;
     std::int32_t protocol = 0;
@@ -121,6 +129,7 @@ struct WorldBlockObservation {
     std::string packet_name;
     std::vector<WorldBlockChange> changes;
     std::shared_ptr<const BlockStateMapping> mapping;
+    std::optional<WorldBlockAction> action;
 };
 
 bool current_world_block_observation(const WorldSnapshot& world, const WorldBlockObservation& event, const WorldBlockChange& change);

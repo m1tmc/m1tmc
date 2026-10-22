@@ -30,7 +30,7 @@ bool ExperimentRegion::contains(const std::array<double, 3>& position) const {
 
 nlohmann::json experiment_region_value(const ExperimentRegion& region) {
     return {{"minimum", region.minimum}, {"maximum", region.maximum}, {"dimension", region.dimension},
-        {"event", region.block_changes ? "block_change" : region.entering ? "enter" : "leave"}, {"localPlayer", region.local_player}};
+        {"event", region.block_changes ? "block_change" : !region.block_action.empty() ? "block_" + region.block_action : region.entering ? "enter" : "leave"}, {"localPlayer", region.local_player}};
 }
 
 std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value) {
@@ -42,9 +42,10 @@ std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohm
     ExperimentRegion region;
     region.dimension = value["dimension"].get<std::string>();
     if (region.dimension.empty() || region.dimension.size() > 512 || std::any_of(region.dimension.begin(), region.dimension.end(), [](unsigned char ch) { return ch < 32 || ch == 127; })
-        || (value["event"] != "enter" && value["event"] != "leave" && value["event"] != "block_change")) {
+        || (value["event"] != "enter" && value["event"] != "leave" && value["event"] != "block_change" && value["event"] != "block_interact" && value["event"] != "block_dig")) {
         return std::unexpected("Choose an observed dimension and an event.");
     }
+    region.block_action = value["event"] == "block_interact" ? "interact" : value["event"] == "block_dig" ? "dig" : "";
     region.block_changes = value["event"] == "block_change";
     region.entering = value["event"] == "enter";
     region.local_player = value["localPlayer"].get<bool>();
@@ -62,9 +63,9 @@ std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohm
             return std::unexpected("Region minimum must be below its exclusive maximum, within block coordinate bounds.");
         }
     }
-    if (region.block_changes && (region.local_player || std::any_of(region.minimum.begin(), region.minimum.end(), [](double v) { return std::floor(v) != v; })
+    if (region.block_event() && (region.local_player || std::any_of(region.minimum.begin(), region.minimum.end(), [](double v) { return std::floor(v) != v; })
         || std::any_of(region.maximum.begin(), region.maximum.end(), [](double v) { return std::floor(v) != v; }))) {
-        return std::unexpected("Block changes require whole block bounds and no entity filter.");
+        return std::unexpected("Block events require whole block bounds and no entity filter.");
     }
     return region;
 }

@@ -82,6 +82,8 @@ struct ExperimentRegion {
     bool entering = true;
     bool local_player = false;
     bool block_changes = false;
+    std::string block_action = {};
+    bool block_event() const { return block_changes || !block_action.empty(); }
     bool operator==(const ExperimentRegion&) const = default;
     bool contains(const std::array<double, 3>& position) const;
 };
