@@ -41,7 +41,7 @@ std::optional<string> field_text(const PacketField* value, const std::vector<std
 }
 
 bool core_version(const string& version, const ProtocolDefinition& protocol) {
-    return version == protocol.chunks->core_version || version == protocol.chunks->alternate_core_version;
+    return std::find(protocol.minecraft_releases.begin(), protocol.minecraft_releases.end(), version) != protocol.minecraft_releases.end();
 }
 
 std::optional<std::pair<int32_t, int32_t>> horizontal(std::span<const std::byte> bytes) {
@@ -80,6 +80,108 @@ std::optional<uint16_t> WorldSnapshot::block(int32_t x, int32_t y, int32_t z) co
     }
     const auto offset = static_cast<size_t>(y - value->min_y) * 256 + (z - value->z * 16) * 16 + (x - value->x * 16);
     return offset < value->blocks.size() ? std::optional<uint16_t>{value->blocks[offset]} : std::nullopt;
+}
+
+bool same_world_source(const WorldSnapshot& left, const WorldSnapshot& right) {
+    return left.session == right.session && left.protocol == right.protocol && left.release == right.release && left.world == right.world
+        && left.protocol_generation == right.protocol_generation && left.loss_epoch == right.loss_epoch && left.dimension_sequence == right.dimension_sequence
+        && left.world_name == right.world_name && left.dimension.name == right.dimension.name
+        && left.dimension.min_y == right.dimension.min_y && left.dimension.height == right.dimension.height;
+}
+
+bool same_world_blocks(const WorldSnapshot& left, const WorldSnapshot& right) {
+    if (!same_world_source(left, right) || left.chunks.size() != right.chunks.size()) {
+        return false;
+    }
+    for (size_t index = 0; index < left.chunks.size(); ++index) {
+        const auto& a = *left.chunks[index];
+        const auto& b = *right.chunks[index];
+        if (a.x != b.x || a.z != b.z || a.sequence != b.sequence || a.loaded_sequence != b.loaded_sequence || a.status != b.status) {
+            return false;
+        }
+    }
+    return true;
+}
+
+WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, shared_ptr<const BlockStateMapping> mapping,
+    const WorldBlockQuery& query, shared_ptr<const WorldBlockSearch> previous, std::stop_token stop) {
+    WorldBlockSearch result{std::move(source), std::move(mapping), query, {}, 0, false};
+    result.cancelled = stop.stop_requested();
+    if (!result.source || result.cancelled) {
+        return result;
+    }
+    const auto* protocol = get_protocol_definition(result.source->protocol);
+    if (!protocol || !protocol->chunks) {
+        return result;
+    }
+    const auto& layout = *protocol->chunks;
+    std::vector<bool> accepted(static_cast<size_t>(layout.maximum_state) + 1, false);
+    const auto* identities = result.mapping ? result.mapping->states(result.source->protocol, result.source->release) : nullptr;
+    for (size_t state = 0; state < accepted.size(); ++state) {
+        if ((state & 255) == 0 && stop.stop_requested()) {
+            result.cancelled = true;
+            return result;
+        }
+        const auto* identity = identities && state < identities->size() ? &(*identities)[state] : nullptr;
+        bool match = !query.state || state == *query.state;
+        if (!query.name.empty()) {
+            match = match && identity && identity->name.find(query.name) != string::npos;
+        }
+        for (const auto& [name, value] : query.properties) {
+            match = match && identity && identity->properties.contains(name) && identity->properties.at(name) == value;
+        }
+        accepted[state] = match && !world_air(static_cast<uint16_t>(state), layout);
+    }
+    std::map<std::pair<int32_t, int32_t>, shared_ptr<const WorldChunkMatches>> reusable;
+    if (previous && previous->source && previous->mapping == result.mapping && previous->query == query && same_world_source(*previous->source, *result.source)) {
+        for (const auto& chunk : previous->chunks) {
+            reusable.emplace(std::pair{chunk->x, chunk->z}, chunk);
+        }
+    }
+    for (const auto& chunk : result.source->chunks) {
+        if (stop.stop_requested()) {
+            result.cancelled = true;
+            break;
+        }
+        if (chunk->status != WorldChunkStatus::Decoded || chunk->height <= 0 || chunk->blocks.size() != static_cast<size_t>(chunk->height) * 256) {
+            continue;
+        }
+        if (query.position && (chunk_coordinate((*query.position)[0]) != chunk->x || chunk_coordinate((*query.position)[2]) != chunk->z)) {
+            continue;
+        }
+        const auto cached = reusable.find({chunk->x, chunk->z});
+        if (cached != reusable.end() && cached->second->sequence == chunk->sequence && cached->second->loaded_sequence == chunk->loaded_sequence) {
+            result.chunks.push_back(cached->second);
+            continue;
+        }
+        auto matches = make_shared<WorldChunkMatches>(WorldChunkMatches{chunk->x, chunk->z, chunk->sequence, chunk->loaded_sequence, 0, {}});
+        size_t first = 0;
+        size_t last = chunk->blocks.size();
+        if (query.position) {
+            const auto& position = *query.position;
+            if (position[1] < chunk->min_y || position[1] >= chunk->min_y + chunk->height) {
+                continue;
+            }
+            first = static_cast<size_t>(position[1] - chunk->min_y) * 256 + (position[2] - chunk->z * 16) * 16 + (position[0] - chunk->x * 16);
+            last = first + 1;
+        }
+        for (size_t index = first; index < last; ++index) {
+            if ((index & 4095) == 0 && stop.stop_requested()) {
+                result.cancelled = true;
+                return result;
+            }
+            ++result.scanned;
+            const auto state = chunk->blocks[index];
+            if (state < accepted.size() && accepted[state]) {
+                ++matches->count;
+                if (matches->positions.size() < 256) {
+                    matches->positions.push_back({chunk->x * 16 + static_cast<int32_t>(index % 16), chunk->min_y + static_cast<int32_t>(index / 256), chunk->z * 16 + static_cast<int32_t>(index / 16 % 16)});
+                }
+            }
+        }
+        result.chunks.push_back(std::move(matches));
+    }
+    return result;
 }
 
 WorldTracker::WorldTracker(WorldTrackerLimits configured) : limits(configured) {
@@ -130,6 +232,7 @@ void WorldTracker::reset(State& state, const string& message, bool registry) {
     state.view.message = message;
     ++state.view.world;
     if (registry) {
+        state.view.release.clear();
         state.dimensions.clear();
         state.offered_core.clear();
         state.known_core = false;
@@ -171,6 +274,7 @@ void WorldTracker::configure(State& state, const PlayPacketEvent& event, const P
         }
         bool accepted = false;
         std::set<string> offered;
+        std::set<string> server_releases;
         for (int32_t index = 0; index < *count; ++index) {
             const auto space = reader.read_string(256);
             const auto name = reader.read_string(256);
@@ -180,15 +284,24 @@ void WorldTracker::configure(State& state, const PlayPacketEvent& event, const P
                 ++state.view.rejected;
                 return;
             }
-            if (*space == "minecraft" && *name == "core" && core_version(*version, protocol)) {
-                offered.insert(*version);
-                accepted = accepted || state.offered_core.contains(*version);
+            if (*space == "minecraft" && *name == "core") {
+                if (version->empty()) {
+                    reset(state, "Missing Minecraft core release", true);
+                    ++state.view.rejected;
+                    return;
+                }
+                server_releases.insert(*version);
+                if (core_version(*version, protocol)) {
+                    offered.insert(*version);
+                    accepted = accepted || state.offered_core.contains(*version);
+                }
             }
         }
-        if (reader.has_remaining_data()) {
-            reset(state, "Trailing known-pack negotiation data", true);
+        if (reader.has_remaining_data() || server_releases.size() > 1) {
+            reset(state, "Invalid or ambiguous known-pack negotiation", true);
             ++state.view.rejected;
         } else if (from_server) {
+            state.view.release = server_releases.empty() ? string{} : *server_releases.begin();
             state.offered_core = std::move(offered);
             state.known_core = false;
         } else {

@@ -64,6 +64,10 @@ configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/Pr
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json" M1TMC_ENTITY_TYPES)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json")
 configure_file("src/protocol/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/BlockStates.json.gz")
+string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_STATES "${M1TMC_BLOCK_STATES}")
+configure_file("src/protocol/BlockStateData.hpp.in" "generated/BlockStateData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
     src/codec/Hex.cpp
@@ -73,6 +77,7 @@ add_library(m1tmc_core STATIC
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
+    src/protocol/BlockState.cpp
     src/protocol/ChunkPacketDecoder.cpp
     src/protocol/CustomPayloadSchemas.cpp
     src/protocol/EntityType.cpp

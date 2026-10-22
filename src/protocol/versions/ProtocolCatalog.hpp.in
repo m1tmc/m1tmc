@@ -6689,6 +6689,17 @@ inline constexpr std::array<std::string_view, 141> CLIENTBOUND_775{
     "show_dialog",
 };
 
+inline constexpr std::string_view RELEASES_766[] = {"1.20.5", "1.20.6"};
+inline constexpr std::string_view RELEASES_767[] = {"1.21", "1.21.1"};
+inline constexpr std::string_view RELEASES_768[] = {"1.21.2", "1.21.3"};
+inline constexpr std::string_view RELEASES_769[] = {"1.21.4"};
+inline constexpr std::string_view RELEASES_770[] = {"1.21.5"};
+inline constexpr std::string_view RELEASES_771[] = {"1.21.6"};
+inline constexpr std::string_view RELEASES_772[] = {"1.21.7", "1.21.8"};
+inline constexpr std::string_view RELEASES_773[] = {"1.21.9", "1.21.10"};
+inline constexpr std::string_view RELEASES_774[] = {"1.21.11"};
+inline constexpr std::string_view RELEASES_775[] = {"26.1", "26.1.1", "26.1.2"};
+
 inline constexpr std::array DEFINITIONS{
     ProtocolDefinition{
         .version = 5,
@@ -7867,6 +7878,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .minecraft_releases = RELEASES_766,
     },
     ProtocolDefinition{
         .version = 767,
@@ -7898,6 +7910,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .minecraft_releases = RELEASES_767,
     },
     ProtocolDefinition{
         .version = 768,
@@ -7929,6 +7942,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .minecraft_releases = RELEASES_768,
     },
     ProtocolDefinition{
         .version = 769,
@@ -7960,7 +7974,8 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
-        .chunks = ChunkPacketLayout{true, true, 7, 27865, 13971, 13972, 14, 7, "1.21.4", {}},
+        .chunks = ChunkPacketLayout{true, true, 7, 27865, 13971, 13972, 14, 7},
+        .minecraft_releases = RELEASES_769,
     },
     ProtocolDefinition{
         .version = 770,
@@ -7992,6 +8007,8 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{false, false, 7, 27913, 13981, 13982, 14, 7},
+        .minecraft_releases = RELEASES_770,
     },
     ProtocolDefinition{
         .version = 771,
@@ -8023,6 +8040,8 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7},
+        .minecraft_releases = RELEASES_771,
     },
     ProtocolDefinition{
         .version = 772,
@@ -8054,7 +8073,8 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
-        .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7, "1.21.7", "1.21.8"},
+        .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7},
+        .minecraft_releases = RELEASES_772,
     },
     ProtocolDefinition{
         .version = 773,
@@ -8086,6 +8106,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .minecraft_releases = RELEASES_773,
     },
     ProtocolDefinition{
         .version = 774,
@@ -8117,6 +8138,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .minecraft_releases = RELEASES_774,
     },
     ProtocolDefinition{
         .version = 775,
@@ -8148,6 +8170,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .minecraft_releases = RELEASES_775,
     },
 };
 

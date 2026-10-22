@@ -14,6 +14,30 @@
 
 namespace m1tmc::test::world {
 
+inline nlohmann::json synthetic_block_reports() {
+    nlohmann::json tables = nlohmann::json::array();
+    nlohmann::json releases = nlohmann::json::array();
+    for (const auto& definition : supported_protocols()) {
+        if (!definition.chunks) {
+            continue;
+        }
+        nlohmann::json states = nlohmann::json::array();
+        for (int state = 0; state <= definition.chunks->maximum_state; ++state) {
+            states.push_back({"minecraft:fixture_unknown", nlohmann::json::object()});
+        }
+        states[0] = {"minecraft:air", nlohmann::json::object()};
+        states[1] = {"minecraft:stone", nlohmann::json::object()};
+        states[9] = {definition.version == 769 ? "minecraft:diamond_ore" : "minecraft:oak_door", {{"open", "false"}, {"facing", "north"}}};
+        states[10] = {"minecraft:oak_door", {{"open", "true"}, {"facing", "south"}}};
+        const auto table = tables.size();
+        tables.push_back(std::move(states));
+        for (const auto release : definition.minecraft_releases) {
+            releases.push_back({{"release", release}, {"protocol", definition.version}, {"table", table}});
+        }
+    }
+    return {{"format", 2}, {"tables", std::move(tables)}, {"releases", std::move(releases)}};
+}
+
 inline nlohmann::json fixture(int protocol) {
     const auto path = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "world" / (std::to_string(protocol) + ".json.gz");
     auto* file = gzopen(path.string().c_str(), "rb");

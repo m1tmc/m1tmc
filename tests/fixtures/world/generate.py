@@ -72,8 +72,11 @@ def container(values, bits, palette, prefixed):
     return output + (varint(len(data) // 8) if prefixed else b'') + data
 
 
+FORMATS = {769: (True, 13971, 13972), 770: (False, 13981, 13982), 771: (False, 14013, 14014), 772: (False, 14013, 14014)}
+
+
 def sample(protocol, x, y, z):
-    air = 13972 if protocol == 769 else 14014
+    air = FORMATS[protocol][2]
     if y < -48:
         return 1
     if y < -32:
@@ -91,11 +94,11 @@ def sample(protocol, x, y, z):
 
 
 def make_fixture(protocol):
-    prefixed = protocol == 769
+    prefixed, void_air, cave_air = FORMATS[protocol]
     sections = bytearray()
     non_air = 0
     heights = []
-    air_states = {0, 13971, 13972} if prefixed else {0, 14013, 14014}
+    air_states = {0, void_air, cave_air}
     for base in range(-64, 320, 16):
         values = [sample(protocol, x, y, z) for y in range(base, base + 16) for z in range(16) for x in range(16)]
         count = sum(value not in air_states for value in values)
@@ -144,5 +147,5 @@ def make_fixture(protocol):
     print(protocol, len(chunk), len(encoded), output.stat().st_size)
 
 
-for protocol in [769, 772]:
+for protocol in FORMATS:
     make_fixture(protocol)

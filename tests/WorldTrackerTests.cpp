@@ -11,6 +11,8 @@
 
 #include <chrono>
 #include <iostream>
+#include <future>
+#include <thread>
 
 namespace {
 
@@ -453,7 +455,7 @@ void check_mesh_updates_and_pressure() {
 }
 
 void check_known_packs_and_bounds() {
-    for (int protocol : {769, 772}) {
+    for (int protocol : {769, 770, 771, 772}) {
         const auto source = fixture(protocol);
         const auto definition = m1tmc::get_protocol_definition(protocol);
         vector<byte> omitted;
@@ -470,7 +472,7 @@ void check_known_packs_and_bounds() {
         integer(packs, 1);
         text(packs, "minecraft");
         text(packs, "core");
-        text(packs, std::string(definition->chunks->core_version));
+        text(packs, std::string(definition->minecraft_releases.front()));
         auto offer = registry(protocol, packs);
         offer.original.identifier = definition->chunks->known_pack_offer;
         known.record(offer);
@@ -481,6 +483,27 @@ void check_known_packs_and_bounds() {
         known.record(event(protocol, "login", 2, payload(source, "login")));
         require(known.snapshot("world-connection")->dimension.available && !known.snapshot("world-connection")->dimension.transmitted,
             "An exact observed built-in pack agreement may resolve omitted vanilla bounds with explicit provenance.");
+        require(known.snapshot("world-connection")->release == definition->minecraft_releases.front(),
+            "The actual server core release must survive registry and Play transitions.");
+        WorldTracker unrecognized;
+        vector<byte> unknown_packs;
+        integer(unknown_packs, 1);
+        text(unknown_packs, "minecraft");
+        text(unknown_packs, "core");
+        text(unknown_packs, "1.21.unknown");
+        auto unknown_offer = registry(protocol, unknown_packs);
+        unknown_offer.original.identifier = definition->chunks->known_pack_offer;
+        unrecognized.record(unknown_offer);
+        unrecognized.record(registry(protocol, payload(source, "registry")));
+        unrecognized.record(event(protocol, "login", 2, payload(source, "login")));
+        unrecognized.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+        const auto unidentified = unrecognized.snapshot("world-connection");
+        require(unidentified->dimension.available && unidentified->release == "1.21.unknown" && !unidentified->chunks.empty()
+            && !m1tmc::builtin_block_states()->states(protocol, unidentified->release),
+            "An unrecognized observed release must retain numeric terrain without borrowing protocol-only names.");
+        unrecognized.record(event(protocol, "start_configuration", 4, {}));
+        require(unrecognized.snapshot("world-connection")->release.empty() && unrecognized.snapshot("world-connection")->chunks.empty(),
+            "Configuration restart must invalidate the prior release and terrain together.");
         auto invalid_registry = payload(source, "registry");
         const vector<byte> height_name{byte{3}, byte{0}, byte{6}, byte{'h'}, byte{'e'}, byte{'i'}, byte{'g'}, byte{'h'}, byte{'t'}};
         const auto height = std::search(invalid_registry.begin(), invalid_registry.end(), height_name.begin(), height_name.end());
@@ -512,12 +535,242 @@ void check_known_packs_and_bounds() {
     require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos, "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
 }
 
+void check_live_block_search(int protocol) {
+    const auto source = fixture(protocol);
+    WorldTracker tracker;
+    const auto* definition = m1tmc::get_protocol_definition(protocol);
+    vector<byte> packs;
+    integer(packs, 1);
+    text(packs, "minecraft");
+    text(packs, "core");
+    text(packs, std::string(definition->minecraft_releases.front()));
+    auto offer = registry(protocol, packs);
+    offer.original.identifier = definition->chunks->known_pack_offer;
+    tracker.record(offer);
+    seed(tracker, source);
+    tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+    const auto mapping = m1tmc::builtin_block_states();
+    m1tmc::WorldBlockQuery query;
+    query.name = "diamond_ore";
+    auto result = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query);
+    require(result.chunks.size() == 1 && result.chunks[0]->count == 0, "Initial packet fixture must contain no ore matches.");
+    const int ore = protocol == 769 ? 4329 : 4338;
+    tracker.record(event(protocol, "block_change", 4, update(-44, 80, 88, ore)));
+    result = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query, std::make_shared<const m1tmc::WorldBlockSearch>(result));
+    require(result.chunks[0]->count == 1 && result.chunks[0]->positions.front() == m1tmc::WorldBlockPosition{-44, 80, 88},
+        "An actual block-change packet must add a version-correct name result.");
+    tracker.record(event(protocol, "map_chunk", 5, column(payload(source, "chunk"), -2, 5)));
+    tracker.record(event(protocol, "block_change", 6, update(-28, 80, 88, ore)));
+    result = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query, std::make_shared<const m1tmc::WorldBlockSearch>(result));
+    require(result.chunks.size() == 2 && result.chunks[0]->count == 1 && result.chunks[1]->count == 1,
+        "Newly arriving chunk and block packets must extend the active search.");
+    unload(tracker, protocol, -3, 5);
+    result = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query, std::make_shared<const m1tmc::WorldBlockSearch>(result));
+    require(result.chunks.size() == 1 && result.chunks[0]->count == 1 && result.scanned == 0,
+        "Server unloads must remove matches while reusing unchanged observed columns.");
+    const auto* states = mapping->states(protocol);
+    const auto door = std::find_if(states->begin(), states->end(), [](const auto& state) {
+        return state.name == "minecraft:oak_door" && state.properties.at("open") == "true";
+    });
+    require(door != states->end(), "Every supported release must contain verified door properties.");
+    tracker.record(event(protocol, "block_change", 10001, update(-28, 80, 88, static_cast<int>(door - states->begin()))));
+    query.name = "minecraft:oak_door";
+    query.properties = {{"open", "true"}};
+    result = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query);
+    require(result.chunks[0]->count == 1, "Door changes must be searchable by their exact observed properties.");
+    tracker.record(event(protocol, "block_change", 10002, update(-28, 80, 88, 0)));
+    result = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query, std::make_shared<const m1tmc::WorldBlockSearch>(result));
+    require(result.chunks[0]->count == 0, "Breaking a block must remove its named search result.");
+}
+
+void check_block_identification_and_search() {
+    using m1tmc::BlockStateMapping;
+    using m1tmc::WorldBlockQuery;
+    using m1tmc::WorldBlockSearch;
+    using m1tmc::WorldChunk;
+    using m1tmc::WorldSnapshot;
+    const auto bundled = m1tmc::builtin_block_states();
+    require(bundled && bundled == m1tmc::builtin_block_states(), "The verified catalog must be available offline and shared without repeated expansion.");
+    require(bundled->states(769)->size() == 27866 && bundled->states(770)->size() == 27914
+        && bundled->states(771)->size() == 27946 && bundled->states(772)->size() == 27946,
+        "Bundled mappings must cover every state of all verified terrain protocols.");
+    require(bundled->find(769, 4329)->name == "minecraft:diamond_ore" && bundled->find(772, 4338)->name == "minecraft:diamond_ore"
+        && bundled->find(769, 3009)->name == "minecraft:chest" && bundled->find(772, 3018)->name == "minecraft:chest", "Block names must resolve using actual per-version IDs.");
+    require(bundled->find(769, 4688)->name == "minecraft:oak_door" && bundled->find(769, 4688)->properties.at("open") == "false"
+        && bundled->find(772, 4697)->properties.at("open") == "false", "Actual door states must preserve named properties.");
+    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(773, 4338) && !bundled->find(772, 65535),
+        "Unsupported protocols and state IDs must never borrow another release's mapping.");
+    auto reports = m1tmc::test::world::synthetic_block_reports();
+    const auto decoded = m1tmc::decode_block_state_reports(reports.dump());
+    require(decoded.has_value(), "Complete local synthetic reports must import without assuming release equivalence.");
+    const auto mapping = std::make_shared<const BlockStateMapping>(*decoded);
+    require(mapping->find(769, 9)->name == "minecraft:diamond_ore" && mapping->find(772, 9)->name == "minecraft:oak_door"
+        && mapping->find(772, 9)->properties.at("open") == "false", "Equal numeric IDs must retain their exact protocol-specific names and properties.");
+    require(!mapping->find(773, 9) && !mapping->find(769, 65535), "Missing protocols and invalid state IDs must have no fallback.");
+    require(reports["releases"].size() > 3 && bundled->releases.size() == 5,
+        "The catalog must load additional releases without a fixed report count.");
+    const auto shared = reports["releases"].back()["table"].get<std::size_t>();
+    auto different = reports["tables"][shared];
+    different[9][0] = "minecraft:different";
+    reports["releases"].back()["table"] = reports["tables"].size();
+    reports["tables"].push_back(std::move(different));
+    auto divergent = m1tmc::decode_block_state_reports(reports.dump());
+    require(divergent && !divergent->find(772, 9) && divergent->find(772, 9, "1.21.7")->name == "minecraft:oak_door"
+        && divergent->find(772, 9, "1.21.8")->name == "minecraft:different",
+        "Different mappings sharing a protocol require the exact observed release.");
+    reports["releases"].erase(reports["releases"].size() - 1);
+    const auto missing = m1tmc::decode_block_state_reports(reports.dump());
+    require(missing && !missing->find(772, 9) && missing->find(772, 9, "1.21.7") && !missing->find(772, 9, "1.21.8"),
+        "A missing release must not invalidate known mappings or borrow another release's table.");
+    require(!bundled->find(772, 9, "1.21.99") && !bundled->find(769, 9, "1.21.8"),
+        "An explicit unknown or incompatible release must never fall back to protocol-only lookup.");
+    require(bundled->states(771, "1.21.6") == bundled->states(772, "1.21.7")
+        && bundled->states(772, "1.21.7") == bundled->states(772, "1.21.8"),
+        "Verified equal release mappings must share a single immutable runtime table.");
+    auto metadata_only = reports;
+    metadata_only["releases"].push_back({{"release", "1.21.9"}, {"protocol", 773}, {"table", 0}});
+    const auto separate = m1tmc::decode_block_state_reports(metadata_only.dump());
+    require(separate && separate->find(773, 9, "1.21.9") && !separate->find(773, 9) && !m1tmc::get_protocol_definition(773)->chunks,
+        "Release metadata must remain independent of verified terrain support and incomplete shared-protocol coverage.");
+    reports["releases"][0]["release"] = "1.21.99";
+    require(!m1tmc::decode_block_state_reports(reports.dump()), "Unregistered release identities must be rejected.");
+    reports = m1tmc::test::world::synthetic_block_reports();
+    reports["releases"][0]["table"] = -1;
+    require(!m1tmc::decode_block_state_reports(reports.dump()), "Invalid table references must be rejected.");
+    reports["releases"][0]["table"] = 0;
+    auto duplicate = reports;
+    duplicate["releases"].push_back(duplicate["releases"][0]);
+    require(!m1tmc::decode_block_state_reports(duplicate.dump()), "Duplicate release definitions must be rejected.");
+    auto malformed = reports;
+    malformed["tables"][0][9][1]["open"] = 1;
+    require(!m1tmc::decode_block_state_reports(malformed.dump()), "Non-text state properties must fail without partial publication.");
+    require(!m1tmc::decode_block_state_reports(std::string(32 * 1024 * 1024 + 1, ' ')), "Catalog input must obey its byte bound.");
+    reports["tables"][0].erase(3);
+    require(!m1tmc::decode_block_state_reports(reports.dump()) && !m1tmc::decode_block_state_reports("{}"), "Incomplete or malformed tables must fail atomically.");
+
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->session = "observed-source";
+    snapshot->protocol = 769;
+    snapshot->world = 3;
+    snapshot->world_name = "minecraft:overworld";
+    snapshot->dimension = {"minecraft:overworld", -64, 384, true};
+    auto left = std::make_shared<WorldChunk>();
+    left->x = -1;
+    left->z = -1;
+    left->min_y = -64;
+    left->height = 384;
+    left->status = WorldChunkStatus::Decoded;
+    left->sequence = 20;
+    left->loaded_sequence = 19;
+    left->blocks.resize(384 * 256, 0);
+    left->blocks[255] = 9;
+    left->blocks[256 + 255] = 10;
+    auto right = std::make_shared<WorldChunk>(*left);
+    right->x = 0;
+    right->blocks[240] = 9;
+    snapshot->chunks = {left, right};
+    WorldBlockQuery query;
+    query.name = "diamond_ore";
+    auto result = m1tmc::search_world_blocks(snapshot, mapping, query);
+    require(result.chunks.size() == 2 && result.chunks[0]->count == 1 && result.chunks[1]->count == 2
+        && result.chunks[0]->positions.front() == m1tmc::WorldBlockPosition{-1, -64, -1}, "Name search must include underground blocks and negative chunk boundaries using actual observed arrays.");
+    const auto cached = std::make_shared<const WorldBlockSearch>(result);
+    auto unchanged = std::make_shared<WorldSnapshot>(*snapshot);
+    unchanged->revision++;
+    result = m1tmc::search_world_blocks(unchanged, mapping, query, cached);
+    require(result.scanned == 0 && result.chunks[0] == cached->chunks[0], "Mesh-only snapshots must reuse bounded per-chunk results without scanning block arrays.");
+    auto changed = std::make_shared<WorldChunk>(*left);
+    changed->blocks[255] = 1;
+    changed->sequence++;
+    unchanged->chunks[0] = changed;
+    result = m1tmc::search_world_blocks(unchanged, mapping, query, cached);
+    require(result.chunks[0]->count == 0 && result.scanned == changed->blocks.size() && result.chunks[1] == cached->chunks[1], "Updates must rescan only changed columns while retaining unchanged search results.");
+    query = {};
+    query.name = "door";
+    query.properties = {{"open", "true"}};
+    result = m1tmc::search_world_blocks(snapshot, mapping, query);
+    require(result.chunks[0]->count == 1 && result.chunks[0]->positions[0][1] == -63, "Property filters must use exact observed states rather than block names alone.");
+    query = {};
+    query.position = m1tmc::WorldBlockPosition{0, -64, -1};
+    result = m1tmc::search_world_blocks(snapshot, {}, query);
+    require(result.scanned == 1 && result.chunks.size() == 1 && result.chunks[0]->count == 1, "Coordinate search must work without metadata and read just the observed coordinate.");
+    query.position = m1tmc::WorldBlockPosition{16, -64, -1};
+    require(m1tmc::search_world_blocks(snapshot, {}, query).chunks.empty(), "Unknown terrain must never be treated as matching air or blocks.");
+    query = {};
+    query.state = 9;
+    result = m1tmc::search_world_blocks(snapshot, {}, query);
+    require(result.chunks[0]->count == 1, "Exact numeric search must remain usable without name metadata.");
+    query.state = 0;
+    require(m1tmc::search_world_blocks(snapshot, {}, query).chunks[0]->count == 0, "Air is known but must not become a selectable non-air search result.");
+    query.state = 1;
+    changed->blocks.assign(384 * 256, 1);
+    unchanged->chunks = {changed};
+    result = m1tmc::search_world_blocks(unchanged, mapping, query);
+    require(result.chunks[0]->count == 384 * 256 && result.chunks[0]->positions.size() == 256, "Counts must be complete while retained positions remain bounded.");
+    auto unloaded = std::make_shared<WorldChunk>(*changed);
+    unloaded->status = WorldChunkStatus::Unloaded;
+    unchanged->chunks = {unloaded};
+    require(m1tmc::search_world_blocks(unchanged, mapping, query).chunks.empty(), "Unloaded columns must not contribute stale matches.");
+    auto reconnected = *snapshot;
+    reconnected.session = "new-connection";
+    require(!m1tmc::same_world_source(*snapshot, reconnected), "Search source identity must reject reconnects.");
+    reconnected = *snapshot;
+    reconnected.release = "1.21.99";
+    require(!m1tmc::same_world_source(*snapshot, reconnected), "Release identity changes must invalidate named search results.");
+    reconnected = *snapshot;
+    ++reconnected.world;
+    require(!m1tmc::same_world_source(*snapshot, reconnected), "Dimension lifetimes must invalidate prior results.");
+    reconnected = *snapshot;
+    ++reconnected.protocol_generation;
+    require(!m1tmc::same_world_source(*snapshot, reconnected), "Protocol-generation changes must invalidate search ownership.");
+    auto next_source = std::make_shared<WorldSnapshot>(reconnected);
+    query.name = "diamond_ore";
+    query.state.reset();
+    auto fresh = m1tmc::search_world_blocks(next_source, mapping, query, cached);
+    require(fresh.scanned == left->blocks.size() + right->blocks.size(), "A new source must never reuse prior session/generation result caches.");
+    next_source->protocol = 772;
+    fresh = m1tmc::search_world_blocks(next_source, mapping, query);
+    require(fresh.chunks[0]->count == 0 && fresh.chunks[1]->count == 0, "The same raw state IDs in another protocol must use that protocol's own mapping.");
+    query = {};
+    query.state = 1;
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    require(m1tmc::search_world_blocks(snapshot, mapping, query, {}, cancellation.get_token()).cancelled, "Cancelled search must not publish a completed result.");
+    snapshot->chunks.clear();
+    for (int x = 0; x < 300; ++x) {
+        auto chunk = std::make_shared<WorldChunk>(*changed);
+        chunk->x = x;
+        snapshot->chunks.push_back(std::move(chunk));
+    }
+    const auto started = std::chrono::steady_clock::now();
+    result = m1tmc::search_world_blocks(snapshot, {}, query);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    require(result.chunks.size() == 300 && result.chunks.back()->positions.size() == 256 && result.scanned == 300 * 384 * 256,
+        "Hundreds of columns must produce complete counts and bounded transient result storage.");
+    std::cout << "Synthetic 300-column search: " << result.scanned << " states in " << elapsed << " ms\n";
+    std::stop_source running;
+    auto pending = std::async(std::launch::async, [snapshot, query, token = running.get_token()] {
+        return m1tmc::search_world_blocks(snapshot, {}, query, {}, token);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto stopped = std::chrono::steady_clock::now();
+    running.request_stop();
+    require(pending.get().cancelled, "Stopping a running large search must reject its partial result.");
+    std::cout << "Cancellation response: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopped).count() << " ms\n";
+}
+
 }
 
 int main() {
     try {
+        check_block_identification_and_search();
         check_full_column(769);
+        check_full_column(770);
+        check_full_column(771);
         check_full_column(772);
+        for (int protocol : {769, 770, 771, 772}) {
+            check_live_block_search(protocol);
+        }
         check_known_packs_and_bounds();
         check_chunk_boundaries();
         check_movement_retention(769);

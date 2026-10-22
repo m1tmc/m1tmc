@@ -2,6 +2,10 @@
 
 #include "events/PlayPacketEvent.hpp"
 #include "protocol/ChunkPacketDecoder.hpp"
+#include "protocol/BlockState.hpp"
+
+#include <array>
+#include <stop_token>
 
 #include <atomic>
 #include <map>
@@ -32,6 +36,7 @@ struct WorldSnapshot {
     std::size_t deferred_meshes = 0;
     WorldDimension dimension;
     std::string world_name;
+    std::string release;
     std::string message = "Waiting for observed dimension data";
     std::vector<std::shared_ptr<const WorldChunk>> chunks;
     std::size_t bytes = 0;
@@ -39,6 +44,37 @@ struct WorldSnapshot {
     const WorldChunk* chunk(std::int32_t x, std::int32_t z) const;
     std::optional<std::uint16_t> block(std::int32_t x, std::int32_t y, std::int32_t z) const;
 };
+
+using WorldBlockPosition = std::array<std::int32_t, 3>;
+
+struct WorldBlockQuery {
+    std::string name;
+    std::map<std::string, std::string> properties;
+    std::optional<std::uint16_t> state;
+    std::optional<WorldBlockPosition> position;
+    bool operator==(const WorldBlockQuery&) const = default;
+};
+
+struct WorldChunkMatches {
+    std::int32_t x, z;
+    std::uint64_t sequence, loaded_sequence;
+    std::size_t count = 0;
+    std::vector<WorldBlockPosition> positions;
+};
+
+struct WorldBlockSearch {
+    std::shared_ptr<const WorldSnapshot> source;
+    std::shared_ptr<const BlockStateMapping> mapping;
+    WorldBlockQuery query;
+    std::vector<std::shared_ptr<const WorldChunkMatches>> chunks;
+    std::size_t scanned = 0;
+    bool cancelled = false;
+};
+
+bool same_world_source(const WorldSnapshot& left, const WorldSnapshot& right);
+bool same_world_blocks(const WorldSnapshot& left, const WorldSnapshot& right);
+WorldBlockSearch search_world_blocks(std::shared_ptr<const WorldSnapshot> source, std::shared_ptr<const BlockStateMapping> mapping,
+    const WorldBlockQuery& query, std::shared_ptr<const WorldBlockSearch> previous = {}, std::stop_token stop = {});
 
 struct WorldTrackerLimits {
     std::size_t sessions = 2;

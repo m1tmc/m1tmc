@@ -1,0 +1,7 @@
+#pragma once
+
+namespace m1tmc::protocol_data {
+
+inline constexpr unsigned char BLOCK_STATES[] = {@M1TMC_BLOCK_STATES@};
+
+}
