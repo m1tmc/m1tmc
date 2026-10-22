@@ -234,7 +234,9 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
     return bounded_value(std::bit_cast<double>(bits));
 }
 
-expected<nlohmann::json, string> packet_scalar(const MinecraftPacket& packet, const PacketField& field) {
+}
+
+expected<nlohmann::json, string> experiment_packet_field_value(const MinecraftPacket& packet, const PacketField& field) {
     if (field.type == "buffer" && field.children.empty()) {
         if (field.offset > packet.payload.size() || field.length > packet.payload.size() - field.offset) {
             return unexpected("Invalid byte field range.");
@@ -272,8 +274,6 @@ expected<nlohmann::json, string> packet_scalar(const MinecraftPacket& packet, co
         return unexpected("Integer exceeds the exact script numeric range.");
     }
     return nlohmann::json(static_cast<double>(*field.integer));
-}
-
 }
 
 string experiment_input_type(const nlohmann::json& value) {
@@ -403,7 +403,7 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
                     result["fields"].erase(path);
                     result["unavailableFields"][path] = "Ambiguous field path.";
                 } else {
-                    const auto value = packet_scalar(packet, field);
+                    const auto value = experiment_packet_field_value(packet, field);
                     if (value && !experiment_input_type(*value).empty()) {
                         result["fields"][path] = *value;
                     } else {
@@ -539,6 +539,25 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         if (!value.is_object()) {
             return unexpected("Input requires a scalar, list literal, numeric variable, or native operation.");
+        }
+        if (value.size() == 1 && value.contains("object") && value["object"].is_object()) {
+            const auto& object = value["object"];
+            if (object.size() > MAXIMUM_COLLECTION_ENTRIES) {
+                return unexpected("Object literals contain at most 1024 properties.");
+            }
+            for (const auto& [key, item] : object.items()) {
+                if (++nodes > MAXIMUM_EXPRESSION_NODES) {
+                    return unexpected("Input exceeds its nesting or operation limit.");
+                }
+                const auto type = experiment_input_type(item);
+                if (key.size() > 4096 || (item.is_array() ? !experiment_list_literal(item) : type != "number" && type != "boolean" && type != "string")) {
+                    return unexpected("Object literals require bounded scalar or primitive-list properties.");
+                }
+            }
+            if (object.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+                return unexpected("Object literal exceeds the 1 MiB value budget.");
+            }
+            return object;
         }
         if (value.size() == 1 && value.contains("bytes")) {
             const auto& bytes = value["bytes"];
@@ -904,7 +923,7 @@ expected<double, string> capture_experiment_value(const MinecraftPacket& packet,
     if (!field || ambiguous || !field->encoding) {
         return unexpected("Capture requires an unambiguous numeric field path.");
     }
-    const auto value = packet_scalar(packet, *field);
+    const auto value = experiment_packet_field_value(packet, *field);
     if (!value || !value->is_number()) {
         return unexpected(value ? "Capture supports numeric fields only." : value.error());
     }

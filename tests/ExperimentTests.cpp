@@ -775,6 +775,11 @@ void test_packet_input_values() {
     using nlohmann::json;
     using m1tmc::experiment_packet_value;
     using m1tmc::evaluate_experiment_input;
+    const json recorded_position{{"position", {3.0, 68.0, 0.0}}, {"session", "9007199254740993"}, {"localPlayer", false}};
+    const auto snapshot = evaluate_experiment_input({{"object", recorded_position}}, {});
+    require(snapshot && *snapshot == recorded_position, "Read-only object constants must preserve typed coordinates and exact identity strings without interpreting their contents as expressions.");
+    require(!evaluate_experiment_input({{"object", {{"nested", {{"variable", "counter"}}}}}}, {})
+        && !evaluate_experiment_input({{"object", {{"oversized", string(4097, 'x')}}}}, {}), "Object constants must reject nested expressions and values beyond the existing scalar limits.");
     m1tmc::PlayPacketEventSource source;
     const m1tmc::PacketContext c2s{772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::PacketContext s2c{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};

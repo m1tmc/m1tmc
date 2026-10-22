@@ -14,6 +14,7 @@
 namespace m1tmc {
 
 struct CaptureRecord;
+struct PacketField;
 
 inline constexpr std::size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
 inline constexpr std::size_t MAXIMUM_NATIVE_BYTE_VALUE_BYTES = 4 * 1024;
@@ -29,6 +30,7 @@ std::expected<std::string, std::string> experiment_collection_type(std::string_v
 std::expected<nlohmann::json, std::string> experiment_input_placeholder(std::string_view type);
 std::expected<nlohmann::json, std::string> experiment_packet_value(const PlayPacketEvent& event);
 std::expected<nlohmann::json, std::string> experiment_packet_value(const CaptureRecord& record);
+std::expected<nlohmann::json, std::string> experiment_packet_field_value(const MinecraftPacket& packet, const PacketField& field);
 
 bool experiment_operation_unary(std::string_view operation);
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
