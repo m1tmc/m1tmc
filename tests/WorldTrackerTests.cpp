@@ -13,6 +13,7 @@
 #include <iostream>
 #include <future>
 #include <thread>
+#include <limits>
 
 namespace {
 
@@ -192,6 +193,8 @@ void check_full_column(int protocol) {
     snapshot = tracker.snapshot("world-connection");
     require(snapshot->block(-44, -44, 88) == 0 && retained->block(-44, -44, 88) != 0, "Block updates must be atomic and preserve old immutable snapshots.");
     require(snapshot->chunk(-3, 5)->loaded_sequence == 3, "Block changes must not change the chunk load identity.");
+    require(snapshot->chunk(-3, 5)->mesh->sequence == 3 && snapshot->chunk(-3, 5)->sequence == 4,
+        "Retained geometry must identify the older block observation until the queued replacement is built.");
     require(snapshot->chunk(-3, 5)->mesh == retained->chunk(-3, 5)->mesh && snapshot->pending_meshes == 1,
         "A block update must preserve the old immutable mesh until its replacement is ready.");
     vector<byte> section;
@@ -379,6 +382,8 @@ void check_mesh_updates_and_pressure() {
             const auto builds = before->mesh_rebuilds;
             tracker.poll();
             before = tracker.snapshot("world-connection");
+            require(before->chunk(-3, 5)->mesh->sequence == before->chunk(-3, 5)->sequence,
+                "Replacement geometry must identify the exact block observation used to build it.");
             require(before->chunk(-3, 5)->mesh != old_mesh && before->chunk(-2, 5)->mesh == neighbor && before->mesh_rebuilds == builds + 1,
                 "Publishing a finished update must atomically replace only the affected mesh.");
         }
@@ -533,6 +538,82 @@ void check_known_packs_and_bounds() {
     WorldTracker unsupported;
     unsupported.record(event(775, "map_chunk", 1, {}));
     require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos, "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
+}
+
+void check_regions() {
+    using m1tmc::WorldBlockRegion;
+    using m1tmc::WorldChunk;
+    using m1tmc::WorldSnapshot;
+    auto source = std::make_shared<WorldSnapshot>();
+    source->protocol = 769;
+    auto left = std::make_shared<WorldChunk>();
+    left->x = -1;
+    left->z = -1;
+    left->min_y = -64;
+    left->height = 384;
+    left->status = WorldChunkStatus::Decoded;
+    left->blocks.resize(384 * 256, 0);
+    left->blocks[255] = 1;
+    auto right = std::make_shared<WorldChunk>(*left);
+    right->x = 0;
+    right->blocks[240] = 9;
+    source->chunks = {left, right};
+    const WorldBlockRegion bounds{{-1, -64, -1}, {0, -63, 0}};
+    auto summary = m1tmc::summarize_world_region(source, bounds);
+    require(bounds.volume() == 8 && bounds.dimensions() == std::array<std::uint64_t, 3>{2, 2, 2}, "Region dimensions must include both corners across zero and chunk boundaries.");
+    require(summary.known == 4 && summary.air == 2 && summary.states.at(1) == 1 && summary.states.at(9) == 1,
+        "Regions must distinguish unobserved cells from known air and count exact observed states.");
+    require(bounds.contains(-0.5, -63.5, -0.5) && !bounds.contains(1, -63.5, -0.5) && !bounds.contains(0, std::numeric_limits<double>::quiet_NaN(), 0),
+        "Entity inclusion must use the cuboid's inclusive block corners and exclusive outer faces.");
+    auto unloaded = std::make_shared<WorldChunk>(*right);
+    unloaded->status = WorldChunkStatus::Unloaded;
+    source->chunks = {left, unloaded};
+    summary = m1tmc::summarize_world_region(source, bounds);
+    require(summary.known == 2 && summary.air == 1 && !summary.states.contains(9), "Server unloads must remove current region contents rather than preserve stale types.");
+    const WorldBlockRegion huge{{-30000000, -64, -30000000}, {30000000, 319, 30000000}};
+    const auto started = std::chrono::steady_clock::now();
+    summary = m1tmc::summarize_world_region(source, huge);
+    require(huge.volume() && summary.known == left->blocks.size(), "Large regions must scan retained observations only, without allocating their volume.");
+    std::cout << "Large sparse region: " << *huge.volume() << " cells, " << summary.known << " observed, "
+        << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms\n";
+    const WorldBlockRegion overflow{{INT32_MIN, INT32_MIN, INT32_MIN}, {INT32_MAX, INT32_MAX, INT32_MAX}};
+    require(!overflow.volume(), "Extreme region volumes must not overflow their counters.");
+    std::stop_source stop;
+    stop.request_stop();
+    require(m1tmc::summarize_world_region(source, huge, stop.get_token()).cancelled, "Cancelled region inspection must not publish partial counts.");
+    auto many = std::make_shared<WorldSnapshot>(*source);
+    many->chunks.clear();
+    for (int x = 0; x < 128; ++x) {
+        auto chunk = std::make_shared<WorldChunk>(*left);
+        chunk->x = x;
+        many->chunks.push_back(std::move(chunk));
+    }
+    std::stop_source running;
+    auto pending = std::async(std::launch::async, [many, huge, token = running.get_token()] {
+        return m1tmc::summarize_world_region(many, huge, token);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    running.request_stop();
+    require(pending.get().cancelled, "Stopping an active large region scan must discard partial state counts.");
+    m1tmc::WorldBlockQuery query;
+    query.state = 0;
+    require(m1tmc::search_world_blocks(source, {}, query).chunks[0]->count == 0, "Region air inspection must not change non-air search semantics.");
+    auto solid = std::make_shared<WorldChunk>(*left);
+    solid->blocks.assign(solid->blocks.size(), 1);
+    source->chunks = {solid};
+    query.state = 1;
+    const auto matches = m1tmc::search_world_blocks(source, {}, query);
+    require(matches.chunks[0]->count == 98304 && matches.chunks[0]->positions.size() == 256
+        && matches.chunks[0]->bounds == WorldBlockRegion{{-16, -64, -16}, {-1, 319, -1}},
+        "Full match bounds must cover every selected match, including those beyond the display limit.");
+    int lowest_sample = 320;
+    int highest_sample = -65;
+    for (const auto& point : matches.chunks[0]->positions) {
+        lowest_sample = std::min(lowest_sample, point[1]);
+        highest_sample = std::max(highest_sample, point[1]);
+        require(source->block(point[0], point[1], point[2]) == 1, "Distributed samples must retain exact block coordinates and values.");
+    }
+    require(lowest_sample < 0 && highest_sample > 250, "Common-query samples must span the full observed column instead of its first layer.");
 }
 
 void check_live_block_search(int protocol) {
@@ -763,6 +844,7 @@ void check_block_identification_and_search() {
 
 int main() {
     try {
+        check_regions();
         check_block_identification_and_search();
         check_full_column(769);
         check_full_column(770);

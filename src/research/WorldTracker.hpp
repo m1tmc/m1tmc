@@ -47,6 +47,26 @@ struct WorldSnapshot {
 
 using WorldBlockPosition = std::array<std::int32_t, 3>;
 
+struct WorldBlockRegion {
+    WorldBlockPosition minimum;
+    WorldBlockPosition maximum;
+    std::array<std::uint64_t, 3> dimensions() const;
+    std::optional<std::uint64_t> volume() const;
+    bool contains(double x, double y, double z) const;
+    bool operator==(const WorldBlockRegion&) const = default;
+};
+
+struct WorldRegionSummary {
+    std::shared_ptr<const WorldSnapshot> source;
+    WorldBlockRegion region;
+    std::uint64_t known = 0;
+    std::uint64_t air = 0;
+    std::map<std::uint16_t, std::uint64_t> states;
+    bool cancelled = false;
+};
+
+WorldRegionSummary summarize_world_region(std::shared_ptr<const WorldSnapshot> source, const WorldBlockRegion& region, std::stop_token stop = {});
+
 struct WorldBlockQuery {
     std::string name;
     std::map<std::string, std::string> properties;
@@ -60,6 +80,7 @@ struct WorldChunkMatches {
     std::uint64_t sequence, loaded_sequence;
     std::size_t count = 0;
     std::vector<WorldBlockPosition> positions;
+    std::optional<WorldBlockRegion> bounds = {};
 };
 
 struct WorldBlockSearch {

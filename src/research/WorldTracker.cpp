@@ -82,6 +82,88 @@ std::optional<uint16_t> WorldSnapshot::block(int32_t x, int32_t y, int32_t z) co
     return offset < value->blocks.size() ? std::optional<uint16_t>{value->blocks[offset]} : std::nullopt;
 }
 
+std::array<uint64_t, 3> WorldBlockRegion::dimensions() const {
+    std::array<uint64_t, 3> result{};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (minimum[axis] > maximum[axis]) {
+            return {};
+        }
+        result[axis] = static_cast<uint64_t>(static_cast<int64_t>(maximum[axis]) - minimum[axis]) + 1;
+    }
+    return result;
+}
+
+std::optional<uint64_t> WorldBlockRegion::volume() const {
+    uint64_t result = 1;
+    for (const auto size : dimensions()) {
+        if (!size || size > std::numeric_limits<uint64_t>::max() / result) {
+            return {};
+        }
+        result *= size;
+    }
+    return result;
+}
+
+bool WorldBlockRegion::contains(double x, double y, double z) const {
+    const std::array<double, 3> point{x, y, z};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(point[axis]) || point[axis] < minimum[axis] || point[axis] >= static_cast<double>(maximum[axis]) + 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source, const WorldBlockRegion& region, std::stop_token stop) {
+    WorldRegionSummary result{std::move(source), region, 0, 0, {}, stop.stop_requested()};
+    if (!result.source || result.cancelled || !region.volume()) {
+        return result;
+    }
+    const auto* protocol = get_protocol_definition(result.source->protocol);
+    if (!protocol || !protocol->chunks) {
+        return result;
+    }
+    std::vector<uint64_t> counts(65536, 0);
+    for (const auto& chunk : result.source->chunks) {
+        if (stop.stop_requested()) {
+            result.cancelled = true;
+            return result;
+        }
+        if (chunk->status != WorldChunkStatus::Decoded || chunk->height <= 0 || chunk->blocks.size() != static_cast<size_t>(chunk->height) * 256) {
+            continue;
+        }
+        const std::array<int64_t, 3> base{static_cast<int64_t>(chunk->x) * 16, chunk->min_y, static_cast<int64_t>(chunk->z) * 16};
+        const std::array<int64_t, 3> size{16, chunk->height, 16};
+        std::array<int64_t, 3> first;
+        std::array<int64_t, 3> last;
+        for (int axis = 0; axis < 3; ++axis) {
+            first[axis] = std::max(base[axis], static_cast<int64_t>(region.minimum[axis])) - base[axis];
+            last[axis] = std::min(base[axis] + size[axis] - 1, static_cast<int64_t>(region.maximum[axis])) - base[axis];
+        }
+        for (auto y = first[1]; y <= last[1]; ++y) {
+            if (stop.stop_requested()) {
+                result.cancelled = true;
+                return result;
+            }
+            for (auto z = first[2]; z <= last[2]; ++z) {
+                for (auto x = first[0]; x <= last[0]; ++x) {
+                    ++counts[chunk->blocks[y * 256 + z * 16 + x]];
+                    ++result.known;
+                }
+            }
+        }
+    }
+    for (size_t state = 0; state < counts.size(); ++state) {
+        if (counts[state]) {
+            result.states.emplace(static_cast<uint16_t>(state), counts[state]);
+            if (world_air(static_cast<uint16_t>(state), *protocol->chunks)) {
+                result.air += counts[state];
+            }
+        }
+    }
+    return result;
+}
+
 bool same_world_source(const WorldSnapshot& left, const WorldSnapshot& right) {
     return left.session == right.session && left.protocol == right.protocol && left.release == right.release && left.world == right.world
         && left.protocol_generation == right.protocol_generation && left.loss_epoch == right.loss_epoch && left.dimension_sequence == right.dimension_sequence
@@ -154,7 +236,7 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
             result.chunks.push_back(cached->second);
             continue;
         }
-        auto matches = make_shared<WorldChunkMatches>(WorldChunkMatches{chunk->x, chunk->z, chunk->sequence, chunk->loaded_sequence, 0, {}});
+        auto matches = make_shared<WorldChunkMatches>(WorldChunkMatches{chunk->x, chunk->z, chunk->sequence, chunk->loaded_sequence, 0, {}, {}});
         size_t first = 0;
         size_t last = chunk->blocks.size();
         if (query.position) {
@@ -165,6 +247,25 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
             first = static_cast<size_t>(position[1] - chunk->min_y) * 256 + (position[2] - chunk->z * 16) * 16 + (position[0] - chunk->x * 16);
             last = first + 1;
         }
+        int minimum_x = 16;
+        int maximum_x = -1;
+        int minimum_z = 16;
+        int maximum_z = -1;
+        size_t first_match = 0;
+        size_t last_match = 0;
+        std::array<std::uint32_t, 256> sample_indices;
+        std::array<std::uint32_t, 256> sample_scores;
+        sample_indices.fill(UINT32_MAX);
+        sample_scores.fill(UINT32_MAX);
+        const auto sample = [&](size_t index) {
+            const auto y = index / 256;
+            const auto bucket = y * 16 / chunk->height * 16 + index / 16 % 16 / 4 * 4 + index % 16 / 4;
+            const auto score = static_cast<std::uint32_t>(index) * 2654435761u;
+            if (score < sample_scores[bucket]) {
+                sample_scores[bucket] = score;
+                sample_indices[bucket] = static_cast<std::uint32_t>(index);
+            }
+        };
         for (size_t index = first; index < last; ++index) {
             if ((index & 4095) == 0 && stop.stop_requested()) {
                 result.cancelled = true;
@@ -174,10 +275,47 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
             const auto state = chunk->blocks[index];
             if (state < accepted.size() && accepted[state]) {
                 ++matches->count;
-                if (matches->positions.size() < 256) {
+                const auto x = static_cast<int>(index % 16);
+                const auto z = static_cast<int>(index / 16 % 16);
+                if (matches->count == 1) {
+                    first_match = index;
+                }
+                last_match = index;
+                if (x < minimum_x) {
+                    minimum_x = x;
+                }
+                if (x > maximum_x) {
+                    maximum_x = x;
+                }
+                if (z < minimum_z) {
+                    minimum_z = z;
+                }
+                if (z > maximum_z) {
+                    maximum_z = z;
+                }
+                if (matches->count <= 256) {
+                    matches->positions.push_back({chunk->x * 16 + x, chunk->min_y + static_cast<int32_t>(index / 256), chunk->z * 16 + z});
+                } else {
+                    if (matches->count == 257) {
+                        for (const auto& position : matches->positions) {
+                            sample(static_cast<size_t>(position[1] - chunk->min_y) * 256 + (position[2] - chunk->z * 16) * 16 + position[0] - chunk->x * 16);
+                        }
+                        matches->positions.clear();
+                    }
+                    sample(index);
+                }
+            }
+        }
+        if (matches->count > 256) {
+            for (const auto index : sample_indices) {
+                if (index != UINT32_MAX) {
                     matches->positions.push_back({chunk->x * 16 + static_cast<int32_t>(index % 16), chunk->min_y + static_cast<int32_t>(index / 256), chunk->z * 16 + static_cast<int32_t>(index / 16 % 16)});
                 }
             }
+        }
+        if (matches->count) {
+            matches->bounds = WorldBlockRegion{{chunk->x * 16 + minimum_x, chunk->min_y + static_cast<int32_t>(first_match / 256), chunk->z * 16 + minimum_z},
+                {chunk->x * 16 + maximum_x, chunk->min_y + static_cast<int32_t>(last_match / 256), chunk->z * 16 + maximum_z}};
         }
         result.chunks.push_back(std::move(matches));
     }
@@ -363,6 +501,7 @@ void WorldTracker::remesh(State& state, Coordinate coordinate, const ChunkPacket
     }
     auto chunk = make_shared<WorldChunk>(*found->second);
     auto mesh = make_shared<WorldMesh>();
+    mesh->sequence = chunk->sequence;
     mesh->faces.reserve(limits.faces_per_chunk);
     chunk->mesh = mesh;
     ++state.view.mesh_rebuilds;

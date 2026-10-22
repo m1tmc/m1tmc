@@ -30,6 +30,7 @@ struct WorldFace {
 };
 
 struct WorldMesh {
+    std::uint64_t sequence = 0;
     std::vector<WorldFace> faces;
     bool limited = false;
     std::size_t bytes() const;
