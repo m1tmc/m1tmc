@@ -5,6 +5,7 @@
 #include "protocol/ProtocolVersion.hpp"
 
 #include <cstddef>
+#include <array>
 #include <nlohmann/json.hpp>
 #include <cstdint>
 #include <expected>
@@ -74,10 +75,24 @@ struct ExperimentStep {
     bool initialize = false;
 };
 
+struct ExperimentRegion {
+    std::array<double, 3> minimum{};
+    std::array<double, 3> maximum{};
+    std::string dimension;
+    bool entering = true;
+    bool local_player = false;
+    bool operator==(const ExperimentRegion&) const = default;
+    bool contains(const std::array<double, 3>& position) const;
+};
+
+std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value);
+nlohmann::json experiment_region_value(const ExperimentRegion& region);
+
 struct ExperimentScript {
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     std::vector<ExperimentStep> steps;
     std::string event_input;
+    std::optional<ExperimentRegion> region;
     std::size_t sends = 0;
     std::uint64_t duration_ms = 0;
     std::size_t execution_budget = DEFAULT_SCRIPT_EXECUTION_BUDGET;

@@ -43,6 +43,12 @@ struct SessionSnapshot {
         return (client_address.empty() ? std::string("Minecraft connection") : "Minecraft " + client_address)
             + " | " + phase + (protocol ? " | protocol " + std::to_string(*protocol) : " | negotiating protocol");
     }
+    bool can_observe_entities() const {
+        return protocol && state == ProtocolState::Play && inspecting && !identity.empty();
+    }
+    bool can_process_spatial_event(std::uint64_t observed_generation) const {
+        return can_observe_entities() && protocol_generation == observed_generation;
+    }
     bool can_run_packet_handler() const {
         return protocol && inspecting && !identity.empty()
             && (state == ProtocolState::Handshake || state == ProtocolState::Status || state == ProtocolState::Login || state == ProtocolState::Configuration

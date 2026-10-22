@@ -50,6 +50,7 @@ protected:
     void start_agent();
     void start_events();
     void start_experiments();
+    std::expected<std::uint64_t, std::string> accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission = {});
     boost::asio::io_context context;
     ProxyOptions options;
     std::shared_ptr<PlayPacketCaptureWriter> capture;

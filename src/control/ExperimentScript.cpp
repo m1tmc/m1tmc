@@ -9,6 +9,7 @@
 #include "protocol/PacketValidation.hpp"
 
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -17,6 +18,51 @@
 #include <nlohmann/json.hpp>
 
 namespace m1tmc {
+
+bool ExperimentRegion::contains(const std::array<double, 3>& position) const {
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(position[axis]) || position[axis] < minimum[axis] || position[axis] >= maximum[axis]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+nlohmann::json experiment_region_value(const ExperimentRegion& region) {
+    return {{"minimum", region.minimum}, {"maximum", region.maximum}, {"dimension", region.dimension},
+        {"event", region.entering ? "enter" : "leave"}, {"localPlayer", region.local_player}};
+}
+
+std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value) {
+    if (!value.is_object() || value.size() != 5 || !value.contains("minimum") || !value.contains("maximum")
+        || !value.contains("dimension") || !value["dimension"].is_string() || !value.contains("event") || !value["event"].is_string()
+        || !value.contains("localPlayer") || !value["localPlayer"].is_boolean()) {
+        return std::unexpected("Choose region bounds, a dimension and Enter or Leave.");
+    }
+    ExperimentRegion region;
+    region.dimension = value["dimension"].get<std::string>();
+    if (region.dimension.empty() || region.dimension.size() > 512 || std::any_of(region.dimension.begin(), region.dimension.end(), [](unsigned char ch) { return ch < 32 || ch == 127; })
+        || (value["event"] != "enter" && value["event"] != "leave")) {
+        return std::unexpected("Choose an observed dimension and Enter or Leave.");
+    }
+    region.entering = value["event"] == "enter";
+    region.local_player = value["localPlayer"].get<bool>();
+    if (!value["minimum"].is_array() || !value["maximum"].is_array() || value["minimum"].size() != 3 || value["maximum"].size() != 3) {
+        return std::unexpected("Region bounds require three coordinates each.");
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (!value["minimum"][axis].is_number() || !value["maximum"][axis].is_number()) {
+            return std::unexpected("Region coordinates must be finite numbers.");
+        }
+        region.minimum[axis] = value["minimum"][axis].get<double>();
+        region.maximum[axis] = value["maximum"][axis].get<double>();
+        if (!std::isfinite(region.minimum[axis]) || !std::isfinite(region.maximum[axis]) || region.minimum[axis] >= region.maximum[axis]
+            || region.minimum[axis] < -2147483648.0 || region.maximum[axis] > 2147483648.0) {
+            return std::unexpected("Region minimum must be below its exclusive maximum, within block coordinate bounds.");
+        }
+    }
+    return region;
+}
 
 bool experiment_requires_session(const ExperimentScript& script) {
     if (!script.event_input.empty()) {
@@ -164,11 +210,21 @@ public:
                 budget_declared = true;
                 continue;
             }
-            if (action == "event-packet") {
+            if (action == "event-packet" || action == "event-region") {
                 istringstream tokens(argument);
                 string name;
                 string extra;
-                if (statements || !script.event_input.empty() || !script.observations.empty() || !(tokens >> name) || (tokens >> extra) || !experiment_name(name)) {
+                if (statements || !script.event_input.empty() || !script.observations.empty() || !(tokens >> name) || !experiment_name(name)) {
+                    return unexpected("event-packet requires one named input before all commands.");
+                }
+                if (action == "event-region") {
+                    std::getline(tokens >> std::ws, extra);
+                    const auto region = parse_experiment_region(nlohmann::json::parse(extra, nullptr, false));
+                    if (!region) {
+                        return unexpected(region.error());
+                    }
+                    script.region = *region;
+                } else if (tokens >> extra) {
                     return unexpected("event-packet requires one named input before all commands.");
                 }
                 script.event_input = name;

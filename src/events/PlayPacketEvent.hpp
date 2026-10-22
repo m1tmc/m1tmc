@@ -4,11 +4,14 @@
 
 #include <cstdint>
 #include <optional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace m1tmc {
+
+struct EntitySpatialBatch;
 
 enum class PlayPacketOrigin { Synthetic, Received, Injected };
 
@@ -56,6 +59,7 @@ struct PlayPacketEvent {
     std::optional<PacketValidationError> decode_error;
     PlayPacketOrigin origin = PlayPacketOrigin::Synthetic;
     std::optional<std::uint64_t> protocol_generation;
+    std::shared_ptr<const EntitySpatialBatch> entities;
 };
 
 }

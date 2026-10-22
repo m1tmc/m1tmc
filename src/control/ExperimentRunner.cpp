@@ -72,6 +72,14 @@ nlohmann::json trace_preview(const nlohmann::json& value, size_t& remaining, uns
 
 }
 
+bool ExperimentEventInvocation::eligible_session(const SessionSnapshot& session) const {
+    if (spatial) {
+        return session.can_process_spatial_event(spatial->protocol_generation) && session.identity == spatial->session_identity;
+    }
+    return packet.protocol_generation && session.can_process_packet_handler(packet.original.context.state, *packet.protocol_generation)
+        && session.identity == packet.session_id;
+}
+
 struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     using Phase = ExperimentPhase;
 
@@ -163,7 +171,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression) const {
         return evaluate_experiment_input(expression, variables, false, inputs, input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
-            if (!binding || binding->state != ProtocolState::Play || !binding->ready || !binding->encrypted || !binding->inspecting || !current_session() || !read_entity) {
+            if (!binding || (spatial_binding ? !binding->can_observe_entities()
+                : binding->state != ProtocolState::Play || !binding->ready || !binding->encrypted || !binding->inspecting) || !current_session() || !read_entity) {
                 return unexpected("Live entity state requires a current Play connection and entity tracking.");
             }
             if (reference["session"] != binding->identity || reference["protocolGeneration"] != to_string(binding->protocol_generation)) {
@@ -188,8 +197,16 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return true;
         }
         const auto current = read_session(session);
-        const bool ready = current && (event_state ? current->can_process_packet_handler(binding->state, binding->protocol_generation)
+        const bool ready = current && (spatial_binding ? current->can_process_spatial_event(binding->protocol_generation)
+            : event_state ? current->can_process_packet_handler(binding->state, binding->protocol_generation)
             : current->ready && current->encrypted && current->state == ProtocolState::Play);
+        if (spatial_binding) {
+            const auto entity = read_entity ? read_entity(session, spatial_binding->entity.id) : std::nullopt;
+            if (!entity || entity->generation != spatial_binding->entity.lifetime || entity->world != spatial_binding->world
+                || (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly) || !entity->position_issue.empty()) {
+                return false;
+            }
+        }
         return ready && current->protocol == binding->protocol
             && current->number == binding->number && current->identity == binding->identity
             && (event_state || current->protocol_generation == binding->protocol_generation);
@@ -1075,6 +1092,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentVariables variables;
     ExperimentInputs inputs;
     std::shared_ptr<ExperimentEventState> event_state;
+    std::optional<ExperimentSpatialInvocation> spatial_binding;
     bool recorded = false;
     bool record_values = false;
     std::shared_ptr<ExperimentTrace> trace;
@@ -1174,57 +1192,100 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
     const bool inputs = !script->observations.empty() || std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
+    if (event && script->region.has_value() != event->spatial.has_value()) {
+        return "The event input does not match this workflow trigger.";
+    }
     if ((!script->event_input.empty()) != (event != nullptr)) {
-        return "Packet event handlers require the actual triggering packet and an explicit event-state lifetime.";
+        return "Event handlers require their observed input and an explicit event-state lifetime.";
     }
     if (session && (calls || inputs || event)) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || binding->protocol != protocol_version
-            || (event ? !event->packet.protocol_generation || !binding->can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
-                : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
+            || (event ? !event->eligible_session(*binding) : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
             if (event && event->state) {
                 event->state->invalidate();
             }
             return "Typed workflows require a current eligible session reader; non-Play execution is observation-only.";
         }
-        if (event) {
+        if (event && !event->spatial) {
             binding->state = event->packet.original.context.state;
             binding->protocol_generation = *event->packet.protocol_generation;
         }
     }
     nlohmann::json packet;
     if (event) {
-        const auto& observed = event->packet;
-        if (event->state && observed.dropped_events_before) {
-            event->state->invalidate();
-            return "Packet event loss invalidated the retained session state.";
+        if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty()) {
+            return "Event input is unavailable or its lifetime was cancelled.";
         }
-        if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty() || observed.origin != PlayPacketOrigin::Received || observed.injected || observed.delivery
-            || observed.interception || observed.decode_error || observed.replay_of || observed.draft_id || !observed.sequence || observed.dropped_events_before
-            || observed.session_id != binding->identity || observed.protocol_generation != binding->protocol_generation
-            || observed.original.context.protocol_version != protocol_version || observed.original.context.state != binding->state
-            || (observed.original.context.direction != PacketDirection::ClientToServer && observed.original.context.direction != PacketDirection::ServerToClient)) {
-            return "Packet event input is stale, incomplete or not an eligible original observation.";
+        if (event->spatial) {
+            const auto& observed = *event->spatial;
+            const auto entity = state->read_entity ? state->read_entity(session, observed.entity.id) : std::nullopt;
+            if (observed.region != *script->region || observed.session_identity != binding->identity
+                || observed.protocol_generation != binding->protocol_generation || !observed.sequence || !observed.entity.position
+                || !entity || entity->world != observed.world || entity->generation != observed.entity.lifetime
+                || entity->protocol != protocol_version || entity->local_player != observed.entity.local_player
+                || (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly) || !entity->position_issue.empty()
+                || (observed.region.local_player && !entity->local_player)
+                || std::any_of(observed.previous.begin(), observed.previous.end(), [](double coordinate) { return !std::isfinite(coordinate); })
+                || observed.entity.position->sequence != observed.sequence
+                || observed.region.contains(observed.previous) == observed.region.entering
+                || observed.region.contains({observed.entity.position->x, observed.entity.position->y, observed.entity.position->z}) != observed.region.entering) {
+                event->state->invalidate();
+                return "Region event is stale or lacks a confirmed observed transition.";
+            }
+            const auto& position = *observed.entity.position;
+            packet = {{"event", observed.region.entering ? "enter" : "leave"}, {"region", experiment_region_value(observed.region)},
+                {"position", {position.x, position.y, position.z}}, {"previousPosition", observed.previous},
+                {"entity", {{"kind", "entity_reference"}, {"entityId", entity->id}, {"localPlayer", entity->local_player},
+                    {"session", observed.session_identity}, {"protocolGeneration", to_string(observed.protocol_generation)},
+                    {"world", to_string(observed.world)}, {"lifetime", to_string(observed.entity.lifetime)}}},
+                {"sequence", to_string(observed.sequence)}, {"elapsedUs", to_string(observed.elapsed_us)}, {"timestampUnixUs", to_string(observed.timestamp_unix_us)},
+                {"observation", {{"packet", position.packet_name}, {"direction", position.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"},
+                    {"anchorSequence", to_string(position.anchor_sequence)}, {"accumulated", position.relative}}},
+                {"session", observed.session_identity}, {"protocolVersion", protocol_version}, {"world", to_string(observed.world)},
+                {"source", "observed entity position transition"}};
+        } else {
+            const auto& observed = event->packet;
+            if (event->state && observed.dropped_events_before) {
+                event->state->invalidate();
+                return "Packet event loss invalidated the retained session state.";
+            }
+            if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty() || observed.origin != PlayPacketOrigin::Received || observed.injected || observed.delivery
+                || observed.interception || observed.decode_error || observed.replay_of || observed.draft_id || !observed.sequence || observed.dropped_events_before
+                || observed.session_id != binding->identity || observed.protocol_generation != binding->protocol_generation
+                || observed.original.context.protocol_version != protocol_version || observed.original.context.state != binding->state
+                || (observed.original.context.direction != PacketDirection::ClientToServer && observed.original.context.direction != PacketDirection::ServerToClient)) {
+                return "Packet event input is stale, incomplete or not an eligible original observation.";
+            }
         }
         auto& retained = *event->state;
         if (!retained.recorded_binding.is_null()) {
             return "Offline state cannot be used for live execution.";
+        }
+        if (event->spatial) {
+            if (retained.spatial_world && retained.spatial_world != event->spatial->world) {
+                retained.invalidate();
+                return "Region event state belongs to another observed world lifetime.";
+            }
+            retained.spatial_world = event->spatial->world;
         }
         if (retained.binding && (retained.binding->identity != binding->identity || retained.binding->number != session
             || retained.binding->protocol_generation != binding->protocol_generation || retained.binding->state != binding->state || retained.binding->protocol != protocol_version || retained.source != source)) {
             retained.invalidate();
             return "Packet event state belongs to another session, generation or reviewed source.";
         }
-        const auto value = experiment_packet_value(observed);
-        if (!value) {
-            retained.invalidate();
-            return value.error();
+        if (!event->spatial) {
+            const auto value = experiment_packet_value(event->packet);
+            if (!value) {
+                retained.invalidate();
+                return value.error();
+            }
+            if (value->at("decodeStatus") == "malformed") {
+                retained.invalidate();
+                return "Triggering packet failed structured validation.";
+            }
+            packet = *value;
         }
-        if (value->at("decodeStatus") == "malformed") {
-            retained.invalidate();
-            return "Triggering packet failed structured validation.";
-        }
-        packet = *value;
         size_t bytes = packet.dump().size();
         if (retained.values) {
             for (const auto& [key, value] : *retained.values) {
@@ -1233,7 +1294,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         }
         if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES) {
             retained.invalidate();
-            return "Packet and retained state exceed the shared 1 MiB input budget.";
+            return "Event input and retained state exceed the shared 1 MiB input budget.";
         }
         retained.binding = binding;
         if (parsed) {
@@ -1254,6 +1315,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     state->permission = move(permission);
     state->binding = binding;
+    state->spatial_binding = event ? event->spatial : std::nullopt;
     state->recorded = false;
     state->record_values = false;
     state->start(session, *script, event ? event->state : nullptr, std::move(packet));
@@ -1262,8 +1324,8 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
 }
 
 expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScript& script) {
-    if (script.event_input.empty()) {
-        return unexpected("Offline testing requires a Packet event workflow.");
+    if (script.event_input.empty() || script.region) {
+        return unexpected("Offline testing requires a Packet event workflow; live region transitions are not reconstructed by replay.");
     }
     for (const auto& [line, observation] : script.observations) {
         if (experiment_input_requires_live_state(observation.second)) {
@@ -1352,6 +1414,7 @@ expected<void, string> ExperimentRunner::run_recorded(string_view source, const 
     }
     state->binding.reset();
     state->permission.reset();
+    state->spatial_binding.reset();
     state->recorded = true;
     state->record_values = record_values;
     state->start(0, *script, std::move(retained), std::move(*packet));

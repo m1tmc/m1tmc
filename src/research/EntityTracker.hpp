@@ -81,6 +81,19 @@ struct EntityRecord {
     std::optional<EntitySkin> skin;
 };
 
+struct EntitySpatialObservation {
+    std::int32_t id = 0;
+    std::uint64_t lifetime = 0;
+    bool local_player = false;
+    std::optional<EntityPosition> position;
+};
+
+struct EntitySpatialBatch {
+    std::uint64_t world = 0;
+    std::string dimension;
+    std::vector<EntitySpatialObservation> changes;
+};
+
 struct EntityHistoryEntry {
     std::int32_t id = 0;
     std::uint64_t generation = 0;
@@ -142,6 +155,7 @@ public:
     explicit EntityTracker(EntityTrackerLimits limits = {});
     void set_local_profile(std::string name, const std::array<std::byte, 16>& uuid);
     void record(const PlayPacketEvent& event);
+    std::shared_ptr<const EntitySpatialBatch> record_spatial(const PlayPacketEvent& event);
     void record_gap(std::uint64_t sequence, std::string_view reason);
     EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
@@ -173,6 +187,8 @@ private:
     void invalidate_observations(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     EntityTrackerStats stats() const;
 
+    EntitySpatialBatch* spatial = nullptr;
+    std::string dimension;
     EntityTrackerLimits limits;
     EntityTrackerStats counters;
     std::map<std::uint64_t, EntityRecord> entities;

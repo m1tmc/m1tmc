@@ -39,11 +39,26 @@ private:
     std::shared_ptr<const ExperimentInputs> values;
     nlohmann::json recorded_binding;
     std::uint64_t recorded_sequence = 0;
+    std::optional<std::uint64_t> spatial_world;
+};
+
+struct ExperimentSpatialInvocation {
+    std::string session_identity;
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t world = 0;
+    std::uint64_t sequence = 0;
+    std::int64_t elapsed_us = 0;
+    std::int64_t timestamp_unix_us = 0;
+    EntitySpatialObservation entity;
+    std::array<double, 3> previous{};
+    ExperimentRegion region;
 };
 
 struct ExperimentEventInvocation {
     std::shared_ptr<ExperimentEventState> state;
     PlayPacketEvent packet;
+    std::optional<ExperimentSpatialInvocation> spatial = {};
+    bool eligible_session(const SessionSnapshot& session) const;
 };
 
 struct ExperimentTraceEntry {

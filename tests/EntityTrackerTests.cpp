@@ -158,6 +158,29 @@ PlayPacketEvent teleport(uint64_t sequence, int32_t id, double x, double y, doub
     return packet(sequence, sync ? "sync_entity_position" : "entity_teleport", std::move(payload), PacketDirection::ServerToClient, protocol);
 }
 
+void test_spatial_evidence() {
+    EntityTracker tracker({.history = 0});
+    auto batch = tracker.record_spatial(spawn(1, 42, 1));
+    require(batch && batch->changes.size() == 1 && batch->changes.front().position
+        && batch->changes.front().position->x == 12.5, "Spatial evidence must reuse the decoded spawn even when history is disabled.");
+    const auto lifetime = batch->changes.front().lifetime;
+    batch = tracker.record_spatial(movement(2, 42));
+    require(batch && batch->changes.size() == 1 && batch->changes.front().lifetime == lifetime
+        && batch->changes.front().position->x == 13.5, "Relative spatial evidence must contain the actual accumulated coordinate.");
+    auto broken = movement(3, 42);
+    broken.original.payload.resize(2);
+    batch = tracker.record_spatial(broken);
+    require(batch && !batch->changes.front().position, "Malformed movement must explicitly invalidate membership evidence.");
+    batch = tracker.record_spatial(teleport(4, 42, 3, 64, -1));
+    require(batch && batch->changes.front().position->x == 3, "A complete absolute position can establish a fresh baseline after a gap.");
+    batch = tracker.record_spatial(remove(5, 42));
+    require(batch && !batch->changes.front().position, "Removal must carry invalidation rather than fabricate a position.");
+    batch = tracker.record_spatial(spawn(6, 42, 2));
+    require(batch && batch->changes.front().lifetime != lifetime, "Reused entity IDs need distinct spatial lifetimes.");
+    require(!tracker.record_spatial(packet(7, "held_item_slot", {byte{0}}, PacketDirection::ServerToClient)),
+        "Unrelated packets must not allocate retained spatial batches.");
+}
+
 void test_types_and_positions() {
     require(m1tmc::get_entity_type_name(772, 145) == "zombie" && m1tmc::get_entity_type_name(772, 52) == "fox", "Protocol 772 must resolve zombie and fox registry IDs.");
     require(m1tmc::get_entity_type_name(773, 145) != "zombie" && m1tmc::get_entity_type_name(393, 87) == "zombie",
@@ -905,6 +928,7 @@ void test_bounds() {
 
 int main() {
     try {
+        test_spatial_evidence();
         test_identity_and_reuse();
         test_types_and_positions();
         test_modern_spawn_identification();

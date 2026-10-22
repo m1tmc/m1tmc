@@ -265,7 +265,7 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.compression_threshold = compression_threshold;
     result.client_bytes = client_to_server_byte_count;
     result.server_bytes = server_to_client_byte_count;
-    result.inspecting = client_frame_inspection_enabled && server_frame_inspection_enabled;
+    result.inspecting = !connection_closed && !connection_closing && client_frame_inspection_enabled && server_frame_inspection_enabled;
     result.protocol_generation = protocol_generation;
     result.identity = play_event_source.identity();
     result.client_address = client_address;
@@ -357,8 +357,13 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     if (fingerprint_collector) {
         fingerprint_collector->record_play(event, fingerprint_session);
     }
+    std::shared_ptr<const EntitySpatialBatch> entity_changes;
     if (entity_tracker) {
-        entity_tracker->record(event);
+        if (packet_observer && *packet_observer) {
+            entity_changes = entity_tracker->record_spatial(event);
+        } else {
+            entity_tracker->record(event);
+        }
     }
     if (event.delivery && event.delivery->held_sequence) {
         last_interception_write = event.delivery;
@@ -376,6 +381,7 @@ void ProxySession::publish_event(PlayPacketEvent event) {
         if (play_event_dispatcher) {
             play_event_dispatcher->publish(event);
         }
+        event.entities = std::move(entity_changes);
         (*observer)(event);
         return;
     }

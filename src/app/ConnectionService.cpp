@@ -128,7 +128,6 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
 }
 
 expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
-    optional<std::int32_t> protocol;
     if (!number) {
         const auto parsed = parse_experiment_script(source);
         if (!parsed) {
@@ -140,28 +139,26 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
         if (!experiment) {
             start_experiments();
         }
-        protocol = parsed->protocol_version;
-    } else {
-        if (!proxy || !experiment) {
-            return unexpected("Start the proxy before running a network workflow.");
-        }
-        for (const auto& session : proxy->session_snapshots()) {
-            if (session.number != number) {
-                continue;
-            }
-            if (!session.protocol || (event ? !event->packet.protocol_generation || !session.can_process_packet_handler(event->packet.original.context.state, *event->packet.protocol_generation)
-                : !session.ready || !session.encrypted || session.state != ProtocolState::Play)) {
-                return unexpected("Execution requires a ready encrypted Play session, or an eligible observation-only packet handler.");
-            }
-            protocol = session.protocol;
-            break;
-        }
-        if (!protocol) {
-            return unexpected("Connection is no longer active.");
+        return accept_script({0, ProtocolState::Play, parsed->protocol_version, false, false}, source, event, move(permission));
+    }
+    if (!proxy || !experiment) {
+        return unexpected("Start the proxy before running a network workflow.");
+    }
+    for (const auto& session : proxy->session_snapshots()) {
+        if (session.number == number) {
+            return accept_script(session, source, event, move(permission));
         }
     }
+    return unexpected("Connection is no longer active.");
+}
+
+expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
+    if (!session.protocol || (session.number && (event ? !event->eligible_session(session)
+        : !session.ready || !session.encrypted || session.state != ProtocolState::Play))) {
+        return unexpected("Execution requires an eligible observed event, or a ready encrypted Play session for ordinary scripts.");
+    }
     const auto before = experiment->snapshot().run_id;
-    const auto result = experiment->run(number, *protocol, source, event, move(permission));
+    const auto result = experiment->run(session.number, *session.protocol, source, event, move(permission));
     const auto after = experiment->snapshot();
     if (after.run_id == before) {
         return unexpected(result);
