@@ -80,8 +80,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         PacketDirection direction;
     };
 
-    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session)
-        : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)), read_session(move(session)) {}
+    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity)
+        : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)), read_session(move(session)), read_entity(move(entity)) {}
 
     bool active() const {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
@@ -159,6 +159,28 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         } else {
             record_value("expression", {}, type, path, value.error());
         }
+    }
+
+    std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression) const {
+        return evaluate_experiment_input(expression, variables, false, inputs, input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
+            if (!binding || binding->state != ProtocolState::Play || !binding->ready || !binding->encrypted || !binding->inspecting || !current_session() || !read_entity) {
+                return unexpected("Live entity state requires a current Play connection and entity tracking.");
+            }
+            if (reference["session"] != binding->identity || reference["protocolGeneration"] != to_string(binding->protocol_generation)) {
+                return unexpected("Entity reference belongs to another connection or protocol generation. Choose its original connection or select a current entity in World.");
+            }
+            const auto entity = read_entity(session, reference["entityId"].get<std::int32_t>());
+            if (!entity || reference["entityId"] != entity->id || reference["lifetime"] != to_string(entity->generation) || reference["world"] != to_string(entity->world)
+                || entity->protocol != binding->protocol || (reference["localPlayer"] == true && !entity->local_player)) {
+                return unexpected("Entity reference is unavailable or its world/lifetime changed. Select a current entity in World.");
+            }
+            auto value = experiment_entity_value(*entity);
+            if (value) {
+                (*value)["session"] = binding->identity;
+                (*value)["protocolGeneration"] = to_string(binding->protocol_generation);
+            }
+            return value;
+        });
     }
 
     bool current_session() const {
@@ -448,7 +470,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<bool, string> input_condition(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables, false, inputs, input_observer);
+        const auto result = evaluate_input(expression);
         if (!result) {
             return unexpected(result.error());
         }
@@ -459,7 +481,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     expected<double, string> input_number(const nlohmann::json& expression) const {
-        const auto result = evaluate_experiment_input(expression, variables, false, inputs, input_observer);
+        const auto result = evaluate_input(expression);
         if (!result) {
             return unexpected(result.error());
         }
@@ -551,7 +573,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         for (const auto& [line, observation] : script.observations) {
             current_line = line;
             const auto& [type, expression] = observation;
-            const auto value = evaluate_experiment_input(expression, variables, false, inputs, input_observer);
+            const auto value = evaluate_input(expression);
             const auto error = !value ? value.error() : !experiment_input_matches(*value, type) ? string("Connected value has an incompatible type.") : string{};
             const nlohmann::json unavailable;
             const auto& preview = value && error.empty() ? *value : unavailable;
@@ -568,7 +590,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             schedule(0);
             return;
         }
-        auto value = evaluate_experiment_input(*step.input, variables, false, inputs, input_observer);
+        auto value = evaluate_input(*step.input);
         if (!value || !experiment_input_matches(*value, step.field)) {
             fail(step, value ? "Run variable input differs from its declared type." : value.error());
             return;
@@ -602,7 +624,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void begin_loop(const ExperimentStep& step) {
-        auto items = evaluate_experiment_input(*step.input, variables, false, inputs, input_observer);
+        auto items = evaluate_input(*step.input);
         if (!items || !experiment_input_matches(*items, "list")) {
             fail(step, items ? "For each requires a list." : items.error());
             return;
@@ -1046,6 +1068,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Replace replace;
     CancelReplacement cancel;
     Session read_session;
+    Entity read_entity;
     ReplacementPermission permission;
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
@@ -1091,8 +1114,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #endif
 };
 
-ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session)
-    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session))) {}
+ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity)
+    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session), move(entity))) {}
 
 ExperimentRunner::~ExperimentRunner() {
     state->stop();
@@ -1101,6 +1124,7 @@ ExperimentRunner::~ExperimentRunner() {
     state->replace = {};
     state->cancel = {};
     state->read_session = {};
+    state->read_entity = {};
 }
 
 std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer() {
@@ -1145,7 +1169,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         return "Script protocol " + to_string(script->protocol_version) + " does not match session protocol " + to_string(protocol_version) + ".";
     }
     if (!session && experiment_requires_session(*script)) {
-        return "This workflow uses live packet operations. Choose a compatible Minecraft connection.";
+        return "This workflow reads live state or uses packet operations. Choose a compatible Minecraft connection.";
     }
     const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
@@ -1241,7 +1265,15 @@ expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScrip
     if (script.event_input.empty()) {
         return unexpected("Offline testing requires a Packet event workflow.");
     }
+    for (const auto& [line, observation] : script.observations) {
+        if (experiment_input_requires_live_state(observation.second)) {
+            return unexpected("Live entity state cannot be read during offline replay. Use a recorded snapshot instead.");
+        }
+    }
     for (const auto& step : script.steps) {
+        if (step.input && experiment_input_requires_live_state(*step.input)) {
+            return unexpected("Live entity state cannot be read during offline replay. Use a recorded snapshot instead.");
+        }
         if (step.action != ExperimentAction::Let && step.action != ExperimentAction::Store && step.action != ExperimentAction::If
             && step.action != ExperimentAction::Else && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach
             && step.action != ExperimentAction::While && step.action != ExperimentAction::EndWhile) {

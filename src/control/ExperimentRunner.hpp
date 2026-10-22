@@ -6,6 +6,7 @@
 #include "control/PacketReplacement.hpp"
 #include "events/PlayPacketEvent.hpp"
 #include "control/SessionSnapshot.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <functional>
@@ -102,7 +103,8 @@ public:
     using Replace = std::function<std::expected<void, std::string>(std::uint64_t, const PacketReplacementRequest&, PacketDirection, std::uint64_t, ReplacementCompletion, ReplacementPermission)>;
     using CancelReplacement = std::function<void(std::uint64_t)>;
     using Session = std::function<std::optional<SessionSnapshot>(std::uint64_t)>;
-    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {});
+    using Entity = std::function<std::optional<EntityRecord>(std::uint64_t, std::int32_t)>;
+    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {}, Entity entity = {});
     ~ExperimentRunner();
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;

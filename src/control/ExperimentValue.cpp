@@ -1,4 +1,5 @@
 #include "control/ExperimentValue.hpp"
+#include "research/EntityTracker.hpp"
 #include "control/ExperimentScript.hpp"
 #include "capture/CaptureReader.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -468,11 +469,105 @@ expected<nlohmann::json, string> experiment_packet_value(const CaptureRecord& re
     return result;
 }
 
+bool experiment_input_requires_live_state(const nlohmann::json& expression) {
+    if (!expression.is_object() || expression.contains("object")) {
+        return false;
+    }
+    if (expression.contains("operation") && expression["operation"] == "entity_state") {
+        return true;
+    }
+    if (expression.contains("input") && experiment_input_requires_live_state(expression["input"])) {
+        return true;
+    }
+    if (expression.contains("inputs") && expression["inputs"].is_array()) {
+        for (const auto& input : expression["inputs"]) {
+            if (experiment_input_requires_live_state(input)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool experiment_entity_reference(const nlohmann::json& value) {
+    if (!value.is_object() || value.size() != 7 || value.value("kind", nlohmann::json{}) != "entity_reference"
+        || !value.contains("entityId") || !value["entityId"].is_number_integer()
+        || value["entityId"] < std::numeric_limits<std::int32_t>::min() || value["entityId"] > std::numeric_limits<std::int32_t>::max()
+        || !value.contains("localPlayer") || !value["localPlayer"].is_boolean()
+        || !value.contains("session") || !value["session"].is_string() || value["session"].get_ref<const string&>().empty()
+        || value["session"].get_ref<const string&>().size() > 512) {
+        return false;
+    }
+    for (const auto* key : {"world", "lifetime", "protocolGeneration"}) {
+        if (!value.contains(key) || !value[key].is_string()) {
+            return false;
+        }
+        const auto& text = value[key].get_ref<const string&>();
+        std::uint64_t number = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || std::to_string(number) != text || (string_view(key) == "lifetime" && !number)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+expected<nlohmann::json, string> experiment_entity_value(const EntityRecord& entity) {
+    using nlohmann::json;
+    if (entity.state != EntityState::Spawned && entity.state != EntityState::ReferenceOnly) {
+        return unexpected("The referenced entity is no longer active. Select a current entity in World.");
+    }
+    json result{{"entityId", entity.id}, {"lifetime", std::to_string(entity.generation)}, {"world", std::to_string(entity.world)},
+        {"localPlayer", entity.local_player}, {"protocolVersion", entity.protocol}, {"sequence", std::to_string(entity.last_sequence)},
+        {"source", "latest tracked observation"}, {"observations", json::object()}, {"observationsAreSummaries", true}, {"omittedObservations", entity.omitted_observations}};
+    if (entity.uuid) {
+        result["uuid"] = *entity.uuid;
+    }
+    if (entity.name) {
+        result["name"] = *entity.name;
+    }
+    if (entity.type_id) {
+        result["typeId"] = *entity.type_id;
+    }
+    if (entity.type_name) {
+        result["typeName"] = *entity.type_name;
+    }
+    const auto& position = entity.position;
+    const bool available = position && entity.position_issue.empty() && std::isfinite(position->x) && std::isfinite(position->y) && std::isfinite(position->z);
+    result["positionAvailable"] = available;
+    result["positionIssue"] = available ? "" : entity.position_issue.empty() ? "Position has not been observed." : entity.position_issue;
+    if (available) {
+        result["position"] = {position->x, position->y, position->z};
+        result["positionObservation"] = {{"sequence", std::to_string(position->sequence)}, {"anchorSequence", std::to_string(position->anchor_sequence)},
+            {"elapsedUs", std::to_string(position->elapsed_us)}, {"packet", position->packet_name},
+            {"direction", position->direction == PacketDirection::ClientToServer ? "c2s" : "s2c"}, {"accumulated", position->relative}};
+    }
+    for (const auto& [key, observation] : entity.observations) {
+        json item{{"available", !observation.stale}, {"stale", observation.stale}, {"sequence", std::to_string(observation.sequence)},
+            {"elapsedUs", std::to_string(observation.elapsed_us)}, {"packet", observation.packet_name}};
+        if (!observation.stale) {
+            item["value"] = observation.value;
+        }
+        result["observations"][key] = std::move(item);
+    }
+    try {
+        if (result.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+            return unexpected("Entity state exceeds the native value budget.");
+        }
+    } catch (const json::exception&) {
+        return unexpected("Entity state contains invalid observation text and is unavailable.");
+    }
+    return result;
+}
+
 bool experiment_operation_unary(string_view operation) {
-    return operation == "not" || operation == "to_number" || operation == "to_string" || operation == "to_boolean";
+    return operation == "entity_state" || operation == "not" || operation == "to_number" || operation == "to_string" || operation == "to_boolean";
 }
 
 expected<string, string> experiment_operation_type(string_view operation, string_view input_type) {
+    if (operation == "entity_state" && input_type == "object") {
+        return "object";
+    }
     if ((operation == "add" || operation == "subtract" || operation == "multiply" || operation == "divide") && input_type == "number") {
         return "number";
     }
@@ -500,7 +595,7 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader) {
     using nlohmann::json;
     size_t nodes = 0;
     const auto packet_input = [&](const json& value) -> expected<const json*, string> {
@@ -791,6 +886,15 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (experiment_operation_unary(operation)) {
             if (validate_only) {
                 return *experiment_input_placeholder(*output_type);
+            }
+            if (operation == "entity_state") {
+                if (!experiment_entity_reference(*left)) {
+                    return unexpected("Read live entity state requires a tracked reference created from World or Entities.");
+                }
+                if (!entity_reader) {
+                    return unexpected("Live entity state is unavailable in this execution context.");
+                }
+                return entity_reader(*left);
             }
             if (operation == "not") {
                 return json(!left->get<bool>());

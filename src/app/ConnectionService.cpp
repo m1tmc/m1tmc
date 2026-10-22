@@ -343,7 +343,11 @@ void ConnectionService::start_experiments() {
                 proxy->cancel_script_replacement(session);
             }
         };
-        experiment = make_unique<ExperimentRunner>(context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session);
+        const auto read_entity = [this](uint64_t session, std::int32_t id) -> optional<EntityRecord> {
+            auto snapshot = proxy ? proxy->entity_snapshot(session, "id:" + to_string(id), false, 1) : EntitySnapshot{};
+            return snapshot.entries.empty() ? std::nullopt : optional<EntityRecord>{move(snapshot.entries.front())};
+        };
+        experiment = make_unique<ExperimentRunner>(context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session, read_entity);
     }
     if (!proxy) {
         return;

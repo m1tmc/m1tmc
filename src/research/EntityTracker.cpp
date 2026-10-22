@@ -907,6 +907,19 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed,
             return result;
         }
     }
+    if (search == EntitySearch::Id && !include_removed) {
+        const auto lifetime = current.find(requested_id);
+        if (lifetime != current.end()) {
+            const auto found = entities.find(lifetime->second);
+            if (found != entities.end() && found->second.world == world && is_open(found->second.state)) {
+                result.matches = 1;
+                if (maximum_entries) {
+                    result.entries.push_back(found->second);
+                }
+            }
+        }
+        return result;
+    }
     vector<const EntityRecord*> selected;
     for (const auto& [generation, entity] : entities) {
         if (!include_removed && !is_open(entity.state)) {

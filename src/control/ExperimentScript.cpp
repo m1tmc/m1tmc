@@ -22,7 +22,15 @@ bool experiment_requires_session(const ExperimentScript& script) {
     if (!script.event_input.empty()) {
         return true;
     }
+    for (const auto& [line, observation] : script.observations) {
+        if (experiment_input_requires_live_state(observation.second)) {
+            return true;
+        }
+    }
     for (const auto& step : script.steps) {
+        if (step.input && experiment_input_requires_live_state(*step.input)) {
+            return true;
+        }
         switch (step.action) {
             case ExperimentAction::Packet:
             case ExperimentAction::Set:

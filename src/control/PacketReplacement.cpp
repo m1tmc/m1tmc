@@ -60,7 +60,12 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             }
         }
         unsigned nodes = 0;
+        bool live_state = false;
         const auto bounded = [&](const auto& self, const json& expression, unsigned depth) -> bool {
+            if (expression.is_object() && expression.contains("operation") && expression["operation"] == "entity_state") {
+                live_state = true;
+                return false;
+            }
             if (++nodes > 64 || depth > 8) {
                 return false;
             }
@@ -101,7 +106,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             return false;
         };
         if (!bounded(bounded, rule.condition, 0)) {
-            return unexpected("Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
+            return unexpected(live_state ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
+                : "Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
         }
         const ExperimentInputs inputs{{rule.input, json::object()}};
         const auto condition = evaluate_experiment_input(rule.condition, {}, true, inputs);
@@ -110,7 +116,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
         }
         for (const auto& edit : rule.edits) {
             if (!bounded(bounded, edit.value, 0)) {
-                return unexpected("Inline assignments share the 64-expression and depth-8 limits.");
+                return unexpected(live_state ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
+                    : "Inline assignments share the 64-expression and depth-8 limits.");
             }
             const auto replacement = evaluate_experiment_input(edit.value, {}, true, inputs);
             if (!replacement || (!replacement->is_number() && !replacement->is_boolean() && !replacement->is_string())) {
@@ -119,7 +126,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
         }
         if (rule.payload) {
             if (!bounded(bounded, *rule.payload, 0)) {
-                return unexpected("Raw payloads share the 64-expression and depth-8 limits.");
+                return unexpected(live_state ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
+                    : "Raw payloads share the 64-expression and depth-8 limits.");
             }
             const auto payload = evaluate_experiment_input(*rule.payload, {}, true, inputs);
             if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {

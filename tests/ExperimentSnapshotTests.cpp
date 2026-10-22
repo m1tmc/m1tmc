@@ -1,6 +1,10 @@
 #include "TestSupport.hpp"
 #include "control/ExperimentRunner.hpp"
+#include "CaptureEntityTestSupport.hpp"
+#include "WorldFixtureSupport.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 namespace {
@@ -105,9 +109,146 @@ void check_wait_timeout_and_replacement_stop() {
         "Stop must cancel a pending replacement and ignore its late completion.");
 }
 
+void check_live_entity_values() {
+    using nlohmann::json;
+    using m1tmc::test::capture_entities::packet;
+    using m1tmc::test::capture_entities::spawn;
+    m1tmc::EntityTracker tracker;
+    const auto fixture = m1tmc::test::world::fixture(772);
+    auto login = m1tmc::test::world::payload(fixture, "login");
+    login[3] = std::byte{17};
+    tracker.record(m1tmc::test::world::event(772, "login", 1, std::move(login)));
+    tracker.record(spawn(2, 10));
+    const auto original = tracker.snapshot("id:42").entries.front();
+    m1tmc::SessionSnapshot binding{7, m1tmc::ProtocolState::Play, 772, true, true};
+    binding.identity = "a";
+    binding.protocol_generation = 5;
+    bool connected = true;
+    unsigned reads = 0;
+    io_context context;
+    ExperimentRunner runner(context, {}, {}, {}, {}, [&](uint64_t number) -> std::optional<m1tmc::SessionSnapshot> {
+        return connected && number == binding.number ? std::optional{binding} : std::nullopt;
+    }, [&](uint64_t number, std::int32_t id) -> std::optional<m1tmc::EntityRecord> {
+        require(number == 7, "Live state reads must retain the accepted execution connection.");
+        ++reads;
+        const auto snapshot = tracker.snapshot("id:" + std::to_string(id), false, 1);
+        return snapshot.entries.empty() ? std::nullopt : std::optional{snapshot.entries.front()};
+    });
+    const auto reference = [&](const m1tmc::EntityRecord& entity, bool local = false) {
+        return json{{"kind", "entity_reference"}, {"entityId", entity.id}, {"localPlayer", local}, {"session", "a"},
+            {"world", std::to_string(entity.world)}, {"lifetime", std::to_string(entity.generation)}, {"protocolGeneration", "5"}};
+    };
+    const auto expression = [&](const json& ref) {
+        return json{{"operation", "entity_state"}, {"inputs", json::array({json{{"object", ref}}})}};
+    };
+    const auto program = [&](const json& value, const string& type = "object") {
+        return "protocol 772\nstore result " + type + " " + value.dump() + "\nshow-any " + type + " " + json{{"state", "result"}, {"type", type}}.dump() + "\n";
+    };
+    const auto run = [&](const string& source) {
+        context.restart();
+        require(runner.run(7, 772, source).starts_with("Script started"), "Live reads must run through the existing native runner.");
+        context.run();
+        return runner.snapshot();
+    };
+    const auto state = expression(reference(original));
+    const auto position = json{{"get", "/position/0"}, {"type", "number"}, {"input", state}};
+    const auto source = program(json{{"operation", "add"}, {"inputs", json::array({position, 5})}}, "number");
+    const auto parsed = m1tmc::parse_experiment_script(source);
+    require(parsed && m1tmc::experiment_requires_session(*parsed) && reads == 0, "Compile/validation must require a connection without querying an entity.");
+    require(!runner.run(0, 772, source).starts_with("Script started"), "Live reads cannot masquerade as local calculations.");
+    const auto first = run(source);
+    require(first.phase == ExperimentPhase::Completed && first.shown_values && first.shown_values->begin()->second->value == 15,
+        "Read value, arithmetic and Show Any must consume the actual tracked position.");
+    tracker.record(packet(3, "rel_entity_move", {std::byte{42}, std::byte{16}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}}));
+    const auto second = run(source);
+    require(second.phase == ExperimentPhase::Completed && second.shown_values->begin()->second->value == 16 && first.shown_values->begin()->second->value == 15,
+        "The same immutable program must read new movement between executions without altering earlier evidence.");
+    const auto before_branch = reads;
+    const auto unvisited = run("protocol 772\nstore result number 0\nif 0 == 1\nstore result number " + position.dump() + "\nendif\nshow-any number 1\n");
+    require(unvisited.phase == ExperimentPhase::Completed && reads == before_branch, "Unvisited branches must not query live entities or evaluate unused native dependencies.");
+    const auto event_source = string("protocol 772\nevent-packet packet\n") + source.substr(source.find('\n') + 1);
+    m1tmc::ExperimentEventInvocation invocation{std::make_shared<m1tmc::ExperimentEventState>(), spawn(3, 10)};
+    invocation.packet.protocol_generation = 5;
+    invocation.packet.origin = m1tmc::PlayPacketOrigin::Received;
+    for (int iteration = 0; iteration < 2; ++iteration) {
+        context.restart();
+        invocation.packet.sequence = 3 + iteration;
+        const auto accepted = runner.run(7, 772, event_source, &invocation);
+        require(accepted.starts_with("Script started"), "Packet event invocation must be accepted: " + accepted);
+        context.run();
+        require(runner.snapshot().phase == ExperimentPhase::Completed && runner.snapshot().shown_values->begin()->second->value == 16,
+            "Repeated packet invocations must resolve their concrete reference without changing packet or retained-state semantics.");
+    }
+    const auto local = tracker.snapshot({}, false, 0).local_player;
+    require(local && local->id != original.id, "The tracker must identify the real local player separately from the selected entity.");
+    const auto player = run(program(expression(reference(*local, true))));
+    require(player.phase == ExperimentPhase::Completed && player.shown_values->begin()->second->value["localPlayer"] == true
+        && player.shown_values->begin()->second->value["entityId"] == local->id, "Local-player references must resolve observed identity rather than a fixed entity ID.");
+    const auto missing = run(program(json{{"get", "/position"}, {"type", "list"}, {"input", expression(reference(*local, true))}}, "list"));
+    require(missing.phase == ExperimentPhase::Failed && missing.message.find("/position") != string::npos,
+        "Unobserved positions must fail explicitly rather than returning zero or empty coordinates.");
+    const auto rotation = run(program(json{{"get", "/rotation"}, {"type", "object"}, {"input", state}}));
+    require(rotation.phase == ExperimentPhase::Failed && rotation.message.find("/rotation") != string::npos,
+        "Unsupported fields must fail at their actual native Read value consumer.");
+    auto wrong = reference(original);
+    wrong["world"] = "999";
+    require(run(program(expression(wrong))).phase == ExperimentPhase::Failed, "World changes must invalidate a concrete reference.");
+    wrong = reference(original);
+    wrong["localPlayer"] = true;
+    require(run(program(expression(wrong))).phase == ExperimentPhase::Failed, "A remote entity cannot be silently treated as the local player.");
+    binding.identity = "replacement";
+    require(run(source).phase == ExperimentPhase::Failed, "A reused connection number cannot transfer a reference to another connection.");
+    binding.identity = "a";
+    ++binding.protocol_generation;
+    require(run(source).phase == ExperimentPhase::Failed, "Protocol-generation changes must revoke old references.");
+    --binding.protocol_generation;
+    connected = false;
+    require(!runner.run(7, 772, source).starts_with("Script started"), "Closed connections must reject live-state execution.");
+    connected = true;
+    context.restart();
+    runner.run(7, 772, source);
+    const auto before_stop = reads;
+    runner.stop();
+    context.run();
+    require(reads == before_stop && runner.snapshot().phase == ExperimentPhase::Stopped, "Cancellation must prevent deferred entity reads and observations.");
+    auto replay = *parsed;
+    replay.event_input = "packet";
+    require(!ExperimentRunner::validate_recorded(replay), "Offline replay must explicitly reject live entity state without invoking a reader.");
+    const json inline_rule{{"input", "packet"}, {"continuous", true}, {"decision", "pass"},
+        {"condition", {{"get", "/localPlayer"}, {"type", "boolean"}, {"input", json{{"operation", "entity_state"}, {"inputs", json::array({json{{"packet", "packet"}}})}}}}}};
+    require(!m1tmc::parse_packet_replacement_rule(inline_rule), "Synchronous interception must reject live tracker access even through packet expressions.");
+    tracker.record(packet(4, "entity_destroy", {std::byte{1}, std::byte{42}}));
+    require(run(source).phase == ExperimentPhase::Failed, "Removed entities must not resolve retained historical coordinates.");
+    tracker.record(spawn(5, 99));
+    require(run(source).phase == ExperimentPhase::Failed, "A new spawn reusing the numeric ID must not inherit an old reference.");
+    auto current = tracker.snapshot("id:42").entries.front();
+    current.observations["Equipment: main hand"] = {"empty (observed)", "entity_equipment", 5, 1000, false};
+    current.observations["Health"] = {"19", "entity_metadata", 6, 1100, true};
+    auto value = m1tmc::experiment_entity_value(current);
+    require(value && (*value)["observations"]["Equipment: main hand"]["value"] == "empty (observed)"
+        && (*value)["observations"]["Health"]["stale"] == true && !(*value)["observations"]["Health"].contains("value")
+        && !value->contains("rotation"), "Existing observation summaries must retain provenance and stale flags without inventing typed rotation or fresh stale values.");
+    current.position_issue = "Missing movement baseline";
+    value = m1tmc::experiment_entity_value(current);
+    require(value && !value->contains("position") && (*value)["positionAvailable"] == false && (*value)["positionIssue"] == current.position_issue,
+        "Invalidated position evidence must remain unavailable even if old coordinates were retained.");
+    const auto world_reference = program(expression(reference(current)));
+    const auto login_event = m1tmc::test::world::event(772, "login", 6, m1tmc::test::world::payload(fixture, "login"));
+    const auto decoded = m1tmc::decode_packet_structure({login_event.original.identifier, login_event.original.payload}, login_event.original.context);
+    const auto world_state = std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.name == "worldState"; });
+    require(world_state != decoded.fields.end(), "The real login fixture must expose its supported world-state boundaries.");
+    std::vector<std::byte> respawn(login_event.original.payload.begin() + world_state->offset, login_event.original.payload.begin() + world_state->offset + world_state->length);
+    respawn.push_back(std::byte{0});
+    tracker.record(packet(6, "respawn", std::move(respawn)));
+    require(run(world_reference).phase == ExperimentPhase::Failed, "An observed respawn/world boundary must invalidate the old live reference without substituting the new local lifetime.");
+    current.observations["Metadata"] = {string(1, static_cast<char>(255)), "entity_metadata", 6, 1100, false};
+    require(!m1tmc::experiment_entity_value(current), "Invalid or truncated UTF-8 observation text must produce an explicit value error rather than escaping the evaluator.");
+}
+
 }
 
 int main() {
+    check_live_entity_values();
     check_delivery_and_restart();
     check_wait_timeout_and_replacement_stop();
 }
