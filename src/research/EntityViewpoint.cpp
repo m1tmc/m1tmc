@@ -128,6 +128,7 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         return;
     }
     if (correction) {
+        orientation.correction_sequence = event.sequence;
         const auto* teleport = field(packet.fields, "teleportId");
         orientation.pending_teleport = teleport && teleport->integer ? std::optional<std::int32_t>(static_cast<std::int32_t>(*teleport->integer)) : std::nullopt;
         orientation.needs_position = true;
@@ -173,6 +174,86 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         orientation.observed_at = std::chrono::steady_clock::now();
         if (!orientation.pending_teleport && !orientation.needs_position && !orientation.needs_angles) {
             orientation.issue.clear();
+        }
+    }
+}
+
+void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent& event, std::string_view name, const StructuredPacket& packet) {
+    if (entity.local_player || entity.state != EntityState::Spawned || event.original.context.direction != PacketDirection::ServerToClient
+        || entity.protocol < 769 || entity.protocol > 772) {
+        return;
+    }
+    const bool head = name == "entity_head_rotation";
+    const bool body = name == "spawn_entity" || name == "entity_look" || name == "entity_move_look" || name == "entity_teleport" || name == "sync_entity_position";
+    if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id) {
+        if (head || body || name == "rel_entity_move") {
+            entity.rotation.pitch.reset();
+        }
+        return;
+    }
+    if (!head && !body) {
+        return;
+    }
+    const auto read_angle = [&](std::string_view key) -> std::optional<double> {
+        const auto* value = field(packet.fields, key);
+        if (value && value->encoding && value->encoding->kind == "i8" && value->integer) {
+            return static_cast<double>(*value->integer) * 360 / 256;
+        }
+        return angle(value, event.original.payload);
+    };
+    auto& rotation = entity.rotation;
+    if (head) {
+        rotation.head_yaw = read_angle("headYaw");
+        rotation.head_evidence = evidence(event, name);
+        rotation.head_stale = !rotation.head_yaw;
+    } else {
+        auto yaw = read_angle("yaw");
+        auto pitch = read_angle("pitch");
+        if (name == "entity_teleport") {
+            const auto* flags = field(packet.fields, "flags");
+            if (!flags || !flags->integer) {
+                yaw.reset();
+                pitch.reset();
+            } else {
+                if (*flags->integer & 8) {
+                    yaw = yaw && rotation.body_yaw ? std::optional<double>(*yaw + *rotation.body_yaw) : std::nullopt;
+                }
+                if (*flags->integer & 16) {
+                    pitch = pitch && rotation.pitch ? std::optional<double>(*pitch + *rotation.pitch) : std::nullopt;
+                }
+            }
+            rotation.teleport_sequence = event.sequence;
+            rotation.head_stale = rotation.head_yaw.has_value();
+        }
+        rotation.body_yaw = yaw ? std::optional<double>(std::remainder(*yaw, 360.0)) : std::nullopt;
+        rotation.pitch = pitch && std::abs(*pitch) <= 90 ? pitch : std::nullopt;
+        rotation.body_evidence = evidence(event, name);
+        rotation.pitch_evidence = evidence(event, name);
+        if (name == "sync_entity_position") {
+            rotation.teleport_sequence = event.sequence;
+            rotation.head_stale = rotation.head_yaw.has_value();
+        }
+    }
+    rotation.observed_at = std::chrono::steady_clock::now();
+}
+
+void EntityTracker::invalidate_rotation(const PlayPacketEvent& event, std::string_view name, const StructuredPacket* packet) {
+    if (event.original.context.direction != PacketDirection::ServerToClient
+        || (name != "entity_look" && name != "entity_move_look" && name != "entity_head_rotation" && name != "entity_teleport" && name != "sync_entity_position")) {
+        return;
+    }
+    const auto* id = packet ? field(packet->fields, "entityId") : nullptr;
+    for (auto& [lifetime, entity] : entities) {
+        if (entity.state != EntityState::Spawned || entity.local_player || (id && id->integer && entity.id != *id->integer)) {
+            continue;
+        }
+        if (name == "entity_head_rotation") {
+            entity.rotation.head_yaw.reset();
+            entity.rotation.head_stale = true;
+            entity.rotation.pitch.reset();
+        } else {
+            entity.rotation.body_yaw.reset();
+            entity.rotation.pitch.reset();
         }
     }
 }

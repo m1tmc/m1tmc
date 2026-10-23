@@ -722,6 +722,7 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
         entity->name_sequence = event.sequence;
     }
     record_position(*entity, event, packet_name, packet);
+    record_rotation(*entity, event, packet_name, packet);
     const auto observations = record_observations(*entity, event, packet_name, packet);
     append(*entity, event, packet_name, "spawn", observations.empty() ? summarize_packet(packet) : observations);
 }
@@ -751,6 +752,7 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
             record_position(*entity, event, packet_name, packet);
             action = first ? "first_position" : "position";
         }
+        record_rotation(*entity, event, packet_name, packet);
         const auto observations = record_observations(*entity, event, packet_name, packet);
         append(*entity, event, packet_name, string(action), observations.empty() ? detail : observations);
     }
@@ -862,6 +864,9 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
             return;
         }
     }
+    position.observed_at = std::chrono::steady_clock::now();
+    position.timestamp_unix_us = event.timestamp_unix_us;
+    position.packet_id = event.original.identifier;
     position.sequence = event.sequence;
     position.anchor_sequence = relative ? entity.position->anchor_sequence : event.sequence;
     position.elapsed_us = event.elapsed_us;
@@ -933,6 +938,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
         }
         invalidate_position(event, *name, nullptr);
         invalidate_viewpoint(*name);
+        invalidate_rotation(event, *name, nullptr);
         invalidate_observations(event, *name, nullptr);
         return;
     }
@@ -945,6 +951,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
         }
         invalidate_position(event, *name, &decoded);
         invalidate_viewpoint(*name);
+        invalidate_rotation(event, *name, &decoded);
         invalidate_observations(event, *name, &decoded);
         record_partial_reference(event, *name, decoded);
         return;
@@ -997,6 +1004,11 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed,
     EntitySnapshot result;
     result.enabled = true;
     result.stats = stats();
+    result.orientation = orientation;
+    result.session = viewpoint_session;
+    result.protocol_generation = viewpoint_generation;
+    result.world_sequence = world_sequence;
+    result.dimension = dimension;
     if (local_id) {
         const auto lifetime = current.find(*local_id);
         if (lifetime != current.end()) {

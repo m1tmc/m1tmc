@@ -130,6 +130,7 @@ add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp
     src/research/EntityObservations.cpp
     src/research/EntityViewpoint.cpp
+    src/research/ObservedViewpoint.cpp
     src/research/EntityTracker.cpp
     src/research/WorldTracker.cpp
     src/research/WorldTarget.cpp
@@ -280,6 +281,8 @@ if(BUILD_TESTING AND M1TMC_BUILD_TESTS)
     target_link_libraries(m1tmc_world_pick_tests PRIVATE ZLIB::ZLIB)
     m1tmc_add_test(world_region_pick_tests tests/WorldRegionPickTests.cpp m1tmc_connection)
     target_link_libraries(m1tmc_world_region_pick_tests PRIVATE ZLIB::ZLIB)
+    m1tmc_add_test(world_pov_tests tests/WorldPovTests.cpp m1tmc_connection)
+    target_link_libraries(m1tmc_world_pov_tests PRIVATE ZLIB::ZLIB)
     m1tmc_add_test(world_target_tests tests/WorldTargetTests.cpp m1tmc_connection)
     target_link_libraries(m1tmc_world_target_tests PRIVATE ZLIB::ZLIB)
     m1tmc_add_test(entity_tracker_tests tests/EntityTrackerTests.cpp m1tmc_research)

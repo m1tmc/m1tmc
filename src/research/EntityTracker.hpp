@@ -37,6 +37,9 @@ struct EntityPosition {
     PacketDirection direction = PacketDirection::ServerToClient;
     std::string packet_name;
     bool relative = false;
+    std::chrono::steady_clock::time_point observed_at{};
+    std::int64_t timestamp_unix_us = 0;
+    std::int32_t packet_id = -1;
 };
 
 inline constexpr std::size_t MAXIMUM_ENTITY_OBSERVATIONS = 64;
@@ -90,6 +93,19 @@ struct PlayerOrientation {
     std::optional<std::int32_t> vehicle;
     bool needs_position = false;
     bool needs_angles = false;
+    std::uint64_t correction_sequence = 0;
+};
+
+struct EntityRotation {
+    std::optional<double> body_yaw;
+    std::optional<double> head_yaw;
+    std::optional<double> pitch;
+    ViewpointEvidence body_evidence;
+    ViewpointEvidence head_evidence;
+    ViewpointEvidence pitch_evidence;
+    std::chrono::steady_clock::time_point observed_at;
+    std::uint64_t teleport_sequence = 0;
+    bool head_stale = false;
 };
 
 struct TargetEntity {
@@ -137,6 +153,7 @@ struct EntityRecord {
     std::uint64_t omitted_observations = 0;
     std::optional<EntitySkin> skin;
     std::optional<EntityPose> pose;
+    EntityRotation rotation{};
 };
 
 struct EntitySpatialObservation {
@@ -208,6 +225,11 @@ struct EntitySnapshot {
     std::size_t matches = 0;
     std::vector<EntityRecord> entries;
     std::optional<EntityRecord> local_player;
+    PlayerOrientation orientation{};
+    std::string session = {};
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t world_sequence = 0;
+    std::string dimension = {};
 };
 
 struct EntityHistorySnapshot {
@@ -259,6 +281,8 @@ private:
     void invalidate_position(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     void record_viewpoint(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_viewpoint(std::string_view packet_name);
+    void record_rotation(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void invalidate_rotation(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     std::string record_observations(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_observations(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     EntityTrackerStats stats() const;

@@ -1,0 +1,75 @@
+#pragma once
+
+#include "WorldTargetTestSupport.hpp"
+#include "protocol/EntityType.hpp"
+
+namespace m1tmc::test::pov {
+
+inline PlayPacketEvent spawn(int protocol, int id, const std::string& type = "player", std::array<double, 3> position = {-47.5, 64, 80.5}, int yaw = 0, int pitch = 0) {
+    int type_id = -1;
+    for (int candidate = 0; candidate < 512; ++candidate) {
+        if (get_entity_type_name(protocol, candidate, true) == type) {
+            type_id = candidate;
+            break;
+        }
+    }
+    require(type_id >= 0, "POV fixture type must exist in the bundled protocol registry.");
+    std::vector<std::byte> data;
+    world::integer(data, id);
+    data.insert(data.end(), 16, std::byte{1});
+    world::integer(data, type_id);
+    for (const auto value : position) {
+        world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+    }
+    data.push_back(static_cast<std::byte>(pitch));
+    data.push_back(static_cast<std::byte>(yaw));
+    data.push_back(std::byte{37});
+    world::integer(data, 0);
+    data.insert(data.end(), 6, std::byte{0});
+    return world::event(protocol, "spawn_entity", 0, std::move(data));
+}
+
+inline PlayPacketEvent rotate(int protocol, int id, int yaw, int pitch = 0, bool head = false) {
+    std::vector<std::byte> data;
+    world::integer(data, id);
+    data.push_back(static_cast<std::byte>(yaw));
+    if (!head) {
+        data.push_back(static_cast<std::byte>(pitch));
+        data.push_back(std::byte{1});
+    }
+    return world::event(protocol, head ? "entity_head_rotation" : "entity_look", 0, std::move(data));
+}
+
+inline PlayPacketEvent move(int protocol, int id, int delta_x = 4096, int yaw = 0, int pitch = 0) {
+    std::vector<std::byte> data;
+    world::integer(data, id);
+    world::fixed(data, static_cast<std::uint16_t>(delta_x), 2);
+    world::fixed(data, 0, 2);
+    world::fixed(data, 0, 2);
+    data.push_back(static_cast<std::byte>(yaw));
+    data.push_back(static_cast<std::byte>(pitch));
+    data.push_back(std::byte{1});
+    return world::event(protocol, "entity_move_look", 0, std::move(data));
+}
+
+inline PlayPacketEvent teleport(int protocol, int id, std::array<double, 3> position, float yaw, float pitch, int flags = 0) {
+    std::vector<std::byte> data;
+    world::integer(data, id);
+    for (const auto value : position) {
+        world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+    }
+    data.insert(data.end(), 24, std::byte{0});
+    world::fixed(data, std::bit_cast<std::uint32_t>(yaw), 4);
+    world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
+    world::fixed(data, flags, 4);
+    data.push_back(std::byte{1});
+    return world::event(protocol, "entity_teleport", 0, std::move(data));
+}
+
+inline EntityRecord entity(const pick::Service& service, int id = 43) {
+    const auto state = service.session->entity_snapshot("id:" + std::to_string(id), true, 1);
+    require(!state.entries.empty(), "The native packet fixture must retain its entity record.");
+    return state.entries.front();
+}
+
+}

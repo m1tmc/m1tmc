@@ -31,27 +31,9 @@ bool valid_position(const EntityPosition& value) {
 
 std::string viewpoint_issue(const WorldTargetInput& input, std::chrono::steady_clock::time_point now) {
     const auto& observed = input.observed;
-    if (observed.protocol < 769 || observed.protocol > 772) {
-        return "Player viewpoint decoding is supported on protocols 769–772";
-    }
-    if (!observed.player || !observed.player->position || !valid_position(*observed.player->position)) {
-        return "No trustworthy local-player position is available";
-    }
-    const auto& look = observed.orientation;
-    if (observed.player->position->sequence != look.position.sequence) {
-        return "Local-player position has no eligible viewpoint provenance";
-    }
-    if (!look.issue.empty()) {
-        return look.issue;
-    }
-    if (!look.yaw || !look.pitch || !std::isfinite(*look.yaw) || !std::isfinite(*look.pitch) || std::abs(*look.pitch) > 90) {
-        return "Local-player orientation is unavailable";
-    }
-    if (!look.continuity.sequence || now < look.observed_at || now - look.observed_at > std::chrono::seconds(5)) {
-        return "Local-player movement/orientation observations are stale (over 5 seconds)";
-    }
-    if (look.camera_elsewhere || look.riding) {
-        return "Camera or mounted-player eye origin cannot be reliably reconstructed";
+    const auto viewpoint = observed_player_viewpoint(observed.protocol, observed.player, observed.orientation, now);
+    if (!viewpoint.available) {
+        return viewpoint.issue;
     }
     if (!input.source || !input.source->dimension.available || !observed.world_sequence || observed.dimension.empty()) {
         return "Observed world/dimension data is unavailable";
@@ -157,37 +139,11 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
         result.message = "Decoded block geometry is unsupported for this protocol";
         return finish();
     }
-    result.eye_height = result.orientation.crouch_intent ? 1.27 : 1.62;
-    result.eye_evidence = result.orientation.crouch_intent ? "Approximate crouching eye height from client intent; pose unconfirmed"
-        : "Approximate standing eye height; player pose is unobserved";
-    const auto& pose = result.player->pose;
-    if (pose && !pose->stale && !result.orientation.pose_intent_changed) {
-        switch (pose->value) {
-            case 0:
-                result.eye_height = 1.62;
-                result.eye_evidence = "Observed standing pose; estimated eye height 1.62";
-                break;
-            case 5:
-                result.eye_height = 1.27;
-                result.eye_evidence = "Observed crouching pose; estimated eye height 1.27";
-                break;
-            case 1:
-            case 3:
-            case 4:
-                result.eye_height = 0.4;
-                result.eye_evidence = "Observed swimming/flying/spin pose; estimated eye height 0.4";
-                break;
-            default:
-                result.message = "Observed player pose has no supported eye-origin approximation";
-                return finish();
-        }
-    } else if (pose) {
-        result.eye_evidence += "; previous pose is stale or client pose intent changed";
-    }
-    result.eye_evidence += ". Scale, camera mode and visual interpolation are not reconstructed.";
-    result.origin = position(*result.player->position);
-    result.origin[1] += result.eye_height;
-    result.direction = player_look_direction(*result.orientation.yaw, *result.orientation.pitch);
+    const auto viewpoint = observed_player_viewpoint(input.observed.protocol, result.player, result.orientation, now);
+    result.eye_height = viewpoint.eye_height;
+    result.eye_evidence = viewpoint.eye_evidence;
+    result.origin = viewpoint.origin;
+    result.direction = viewpoint.direction;
     std::unordered_map<std::uint64_t, const WorldChunk*> chunks;
     chunks.reserve(input.source->chunks.size());
     for (const auto& chunk : input.source->chunks) {
