@@ -88,10 +88,21 @@ struct EntitySpatialObservation {
     std::optional<EntityPosition> position;
 };
 
+struct EntityActivityObservation {
+    std::int32_t id = 0;
+    std::uint64_t lifetime = 0;
+    std::uint64_t world = 0;
+    std::string kind;
+    std::optional<EntityPosition> position;
+    std::string dimension;
+    std::uint64_t world_sequence = 0;
+};
+
 struct EntitySpatialBatch {
     std::uint64_t world = 0;
     std::string dimension;
     std::vector<EntitySpatialObservation> changes;
+    std::vector<EntityActivityObservation> activity;
 };
 
 struct EntityHistoryEntry {
@@ -198,6 +209,7 @@ private:
     std::deque<EntityHistoryEntry> timeline;
     std::uint64_t next_generation = 1;
     std::uint64_t world = 0;
+    std::uint64_t world_sequence = 0;
     std::optional<std::int32_t> local_id;
     std::optional<std::string> local_uuid;
     std::optional<std::string> local_name;

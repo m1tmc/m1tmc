@@ -359,7 +359,7 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     }
     std::shared_ptr<const EntitySpatialBatch> entity_changes;
     if (entity_tracker) {
-        if (packet_observer && *packet_observer) {
+        if (play_event_dispatcher || (packet_observer && *packet_observer)) {
             entity_changes = entity_tracker->record_spatial(event);
         } else {
             entity_tracker->record(event);
@@ -377,11 +377,11 @@ void ProxySession::publish_event(PlayPacketEvent event) {
         packet_history->record(event);
     }
     const shared_ptr<PacketObserver> observer = packet_observer;
+    event.entities = std::move(entity_changes);
     if (observer && *observer) {
         if (play_event_dispatcher) {
             play_event_dispatcher->publish(event);
         }
-        event.entities = std::move(entity_changes);
         (*observer)(event);
         return;
     }

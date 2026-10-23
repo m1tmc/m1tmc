@@ -124,6 +124,11 @@ shared_ptr<const WorldSnapshot> ConnectionService::world_snapshot(uint64_t numbe
     return {};
 }
 
+shared_ptr<const WorldActivitySnapshot> ConnectionService::world_activity_snapshot(const string& identity, uint64_t generation) const {
+    return activity ? activity->snapshot(identity, generation, events ? events->dropped_events() : activity_dispatcher_drops,
+        events ? events->sink_failures() : activity_dispatcher_failures) : nullptr;
+}
+
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {
     return proxy ? proxy->entity_snapshot(number, filter, include_removed, maximum_entries) : EntitySnapshot{};
 }
@@ -288,12 +293,19 @@ void ConnectionService::start_events() {
         javascript_loss = javascript->loss_sink();
     }
 #endif
+    activity = make_shared<WorldActivity>();
+    activity_dispatcher_drops = 0;
+    activity_dispatcher_failures = 0;
     WorldTracker::Observer world_observer;
-    if (block_observer) {
+    {
         const auto generation = startup_generation;
         auto pending = make_shared<std::atomic<size_t>>(0);
         auto lost = make_shared<std::atomic<bool>>(false);
-        world_observer = [this, generation, pending, lost](WorldBlockObservation observed) {
+        world_observer = [this, generation, pending, lost, retained = activity, forward = static_cast<bool>(block_observer)](WorldBlockObservation observed) {
+            retained->record(observed);
+            if (!forward) {
+                return;
+            }
             if (observed.changes.empty() && !observed.action && (observed.packet_name == "map_chunk" || observed.packet_name == "update_view_position")) {
                 return;
             }
@@ -322,7 +334,8 @@ void ConnectionService::start_events() {
         };
     }
     worlds = make_shared<WorldTracker>(WorldTrackerLimits{}, move(world_observer));
-    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink, world = worlds](const PlayPacketEvent& event) mutable {
+    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink, world = worlds, retained = activity](const PlayPacketEvent& event) mutable {
+        retained->record(event);
         world->record(event);
         if (javascript_sink) {
             javascript_sink(event);
@@ -489,9 +502,6 @@ vector<string> ConnectionService::status_lines() const {
 }
 
 void ConnectionService::stop_proxy() {
-    if (worlds) {
-        worlds->stop();
-    }
     string summary;
     cancel_startup();
     stop_javascript();
@@ -515,6 +525,11 @@ void ConnectionService::stop_proxy() {
     }
     if (events) {
         events->close();
+        activity_dispatcher_drops = events->dropped_events();
+        activity_dispatcher_failures = events->sink_failures();
+    }
+    if (worlds) {
+        worlds->stop();
     }
     report_javascript();
     javascript_reporter = {};

@@ -347,6 +347,9 @@ void EntityTracker::record_gap(uint64_t sequence, string_view reason) {
             continue;
         }
         entity.state = EntityState::EvidenceGap;
+        if (spatial) {
+            spatial->activity.push_back({entity.id, entity.generation, entity.world, "tracking_gap", {}, dimension, world_sequence});
+        }
         entity.position_issue = "Capture evidence gap before #" + to_string(sequence) + ": " + string(reason.substr(0, 160));
         entity.observation_gaps["capture"] = sequence;
         for (auto& [name, observation] : entity.observations) {
@@ -358,6 +361,7 @@ void EntityTracker::record_gap(uint64_t sequence, string_view reason) {
     }
     current.clear();
     dimension.clear();
+    world_sequence = 0;
     profiles.clear();
     profile_order.clear();
     local_id.reset();
@@ -401,6 +405,9 @@ EntityRecord* EntityTracker::create(int32_t id, const PlayPacketEvent& event) {
         }
         if (spatial) {
             spatial->changes.push_back({oldest->second.id, oldest->second.generation, oldest->second.local_player, {}});
+            if (is_open(oldest->second.state)) {
+                spatial->activity.push_back({oldest->second.id, oldest->second.generation, oldest->second.world, "tracking_evicted", {}, dimension, world_sequence});
+            }
         }
         entities.erase(oldest);
         ++counters.evicted_entities;
@@ -429,6 +436,16 @@ EntityRecord* EntityTracker::reference(int32_t id, const PlayPacketEvent& event)
 
 void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, string action, string detail) {
     entity.last_sequence = event.sequence;
+    if (spatial && (action == "spawn" || action == "remove" || action == "superseded" || action == "world_reset" || action == "position" || action == "first_position")) {
+        auto kind = action;
+        if (action == "position" && packet_name == "entity_teleport") {
+            kind = "teleport";
+        }
+        const bool valid = entity.position && entity.position_issue.empty();
+        if ((action != "position" && action != "first_position") || (valid && entity.position->sequence == event.sequence)) {
+            spatial->activity.push_back({entity.id, entity.generation, entity.world, move(kind), valid ? entity.position : std::nullopt, dimension, world_sequence});
+        }
+    }
     if (spatial && ((!is_open(entity.state) || !entity.position_issue.empty()) || (entity.position && entity.position->sequence == event.sequence))) {
         spatial->changes.push_back({entity.id, entity.generation, entity.local_player,
             is_open(entity.state) && entity.position_issue.empty() ? entity.position : std::nullopt});
@@ -630,6 +647,7 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
         }
     }
     reset_world(event, packet_name);
+    world_sequence = event.sequence;
     const auto* world_state = find_field(packet.fields, "worldState");
     dimension = world_state ? read_profile_name(find_field(world_state->children, "name"), event.original.payload, 512).value_or("") : "";
     if (!id) {
@@ -723,8 +741,9 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
             action = "remove";
         }
         if (is_position_packet(packet_name)) {
+            const bool first = !entity->position || !entity->position_issue.empty();
             record_position(*entity, event, packet_name, packet);
-            action = "position";
+            action = first ? "first_position" : "position";
         }
         const auto observations = record_observations(*entity, event, packet_name, packet);
         append(*entity, event, packet_name, string(action), observations.empty() ? detail : observations);
@@ -811,6 +830,7 @@ void EntityTracker::invalidate_position(const PlayPacketEvent& event, string_vie
             entity.position_issue = "Position or lifetime update skipped @ sequence " + to_string(event.sequence);
             if (spatial) {
                 spatial->changes.push_back({entity.id, entity.generation, entity.local_player, {}});
+                spatial->activity.push_back({entity.id, entity.generation, entity.world, "tracking_gap", {}, dimension, world_sequence});
             }
         }
     }
@@ -822,7 +842,7 @@ std::shared_ptr<const EntitySpatialBatch> EntityTracker::record_spatial(const Pl
     spatial = &batch;
     record(event);
     spatial = nullptr;
-    if (batch.changes.empty() && previous_world == world) {
+    if (batch.changes.empty() && batch.activity.empty() && previous_world == world) {
         return {};
     }
     batch.world = world;
@@ -867,8 +887,9 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     } else if (*name == "position" || (*name == "position_look" && event.original.context.direction == PacketDirection::ClientToServer)) {
         EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
         if (entity && is_open(entity->state)) {
+            const bool first = !entity->position || !entity->position_issue.empty();
             record_position(*entity, event, *name, decoded);
-            append(*entity, event, *name, "position", summarize_packet(decoded));
+            append(*entity, event, *name, first ? "first_position" : "position", summarize_packet(decoded));
         }
     } else if (*name == "player_info") {
         record_profiles(event, decoded);

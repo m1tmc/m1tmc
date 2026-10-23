@@ -220,6 +220,7 @@ struct JavaScriptRuntime::State {
             Task task;
             task.kind = Kind::Packet;
             task.event = event;
+            task.event.entities.reset();
             task.loss_epoch = loss_epoch.load();
             if (event.original.name) {
                 task.name = string(*event.original.name);

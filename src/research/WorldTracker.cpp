@@ -1082,6 +1082,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         observed.protocol = state.view.protocol;
         observed.protocol_generation = state.view.protocol_generation;
         observed.world = state.view.world;
+        observed.dimension_sequence = state.view.dimension_sequence;
         observed.loss_epoch = applied_loss;
         observed.dimension = state.view.world_name;
         observed.release = state.view.release;

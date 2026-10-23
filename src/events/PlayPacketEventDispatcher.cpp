@@ -1,4 +1,5 @@
 #include "events/PlayPacketEventDispatcher.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <stdexcept>
 #include <chrono>
@@ -19,6 +20,22 @@ namespace {
 
 size_t event_storage_size(const PlayPacketEvent& event) {
     size_t bytes = sizeof(PlayPacketEvent) + event.session_id.capacity() + event.original.payload.capacity();
+    if (event.entities) {
+        bytes += sizeof(EntitySpatialBatch) + event.entities->dimension.capacity();
+        bytes += event.entities->changes.capacity() * sizeof(EntitySpatialObservation);
+        bytes += event.entities->activity.capacity() * sizeof(EntityActivityObservation);
+        for (const auto& change : event.entities->changes) {
+            if (change.position) {
+                bytes += change.position->packet_name.capacity();
+            }
+        }
+        for (const auto& observation : event.entities->activity) {
+            bytes += observation.kind.capacity() + observation.dimension.capacity();
+            if (observation.position) {
+                bytes += observation.position->packet_name.capacity();
+            }
+        }
+    }
     if (event.delivery) {
         bytes += event.delivery->error.capacity();
     }

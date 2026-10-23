@@ -1,0 +1,91 @@
+#pragma once
+
+#include "research/EntityTracker.hpp"
+#include "research/WorldTracker.hpp"
+
+#include <deque>
+
+namespace m1tmc {
+
+struct WorldActivityEntry {
+    std::uint64_t id = 0;
+    std::string session;
+    std::int32_t protocol = 0;
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t world = 0;
+    std::uint64_t world_sequence = 0;
+    std::string world_source;
+    std::string dimension;
+    std::string kind;
+    std::uint64_t sequence = 0;
+    std::uint64_t last_sequence = 0;
+    std::int64_t elapsed_us = 0;
+    std::int64_t last_elapsed_us = 0;
+    std::int64_t timestamp_unix_us = 0;
+    std::int64_t last_timestamp_unix_us = 0;
+    PacketDirection direction = PacketDirection::ServerToClient;
+    PlayPacketOrigin origin = PlayPacketOrigin::Received;
+    std::int32_t packet_id = 0;
+    std::string packet_name;
+    std::optional<std::int32_t> entity;
+    std::uint64_t lifetime = 0;
+    std::optional<EntityPosition> position;
+    std::optional<WorldBlockPosition> block;
+    std::optional<std::uint16_t> previous_state;
+    std::optional<std::uint16_t> current_state;
+    std::uint64_t loaded_sequence = 0;
+    std::uint64_t loss_epoch = 0;
+    nlohmann::json action_details;
+    std::uint64_t observations = 1;
+    bool movement() const { return kind == "position"; }
+};
+
+struct WorldActivitySnapshot {
+    std::string session;
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t revision = 0;
+    std::uint64_t observations = 0;
+    std::uint64_t coalesced = 0;
+    std::uint64_t omitted_movement = 0;
+    std::uint64_t evicted = 0;
+    std::uint64_t dispatcher_drops = 0;
+    std::uint64_t dispatcher_failures = 0;
+    std::uint64_t evicted_sessions = 0;
+    std::vector<WorldActivityEntry> entries;
+};
+
+struct WorldActivityLimits {
+    std::size_t sessions = 2;
+    std::size_t discrete = 1536;
+    std::size_t movement = 256;
+    std::size_t movement_per_second = 32;
+};
+
+class WorldActivity {
+public:
+    explicit WorldActivity(WorldActivityLimits limits = {});
+    void record(const PlayPacketEvent& event);
+    void record(const WorldBlockObservation& event);
+    std::shared_ptr<const WorldActivitySnapshot> snapshot(const std::string& session, std::uint64_t protocol_generation,
+        std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
+
+private:
+    struct State {
+        WorldActivitySnapshot counters;
+        std::deque<WorldActivityEntry> entries;
+        std::size_t movements = 0;
+        std::int64_t movement_window = 0;
+        std::size_t window_entries = 0;
+        std::uint64_t touched = 0;
+        mutable std::shared_ptr<const WorldActivitySnapshot> published;
+    };
+    void append(WorldActivityEntry entry);
+    WorldActivityLimits limits;
+    std::map<std::string, State> states;
+    std::uint64_t next_id = 0;
+    std::uint64_t touched = 0;
+    std::uint64_t evicted_sessions = 0;
+    mutable std::mutex mutex;
+};
+
+}

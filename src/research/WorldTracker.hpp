@@ -125,6 +125,7 @@ struct WorldBlockObservation {
     std::int32_t protocol = 0;
     std::uint64_t protocol_generation = 0;
     std::uint64_t world = 0;
+    std::uint64_t dimension_sequence = 0;
     std::uint64_t loss_epoch = 0;
     std::string dimension;
     std::string release;
