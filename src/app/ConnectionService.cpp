@@ -5,6 +5,7 @@
 #include <boost/system/system_error.hpp>
 
 #include <exception>
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
@@ -127,6 +128,66 @@ shared_ptr<const WorldSnapshot> ConnectionService::world_snapshot(uint64_t numbe
 shared_ptr<const WorldActivitySnapshot> ConnectionService::world_activity_snapshot(const string& identity, uint64_t generation) const {
     return activity ? activity->snapshot(identity, generation, events ? events->dropped_events() : activity_dispatcher_drops,
         events ? events->sink_failures() : activity_dispatcher_failures) : nullptr;
+}
+
+expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldPickBinding binding) {
+    if (!activity || !events) {
+        return unexpected("Start an inspectable Minecraft connection before picking");
+    }
+    const auto world = world_snapshot(number);
+    for (const auto& session : session_snapshots()) {
+        if (session.number != number) {
+            continue;
+        }
+        if (!session.can_observe_entities() || session.identity != binding.session || session.protocol != binding.protocol
+            || session.protocol_generation != binding.protocol_generation || !world || !world->dimension.available
+            || session.world_sequence != binding.world_sequence || world->dimension_sequence != binding.world_sequence
+            || world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch) {
+            return unexpected("The selected connection, protocol or observed world changed before picking could start");
+        }
+        binding.after_sequence = session.observation_sequence;
+        const auto drops = events->dropped_events();
+        const auto armed = activity->arm_pick(move(binding));
+        if (armed) {
+            pick_session = number;
+            pick_dispatcher_drops = drops;
+        }
+        return armed;
+    }
+    return unexpected("The selected Minecraft connection is no longer available");
+}
+
+void ConnectionService::cancel_world_pick(uint64_t request, const string& reason) {
+    if (activity) {
+        activity->cancel_pick(request, reason);
+    }
+}
+
+WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
+    if (!activity) {
+        return {};
+    }
+    auto current = activity->pick_snapshot();
+    if (current.phase != WorldPickPhase::Waiting && current.phase != WorldPickPhase::Observed) {
+        return current;
+    }
+    const auto world = world_snapshot(pick_session);
+    const auto& binding = current.binding;
+    const auto sessions = session_snapshots();
+    const auto session = std::find_if(sessions.begin(), sessions.end(), [this](const auto& value) { return value.number == pick_session; });
+    if (session == sessions.end() || !session->can_observe_entities() || session->identity != binding.session || session->world_sequence != binding.world_sequence
+        || !world || !world->dimension.available || world->session != binding.session || world->protocol_generation != binding.protocol_generation
+        || world->dimension_sequence != binding.world_sequence || world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch
+        || !events || events->dropped_events() != pick_dispatcher_drops) {
+        activity->cancel_pick(binding.request, "Pick cancelled: connection, world or observation continuity changed");
+    } else if (current.target && current.target->entity) {
+        const auto entity = entity_snapshot(pick_session, "id:" + to_string(*current.target->entity), false, 1);
+        if (entity.entries.empty() || entity.entries.front().state != EntityState::Spawned || entity.entries.front().generation != current.target->lifetime
+            || entity.entries.front().world != current.target->world) {
+            activity->cancel_pick(binding.request, "Pick cancelled: the target entity was removed, replaced or lost from tracking");
+        }
+    }
+    return activity->pick_snapshot();
 }
 
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {
@@ -502,6 +563,7 @@ vector<string> ConnectionService::status_lines() const {
 }
 
 void ConnectionService::stop_proxy() {
+    cancel_world_pick(0, "Pick cancelled: proxy stopped");
     string summary;
     cancel_startup();
     stop_javascript();

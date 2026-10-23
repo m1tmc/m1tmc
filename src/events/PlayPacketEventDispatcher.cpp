@@ -31,6 +31,9 @@ size_t event_storage_size(const PlayPacketEvent& event) {
         }
         for (const auto& observation : event.entities->activity) {
             bytes += observation.kind.capacity() + observation.dimension.capacity();
+            if (!observation.action_details.is_null()) {
+                bytes += 4096;
+            }
             if (observation.position) {
                 bytes += observation.position->packet_name.capacity();
             }

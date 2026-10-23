@@ -216,6 +216,7 @@ private:
     std::vector<std::byte> initial_client_data_buffer;
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher;
     PlayPacketEventSource play_event_source;
+    std::uint64_t last_observation_sequence = 0;
     std::shared_ptr<AgentKeyStore> agent_key_store;
     std::optional<AesCfb8Cipher> agent_client_decryptor;
     std::optional<AesCfb8Cipher> agent_server_encryptor;

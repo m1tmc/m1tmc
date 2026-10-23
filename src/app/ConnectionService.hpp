@@ -31,6 +31,9 @@ public:
     InterceptionSnapshot interception_snapshot(std::uint64_t session);
     std::shared_ptr<const WorldSnapshot> world_snapshot(std::uint64_t session) const;
     std::shared_ptr<const WorldActivitySnapshot> world_activity_snapshot(const std::string& identity, std::uint64_t protocol_generation) const;
+    std::expected<void, std::string> arm_world_pick(std::uint64_t session, WorldPickBinding binding);
+    void cancel_world_pick(std::uint64_t request, const std::string& reason);
+    WorldPickSnapshot world_pick_snapshot() const;
     std::size_t pending_world_chunks() const;
     EntitySnapshot entity_snapshot(std::uint64_t session, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t generation) const;
@@ -88,6 +91,8 @@ private:
     std::unique_ptr<boost::asio::steady_timer> startup_deadline;
     std::uint64_t startup_generation = 0;
     std::uint64_t activity_dispatcher_drops = 0;
+    std::uint64_t pick_dispatcher_drops = 0;
+    std::uint64_t pick_session = 0;
     std::uint64_t activity_dispatcher_failures = 0;
 };
 

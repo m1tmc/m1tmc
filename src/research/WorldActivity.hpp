@@ -63,11 +63,34 @@ struct WorldActivityLimits {
     std::size_t movement_per_second = 32;
 };
 
+enum class WorldPickPhase { Idle, Waiting, Observed, Cancelled, Unavailable };
+
+struct WorldPickBinding {
+    std::uint64_t request = 0;
+    std::string session;
+    std::int32_t protocol = 0;
+    std::uint64_t protocol_generation = 0;
+    std::string dimension;
+    std::uint64_t world_sequence = 0;
+    std::uint64_t loss_epoch = 0;
+    std::uint64_t after_sequence = 0;
+};
+
+struct WorldPickSnapshot {
+    WorldPickBinding binding;
+    WorldPickPhase phase = WorldPickPhase::Idle;
+    std::optional<WorldActivityEntry> target;
+    std::string message;
+};
+
 class WorldActivity {
 public:
     explicit WorldActivity(WorldActivityLimits limits = {});
     void record(const PlayPacketEvent& event);
     void record(const WorldBlockObservation& event);
+    std::expected<void, std::string> arm_pick(WorldPickBinding binding);
+    void cancel_pick(std::uint64_t request, const std::string& reason);
+    WorldPickSnapshot pick_snapshot() const;
     std::shared_ptr<const WorldActivitySnapshot> snapshot(const std::string& session, std::uint64_t protocol_generation,
         std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
 
@@ -82,12 +105,14 @@ private:
         mutable std::shared_ptr<const WorldActivitySnapshot> published;
     };
     void append(WorldActivityEntry entry);
+    void consider_pick(const WorldActivityEntry& entry);
     WorldActivityLimits limits;
     std::map<std::string, State> states;
     std::uint64_t next_id = 0;
     std::uint64_t touched = 0;
     std::uint64_t evicted_sessions = 0;
     mutable std::mutex mutex;
+    WorldPickSnapshot pick;
 };
 
 }

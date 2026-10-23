@@ -21,6 +21,8 @@ struct SessionSnapshot {
     std::uint64_t protocol_generation = 0;
     std::string identity = {};
     std::string client_address = {};
+    std::uint64_t observation_sequence = 0;
+    std::uint64_t world_sequence = 0;
     std::string connection_label() const {
         const char* phase = "Unknown";
         switch (state) {

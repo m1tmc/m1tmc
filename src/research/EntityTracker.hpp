@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -96,6 +97,7 @@ struct EntityActivityObservation {
     std::optional<EntityPosition> position;
     std::string dimension;
     std::uint64_t world_sequence = 0;
+    nlohmann::json action_details = nullptr;
 };
 
 struct EntitySpatialBatch {
@@ -103,6 +105,7 @@ struct EntitySpatialBatch {
     std::string dimension;
     std::vector<EntitySpatialObservation> changes;
     std::vector<EntityActivityObservation> activity;
+    std::uint64_t world_sequence = 0;
 };
 
 struct EntityHistoryEntry {
@@ -170,6 +173,7 @@ public:
     void record_gap(std::uint64_t sequence, std::string_view reason);
     EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
+    std::uint64_t world_boundary_sequence() const { return world_sequence; }
 
 private:
     struct Profile {
@@ -192,6 +196,7 @@ private:
     void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_spawn(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_position(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_position(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     std::string record_observations(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);

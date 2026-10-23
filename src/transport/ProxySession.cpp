@@ -5,6 +5,7 @@
 #include <boost/system/system_error.hpp>
 
 #include <chrono>
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
@@ -269,6 +270,8 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.protocol_generation = protocol_generation;
     result.identity = play_event_source.identity();
     result.client_address = client_address;
+    result.observation_sequence = last_observation_sequence;
+    result.world_sequence = entity_tracker ? entity_tracker->world_boundary_sequence() : 0;
     return result;
 }
 
@@ -351,6 +354,7 @@ void ProxySession::publish_session_state(bool closed) {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
+    last_observation_sequence = std::max(last_observation_sequence, event.sequence);
     if (!event.protocol_generation) {
         event.protocol_generation = protocol_generation;
     }

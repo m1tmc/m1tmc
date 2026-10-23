@@ -26,6 +26,62 @@ bool WorldActivityEntry::is_source_packet(const PlayPacketEvent& packet) const {
 
 WorldActivity::WorldActivity(WorldActivityLimits configured) : limits(configured) {}
 
+std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
+    lock_guard lock(mutex);
+    if (!binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation
+        || binding.protocol < 769 || binding.protocol > 772 || binding.dimension.empty() || !binding.world_sequence || !limits.sessions || !limits.discrete) {
+        return std::unexpected("Picking requires a current observed world on protocol 769–772 and a fresh request");
+    }
+    pick = {move(binding), WorldPickPhase::Waiting, {}, "Waiting for a block interaction, dig start or entity interaction in Minecraft"};
+    return {};
+}
+
+void WorldActivity::cancel_pick(uint64_t request, const string& reason) {
+    lock_guard lock(mutex);
+    if ((!request || request == pick.binding.request) && (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed)) {
+        pick.phase = WorldPickPhase::Cancelled;
+        pick.target.reset();
+        pick.message = reason;
+    }
+}
+
+WorldPickSnapshot WorldActivity::pick_snapshot() const {
+    lock_guard lock(mutex);
+    return pick;
+}
+
+void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
+    if (pick.phase == WorldPickPhase::Observed && pick.target && pick.target->entity && entry.session == pick.target->session
+        && entry.entity == pick.target->entity && entry.lifetime == pick.target->lifetime
+        && (entry.kind == "remove" || entry.kind == "superseded" || entry.kind == "world_reset" || entry.kind == "tracking_gap" || entry.kind == "tracking_evicted")) {
+        pick.phase = WorldPickPhase::Cancelled;
+        pick.target.reset();
+        pick.message = "Pick cancelled: the observed entity lifetime ended or lost tracking continuity";
+        return;
+    }
+    if (pick.phase != WorldPickPhase::Waiting || entry.session != pick.binding.session) {
+        return;
+    }
+    if (entry.protocol_generation != pick.binding.protocol_generation || entry.protocol != pick.binding.protocol
+        || entry.world_sequence != pick.binding.world_sequence || entry.dimension != pick.binding.dimension) {
+        pick.phase = WorldPickPhase::Cancelled;
+        pick.message = "Pick cancelled: connection protocol or world changed";
+        return;
+    }
+    if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer
+        || (entry.kind != "interaction_attempt" && entry.kind != "dig_start" && entry.kind != "entity_interaction")) {
+        return;
+    }
+    pick.target = entry;
+    if (entry.kind == "entity_interaction" && !entry.lifetime) {
+        pick.phase = WorldPickPhase::Unavailable;
+        pick.message = "Entity target has no reliably observed spawned lifetime in this world. No entity was selected.";
+        return;
+    }
+    pick.phase = WorldPickPhase::Observed;
+    pick.message = "Client target attempt observed; forwarding and server acceptance are unconfirmed";
+}
+
 void WorldActivity::append(WorldActivityEntry entry) {
     if (!limits.sessions) {
         return;
@@ -92,11 +148,23 @@ void WorldActivity::append(WorldActivityEntry entry) {
     entry.last_sequence = entry.sequence;
     entry.last_elapsed_us = entry.elapsed_us;
     entry.last_timestamp_unix_us = entry.timestamp_unix_us;
+    consider_pick(entry);
     state.entries.push_back(move(entry));
     state.movements += movement;
 }
 
 void WorldActivity::record(const PlayPacketEvent& event) {
+    {
+        lock_guard lock(mutex);
+        if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session_id == pick.binding.session
+            && (event.dropped_events_before || event.protocol_generation != pick.binding.protocol_generation
+                || event.original.context.state != ProtocolState::Play
+                || (event.entities && event.entities->world_sequence != pick.binding.world_sequence))) {
+            pick.phase = WorldPickPhase::Cancelled;
+            pick.target.reset();
+            pick.message = "Pick cancelled: observation continuity, protocol or world changed";
+        }
+    }
     if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id
         || event.session_id.empty() || !event.protocol_generation || !event.entities || event.original.context.state != ProtocolState::Play) {
         return;
@@ -121,6 +189,7 @@ void WorldActivity::record(const PlayPacketEvent& event) {
         entry.entity = observation.id;
         entry.lifetime = observation.lifetime;
         entry.position = observation.position;
+        entry.action_details = observation.action_details;
         if (entry.packet_name.empty() && entry.position && entry.position->sequence == event.sequence) {
             entry.packet_name = entry.position->packet_name;
         }
@@ -129,6 +198,16 @@ void WorldActivity::record(const PlayPacketEvent& event) {
 }
 
 void WorldActivity::record(const WorldBlockObservation& event) {
+    {
+        lock_guard lock(mutex);
+        if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session == pick.binding.session
+            && (event.protocol_generation != pick.binding.protocol_generation || event.dimension_sequence != pick.binding.world_sequence
+                || event.dimension != pick.binding.dimension || event.loss_epoch != pick.binding.loss_epoch)) {
+            pick.phase = WorldPickPhase::Cancelled;
+            pick.target.reset();
+            pick.message = "Pick cancelled: observed world or tracking continuity changed";
+        }
+    }
     if (event.session.empty() || !event.protocol_generation || (event.changes.empty() && !event.action)) {
         return;
     }

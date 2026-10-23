@@ -11,6 +11,14 @@
 namespace m1tmc {
 
 struct ProxySessionTestAccess {
+    static void context(ProxySession& session, std::int32_t protocol, ProtocolState state, std::uint64_t generation) {
+        session.client_protocol_version = protocol;
+        session.protocol_state = state;
+        session.protocol_generation = generation;
+    }
+    static std::optional<std::vector<std::byte>> receive(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) {
+        return session.process_intercepted_data(bytes, direction);
+    }
     static void publish(ProxySession& session, PlayPacketEvent event) {
         session.publish_event(std::move(event));
     }

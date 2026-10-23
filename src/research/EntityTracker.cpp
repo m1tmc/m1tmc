@@ -724,6 +724,9 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
 }
 
 void EntityTracker::record_references(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    if (packet_name == "use_entity") {
+        record_interaction(event, packet);
+    }
     const bool removed = packet_name == "entity_destroy" || packet_name == "destroy_entity";
     const auto targets = entity_targets(packet_name, packet);
     const auto detail = summarize_packet(packet);
@@ -748,6 +751,67 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
         const auto observations = record_observations(*entity, event, packet_name, packet);
         append(*entity, event, packet_name, string(action), observations.empty() ? detail : observations);
     }
+}
+
+void EntityTracker::record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet) {
+    const auto protocol = event.original.context.protocol_version;
+    if (!spatial || protocol < 769 || protocol > 772 || event.origin != PlayPacketOrigin::Received || event.decode_error
+        || event.replay_of || event.draft_id || event.original.context.direction != PacketDirection::ClientToServer) {
+        return;
+    }
+    const auto id = entity_identifier(find_field(packet.fields, "target"));
+    const auto* mouse = find_field(packet.fields, "mouse");
+    const auto* sneaking = find_field(packet.fields, "sneaking");
+    if (!id || !mouse || !mouse->integer || *mouse->integer < 0 || *mouse->integer > 2
+        || !sneaking || !sneaking->integer || (*sneaking->integer != 0 && *sneaking->integer != 1)) {
+        return;
+    }
+    const string actions[]{"interact", "attack", "interact_at"};
+    nlohmann::json details{{"action", actions[*mouse->integer]}, {"sneaking", *sneaking->integer != 0}};
+    if (*mouse->integer != 1) {
+        const auto* hand = find_field(packet.fields, "hand");
+        if (!hand || !hand->integer || (*hand->integer != 0 && *hand->integer != 1)) {
+            return;
+        }
+        details["hand"] = *hand->integer;
+    }
+    if (*mouse->integer == 2) {
+        details["hitLocation"] = nlohmann::json::array();
+        for (const auto* name : {"x", "y", "z"}) {
+            const auto* value = find_field(packet.fields, name);
+            if (!value || !value->encoding || value->encoding->kind != "f32") {
+                return;
+            }
+            const auto number = nlohmann::json::parse(value->value, nullptr, false);
+            if (!number.is_number() || !std::isfinite(number.get<double>())) {
+                return;
+            }
+            details["hitLocation"].push_back(number);
+        }
+    }
+    EntityActivityObservation observed;
+    observed.id = *id;
+    observed.world = world;
+    observed.world_sequence = world_sequence;
+    observed.dimension = dimension;
+    observed.kind = "entity_interaction";
+    const auto* entity = find_current(*id);
+    const bool resolved = entity && entity->state == EntityState::Spawned && entity->world == world && world_sequence && !dimension.empty();
+    details["resolved"] = resolved;
+    if (resolved) {
+        observed.lifetime = entity->generation;
+        observed.position = entity->position_issue.empty() ? entity->position : std::nullopt;
+        if (entity->type_name) {
+            details["entityType"] = *entity->type_name;
+        }
+        if (entity->name) {
+            details["entityName"] = *entity->name;
+        }
+    } else {
+        details["resolution"] = "Target has no reliably observed spawned lifetime in this world";
+    }
+    observed.action_details = move(details);
+    spatial->activity.push_back(move(observed));
 }
 
 void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
@@ -847,6 +911,7 @@ std::shared_ptr<const EntitySpatialBatch> EntityTracker::record_spatial(const Pl
     }
     batch.world = world;
     batch.dimension = dimension;
+    batch.world_sequence = world_sequence;
     return std::make_shared<const EntitySpatialBatch>(std::move(batch));
 }
 
