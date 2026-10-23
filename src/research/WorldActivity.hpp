@@ -38,6 +38,8 @@ struct WorldActivityEntry {
     nlohmann::json action_details;
     std::uint64_t observations = 1;
     bool movement() const { return kind == "position"; }
+    std::uint64_t source_sequence() const;
+    bool is_source_packet(const PlayPacketEvent& packet) const;
 };
 
 struct WorldActivitySnapshot {

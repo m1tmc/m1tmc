@@ -12,6 +12,18 @@ using std::shared_ptr;
 using std::string;
 using std::uint64_t;
 
+uint64_t WorldActivityEntry::source_sequence() const {
+    return last_sequence ? last_sequence : sequence;
+}
+
+bool WorldActivityEntry::is_source_packet(const PlayPacketEvent& packet) const {
+    return !session.empty() && source_sequence() && protocol_generation && origin == PlayPacketOrigin::Received
+        && packet.session_id == session && packet.protocol_generation == protocol_generation && packet.sequence == source_sequence()
+        && packet.original.context.protocol_version == protocol && packet.original.context.state == ProtocolState::Play
+        && packet.original.context.direction == direction && packet.original.identifier == packet_id && packet.origin == origin
+        && !packet.injected && !packet.delivery && !packet.interception && !packet.replay_of && !packet.draft_id;
+}
+
 WorldActivity::WorldActivity(WorldActivityLimits configured) : limits(configured) {}
 
 void WorldActivity::append(WorldActivityEntry entry) {

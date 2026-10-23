@@ -47,6 +47,24 @@ void check_entities() {
         "Aggregates must preserve source timestamps, range, direction and packet provenance without inventing individual rows.");
     require(rows[0].lifetime == rows[3].lifetime && rows[4].lifetime != rows[0].lifetime && rows.back().lifetime != rows[4].lifetime,
         "Numeric entity IDs must retain exact, separate lifetime identities.");
+    require(rows[1].source_sequence() == 3 && rows[1].is_source_packet(movement(3)) && !rows[1].is_source_packet(movement(2))
+        && rows[3].is_source_packet(removal(5)), "Aggregated endpoint and removal provenance must identify exact source occurrences.");
+    require(rows[7].is_source_packet(spawn(10)) && rows[8].is_source_packet(spawn(10)), "Multiple world events must support the same exact packet occurrence.");
+    auto unrelated = movement(3);
+    unrelated.session_id = "different-connection";
+    require(!rows[1].is_source_packet(unrelated), "Reused sequence and packet numbers must not match another connection.");
+    unrelated = movement(3);
+    unrelated.protocol_generation = 6;
+    require(!rows[1].is_source_packet(unrelated), "Packet correlation must preserve protocol generation.");
+    unrelated = movement(3);
+    unrelated.original.context.direction = m1tmc::PacketDirection::ClientToServer;
+    require(!rows[1].is_source_packet(unrelated), "Packet correlation must preserve direction.");
+    unrelated = movement(3);
+    unrelated.origin = m1tmc::PlayPacketOrigin::Synthetic;
+    require(!rows[1].is_source_packet(unrelated), "Synthetic lookalikes are not source evidence.");
+    unrelated = movement(3);
+    unrelated.timestamp_unix_us += 1000000;
+    require(rows[1].is_source_packet(unrelated), "Occurrence identity must not rely on approximate timestamp matching.");
     service.stop_proxy();
     require(service.observed()->entries.size() == rows.size(), "Stopped sessions must retain explicitly historical evidence.");
     const auto old_session = service.session;
