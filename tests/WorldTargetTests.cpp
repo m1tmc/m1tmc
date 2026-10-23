@@ -1,0 +1,260 @@
+#include "WorldTargetTestSupport.hpp"
+
+#include <cstdio>
+
+namespace {
+
+using m1tmc::test::require;
+using m1tmc::test::pick::Service;
+using m1tmc::test::target::air_world;
+using m1tmc::test::target::block;
+using m1tmc::test::target::input;
+using m1tmc::test::target::movement;
+using m1tmc::test::target::pose;
+using m1tmc::test::target::ray;
+using m1tmc::target_observed_world;
+using m1tmc::WorldBlockPosition;
+
+void check_direction() {
+    for (const auto& [angles, expected] : std::vector<std::pair<std::array<double, 2>, std::array<double, 3>>>{
+        {{0, 0}, {0, 0, 1}}, {{90, 0}, {-1, 0, 0}}, {{-90, 0}, {1, 0, 0}}, {{180, 0}, {0, 0, -1}},
+        {{0, -90}, {0, 1, 0}}, {{0, 90}, {0, -1, 0}}}) {
+        const auto actual = m1tmc::player_look_direction(angles[0], angles[1]);
+        for (int axis = 0; axis < 3; ++axis) {
+            require(std::abs(actual[axis] - expected[axis]) < 1e-10, "Minecraft yaw/pitch must map to the correct signed viewing direction.");
+        }
+    }
+}
+
+void check_voxels() {
+    for (const int distance : {151, 301, 1000, 8000}) {
+        auto source = air_world(0, distance / 16);
+        block(*source, {distance, 1, 0});
+        const auto result = target_observed_world(ray(source), std::min(8192, distance + 16));
+        if (!result.selectable || result.intersections.empty()) {
+            std::fprintf(stderr, "Distance %d: %s; cells %zu; origin %g,%g,%g\n", distance, result.message.c_str(), result.cells, result.origin[0], result.origin[1], result.origin[2]);
+        }
+        require(result.selectable && result.intersections.front().block == WorldBlockPosition{distance, 1, 0}
+            && std::abs(result.intersections.front().distance - (distance - 0.5)) < 1e-9 && !result.first_unknown,
+            "DDA must find distant blocks across decoded chunk boundaries without interaction-reach limits.");
+        require(result.cells <= static_cast<std::size_t>(distance + 2), "Axial ray work must scale with crossed voxels, not world volume.");
+    }
+    auto negative = air_world(-20, -1, -1);
+    block(*negative, {-302, 1, -1});
+    const auto result = target_observed_world(ray(negative, {-0.5, 0, -0.5}, 90));
+    require(result.selectable && result.intersections.front().block == WorldBlockPosition{-302, 1, -1}, "Negative coordinates and chunk boundaries must use floor division.");
+    block(*negative, {-17, 1, -1});
+    require(target_observed_world(ray(negative, {-0.5, 0, -0.5}, 90)).intersections.front().block == WorldBlockPosition{-17, 1, -1},
+        "The nearest non-air voxel must stop the ray.");
+    auto large = air_world(1874990, 1875000, -1874990);
+    block(*large, {29999900, 1, -29999840});
+    require(target_observed_world(ray(large, {29999850.5, 0, -29999839.5})).selectable, "Large world coordinates must retain double-precision voxel positions.");
+    auto vertical = air_world(0, 0);
+    block(*vertical, {0, 8, 0});
+    block(*vertical, {0, -8, 0});
+    require(target_observed_world(ray(vertical, {0.5, 0, 0.5}, 0, -90)).intersections.front().block == WorldBlockPosition{0, 8, 0}, "Upward rays must cross vertical voxels.");
+    require(target_observed_world(ray(vertical, {0.5, 0, 0.5}, 0, 90)).intersections.front().block == WorldBlockPosition{0, -8, 0}, "Downward rays must cross vertical voxels.");
+    require(target_observed_world(ray(vertical, {0, 0, 0}, 90, -90)).intersections.front().block == WorldBlockPosition{0, 8, 0},
+        "Floating-point residues at cardinal angles must not shift a vertical ray into the neighboring negative voxel.");
+}
+
+void check_coverage_and_entities() {
+    auto source = air_world(0, 20);
+    block(*source, {301, 1, 0});
+    source->chunks.erase(source->chunks.begin() + 8);
+    const auto incomplete = target_observed_world(ray(source), 512);
+    require(!incomplete.selectable && incomplete.first_unknown && !incomplete.intersections.empty()
+        && incomplete.intersections.front().block == WorldBlockPosition{301, 1, 0}, "Missing chunks must remain uncertainty even when a farther known candidate exists.");
+    auto known_air = target_observed_world(ray(air_world(0, 2)), 31);
+    require(!known_air.selectable && !known_air.first_unknown && known_air.intersections.empty(), "Known air must be distinguished from missing terrain.");
+    auto input = ray(air_world(0, 3));
+    auto terrain = std::const_pointer_cast<m1tmc::WorldSnapshot>(input.source);
+    block(*terrain, {20, 1, 0});
+    auto player = *input.observed.player;
+    player.id = 43;
+    player.lifetime = 2;
+    player.position->x = 10;
+    input.observed.entities = {player};
+    auto front = target_observed_world(input, 32);
+    require(front.selectable && front.intersections.size() == 2 && front.intersections.front().entity->lifetime == 2
+        && front.intersections.front().geometry.find("Approximate") != std::string::npos, "Entities in front of terrain must use explicit approximate boxes and exact lifetime identity.");
+    player.position->x = 30;
+    input.observed.entities = {player};
+    require(target_observed_world(input, 32).intersections.front().block.has_value(), "Entities behind known non-air terrain must not be selected.");
+    player.type = "zombie";
+    player.position->x = 10;
+    player.position->y = 1;
+    input.observed.entities = {player};
+    const auto generic = target_observed_world(input, 32);
+    require(generic.intersections.front().entity && generic.intersections.front().geometry.find("not its hitbox") != std::string::npos,
+        "An entity without dimensions must be labelled as a position proxy, never a known hitbox.");
+    auto duplicate = player;
+    duplicate.id = 44;
+    duplicate.lifetime = 3;
+    input.observed.entities.push_back(duplicate);
+    require(!target_observed_world(input, 32).selectable, "Ambiguous nearby entity proxies must withhold selection.");
+    input.observed.entities = {player};
+    const auto selected = target_observed_world(input, 32);
+    input.observed.entities[0].lifetime = 4;
+    require(!m1tmc::world_target_unavailable(selected, input).empty(), "Entity ID reuse must invalidate a pending result.");
+}
+
+void check_native(int protocol) {
+    Service service;
+    service.prepare(protocol);
+    require(!target_observed_world(input(service)).selectable, "No client viewpoint must produce an explicit unavailable result.");
+    const auto expected = m1tmc::test::target::look_down(service);
+    const auto observed = input(service);
+    const auto result = target_observed_world(observed);
+    require(result.selectable && result.intersections.front().block == expected && result.source->session == service.session->snapshot(2).identity
+        && result.orientation.angles.packet_name == "position_look" && result.orientation.angles.packet_id == m1tmc::test::play_packet_identifier(protocol, m1tmc::PacketDirection::ClientToServer, "position_look"),
+        "Actual framed packet decoding must retain the viewpoint provenance and select a block from the native terrain tracker.");
+    require(result.eye_evidence.find("unobserved") != std::string::npos, "An unknown player pose must explicitly approximate the eye origin.");
+    const int id = observed.observed.player->id;
+    service.send(pose(protocol, id, 5));
+    const auto crouch = target_observed_world(input(service));
+    require(crouch.eye_height == 1.27 && crouch.eye_evidence.find("Observed crouching") != std::string::npos, "Typed pose metadata must change the estimated crouching eye origin.");
+    service.send(pose(protocol, id, 3));
+    require(target_observed_world(input(service)).eye_height == 0.4, "Observed swimming pose must not use standing eye height.");
+    service.send(m1tmc::test::target::client(protocol, "player_input", {std::byte{32}}));
+    const auto intent = target_observed_world(input(service));
+    require(intent.eye_height == 1.27 && intent.eye_evidence.find("unconfirmed") != std::string::npos,
+        "Client crouch input must be labelled as intent rather than silently retaining a conflicting swimming pose.");
+    service.send(pose(protocol, id, 0));
+    service.send(m1tmc::test::target::client(protocol, "player_input", {std::byte{0}}));
+    std::vector<std::byte> action;
+    m1tmc::test::world::integer(action, id);
+    m1tmc::test::world::integer(action, 0);
+    m1tmc::test::world::integer(action, 0);
+    service.send(m1tmc::test::target::client(protocol, "entity_action", action));
+    require(input(service).observed.orientation.crouch_intent == (protocol <= 770),
+        "Entity action mappings must distinguish legacy sneak intent from modern stop-sleeping action zero.");
+    service.send(pose(protocol, id, 0));
+    std::vector<std::byte> camera;
+    m1tmc::test::world::integer(camera, id + 1);
+    service.send(m1tmc::test::world::event(protocol, "camera", 0, camera));
+    require(!target_observed_world(input(service)).selectable, "An observed alternate camera must not use the local-player eye origin.");
+    camera.clear();
+    m1tmc::test::world::integer(camera, id);
+    service.send(m1tmc::test::world::event(protocol, "camera", 0, camera));
+    std::vector<std::byte> passengers;
+    m1tmc::test::world::integer(passengers, 90);
+    m1tmc::test::world::integer(passengers, 1);
+    m1tmc::test::world::integer(passengers, id);
+    service.send(m1tmc::test::world::event(protocol, "set_passengers", 0, passengers));
+    require(!target_observed_world(input(service)).selectable, "Mounted eye offsets must remain unavailable without reliable vehicle geometry.");
+    passengers.resize(1);
+    m1tmc::test::world::integer(passengers, 0);
+    service.send(m1tmc::test::world::event(protocol, "set_passengers", 0, passengers));
+    for (int angle = 0; angle < 100; ++angle) {
+        service.send(movement(protocol, "look", {}, static_cast<float>(angle), -20));
+    }
+    service.send(movement(protocol, "look", {}, 90, -20));
+    const auto rotated = input(service);
+    require(rotated.observed.orientation.yaw == 90 && rotated.observed.orientation.pitch == -20
+        && !m1tmc::world_target_unavailable(result, rotated).empty(), "Look-only rotation must update typed angles and invalidate a pending older ray.");
+    service.send(movement(protocol, "flying"));
+    require(input(service).observed.orientation.yaw == 90, "Movement heartbeat must preserve unchanged known orientation.");
+    const auto stale = target_observed_world(input(service), 1024, {}, std::chrono::steady_clock::now() + std::chrono::seconds(6));
+    require(!stale.selectable && stale.message.find("stale") != std::string::npos, "Stale movement continuity must withhold targeting.");
+    service.send(m1tmc::test::target::correction(protocol, 24));
+    auto correction = input(service);
+    require(correction.observed.orientation.yaw == 120 && correction.observed.orientation.pitch == -5
+        && !target_observed_world(correction).selectable, "Server correction must apply relative angle flags and require fresh confirmed client evidence.");
+    service.send(movement(protocol, "position_look"));
+    require(!target_observed_world(input(service)).selectable, "A pre-confirmation client packet must not clear the correction barrier.");
+    service.send(m1tmc::test::target::client(protocol, "teleport_confirm", {std::byte{7}}));
+    m1tmc::test::target::look_down(service);
+    require(target_observed_world(input(service)).selectable, "Confirmed teleport followed by fresh position/look must restore targeting.");
+    auto malformed = movement(protocol, "look");
+    malformed.original.payload.pop_back();
+    service.send(malformed);
+    require(!target_observed_world(input(service)).selectable, "Malformed look packets must invalidate viewpoint continuity.");
+    m1tmc::test::target::look_down(service);
+    service.change_dimension("minecraft:the_nether");
+    require(!target_observed_world(input(service)).selectable, "Dimension transitions must discard the old player viewpoint.");
+    service.finish();
+}
+
+
+void check_native_distance(int protocol) {
+    Service service;
+    service.prepare(protocol);
+    m1tmc::test::target::load_corridor(service);
+    service.send(movement(protocol, "position_look", {-47.5, 130, 80.5}, -90, 0));
+    for (const int x : {103, 253}) {
+        const WorldBlockPosition point{x, 131, 80};
+        m1tmc::test::target::change_block(service, point, 1);
+        const auto result = target_observed_world(input(service));
+        require(result.selectable && result.intersections.front().block == point && result.intersections.front().distance > 150,
+            "Native framed chunk and block-update decoding must support targets beyond 150 and 300 blocks, independently of renderer visibility.");
+        m1tmc::test::target::change_block(service, point, 0);
+    }
+}
+
+void check_reconnect() {
+    Service first;
+    first.prepare(772);
+    m1tmc::test::target::look_down(first);
+    const auto result = target_observed_world(input(first));
+    Service second;
+    second.prepare(772);
+    m1tmc::test::target::look_down(second);
+    require(result.player->id == input(second).observed.player->id && !m1tmc::world_target_unavailable(result, input(second)).empty(),
+        "A reconnect reusing numeric player and protocol identifiers must not accept the old connection's calculation.");
+    auto replacement = input(first);
+    ++replacement.observed.protocol_generation;
+    require(!target_observed_world(replacement).selectable, "Mixed protocol generations must reject a viewpoint/terrain pairing.");
+    replacement = input(first);
+    replacement.observed.protocol = 768;
+    require(target_observed_world(replacement).message.find("769") != std::string::npos, "Unverified viewpoint layouts must report supported protocols.");
+}
+
+void check_performance() {
+    auto source = air_world(0, 511);
+    for (int z = 1; z <= 7; ++z) {
+        auto extra = air_world(0, 511, z);
+        source->chunks.insert(source->chunks.end(), extra->chunks.begin(), extra->chunks.end());
+    }
+    block(*source, {8000, 1, 0});
+    auto input = ray(source);
+    for (int id = 0; id < 4095; ++id) {
+        auto entity = *input.observed.player;
+        entity.id = 100 + id;
+        entity.lifetime = 100 + id;
+        entity.position->x = id;
+        entity.position->z = 50;
+        input.observed.entities.push_back(std::move(entity));
+    }
+    std::uint64_t maximum = 0;
+    for (int run = 0; run < 10; ++run) {
+        const auto result = target_observed_world(input, 8192);
+        require(result.selectable && result.cells < 8194 && result.entities_tested == 4095, "Large retained worlds must use a bounded ray and one on-demand bounded entity pass.");
+        maximum = std::max(maximum, result.microseconds);
+    }
+    std::printf("Ray performance: 4096 chunks, 4095 entities, 8000-block ray; maximum %llu us (10 Debug runs)\n", static_cast<unsigned long long>(maximum));
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    require(target_observed_world(input, 8192, cancelled.get_token()).cancelled, "Cancelled work must stop without delivering a selection.");
+}
+
+}
+
+int main() {
+    try {
+        check_direction();
+        check_voxels();
+        check_coverage_and_entities();
+        for (const int protocol : {769, 770, 771, 772}) {
+            check_native(protocol);
+        }
+        check_native_distance(769);
+        check_native_distance(772);
+        check_reconnect();
+        check_performance();
+        return 0;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+}

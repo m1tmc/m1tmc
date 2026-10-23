@@ -53,6 +53,7 @@ public:
     std::uint64_t next_session_number() const { return next_session; }
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter) const;
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence) const;
+    EntityTargetSnapshot targeting_snapshot(std::uint64_t number) const;
     EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t number) const;
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0) const;

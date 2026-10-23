@@ -1,0 +1,356 @@
+#include "research/WorldTarget.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <unordered_map>
+
+namespace m1tmc {
+
+namespace {
+
+using Point = std::array<double, 3>;
+
+std::uint64_t chunk_key(std::int32_t x, std::int32_t z) {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
+}
+
+std::int32_t chunk_coordinate(std::int32_t value) {
+    return value / 16 - (value % 16 < 0 ? 1 : 0);
+}
+
+Point position(const EntityPosition& value) {
+    return {value.x, value.y, value.z};
+}
+
+bool valid_position(const EntityPosition& value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z)
+        && std::abs(value.x) <= 30000000 && std::abs(value.z) <= 30000000 && std::abs(value.y) <= 20000000;
+}
+
+std::string viewpoint_issue(const WorldTargetInput& input, std::chrono::steady_clock::time_point now) {
+    const auto& observed = input.observed;
+    if (observed.protocol < 769 || observed.protocol > 772) {
+        return "Player viewpoint decoding is supported on protocols 769–772";
+    }
+    if (!observed.player || !observed.player->position || !valid_position(*observed.player->position)) {
+        return "No trustworthy local-player position is available";
+    }
+    const auto& look = observed.orientation;
+    if (observed.player->position->sequence != look.position.sequence) {
+        return "Local-player position has no eligible viewpoint provenance";
+    }
+    if (!look.issue.empty()) {
+        return look.issue;
+    }
+    if (!look.yaw || !look.pitch || !std::isfinite(*look.yaw) || !std::isfinite(*look.pitch) || std::abs(*look.pitch) > 90) {
+        return "Local-player orientation is unavailable";
+    }
+    if (!look.continuity.sequence || now < look.observed_at || now - look.observed_at > std::chrono::seconds(5)) {
+        return "Local-player movement/orientation observations are stale (over 5 seconds)";
+    }
+    if (look.camera_elsewhere || look.riding) {
+        return "Camera or mounted-player eye origin cannot be reliably reconstructed";
+    }
+    if (!input.source || !input.source->dimension.available || !observed.world_sequence || observed.dimension.empty()) {
+        return "Observed world/dimension data is unavailable";
+    }
+    const auto& source = *input.source;
+    if (source.session != observed.session || source.protocol != observed.protocol || source.protocol_generation != observed.protocol_generation
+        || source.dimension_sequence != observed.world_sequence || source.world_name != observed.dimension || observed.player->world != observed.world) {
+        return "Player and terrain belong to different connection, protocol or dimension observations";
+    }
+    return {};
+}
+
+std::optional<double> box_intersection(const Point& origin, const Point& direction, const Point& minimum, const Point& maximum, double limit) {
+    double enter = 0;
+    double leave = limit;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (std::abs(direction[axis]) < 1e-12) {
+            if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) {
+                return {};
+            }
+        } else {
+            auto first = (minimum[axis] - origin[axis]) / direction[axis];
+            auto last = (maximum[axis] - origin[axis]) / direction[axis];
+            if (first > last) {
+                std::swap(first, last);
+            }
+            enter = std::max(enter, first);
+            leave = std::min(leave, last);
+            if (enter > leave) {
+                return {};
+            }
+        }
+    }
+    return enter;
+}
+
+std::optional<Point> approximate_dimensions(const TargetEntity& entity) {
+    if (entity.type == "player") {
+        double height = 1.8;
+        if (entity.pose && !entity.pose->stale) {
+            switch (entity.pose->value) {
+                case 0:
+                    break;
+                case 5:
+                    height = 1.5;
+                    break;
+                case 1:
+                case 3:
+                case 4:
+                    height = 0.6;
+                    break;
+                default:
+                    return {};
+            }
+        }
+        return Point{0.6, height, 0.6};
+    }
+    return entity.type.empty() ? std::nullopt : std::optional<Point>{Point{1, 1, 1}};
+}
+
+Point ray_point(const Point& origin, const Point& direction, double distance) {
+    return {origin[0] + direction[0] * distance, origin[1] + direction[1] * distance, origin[2] + direction[2] * distance};
+}
+
+}
+
+std::array<double, 3> player_look_direction(double yaw, double pitch) {
+    const double horizontal = std::remainder(yaw, 360.0) * std::numbers::pi / 180;
+    const double vertical = pitch * std::numbers::pi / 180;
+    Point result{-std::sin(horizontal) * std::cos(vertical), -std::sin(vertical), std::cos(horizontal) * std::cos(vertical)};
+    for (auto& component : result) {
+        if (std::abs(component) < 1e-12) {
+            component = 0;
+        }
+    }
+    return result;
+}
+
+WorldTargetResult target_observed_world(const WorldTargetInput& input, double maximum_distance, std::stop_token stop, std::chrono::steady_clock::time_point now) {
+    const auto started = std::chrono::steady_clock::now();
+    if (now == std::chrono::steady_clock::time_point{}) {
+        now = started;
+    }
+    WorldTargetResult result;
+    result.source = input.source;
+    result.player = input.observed.player;
+    result.orientation = input.observed.orientation;
+    result.maximum_distance = maximum_distance;
+    const auto finish = [&]() {
+        result.microseconds = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
+        return result;
+    };
+    result.message = viewpoint_issue(input, now);
+    if (!result.message.empty()) {
+        return finish();
+    }
+    if (!std::isfinite(maximum_distance) || maximum_distance < 16 || maximum_distance > 8192) {
+        result.message = "Choose a ray distance from 16 to 8192 blocks";
+        return finish();
+    }
+    const auto* definition = get_protocol_definition(input.observed.protocol);
+    if (!definition || !definition->chunks) {
+        result.message = "Decoded block geometry is unsupported for this protocol";
+        return finish();
+    }
+    result.eye_height = result.orientation.crouch_intent ? 1.27 : 1.62;
+    result.eye_evidence = result.orientation.crouch_intent ? "Approximate crouching eye height from client intent; pose unconfirmed"
+        : "Approximate standing eye height; player pose is unobserved";
+    const auto& pose = result.player->pose;
+    if (pose && !pose->stale && !result.orientation.pose_intent_changed) {
+        switch (pose->value) {
+            case 0:
+                result.eye_height = 1.62;
+                result.eye_evidence = "Observed standing pose; estimated eye height 1.62";
+                break;
+            case 5:
+                result.eye_height = 1.27;
+                result.eye_evidence = "Observed crouching pose; estimated eye height 1.27";
+                break;
+            case 1:
+            case 3:
+            case 4:
+                result.eye_height = 0.4;
+                result.eye_evidence = "Observed swimming/flying/spin pose; estimated eye height 0.4";
+                break;
+            default:
+                result.message = "Observed player pose has no supported eye-origin approximation";
+                return finish();
+        }
+    } else if (pose) {
+        result.eye_evidence += "; previous pose is stale or client pose intent changed";
+    }
+    result.eye_evidence += ". Scale, camera mode and visual interpolation are not reconstructed.";
+    result.origin = position(*result.player->position);
+    result.origin[1] += result.eye_height;
+    result.direction = player_look_direction(*result.orientation.yaw, *result.orientation.pitch);
+    std::unordered_map<std::uint64_t, const WorldChunk*> chunks;
+    chunks.reserve(input.source->chunks.size());
+    for (const auto& chunk : input.source->chunks) {
+        if (stop.stop_requested()) {
+            result.cancelled = true;
+            return finish();
+        }
+        chunks.emplace(chunk_key(chunk->x, chunk->z), chunk.get());
+    }
+    WorldBlockPosition cell;
+    Point next;
+    Point delta;
+    std::array<std::int32_t, 3> step;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double base = std::floor(result.origin[axis]);
+        cell[axis] = static_cast<std::int32_t>(base);
+        step[axis] = result.direction[axis] < 0 ? -1 : 1;
+        if (result.direction[axis] < 0 && result.origin[axis] == base) {
+            --cell[axis];
+        }
+        if (std::abs(result.direction[axis]) < 1e-12) {
+            next[axis] = delta[axis] = std::numeric_limits<double>::infinity();
+        } else {
+            delta[axis] = std::abs(1 / result.direction[axis]);
+            next[axis] = ((step[axis] > 0 ? cell[axis] + 1.0 : cell[axis]) - result.origin[axis]) / result.direction[axis];
+        }
+    }
+    double distance = 0;
+    std::optional<WorldRayHit> block_hit;
+    const std::size_t maximum_cells = static_cast<std::size_t>(std::ceil(maximum_distance * 3)) + 4;
+    while (distance <= maximum_distance && result.cells < maximum_cells) {
+        if (stop.stop_requested()) {
+            result.cancelled = true;
+            return finish();
+        }
+        ++result.cells;
+        const auto chunk_x = chunk_coordinate(cell[0]);
+        const auto chunk_z = chunk_coordinate(cell[2]);
+        const auto found = chunks.find(chunk_key(chunk_x, chunk_z));
+        const auto* chunk = found == chunks.end() ? nullptr : found->second;
+        bool known = chunk && chunk->status == WorldChunkStatus::Decoded && cell[1] >= chunk->min_y
+            && static_cast<std::int64_t>(cell[1]) < static_cast<std::int64_t>(chunk->min_y) + chunk->height;
+        std::uint16_t state = 0;
+        if (known) {
+            const auto index = static_cast<std::size_t>(cell[1] - chunk->min_y) * 256
+                + static_cast<std::size_t>(cell[2] - chunk_z * 16) * 16 + cell[0] - chunk_x * 16;
+            known = index < chunk->blocks.size();
+            if (known) {
+                state = chunk->blocks[index];
+                known = state <= definition->chunks->maximum_state;
+            }
+        }
+        if (!known) {
+            if (!result.first_unknown) {
+                result.first_unknown = distance;
+            }
+        } else if (!world_air(state, *definition->chunks)) {
+            block_hit = WorldRayHit{distance, ray_point(result.origin, result.direction, distance), cell, state, chunk->loaded_sequence, {},
+                "Full-voxel approximation for non-air state; collision/selection shapes and opacity unavailable (including fluids and partial blocks)"};
+            break;
+        }
+        const double boundary = std::min({next[0], next[1], next[2]});
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (next[axis] <= boundary + 1e-10) {
+                cell[axis] += step[axis];
+                next[axis] += delta[axis];
+            }
+        }
+        distance = boundary;
+    }
+    std::optional<WorldRayHit> entity_hit;
+    bool ambiguous = false;
+    const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
+    for (const auto& entity : input.observed.entities) {
+        if (stop.stop_requested()) {
+            result.cancelled = true;
+            return finish();
+        }
+        if (entity.world != input.observed.world || !entity.position || !valid_position(*entity.position)) {
+            ++result.entities_unavailable;
+            continue;
+        }
+        const auto dimensions = approximate_dimensions(entity);
+        if (!dimensions) {
+            ++result.entities_unavailable;
+            continue;
+        }
+        const auto feet = position(*entity.position);
+        const Point minimum{feet[0] - (*dimensions)[0] / 2, feet[1], feet[2] - (*dimensions)[2] / 2};
+        const Point maximum{feet[0] + (*dimensions)[0] / 2, feet[1] + (*dimensions)[1], feet[2] + (*dimensions)[2] / 2};
+        ++result.entities_tested;
+        const auto intersection = box_intersection(result.origin, result.direction, minimum, maximum, entity_limit);
+        if (!intersection || (block_hit && *intersection >= block_hit->distance - 1e-6)) {
+            continue;
+        }
+        if (entity_hit && std::abs(*intersection - entity_hit->distance) < 0.1) {
+            ambiguous = true;
+        } else if (!entity_hit || *intersection < entity_hit->distance) {
+            ambiguous = false;
+        }
+        if (!entity_hit || *intersection < entity_hit->distance) {
+            entity_hit = WorldRayHit{*intersection, ray_point(result.origin, result.direction, *intersection), {}, {}, 0, entity,
+                entity.type == "player" ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
+                    : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable."};
+        }
+    }
+    if (entity_hit) {
+        result.intersections.push_back(*entity_hit);
+    }
+    if (block_hit) {
+        result.intersections.push_back(*block_hit);
+    }
+    if (result.intersections.empty()) {
+        result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain"
+            : "No intersection within the configured distance";
+    } else if (result.first_unknown && *result.first_unknown <= result.intersections.front().distance) {
+        result.message = "Candidate beyond unavailable terrain: a nearer obstruction cannot be excluded; selection withheld";
+    } else if (entity_hit && ambiguous) {
+        result.message = "Ambiguous approximate entity target: multiple entity proxies meet the ray at nearly the same distance";
+    } else {
+        result.selectable = true;
+        result.message = entity_hit ? "Looked-at entity candidate · approximate box and eye origin" : "Looked-at block candidate · full-voxel geometry and approximate eye origin";
+    }
+    if (result.entities_unavailable) {
+        result.message += "; " + std::to_string(result.entities_unavailable) + " entities lack supported geometry/position";
+    }
+    return finish();
+}
+
+std::string world_target_unavailable(const WorldTargetResult& result, const WorldTargetInput& current, std::chrono::steady_clock::time_point now) {
+    if (now == std::chrono::steady_clock::time_point{}) {
+        now = std::chrono::steady_clock::now();
+    }
+    auto issue = viewpoint_issue(current, now);
+    if (!issue.empty()) {
+        return issue;
+    }
+    if (!result.source || !current.source || !same_world_source(*result.source, *current.source)
+        || result.source->loss_epoch != current.source->loss_epoch || !result.player || !current.observed.player
+        || result.player->lifetime != current.observed.player->lifetime || result.player->world != current.observed.player->world) {
+        return "Target calculation belongs to an earlier connection, world or player lifetime";
+    }
+    if (!same_world_blocks(*result.source, *current.source)) {
+        return "Observed terrain changed during targeting; select looked-at target again";
+    }
+    if (result.orientation.position.sequence != current.observed.orientation.position.sequence
+        || result.orientation.angles.sequence != current.observed.orientation.angles.sequence
+        || result.player->pose != current.observed.player->pose
+        || result.orientation.crouch_intent != current.observed.orientation.crouch_intent
+        || result.orientation.pose_intent_changed != current.observed.orientation.pose_intent_changed) {
+        return "Player position, orientation or pose changed during targeting; try again";
+    }
+    if (!result.intersections.empty() && result.intersections.front().entity) {
+        const auto& target = *result.intersections.front().entity;
+        const auto found = std::find_if(current.observed.entities.begin(), current.observed.entities.end(), [&](const auto& entity) {
+            return entity.id == target.id && entity.lifetime == target.lifetime && entity.world == target.world;
+        });
+        if (found == current.observed.entities.end() || !found->position || !target.position
+            || found->position->sequence != target.position->sequence || found->pose != target.pose) {
+            return "Entity target moved, despawned or changed lifetime during targeting; try again";
+        }
+    }
+    return {};
+}
+
+}

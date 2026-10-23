@@ -212,7 +212,8 @@ bool is_position_packet(string_view name) {
 
 bool is_relevant_packet(string_view name, PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
-        return name == "use_entity" || name == "entity_action" || name == "query_entity_nbt" || name == "pick_item_from_entity" || name == "position" || name == "position_look";
+        return name == "use_entity" || name == "entity_action" || name == "query_entity_nbt" || name == "pick_item_from_entity" ||
+            name == "position" || name == "position_look" || name == "look" || name == "flying" || name == "player_input" || name == "teleport_confirm";
     }
     static constexpr string_view names[]{
         "spawn_entity",
@@ -341,6 +342,7 @@ string_view entity_state_name(EntityState state) {
 EntityTracker::EntityTracker(EntityTrackerLimits limits) : limits(limits) {}
 
 void EntityTracker::record_gap(uint64_t sequence, string_view reason) {
+    orientation = {};
     ++counters.skipped_packets;
     for (auto& [generation, entity] : entities) {
         if (!is_open(entity.state)) {
@@ -532,6 +534,7 @@ void EntityTracker::invalidate_skins() {
 }
 
 void EntityTracker::reset_world(const PlayPacketEvent& event, string_view packet_name) {
+    orientation = {};
     for (auto& [generation, entity] : entities) {
         if (!is_open(entity.state)) {
             continue;
@@ -929,6 +932,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
             invalidate_skins();
         }
         invalidate_position(event, *name, nullptr);
+        invalidate_viewpoint(*name);
         invalidate_observations(event, *name, nullptr);
         return;
     }
@@ -940,9 +944,20 @@ void EntityTracker::record(const PlayPacketEvent& event) {
             invalidate_skins();
         }
         invalidate_position(event, *name, &decoded);
+        invalidate_viewpoint(*name);
         invalidate_observations(event, *name, &decoded);
         record_partial_reference(event, *name, decoded);
         return;
+    }
+    if (event.origin == PlayPacketOrigin::Received && !event.decode_error && !event.replay_of && !event.draft_id) {
+        if ((!viewpoint_session.empty() && viewpoint_session != event.session_id)
+            || (viewpoint_generation && viewpoint_generation != event.protocol_generation.value_or(0))
+            || (viewpoint_protocol && viewpoint_protocol != event.original.context.protocol_version)) {
+            record_gap(event.sequence, "Connection or protocol generation changed");
+        }
+        viewpoint_session = event.session_id;
+        viewpoint_protocol = event.original.context.protocol_version;
+        viewpoint_generation = event.protocol_generation.value_or(0);
     }
     if (*name == "update_health") {
         EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
@@ -967,6 +982,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
     } else {
         record_references(event, *name, decoded);
     }
+    record_viewpoint(event, *name, decoded);
 }
 
 EntityTrackerStats EntityTracker::stats() const {

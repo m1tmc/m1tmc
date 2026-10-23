@@ -282,6 +282,10 @@ PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& 
     return packet_history->snapshot(filter);
 }
 
+EntityTargetSnapshot ProxySession::targeting_snapshot() const {
+    return entity_tracker ? entity_tracker->targeting_snapshot() : EntityTargetSnapshot{};
+}
+
 EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed, std::size_t maximum_entries) const {
     if (!entity_tracker) {
         return {};

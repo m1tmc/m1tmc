@@ -190,6 +190,10 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
     return activity->pick_snapshot();
 }
 
+EntityTargetSnapshot ConnectionService::targeting_snapshot(uint64_t number) const {
+    return proxy ? proxy->targeting_snapshot(number) : EntityTargetSnapshot{};
+}
+
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {
     return proxy ? proxy->entity_snapshot(number, filter, include_removed, maximum_entries) : EntitySnapshot{};
 }

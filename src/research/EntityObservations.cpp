@@ -210,6 +210,23 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 continue;
             }
             const auto name = entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
+            if (name == "pose" && entity.protocol >= 769 && entity.protocol <= 772) {
+                const auto* serializer = field(entry.children, "type");
+                bool pose_encoding = false;
+                if (serializer && serializer->encoding && serializer->integer) {
+                    const auto choice = serializer->encoding->choices.find(to_string(*serializer->integer));
+                    pose_encoding = choice != serializer->encoding->choices.end() && choice->second == "pose";
+                }
+                const auto pose = integer(value);
+                if (pose_encoding && value->encoding && value->encoding->kind == "varint" && pose) {
+                    entity.pose = EntityPose{*pose, event.sequence, false};
+                    if (entity.local_player) {
+                        orientation.pose_intent_changed = false;
+                    }
+                } else if (entity.pose) {
+                    entity.pose->stale = true;
+                }
+            }
             if (name == "health") {
                 const auto health = number(value, event.original.payload);
                 save("Health", decimal(*health));
@@ -300,6 +317,9 @@ void EntityTracker::invalidate_observations(const PlayPacketEvent& event, string
             continue;
         }
         entity.observation_gaps[lifecycle ? "lifetime" : group] = event.sequence;
+        if (entity.pose && (lifecycle || group == "metadata")) {
+            entity.pose->stale = true;
+        }
         for (auto& [key, value] : entity.observations) {
             if (belongs_to(key, lifecycle ? string_view{} : string_view(group))) {
                 value.stale = true;

@@ -3,6 +3,7 @@
 #include "events/PlayPacketEvent.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -57,6 +58,61 @@ struct EntityObservation {
     bool stale = false;
 };
 
+struct EntityPose {
+    std::int32_t value = 0;
+    std::uint64_t sequence = 0;
+    bool stale = false;
+    bool operator==(const EntityPose&) const = default;
+};
+
+struct ViewpointEvidence {
+    std::uint64_t sequence = 0;
+    std::int64_t timestamp_unix_us = 0;
+    std::int32_t packet_id = 0;
+    PacketDirection direction = PacketDirection::ClientToServer;
+    std::string packet_name;
+};
+
+struct PlayerOrientation {
+    std::optional<double> yaw;
+    std::optional<double> pitch;
+    ViewpointEvidence position;
+    ViewpointEvidence angles;
+    ViewpointEvidence continuity;
+    std::chrono::steady_clock::time_point observed_at;
+    std::string issue;
+    bool camera_elsewhere = false;
+    bool riding = false;
+    bool riding_unknown = false;
+    bool crouch_intent = false;
+    bool pose_intent_changed = false;
+    std::optional<std::int32_t> pending_teleport;
+    std::optional<std::int32_t> vehicle;
+    bool needs_position = false;
+    bool needs_angles = false;
+};
+
+struct TargetEntity {
+    std::int32_t id = 0;
+    std::uint64_t lifetime = 0;
+    std::uint64_t world = 0;
+    std::string type;
+    std::optional<EntityPosition> position;
+    std::optional<EntityPose> pose;
+};
+
+struct EntityTargetSnapshot {
+    std::string session;
+    std::int32_t protocol = 0;
+    std::uint64_t protocol_generation = 0;
+    std::uint64_t world = 0;
+    std::uint64_t world_sequence = 0;
+    std::string dimension;
+    std::optional<TargetEntity> player;
+    PlayerOrientation orientation;
+    std::vector<TargetEntity> entities;
+};
+
 struct EntityRecord {
     std::int32_t id = 0;
     std::uint64_t generation = 0;
@@ -80,6 +136,7 @@ struct EntityRecord {
     std::map<std::string, std::uint64_t> observation_gaps;
     std::uint64_t omitted_observations = 0;
     std::optional<EntitySkin> skin;
+    std::optional<EntityPose> pose;
 };
 
 struct EntitySpatialObservation {
@@ -173,6 +230,7 @@ public:
     void record_gap(std::uint64_t sequence, std::string_view reason);
     EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
+    EntityTargetSnapshot targeting_snapshot() const;
     std::uint64_t world_boundary_sequence() const { return world_sequence; }
 
 private:
@@ -199,6 +257,8 @@ private:
     void record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_position(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_position(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
+    void record_viewpoint(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void invalidate_viewpoint(std::string_view packet_name);
     std::string record_observations(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_observations(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     EntityTrackerStats stats() const;
@@ -218,6 +278,10 @@ private:
     std::optional<std::int32_t> local_id;
     std::optional<std::string> local_uuid;
     std::optional<std::string> local_name;
+    PlayerOrientation orientation;
+    std::string viewpoint_session;
+    std::int32_t viewpoint_protocol = 0;
+    std::uint64_t viewpoint_generation = 0;
 };
 
 }

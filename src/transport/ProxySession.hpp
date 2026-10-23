@@ -56,6 +56,7 @@ public:
     bool can_inject() const;
     SessionSnapshot snapshot(std::uint64_t number) const;
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
+    EntityTargetSnapshot targeting_snapshot() const;
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
