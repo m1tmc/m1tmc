@@ -425,7 +425,101 @@ void check_chunk_boundaries() {
         finish_meshes(tracker);
         require(tracker.snapshot("world-connection")->chunk(-3, 5)->mesh->faces.size() == isolated,
             "Unloading a neighbor must expose the retained chunk boundary again.");
+        m1tmc::WorldTrackerLimits limits{1, 0, 2 * 1024 * 1024, 32768};
+        limits.mesh_bytes = isolated * sizeof(m1tmc::WorldFace) + 2 * sizeof(m1tmc::WorldMesh);
+        WorldTracker pressured(limits);
+        seed(pressured, source);
+        center(pressured, protocol, -3, 5);
+        pressured.record(event(protocol, "map_chunk", 3, column(solid, -3, 5)));
+        pressured.record(event(protocol, "map_chunk", 4, column(solid, 0, 5)));
+        finish_meshes(pressured);
+        require(pressured.snapshot("world-connection")->deferred_meshes == 1, "Actual mesh pressure must defer a distant loaded column.");
+        auto empty = column(solid, -3, 5);
+        vector<byte> encoded_size;
+        integer(encoded_size, static_cast<int32_t>(sections.size()));
+        const auto start = length_offset + encoded_size.size();
+        for (int section = 0; section < 24; ++section) {
+            const auto offset = start + section * (sections.size() / 24);
+            empty[offset] = empty[offset + 1] = empty[offset + 3] = byte{0};
+        }
+        pressured.record(event(protocol, "map_chunk", 5, empty));
+        finish_meshes(pressured);
+        const auto recovered = pressured.snapshot("world-connection");
+        require(recovered->deferred_meshes == 0 && recovered->chunk(-3, 5)->mesh->faces.empty() && recovered->chunk(0, 5)->mesh
+            && recovered->mesh_bytes <= limits.mesh_bytes,
+            "Freed mesh storage must resume unrelated deferred work without moving the player, rebuilding blocked meshes repeatedly, or inventing air.");
     }
+}
+
+void check_large_view_coverage() {
+    const auto source = fixture(772);
+    const auto raw = payload(source, "chunk");
+    WorldTracker tracker;
+    seed(tracker, source);
+    center(tracker, 772, 0, 0);
+    const auto started = std::chrono::steady_clock::now();
+    for (int x = -16; x <= 16; ++x) {
+        for (int z = -16; z <= 16; ++z) {
+            tracker.record(event(772, "map_chunk", 3 + (x + 16) * 33 + z + 16, column(raw, x, z)));
+        }
+    }
+    const auto decoded = std::chrono::steady_clock::now();
+    double maximum_poll = 0;
+    for (int attempt = 0; attempt < 4096 && tracker.snapshot("world-connection")->pending_meshes; ++attempt) {
+        const auto before = std::chrono::steady_clock::now();
+        tracker.poll();
+        maximum_poll = std::max(maximum_poll, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count());
+    }
+    const auto view = tracker.snapshot("world-connection");
+    std::size_t retained = 0;
+    std::size_t meshed = 0;
+    std::size_t faces = 0;
+    for (const auto& chunk : view->chunks) {
+        retained += chunk->status == WorldChunkStatus::Decoded;
+        meshed += chunk->mesh != nullptr;
+        faces += chunk->mesh ? chunk->mesh->faces.size() : 0;
+    }
+    std::cout << "33x33 full-column protocol fixture: " << retained << "/1089 retained, " << meshed << " meshed, " << faces
+        << " faces, " << view->bytes << " block bytes, " << view->mesh_bytes << " mesh bytes; decode "
+        << std::chrono::duration_cast<std::chrono::milliseconds>(decoded - started).count() << " ms, mesh "
+        << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - decoded).count()
+        << " ms, maximum poll " << maximum_poll << " ms (CPU only)\n";
+    require(retained == 1089 && meshed == 1089 && view->loaded_chunks == 1089 && view->pending_meshes == 0 && view->deferred_meshes == 0
+        && view->evicted == 0 && view->not_retained == 0, "Every successfully decoded loaded column beyond the old count limit must eventually be retained and meshed.");
+    require(view->bytes <= 1024 * 1024 * 1024 && view->mesh_bytes <= 256 * 1024 * 1024, "Large views must remain within explicit data and actual geometry budgets.");
+    const auto untouched = view->chunk(-16, -16);
+    center(tracker, 772, 16, 16);
+    tracker.poll();
+    require(tracker.snapshot("world-connection")->chunk(-16, -16) == untouched, "Camera/player priority changes must not erase distant loaded state or reconstruct valid meshes.");
+    unload(tracker, 772, 16, 16);
+    auto current = tracker.snapshot("world-connection");
+    require(current->loaded_chunks == 1088 && current->retained_chunks == 1088 && !current->block(256, 64, 256), "Only an authoritative unload removes an observed loaded column.");
+    tracker.record(event(772, "respawn", 5000, respawn(source, 1, "minecraft:the_nether")));
+    current = tracker.snapshot("world-connection");
+    require(current->chunks.empty() && current->loaded_chunks == 0, "Dimension changes must invalidate the entire large view atomically.");
+}
+
+void check_mesh_progress() {
+    const auto source = fixture(772);
+    const auto raw = payload(source, "chunk");
+    WorldTracker tracker;
+    seed(tracker, source);
+    seed(tracker, source, "second-world");
+    center(tracker, 772, 0, 0);
+    for (int x = 0; x < 8; ++x) {
+        tracker.record(event(772, "map_chunk", x + 3, column(raw, x, 0)));
+    }
+    tracker.record(event(772, "map_chunk", 3, raw, "second-world"));
+    for (int frame = 0; frame < 64; ++frame) {
+        tracker.record(event(772, "block_change", 20 + frame, update(3, -44, 8, frame % 2 ? 0 : 9)));
+        tracker.poll();
+    }
+    const auto view = tracker.snapshot("world-connection");
+    for (int x = 0; x < 8; ++x) {
+        require(view->chunk(x, 0)->mesh != nullptr, "Continuous nearby changes must not starve older distant mesh jobs.");
+    }
+    require(tracker.snapshot("second-world")->chunk(-3, 5)->mesh != nullptr,
+        "An active connection's mesh work must not starve another retained connection.");
 }
 
 void check_movement_retention(int protocol) {
@@ -460,7 +554,7 @@ void check_movement_retention(int protocol) {
             require(chunk && chunk->status == WorldChunkStatus::Decoded, "Every column in the observed 17 by 17 view must remain retained during movement and return visits.");
         }
         require(snapshot->evicted == 0 && snapshot->not_retained == 0, "A normal 289-column server view must not thrash when block or mesh data grows.");
-        require(snapshot->bytes <= 128 * 1024 * 1024 && snapshot->mesh_bytes <= 64 * 1024 * 1024 && snapshot->chunks.size() <= 289 + 128,
+        require(snapshot->bytes <= 1024 * 1024 * 1024 && snapshot->mesh_bytes <= 256 * 1024 * 1024 && snapshot->chunks.size() <= 289 + 128,
             "Raw blocks, meshes and unload records must obey independent bounds.");
     };
     for (int x = 0; x <= 12; ++x) {
@@ -525,9 +619,14 @@ void check_mesh_updates_and_pressure() {
             bounded.poll();
         }
         auto snapshot = bounded.snapshot("world-connection");
-        require(snapshot->chunks.size() == 9 && snapshot->chunk(-4, 0) && snapshot->chunk(4, 0), "Local pressure must retain the nearest columns rather than arrival order.");
-        require(snapshot->mesh_bytes <= limits.mesh_bytes && snapshot->mesh_rebuilds == 2 && snapshot->deferred_meshes == 7 && snapshot->pending_meshes == 0,
+        require(snapshot->retained_chunks == 9 && snapshot->resource_limited_chunks == 8 && snapshot->chunk(-4, 0) && snapshot->chunk(4, 0), "Local pressure must retain the nearest columns rather than arrival order.");
+        require(snapshot->mesh_bytes <= limits.mesh_bytes && snapshot->mesh_rebuilds >= 2 && snapshot->deferred_meshes == 7 && snapshot->pending_meshes == 0,
             "Mesh pressure must defer distant geometry without repeated reconstruction or block eviction.");
+        const auto settled_builds = snapshot->mesh_rebuilds;
+        for (int poll = 0; poll < 12; ++poll) {
+            bounded.poll();
+        }
+        require(bounded.snapshot("world-connection")->mesh_rebuilds == settled_builds, "Memory-limited meshes must not be rebuilt repeatedly while conditions stay unchanged.");
         const auto visible_mesh = snapshot->chunk(0, 0)->mesh;
         bounded.record(event(protocol, "block_change", 90, update(4, -44, 8, 9)));
         require(bounded.snapshot("world-connection")->chunk(0, 0)->mesh == visible_mesh,
@@ -544,7 +643,7 @@ void check_mesh_updates_and_pressure() {
             unload(bounded, protocol, x, 100);
         }
         snapshot = bounded.snapshot("world-connection");
-        require(snapshot->evicted == evictions && snapshot->not_retained >= 32 && snapshot->server_unloads == 300 && snapshot->chunks.size() <= 9 + 128,
+        require(snapshot->evicted == evictions && snapshot->not_retained >= 32 && snapshot->server_unloads == 300 && snapshot->chunks.size() <= 17 + 1 + 128,
             "Rejected distant arrivals and pruned unload records must not evict nearby blocks or inflate local eviction counts.");
         center(bounded, protocol, 4, 0);
         for (int poll = 0; poll < 12; ++poll) {
@@ -553,7 +652,7 @@ void check_mesh_updates_and_pressure() {
         snapshot = bounded.snapshot("world-connection");
         require(snapshot->chunk(4, 0)->mesh && snapshot->chunk(3, 0)->mesh && snapshot->evicted == evictions,
             "Changing the observed player center must move the geometry budget without discarding retained blocks.");
-        require(snapshot->mesh_rebuilds == 5 && snapshot->mesh_evictions == 2 && snapshot->mesh_bytes <= limits.mesh_bytes,
+        require(snapshot->mesh_rebuilds > settled_builds && snapshot->mesh_evictions == 2 && snapshot->mesh_bytes <= limits.mesh_bytes,
             "A stable center must not repeatedly evict and rebuild the same geometry.");
 
         WorldTracker byte_bounded({1, 64, 768 * 1024, 128});
@@ -564,7 +663,7 @@ void check_mesh_updates_and_pressure() {
         }
         finish_meshes(byte_bounded);
         snapshot = byte_bounded.snapshot("world-connection");
-        require(snapshot->chunks.size() == 3 && snapshot->bytes <= 768 * 1024 && snapshot->chunk(-1, 0) && snapshot->chunk(0, 0) && snapshot->chunk(1, 0),
+        require(snapshot->retained_chunks == 3 && snapshot->resource_limited_chunks == 14 && snapshot->bytes <= 768 * 1024 && snapshot->chunk(-1, 0) && snapshot->chunk(0, 0) && snapshot->chunk(1, 0),
             "The byte budget must retain nearby raw columns independently of geometry allocation.");
         const auto builds = snapshot->mesh_rebuilds;
         for (int repeat = 0; repeat < 16; ++repeat) {
@@ -644,15 +743,24 @@ void check_known_packs_and_bounds() {
             chunk[3] = static_cast<byte>(x);
             bounded.record(event(protocol, "map_chunk", x + 3, std::move(chunk)));
         }
-        bounded.poll();
+        finish_meshes(bounded);
         const auto snapshot = bounded.snapshot("world-connection");
-        require(snapshot->chunks.size() == 2 && snapshot->bytes <= 1024 * 1024 && snapshot->evicted == 3, "Retention must obey both chunk and byte limits.");
-        require(snapshot->chunks.front()->mesh->limited && snapshot->chunks.front()->mesh->faces.size() <= 128, "Geometry truncation must be explicit while full block data remains accessible.");
+        require(snapshot->retained_chunks == 2 && snapshot->resource_limited_chunks == 3 && snapshot->bytes <= 1024 * 1024 && snapshot->evicted == 3, "Retention must obey both chunk and byte limits.");
+        require(std::any_of(snapshot->chunks.begin(), snapshot->chunks.end(), [](const auto& chunk) {
+            return chunk->mesh && chunk->mesh->limited && chunk->mesh->faces.size() <= 128;
+        }), "Geometry truncation must be explicit while full block data remains accessible.");
         seed(bounded, source, "next-connection");
         require(!bounded.snapshot("world-connection"), "Session retention must also remain bounded.");
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
         std::cout << "Bounded five-column fixture preparation for protocol " << protocol << ": " << elapsed << " ms\n";
     }
+    WorldTracker exhausted({1, 0, 0, 128});
+    const auto source = fixture(772);
+    seed(exhausted, source);
+    exhausted.record(event(772, "map_chunk", 3, payload(source, "chunk")));
+    const auto unavailable = exhausted.snapshot("world-connection");
+    require(unavailable->chunks.empty() && unavailable->bytes == 0 && unavailable->metadata_discards == 1 && unavailable->not_retained == 1,
+        "Even a budget unable to retain metadata must terminate safely and explicitly report incomplete coverage counts.");
     WorldTracker unsupported;
     unsupported.record(event(775, "map_chunk", 1, {}));
     require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos, "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
@@ -960,13 +1068,19 @@ void check_block_identification_and_search() {
 
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--coverage-only") {
+            check_large_view_coverage();
+            return 0;
+        }
         for (int protocol : {769, 770, 771, 772}) {
             check_client_block_actions(protocol);
         }
         check_block_observations(769);
         check_block_observations(772);
+        check_large_view_coverage();
+        check_mesh_progress();
         check_regions();
         check_block_identification_and_search();
         check_full_column(769);

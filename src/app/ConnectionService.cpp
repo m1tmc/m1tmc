@@ -104,6 +104,10 @@ uint64_t ConnectionService::next_session_number() const {
     return proxy ? proxy->next_session_number() : 0;
 }
 
+size_t ConnectionService::pending_world_chunks() const {
+    return events ? events->pending_chunks() : 0;
+}
+
 shared_ptr<const WorldSnapshot> ConnectionService::world_snapshot(uint64_t number) const {
     if (!worlds) {
         return {};
@@ -290,6 +294,9 @@ void ConnectionService::start_events() {
         auto pending = make_shared<std::atomic<size_t>>(0);
         auto lost = make_shared<std::atomic<bool>>(false);
         world_observer = [this, generation, pending, lost](WorldBlockObservation observed) {
+            if (observed.changes.empty() && !observed.action && (observed.packet_name == "map_chunk" || observed.packet_name == "update_view_position")) {
+                return;
+            }
             if (pending->fetch_add(1) >= 32) {
                 --*pending;
                 *lost = true;
@@ -337,8 +344,11 @@ void ConnectionService::start_events() {
             osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
         }
         writer.reset();
-    }, [world = worlds, report = javascript_reporter] {
-        world->poll();
+    }, [world = worlds, report = javascript_reporter, delayed = 0u](size_t pending_chunks) mutable {
+        if (pending_chunks <= 2 || ++delayed >= 8) {
+            world->poll();
+            delayed = 0;
+        }
         if (report) {
             report();
         }
@@ -349,7 +359,7 @@ void ConnectionService::start_events() {
         if (javascript_loss) {
             javascript_loss(lifecycle);
         }
-    });
+    }, std::chrono::milliseconds{16});
 }
 
 void ConnectionService::start_experiments() {

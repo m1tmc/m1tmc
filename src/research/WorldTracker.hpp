@@ -32,9 +32,15 @@ struct WorldSnapshot {
     std::uint64_t decoded_chunks = 0;
     std::uint64_t server_unloads = 0;
     std::uint64_t not_retained = 0;
+    std::uint64_t metadata_discards = 0;
     std::uint64_t block_updates = 0;
     std::uint64_t mesh_rebuilds = 0;
     std::uint64_t mesh_evictions = 0;
+    std::uint64_t mesh_microseconds = 0;
+    std::uint64_t maximum_mesh_microseconds = 0;
+    std::size_t loaded_chunks = 0;
+    std::size_t retained_chunks = 0;
+    std::size_t resource_limited_chunks = 0;
     std::size_t pending_meshes = 0;
     std::size_t deferred_meshes = 0;
     WorldDimension dimension;
@@ -136,10 +142,10 @@ bool current_world_block_observation(const WorldSnapshot& world, const WorldBloc
 
 struct WorldTrackerLimits {
     std::size_t sessions = 2;
-    std::size_t chunks = 1024;
-    std::size_t bytes = 128 * 1024 * 1024;
+    std::size_t chunks = 0;
+    std::size_t bytes = 1024 * 1024 * 1024;
     std::size_t faces_per_chunk = 32768;
-    std::size_t mesh_bytes = 64 * 1024 * 1024;
+    std::size_t mesh_bytes = 256 * 1024 * 1024;
 };
 
 class WorldTracker {
@@ -158,7 +164,10 @@ private:
         WorldSnapshot view;
         std::vector<WorldDimension> dimensions;
         std::map<Coordinate, std::shared_ptr<const WorldChunk>> chunks;
-        std::set<Coordinate> dirty;
+        std::map<Coordinate, std::uint64_t> dirty;
+        std::map<Coordinate, std::size_t> deferred;
+        std::uint64_t mesh_ticket = 0;
+        std::uint64_t mesh_pass = 0;
         std::optional<Coordinate> center;
         std::set<std::string> offered_core;
         bool known_core = false;
@@ -178,6 +187,7 @@ private:
     Observer observer;
     std::map<std::string, State> states;
     std::uint64_t touched = 0;
+    std::string mesh_session;
     std::atomic<std::uint64_t> loss_epoch{0};
     std::atomic<bool> stopped{false};
     std::uint64_t applied_loss = 0;

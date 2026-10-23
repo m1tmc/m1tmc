@@ -19,7 +19,7 @@ struct WorldDimension {
     bool transmitted = false;
 };
 
-enum class WorldChunkStatus { Decoded, Unavailable, Unloaded };
+enum class WorldChunkStatus { Decoded, Unavailable, Unloaded, ResourceLimited };
 
 struct WorldFace {
     std::uint16_t y;

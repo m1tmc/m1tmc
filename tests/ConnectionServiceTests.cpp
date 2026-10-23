@@ -1,4 +1,6 @@
 #include "TestSupport.hpp"
+#include "WorldFixtureSupport.hpp"
+#include <thread>
 #include "app/ConnectionService.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
@@ -66,6 +68,48 @@ public:
         experiment->run(7, 772, "wait 10000\nsend c2s 0x34 0000");
     }
 };
+
+class WorldServiceHarness : public ConnectionService {
+public:
+    void prepare() {
+        options.play_log = m1tmc::PlayLogMode::None;
+        set_block_observer([](auto, const auto&) {});
+        start_events();
+    }
+    void observe(PlayPacketEvent event) {
+        require(events->publish(std::move(event)), "A fixture packet must fit the bounded observation queue.");
+    }
+    std::shared_ptr<const m1tmc::WorldSnapshot> observed() const {
+        return worlds->snapshot("world-connection");
+    }
+};
+
+void test_chunk_loading_does_not_overflow_workflow_events() {
+    const auto fixture = m1tmc::test::world::fixture(772);
+    WorldServiceHarness service;
+    service.prepare();
+    service.observe(m1tmc::test::world::registry(772, m1tmc::test::world::payload(fixture, "registry")));
+    service.observe(m1tmc::test::world::event(772, "login", 2, m1tmc::test::world::payload(fixture, "login")));
+    for (std::uint64_t sequence = 3; sequence < 83; ++sequence) {
+        service.observe(m1tmc::test::world::event(772, "map_chunk", sequence, m1tmc::test::world::payload(fixture, "chunk")));
+        const auto deadline = steady_clock::now() + std::chrono::seconds(3);
+        while (steady_clock::now() < deadline) {
+            const auto view = service.observed();
+            if (view && view->observation_sequence >= sequence) {
+                break;
+            }
+            std::this_thread::sleep_for(milliseconds(1));
+        }
+        const auto view = service.observed();
+        require(view && view->observation_sequence == sequence, "The real background world decoder must process each queued fixture.");
+    }
+    service.io_context().restart();
+    service.io_context().poll();
+    const auto view = service.observed();
+    require(view && view->dimension.available && view->retained_chunks == 1 && view->loss_epoch == 0,
+        "Initial chunk observations must not fill the 32-event workflow bridge and invalidate otherwise complete terrain.");
+    service.stop_proxy();
+}
 
 void test_script_results_survive_stop() {
     ScriptServiceHarness service;
@@ -298,6 +342,7 @@ void test_capture_cannot_be_overwritten() {
 
 int main(int argc, char** argv) {
     test_script_results_survive_stop();
+    test_chunk_loading_does_not_overflow_workflow_events();
     if (argc == 2 && std::string_view(argv[1]) == "--scripts-only") {
         return 0;
     }

@@ -492,6 +492,51 @@ void test_slow_sink_does_not_block_publication_and_reports_loss() {
     require(received.back().sequence == 4 && received.back().dropped_events_before == 1, "Next accepted event must report the loss and preserve its sequence gap.");
 }
 
+void test_chunk_backlog_and_polling() {
+    promise<void> entered;
+    promise<void> release;
+    auto ready = entered.get_future();
+    auto resume = release.get_future();
+    std::size_t received = 0;
+    PlayPacketEventDispatcher dispatcher([&](const PlayPacketEvent& event) {
+        if (event.sequence == 1) {
+            entered.set_value();
+            resume.wait();
+        }
+        ++received;
+    }, 1);
+    PlayPacketEvent chunk;
+    chunk.sequence = 1;
+    chunk.original.context = CLIENTBOUND;
+    chunk.original.name = "map_chunk";
+    const bool first = dispatcher.publish(chunk);
+    const bool started = ready.wait_for(seconds(3)) == future_status::ready;
+    if (!first || !started) {
+        release.set_value();
+        require(false, "Chunk observation must enter its background decoder.");
+    }
+    chunk.sequence = 2;
+    const bool second = dispatcher.publish(chunk);
+    chunk.sequence = 3;
+    const bool overflow = dispatcher.publish(chunk);
+    const auto pending = dispatcher.pending_chunks();
+    release.set_value();
+    dispatcher.close();
+    require(second && !overflow && pending == 2 && dispatcher.pending_chunks() == 0 && received == 2,
+        "Decode diagnostics must count in-flight and queued chunks, exclude rejected input, and drain to zero.");
+    promise<void> polled;
+    auto completed = polled.get_future();
+    atomic<bool> reported{false};
+    PlayPacketEventDispatcher polling([](const PlayPacketEvent&) {}, [&](std::size_t pending) {
+        require(pending == 0, "Idle polling must report its actual decode backlog.");
+        if (!reported.exchange(true)) {
+            polled.set_value();
+        }
+    }, {}, {}, std::chrono::milliseconds{16});
+    require(completed.wait_for(seconds(3)) == future_status::ready, "Configured background polling must progress without packet traffic.");
+    polling.close();
+}
+
 void test_byte_limit_and_sink_failure_isolation() {
     PlayPacketEventSource source;
     PlayPacketEventDispatcher small([](const PlayPacketEvent&) {}, 10, 1);
@@ -577,6 +622,7 @@ int main() {
     test_source_identity_order_and_outcomes();
     test_dispatcher_order_ownership_and_drain();
     test_slow_sink_does_not_block_publication_and_reports_loss();
+    test_chunk_backlog_and_polling();
     test_byte_limit_and_sink_failure_isolation();
     test_concurrent_publishers_and_close();
 }

@@ -29,6 +29,7 @@ public:
     DraftWorkspaceSnapshot draft_snapshot(std::uint64_t session) const;
     InterceptionSnapshot interception_snapshot(std::uint64_t session);
     std::shared_ptr<const WorldSnapshot> world_snapshot(std::uint64_t session) const;
+    std::size_t pending_world_chunks() const;
     EntitySnapshot entity_snapshot(std::uint64_t session, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t generation) const;
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t session) const;
