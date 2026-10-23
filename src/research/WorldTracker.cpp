@@ -153,6 +153,15 @@ std::optional<uint16_t> WorldSnapshot::block(int32_t x, int32_t y, int32_t z) co
     return offset < value->blocks.size() ? std::optional<uint16_t>{value->blocks[offset]} : std::nullopt;
 }
 
+WorldBlockRegion WorldBlockRegion::from_corners(const WorldBlockPosition& first, const WorldBlockPosition& second) {
+    WorldBlockRegion result;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        result.minimum[axis] = std::min(first[axis], second[axis]);
+        result.maximum[axis] = std::max(first[axis], second[axis]);
+    }
+    return result;
+}
+
 std::array<uint64_t, 3> WorldBlockRegion::dimensions() const {
     std::array<uint64_t, 3> result{};
     for (int axis = 0; axis < 3; ++axis) {

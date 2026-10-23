@@ -1,4 +1,5 @@
 #include "research/WorldActivity.hpp"
+#include "research/WorldTarget.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
@@ -33,15 +34,25 @@ std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
         return std::unexpected("Picking requires a current observed world on protocol 769–772 and a fresh request");
     }
     pick = {move(binding), WorldPickPhase::Waiting, {}, "Waiting for a block interaction, dig start or entity interaction in Minecraft"};
+    last_region_attempt.reset();
+    if (pick.binding.region) {
+        pick.message = "Select first corner: interact with a block, start digging or use Look target";
+    }
     return {};
+}
+
+void WorldActivity::cancel_pick_locked(const string& reason) {
+    pick.phase = WorldPickPhase::Cancelled;
+    pick.target.reset();
+    pick.corners = {};
+    last_region_attempt.reset();
+    pick.message = reason;
 }
 
 void WorldActivity::cancel_pick(uint64_t request, const string& reason) {
     lock_guard lock(mutex);
     if ((!request || request == pick.binding.request) && (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed)) {
-        pick.phase = WorldPickPhase::Cancelled;
-        pick.target.reset();
-        pick.message = reason;
+        cancel_pick_locked(reason);
     }
 }
 
@@ -64,12 +75,23 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
     }
     if (entry.protocol_generation != pick.binding.protocol_generation || entry.protocol != pick.binding.protocol
         || entry.world_sequence != pick.binding.world_sequence || entry.dimension != pick.binding.dimension) {
-        pick.phase = WorldPickPhase::Cancelled;
-        pick.message = "Pick cancelled: connection protocol or world changed";
+        cancel_pick_locked("Pick cancelled: connection protocol or world changed");
         return;
     }
     if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer
         || (entry.kind != "interaction_attempt" && entry.kind != "dig_start" && entry.kind != "entity_interaction")) {
+        return;
+    }
+    if (pick.binding.region) {
+        if (entry.block && entry.kind != "entity_interaction") {
+            WorldPickCorner corner;
+            corner.position = *entry.block;
+            corner.interaction = entry;
+            const auto captured = capture_corner(move(corner), entry.sequence);
+            if (!captured) {
+                pick.message = captured.error();
+            }
+        }
         return;
     }
     pick.target = entry;
@@ -80,6 +102,59 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
     }
     pick.phase = WorldPickPhase::Observed;
     pick.message = "Client target attempt observed; forwarding and server acceptance are unconfirmed";
+}
+
+std::expected<void, string> WorldActivity::capture_corner(WorldPickCorner corner, uint64_t after_sequence) {
+    const auto index = pick.corners[0] ? 1 : 0;
+    if (index == 1 && corner.interaction && pick.corners[0]->interaction && corner.position == pick.corners[0]->position) {
+        const auto previous = last_region_attempt.value_or(pick.corners[0]->interaction->elapsed_us);
+        const auto elapsed = corner.interaction->elapsed_us - previous;
+        last_region_attempt = std::max(previous, corner.interaction->elapsed_us);
+        if (elapsed < 250000) {
+            pick.message = "Select second corner: same-block attempts less than 250 ms apart are ignored. Pause briefly or use Look target for an identical corner.";
+            return std::unexpected(pick.message);
+        }
+    }
+    if (index == 0 && corner.interaction) {
+        last_region_attempt = corner.interaction->elapsed_us;
+    }
+    pick.corners[index] = move(corner);
+    pick.binding.after_sequence = std::max(pick.binding.after_sequence, after_sequence);
+    pick.phase = index == 0 ? WorldPickPhase::Waiting : WorldPickPhase::Observed;
+    pick.message = index == 0 ? "Select second corner: interact with a block, start digging or use Look target" : "Both block corners captured; client attempts and ray geometry do not confirm server acceptance";
+    return {};
+}
+
+std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, uint64_t after_sequence) {
+    lock_guard lock(mutex);
+    if (!request || request != pick.binding.request || !pick.binding.region || pick.phase != WorldPickPhase::Waiting) {
+        return std::unexpected("Region capture is no longer waiting on this request");
+    }
+    if (expected_corners != (pick.corners[0] ? 1u : 0u)) {
+        pick.message = "Corner stage changed while Look target was calculating; captured corners retained. Try Look target again.";
+        return std::unexpected(pick.message);
+    }
+    const auto& source = result.source;
+    const auto& binding = pick.binding;
+    if (!source || source->session != binding.session || source->protocol != binding.protocol || source->protocol_generation != binding.protocol_generation
+        || source->dimension_sequence != binding.world_sequence || source->world_name != binding.dimension || source->loss_epoch != binding.loss_epoch) {
+        pick.message = "Look target belongs to a different connection or world; captured corners retained";
+        return std::unexpected(pick.message);
+    }
+    if (!result.selectable || result.cancelled || result.intersections.empty() || !result.intersections.front().block) {
+        pick.message = "No block corner captured: " + (result.selectable ? "Look target selected an entity" : result.message);
+        return std::unexpected(pick.message);
+    }
+    const auto& hit = result.intersections.front();
+    WorldPickCorner corner;
+    corner.position = *hit.block;
+    corner.position_evidence = result.orientation.position;
+    corner.orientation_evidence = result.orientation.angles;
+    corner.continuity_evidence = result.orientation.continuity;
+    corner.eye_evidence = result.eye_evidence;
+    corner.geometry = hit.geometry;
+    corner.distance = hit.distance;
+    return capture_corner(move(corner), after_sequence);
 }
 
 void WorldActivity::append(WorldActivityEntry entry) {
@@ -160,9 +235,7 @@ void WorldActivity::record(const PlayPacketEvent& event) {
             && (event.dropped_events_before || event.protocol_generation != pick.binding.protocol_generation
                 || event.original.context.state != ProtocolState::Play
                 || (event.entities && event.entities->world_sequence != pick.binding.world_sequence))) {
-            pick.phase = WorldPickPhase::Cancelled;
-            pick.target.reset();
-            pick.message = "Pick cancelled: observation continuity, protocol or world changed";
+            cancel_pick_locked("Pick cancelled: observation continuity, protocol or world changed");
         }
     }
     if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id
@@ -203,9 +276,7 @@ void WorldActivity::record(const WorldBlockObservation& event) {
         if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session == pick.binding.session
             && (event.protocol_generation != pick.binding.protocol_generation || event.dimension_sequence != pick.binding.world_sequence
                 || event.dimension != pick.binding.dimension || event.loss_epoch != pick.binding.loss_epoch)) {
-            pick.phase = WorldPickPhase::Cancelled;
-            pick.target.reset();
-            pick.message = "Pick cancelled: observed world or tracking continuity changed";
+            cancel_pick_locked("Pick cancelled: observed world or tracking continuity changed");
         }
     }
     if (event.session.empty() || !event.protocol_generation || (event.changes.empty() && !event.action)) {

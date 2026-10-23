@@ -32,6 +32,7 @@ public:
     std::shared_ptr<const WorldSnapshot> world_snapshot(std::uint64_t session) const;
     std::shared_ptr<const WorldActivitySnapshot> world_activity_snapshot(const std::string& identity, std::uint64_t protocol_generation) const;
     std::expected<void, std::string> arm_world_pick(std::uint64_t session, WorldPickBinding binding);
+    std::expected<void, std::string> capture_world_corner(std::uint64_t session, std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners);
     void cancel_world_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot world_pick_snapshot() const;
     std::size_t pending_world_chunks() const;

@@ -59,6 +59,7 @@ using WorldBlockPosition = std::array<std::int32_t, 3>;
 struct WorldBlockRegion {
     WorldBlockPosition minimum;
     WorldBlockPosition maximum;
+    static WorldBlockRegion from_corners(const WorldBlockPosition& first, const WorldBlockPosition& second);
     std::array<std::uint64_t, 3> dimensions() const;
     std::optional<std::uint64_t> volume() const;
     bool contains(double x, double y, double z) const;

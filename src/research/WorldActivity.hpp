@@ -7,6 +7,8 @@
 
 namespace m1tmc {
 
+struct WorldTargetResult;
+
 struct WorldActivityEntry {
     std::uint64_t id = 0;
     std::string session;
@@ -74,6 +76,18 @@ struct WorldPickBinding {
     std::uint64_t world_sequence = 0;
     std::uint64_t loss_epoch = 0;
     std::uint64_t after_sequence = 0;
+    bool region = false;
+};
+
+struct WorldPickCorner {
+    WorldBlockPosition position{};
+    std::optional<WorldActivityEntry> interaction;
+    ViewpointEvidence position_evidence;
+    ViewpointEvidence orientation_evidence;
+    ViewpointEvidence continuity_evidence;
+    std::string eye_evidence;
+    std::string geometry;
+    double distance = 0;
 };
 
 struct WorldPickSnapshot {
@@ -81,6 +95,7 @@ struct WorldPickSnapshot {
     WorldPickPhase phase = WorldPickPhase::Idle;
     std::optional<WorldActivityEntry> target;
     std::string message;
+    std::array<std::optional<WorldPickCorner>, 2> corners{};
 };
 
 class WorldActivity {
@@ -91,6 +106,7 @@ public:
     std::expected<void, std::string> arm_pick(WorldPickBinding binding);
     void cancel_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot pick_snapshot() const;
+    std::expected<void, std::string> capture_look_corner(std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);
     std::shared_ptr<const WorldActivitySnapshot> snapshot(const std::string& session, std::uint64_t protocol_generation,
         std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
 
@@ -106,6 +122,8 @@ private:
     };
     void append(WorldActivityEntry entry);
     void consider_pick(const WorldActivityEntry& entry);
+    std::expected<void, std::string> capture_corner(WorldPickCorner corner, std::uint64_t after_sequence);
+    void cancel_pick_locked(const std::string& reason);
     WorldActivityLimits limits;
     std::map<std::string, State> states;
     std::uint64_t next_id = 0;
@@ -113,6 +131,7 @@ private:
     std::uint64_t evicted_sessions = 0;
     mutable std::mutex mutex;
     WorldPickSnapshot pick;
+    std::optional<std::int64_t> last_region_attempt;
 };
 
 }

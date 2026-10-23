@@ -1,4 +1,5 @@
 #include "app/ConnectionService.hpp"
+#include "research/WorldTarget.hpp"
 
 #include <boost/asio/error.hpp>
 #include <boost/asio/post.hpp>
@@ -155,6 +156,28 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
         return armed;
     }
     return unexpected("The selected Minecraft connection is no longer available");
+}
+
+expected<void, string> ConnectionService::capture_world_corner(uint64_t number, uint64_t request, const WorldTargetResult& result, std::size_t expected_corners) {
+    if (!activity) {
+        return unexpected("Region capture is unavailable");
+    }
+    const auto pending = world_pick_snapshot();
+    if (pending.binding.request != request || !pending.binding.region || pending.phase != WorldPickPhase::Waiting) {
+        return unexpected("Region capture is no longer waiting on this request");
+    }
+    auto checked = result;
+    const auto issue = world_target_unavailable(result, {world_snapshot(number), targeting_snapshot(number)});
+    if (!issue.empty()) {
+        checked.selectable = false;
+        checked.message = issue;
+    }
+    for (const auto& session : session_snapshots()) {
+        if (session.number == number && session.can_observe_entities()) {
+            return activity->capture_look_corner(request, checked, expected_corners, session.observation_sequence);
+        }
+    }
+    return unexpected("The intended live connection is no longer available");
 }
 
 void ConnectionService::cancel_world_pick(uint64_t request, const string& reason) {
