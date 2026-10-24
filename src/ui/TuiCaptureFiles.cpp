@@ -71,7 +71,7 @@ void TuiCaptureFiles::open(path suggestion) {
     cancel_loading();
     close_requested = false;
     editing = true;
-    input = loaded_path.empty() ? suggestion.string() : loaded_path.string();
+    input = index ? index->file_path().string() : suggestion.string();
     text.reset();
     message.clear();
 }
@@ -108,7 +108,7 @@ void TuiCaptureFiles::start_load(path file, bool reload_requested) {
 
 void TuiCaptureFiles::reload() {
     if (index) {
-        start_load(loaded_path, true);
+        start_load(index->file_path(), true);
     }
 }
 
@@ -131,9 +131,8 @@ void TuiCaptureFiles::refresh() {
         const bool use_initial = !index && pending_path == initial_options.path;
         browser.reset();
         index = move(*result);
-        loaded_path = pending_path;
         auto options = use_initial ? initial_options : CaptureInspectionOptions{};
-        options.path = loaded_path;
+        options.path = index->file_path();
         browser = make_unique<CaptureBrowser>(*index, move(options), CaptureFileAccess{[this] { open(); }, [this] { reload(); }, home});
         editing = false;
         failed = false;

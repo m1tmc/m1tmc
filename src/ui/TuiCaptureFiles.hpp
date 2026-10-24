@@ -41,7 +41,6 @@ private:
     std::unique_ptr<CaptureBrowser> browser;
     std::future<LoadResult> loading;
     std::stop_source cancellation;
-    std::filesystem::path loaded_path;
     std::filesystem::path pending_path;
     TuiTextInput text;
     std::string input;

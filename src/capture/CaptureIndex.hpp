@@ -47,6 +47,7 @@ public:
     const CaptureReadStats& stats() const { return read_stats; }
     const std::vector<std::string>& problems() const { return diagnostics; }
     bool limited() const { return limit_reached; }
+    const std::filesystem::path& file_path() const { return path; }
     std::string name() const { return path.filename().string(); }
     static std::string_view event_name(unsigned int event);
 
