@@ -98,6 +98,7 @@ inline std::shared_ptr<WorldSnapshot> air_world(std::int32_t start, std::int32_t
     source->dimension_sequence = 2;
     source->world_name = "minecraft:overworld";
     source->dimension = {"minecraft:overworld", -16, 32, true, true};
+    WorldChunks::Storage chunks;
     for (auto x = start; x <= end; ++x) {
         auto chunk = std::make_shared<WorldChunk>();
         chunk->x = x;
@@ -108,20 +109,23 @@ inline std::shared_ptr<WorldSnapshot> air_world(std::int32_t start, std::int32_t
         chunk->sequence = 3;
         chunk->loaded_sequence = 3;
         chunk->blocks.resize(32 * 256, 0);
-        source->chunks.push_back(std::move(chunk));
+        chunks.push_back(std::move(chunk));
     }
+    source->chunks = std::move(chunks);
     return source;
 }
 
 inline void block(WorldSnapshot& source, WorldBlockPosition point, std::uint16_t state = 1) {
     const auto cx = static_cast<std::int32_t>(std::floor(point[0] / 16.0));
     const auto cz = static_cast<std::int32_t>(std::floor(point[2] / 16.0));
-    for (auto& value : source.chunks) {
+    auto chunks = source.chunks.values();
+    for (auto& value : chunks) {
         if (value->x == cx && value->z == cz) {
             auto chunk = std::make_shared<WorldChunk>(*value);
             const auto index = (point[1] - chunk->min_y) * 256 + (point[2] - cz * 16) * 16 + point[0] - cx * 16;
             chunk->blocks.at(index) = state;
             value = std::move(chunk);
+            source.chunks = std::move(chunks);
             return;
         }
     }

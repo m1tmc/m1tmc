@@ -132,6 +132,7 @@ add_library(m1tmc_research STATIC
     src/research/EntityViewpoint.cpp
     src/research/ObservedViewpoint.cpp
     src/research/EntityTracker.cpp
+    src/research/WorldChunks.cpp
     src/research/WorldTracker.cpp
     src/research/WorldGeometry.cpp
     src/research/WorldTarget.cpp

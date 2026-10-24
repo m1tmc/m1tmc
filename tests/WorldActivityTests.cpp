@@ -271,13 +271,27 @@ void check_observation_delivery_lifetime() {
     require(delivered == 1, "Removing an observer must stop callback delivery without stopping collection.");
     observations->set_block_observer([&](const auto&) { ++delivered; });
     publish(block_change(772, 6, 3));
+    observations->set_block_observer([&](const auto& event) {
+        require(event.sequence == 7, "A replacement observer must not receive callbacks queued for the old registration.");
+        ++delivered;
+        observations->set_block_observer({});
+    });
+    context.restart();
+    context.poll();
+    require(delivered == 1, "Replacing a callback must invalidate already queued delivery independently of session shutdown.");
+    publish(block_change(772, 7, 4));
+    context.restart();
+    context.poll();
+    require(delivered == 2, "A current callback must be able to unregister itself safely.");
+    observations->set_block_observer([&](const auto&) { ++delivered; });
+    publish(block_change(772, 8, 5));
     observations->stop();
-    require(!observations->world_snapshot("world-connection") && observations->activity_snapshot("world-connection", 5)->entries.size() == 3,
+    require(!observations->world_snapshot("world-connection") && observations->activity_snapshot("world-connection", 5)->entries.size() == 5,
         "Stopping must release terrain while retaining recorded activity.");
     observations.reset();
     context.restart();
     context.poll();
-    require(delivered == 1, "Queued callbacks must be invalidated before their owning observation pipeline is destroyed.");
+    require(delivered == 2, "Queued callbacks must be invalidated before their owning observation pipeline is destroyed.");
 }
 
 void check_shutdown_drain() {

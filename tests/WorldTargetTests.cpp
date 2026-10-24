@@ -61,7 +61,11 @@ void check_voxels() {
 void check_coverage_and_entities() {
     auto source = air_world(0, 20);
     block(*source, {301, 1, 0});
-    source->chunks.erase(source->chunks.begin() + 8);
+    {
+        auto chunks = source->chunks.values();
+        chunks.erase(chunks.begin() + 8);
+        source->chunks = std::move(chunks);
+    }
     const auto incomplete = target_observed_world(ray(source), 512);
     require(!incomplete.selectable && incomplete.first_unknown && !incomplete.intersections.empty()
         && incomplete.intersections.front().block == WorldBlockPosition{301, 1, 0}, "Missing chunks must remain uncertainty even when a farther known candidate exists.");
@@ -212,10 +216,12 @@ void check_reconnect() {
 
 void check_performance() {
     auto source = air_world(0, 511);
+    auto chunks = source->chunks.values();
     for (int z = 1; z <= 7; ++z) {
         auto extra = air_world(0, 511, z);
-        source->chunks.insert(source->chunks.end(), extra->chunks.begin(), extra->chunks.end());
+        chunks.insert(chunks.end(), extra->chunks.begin(), extra->chunks.end());
     }
+    source->chunks = std::move(chunks);
     block(*source, {8000, 1, 0});
     auto input = ray(source);
     for (int id = 0; id < 4095; ++id) {

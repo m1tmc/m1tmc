@@ -1,6 +1,7 @@
 #pragma once
 
 #include "events/PlayPacketEvent.hpp"
+#include "research/WorldChunks.hpp"
 #include "protocol/ChunkPacketDecoder.hpp"
 #include "protocol/BlockState.hpp"
 
@@ -47,7 +48,7 @@ struct WorldSnapshot {
     std::string world_name;
     std::string release;
     std::string message = "Waiting for observed dimension data";
-    std::vector<std::shared_ptr<const WorldChunk>> chunks;
+    WorldChunks chunks;
     std::size_t bytes = 0;
     std::size_t mesh_bytes = 0;
     const WorldChunk* chunk(std::int32_t x, std::int32_t z) const;
@@ -164,6 +165,7 @@ private:
     using Coordinate = std::pair<std::int32_t, std::int32_t>;
     struct State {
         WorldSnapshot view;
+        bool chunks_changed = true;
         std::vector<WorldDimension> dimensions;
         std::map<Coordinate, std::shared_ptr<const WorldChunk>> chunks;
         std::map<Coordinate, std::uint64_t> dirty;

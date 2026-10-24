@@ -137,12 +137,7 @@ std::optional<std::pair<int32_t, int32_t>> horizontal(std::span<const std::byte>
 }
 
 const WorldChunk* WorldSnapshot::chunk(int32_t x, int32_t z) const {
-    for (const auto& value : chunks) {
-        if (value->x == x && value->z == z) {
-            return value.get();
-        }
-    }
-    return nullptr;
+    return chunks.find(x, z);
 }
 
 std::optional<uint16_t> WorldSnapshot::block(int32_t x, int32_t y, int32_t z) const {
@@ -458,6 +453,7 @@ shared_ptr<const WorldSnapshot> WorldTracker::snapshot(const string& session) co
 
 void WorldTracker::reset(State& state, const string& message, bool registry) {
     state.chunks.clear();
+    state.chunks_changed = true;
     state.dirty.clear();
     state.deferred.clear();
     state.center.reset();
@@ -476,25 +472,31 @@ void WorldTracker::reset(State& state, const string& message, bool registry) {
 }
 
 void WorldTracker::publish(State& state) {
-    auto next = make_shared<WorldSnapshot>(state.view);
-    next->chunks.reserve(state.chunks.size());
-    next->bytes = 0;
-    next->mesh_bytes = 0;
-    next->loaded_chunks = 0;
-    next->retained_chunks = 0;
-    next->resource_limited_chunks = 0;
-    next->deferred_meshes = state.deferred.size();
-    next->pending_meshes = state.dirty.size() - state.deferred.size();
-    next->loss_epoch = applied_loss;
-    next->revision = ++state.view.revision;
-    for (const auto& [coordinate, chunk] : state.chunks) {
-        next->chunks.push_back(chunk);
-        next->bytes += chunk->bytes();
-        next->mesh_bytes += chunk->mesh ? chunk->mesh->bytes() : 0;
-        next->loaded_chunks += chunk->status != WorldChunkStatus::Unloaded;
-        next->retained_chunks += chunk->status == WorldChunkStatus::Decoded;
-        next->resource_limited_chunks += chunk->status == WorldChunkStatus::ResourceLimited;
+    auto& view = state.view;
+    if (state.chunks_changed) {
+        WorldChunks::Storage chunks;
+        chunks.reserve(state.chunks.size());
+        view.bytes = 0;
+        view.mesh_bytes = 0;
+        view.loaded_chunks = 0;
+        view.retained_chunks = 0;
+        view.resource_limited_chunks = 0;
+        for (const auto& [coordinate, chunk] : state.chunks) {
+            chunks.push_back(chunk);
+            view.bytes += chunk->bytes();
+            view.mesh_bytes += chunk->mesh ? chunk->mesh->bytes() : 0;
+            view.loaded_chunks += chunk->status != WorldChunkStatus::Unloaded;
+            view.retained_chunks += chunk->status == WorldChunkStatus::Decoded;
+            view.resource_limited_chunks += chunk->status == WorldChunkStatus::ResourceLimited;
+        }
+        view.chunks = WorldChunks(std::move(chunks));
+        state.chunks_changed = false;
     }
+    view.deferred_meshes = state.deferred.size();
+    view.pending_meshes = state.dirty.size() - state.deferred.size();
+    view.loss_epoch = applied_loss;
+    ++view.revision;
+    auto next = make_shared<WorldSnapshot>(view);
     shared_ptr<const WorldSnapshot> previous;
     {
         std::lock_guard lock(published_mutex);
@@ -649,6 +651,7 @@ void WorldTracker::remesh(State& state, Coordinate coordinate, const ChunkPacket
             const auto cost = next->mesh->bytes();
             next->mesh.reset();
             state.chunks[key] = std::move(next);
+            state.chunks_changed = true;
             state.dirty.try_emplace(key, ++state.mesh_ticket);
             state.deferred[key] = cost;
             ++state.view.mesh_evictions;
@@ -664,6 +667,7 @@ void WorldTracker::remesh(State& state, Coordinate coordinate, const ChunkPacket
     auto next = make_shared<WorldChunk>(chunk);
     next->mesh = std::move(mesh);
     found->second = std::move(next);
+    state.chunks_changed = true;
     if (next_cost < previous_cost) {
         auto available = limits.mesh_bytes - bytes - next_cost;
         for (auto item = state.deferred.begin(); item != state.deferred.end();) {
@@ -777,6 +781,7 @@ void WorldTracker::trim(State& state, std::optional<Coordinate> incoming) {
         unloaded += chunk->status == WorldChunkStatus::Unloaded;
     }
     while (!state.chunks.empty() && ((limits.chunks && decoded > limits.chunks) || bytes > limits.bytes || unloaded > 128 || state.chunks.size() > 65536)) {
+        state.chunks_changed = true;
         auto remove = state.chunks.end();
         for (auto item = state.chunks.begin(); item != state.chunks.end(); ++item) {
             if (item->second->status == WorldChunkStatus::Unloaded && (remove == state.chunks.end() || item->second->sequence < remove->second->sequence)) {
@@ -849,6 +854,7 @@ void WorldTracker::replace(State& state, WorldChunk chunk, bool neighbors) {
         state.deferred.clear();
     }
     state.chunks[coordinate] = make_shared<const WorldChunk>(std::move(chunk));
+    state.chunks_changed = true;
     trim(state, retained ? std::nullopt : std::optional{coordinate});
     queue_mesh(state, coordinate);
     if (neighbors && (retained || (state.chunks.contains(coordinate) && state.chunks.at(coordinate)->status == WorldChunkStatus::Decoded))) {

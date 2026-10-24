@@ -12,6 +12,7 @@ namespace m1tmc {
 struct ConnectionObservations::Delivery {
     std::atomic<bool> active{true};
     std::atomic<bool> enabled{false};
+    std::atomic<std::uint64_t> observer_revision{0};
     std::atomic<std::size_t> pending{0};
     std::atomic<bool> lost{false};
     std::function<void(const WorldBlockObservation&)> observer;
@@ -22,6 +23,7 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
     : delivery(std::make_shared<Delivery>()), retained(std::make_shared<WorldActivity>()) {
     world = std::make_shared<WorldTracker>(WorldTrackerLimits{}, [state = delivery, retained = retained, &context](WorldBlockObservation observed) {
         retained->record(observed);
+        const auto observer_revision = state->observer_revision.load();
         if (!state->active || !state->enabled) {
             return;
         }
@@ -33,9 +35,9 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
             state->lost = true;
             return;
         }
-        boost::asio::post(context, [state, observed = std::move(observed)] {
+        boost::asio::post(context, [state, observer_revision, observed = std::move(observed)] {
             --state->pending;
-            if (!state->active) {
+            if (!state->active || state->observer_revision != observer_revision) {
                 return;
             }
             if (state->lost.exchange(false)) {
@@ -43,8 +45,9 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
                     world->record_loss();
                 }
             }
-            if (state->observer) {
-                state->observer(observed);
+            const auto observer = state->observer;
+            if (observer) {
+                observer(observed);
             }
         });
     });
@@ -96,6 +99,7 @@ ConnectionObservations::~ConnectionObservations() {
 
 void ConnectionObservations::set_block_observer(std::function<void(const WorldBlockObservation&)> observer) {
     delivery->observer = std::move(observer);
+    ++delivery->observer_revision;
     delivery->enabled = static_cast<bool>(delivery->observer);
 }
 

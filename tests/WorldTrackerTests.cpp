@@ -92,6 +92,36 @@ vector<byte> respawn(const nlohmann::json& source, int dimension, const std::str
     return result;
 }
 
+void check_publication_storage() {
+    const auto source = fixture(772);
+    WorldTracker tracker({}, [](m1tmc::WorldBlockObservation) {});
+    seed(tracker, source);
+    tracker.record(event(772, "map_chunk", 3, payload(source, "chunk")));
+    const auto initial = tracker.snapshot("world-connection");
+    tracker.record(m1tmc::test::world::block_action(772, "block_place", 4, {-48, 64, 80}));
+    const auto action = tracker.snapshot("world-connection");
+    require(action->revision > initial->revision && action->observation_sequence == 4
+        && &action->chunks.values() == &initial->chunks.values() && action->bytes == initial->bytes,
+        "Client observations must publish current provenance without rebuilding unchanged chunk storage.");
+    tracker.record(event(772, "block_change", 5, update(-48, 64, 80, *initial->block(-48, 64, 80) == 0 ? 1 : 0)));
+    const auto changed = tracker.snapshot("world-connection");
+    require(&changed->chunks.values() != &action->chunks.values() && changed->block(-48, 64, 80) != initial->block(-48, 64, 80),
+        "Confirmed block changes must replace immutable publication storage while retaining historical values.");
+    finish_meshes(tracker);
+    const auto meshed = tracker.snapshot("world-connection");
+    require(meshed->mesh_bytes > 0 && &meshed->chunks.values() != &changed->chunks.values(),
+        "Mesh completion must publish replacement chunk storage and current aggregate costs.");
+    unload(tracker, 772, -3, 5);
+    const auto unloaded = tracker.snapshot("world-connection");
+    require(unloaded->loaded_chunks == 0 && unloaded->retained_chunks == 0 && unloaded->mesh_bytes == 0 && initial->loaded_chunks == 1,
+        "Unload must refresh aggregate counters without modifying retained snapshots.");
+    tracker.record_loss();
+    tracker.record(event(772, "login", 10001, payload(source, "login")));
+    const auto reset = tracker.snapshot("world-connection");
+    require(reset->chunks.empty() && reset->bytes == 0 && reset->mesh_bytes == 0 && reset->world != initial->world,
+        "Continuity loss must invalidate published chunk storage and aggregate costs together.");
+}
+
 void check_client_block_actions(int protocol) {
     const auto source = fixture(protocol);
     vector<m1tmc::WorldBlockObservation> observations;
@@ -809,11 +839,15 @@ void check_regions() {
     stop.request_stop();
     require(m1tmc::summarize_world_region(source, huge, stop.get_token()).cancelled, "Cancelled region inspection must not publish partial counts.");
     auto many = std::make_shared<WorldSnapshot>(*source);
-    many->chunks.clear();
+    many->chunks = {};
     for (int x = 0; x < 128; ++x) {
         auto chunk = std::make_shared<WorldChunk>(*left);
         chunk->x = x;
-        many->chunks.push_back(std::move(chunk));
+        {
+            auto chunks = many->chunks.values();
+            chunks.push_back(std::move(chunk));
+            many->chunks = std::move(chunks);
+        }
     }
     std::stop_source running;
     auto pending = std::async(std::launch::async, [many, huge, token = running.get_token()] {
@@ -990,7 +1024,11 @@ void check_block_identification_and_search() {
     auto changed = std::make_shared<WorldChunk>(*left);
     changed->blocks[255] = 1;
     changed->sequence++;
-    unchanged->chunks[0] = changed;
+    {
+        auto chunks = unchanged->chunks.values();
+        chunks[0] = changed;
+        unchanged->chunks = std::move(chunks);
+    }
     result = m1tmc::search_world_blocks(unchanged, mapping, query, cached);
     require(result.chunks[0]->count == 0 && result.scanned == changed->blocks.size() && result.chunks[1] == cached->chunks[1], "Updates must rescan only changed columns while retaining unchanged search results.");
     query = {};
@@ -1044,12 +1082,13 @@ void check_block_identification_and_search() {
     std::stop_source cancellation;
     cancellation.request_stop();
     require(m1tmc::search_world_blocks(snapshot, mapping, query, {}, cancellation.get_token()).cancelled, "Cancelled search must not publish a completed result.");
-    snapshot->chunks.clear();
+    m1tmc::WorldChunks::Storage chunks;
     for (int x = 0; x < 300; ++x) {
         auto chunk = std::make_shared<WorldChunk>(*changed);
         chunk->x = x;
-        snapshot->chunks.push_back(std::move(chunk));
+        chunks.push_back(std::move(chunk));
     }
+    snapshot->chunks = std::move(chunks);
     const auto started = std::chrono::steady_clock::now();
     result = m1tmc::search_world_blocks(snapshot, {}, query);
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
@@ -1065,6 +1104,23 @@ void check_block_identification_and_search() {
     running.request_stop();
     require(pending.get().cancelled, "Stopping a running large search must reject its partial result.");
     std::cout << "Cancellation response: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopped).count() << " ms\n";
+}
+
+void check_chunk_snapshot_storage() {
+    auto west = std::make_shared<m1tmc::WorldChunk>();
+    west->x = -12;
+    west->z = 3;
+    auto east = std::make_shared<m1tmc::WorldChunk>();
+    east->x = 40;
+    east->z = -6;
+    m1tmc::WorldSnapshot original;
+    original.chunks = {east, west};
+    require(original.chunk(-12, 3) == west.get() && original.chunk(40, -6) == east.get() && !original.chunk(-12, -6),
+        "Immutable chunk storage must resolve exact signed coordinates independently of insertion order.");
+    auto copy = original;
+    require(&copy.chunks.values() == &original.chunks.values(), "Metadata copies must share the immutable chunk list.");
+    copy.chunks = {east};
+    require(!copy.chunk(-12, 3) && original.chunk(-12, 3) == west.get(), "Replacing a snapshot's terrain must not mutate retained historical storage.");
 }
 
 void check_geometry_boundary() {
@@ -1109,6 +1165,8 @@ int main(int argc, char** argv) {
         check_block_observations(772);
         check_large_view_coverage();
         check_mesh_progress();
+        check_chunk_snapshot_storage();
+        check_publication_storage();
         check_geometry_boundary();
         check_regions();
         check_block_identification_and_search();
