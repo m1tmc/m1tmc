@@ -80,7 +80,7 @@ void ProxySession::schedule_interception_timeout() {
 }
 
 expected<void, string> ProxySession::arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
-    uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission) {
+    uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission) {
     const auto armed = add_script_replacement(packet, direction, timeout_ms, "Experiment script", move(completion), move(permission), false);
     if (!armed) {
         return unexpected(armed.error());
@@ -89,7 +89,7 @@ expected<void, string> ProxySession::arm_script_replacement(const PacketReplacem
 }
 
 expected<uint64_t, string> ProxySession::arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction,
-    uint64_t timeout_ms, string name, ReplacementPermission permission) {
+    uint64_t timeout_ms, string name, ExecutionPermission permission) {
     if (!packet.rule || name.empty() || name.size() > 96 || name.find_first_of("\r\n\t") != string::npos) {
         return unexpected("A native rule requires an immutable compiled rule and a name of 1..96 bytes.");
     }
@@ -101,7 +101,7 @@ bool ProxySession::script_replacement_active() const {
 }
 
 expected<uint64_t, string> ProxySession::add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
-    uint64_t timeout_ms, string name, ReplacementCompletion completion, ReplacementPermission permission, bool managed) {
+    uint64_t timeout_ms, string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed) {
     expire_script_replacement();
     if (!can_inject()) {
         return unexpected("Replacement requires an active encrypted Play session with a supported protocol.");

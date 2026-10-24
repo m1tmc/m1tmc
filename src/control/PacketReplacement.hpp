@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/PacketInjection.hpp"
+#include "control/ExecutionPermission.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "events/PlayPacketEvent.hpp"
 #include <nlohmann/json.hpp>
@@ -17,7 +18,6 @@ namespace m1tmc {
 inline constexpr std::uint64_t MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS = 10000;
 
-using ReplacementPermission = std::shared_ptr<std::atomic<bool>>;
 inline constexpr std::size_t MAXIMUM_INTERCEPTION_RULES = 4;
 
 struct PacketReplacementSnapshot {
@@ -35,7 +35,7 @@ struct PacketReplacementSnapshot {
     std::string decision;
     std::string message;
     std::int64_t remaining_ms = 0;
-    ReplacementPermission permission;
+    ExecutionPermission permission;
 };
 
 using ReplacementCompletion = std::function<void(std::expected<std::uint64_t, std::string>)>;
@@ -70,7 +70,7 @@ struct PacketReplacementResult {
 class PacketReplacement {
 public:
     using Clock = std::chrono::steady_clock;
-    std::expected<void, std::string> arm(const PacketReplacementRequest& request, const PacketContext& context, std::uint64_t timeout_ms, Clock::time_point now, ReplacementPermission permission = {});
+    std::expected<void, std::string> arm(const PacketReplacementRequest& request, const PacketContext& context, std::uint64_t timeout_ms, Clock::time_point now, ExecutionPermission permission = {});
     PacketReplacementResult offer(const MinecraftPacket& outgoing, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, std::optional<std::int32_t> compression, Clock::time_point now, const PlayPacketEvent* event = nullptr);
     bool active() const;
     Clock::time_point deadline() const;
@@ -80,7 +80,7 @@ private:
     static constexpr std::size_t MAXIMUM_PAYLOAD_BYTES = 4 * 1024;
     std::optional<PacketReplacementRequest> request;
     PacketContext selected_context{};
-    ReplacementPermission permission;
+    ExecutionPermission permission;
     Clock::time_point replacement_deadline;
 };
 

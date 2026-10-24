@@ -60,9 +60,9 @@ public:
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
-    std::expected<void, std::string> arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ReplacementPermission permission = {});
+    std::expected<void, std::string> arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission = {});
     void cancel_script_replacement();
-    std::expected<std::uint64_t, std::string> arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementPermission permission);
+    std::expected<std::uint64_t, std::string> arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ExecutionPermission permission);
     void disarm_interception_rule(std::uint64_t id);
     std::vector<PacketReplacementSnapshot> interception_rules();
     void enable_history();
@@ -154,7 +154,7 @@ private:
     void schedule_script_replacement_timeout();
     bool script_replacement_active() const;
     std::vector<ReplacementCompletion> cancel_script_replacements(const std::string& reason);
-    std::expected<std::uint64_t, std::string> add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementCompletion completion, ReplacementPermission permission, bool managed);
+    std::expected<std::uint64_t, std::string> add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed);
     std::string release_interception(std::uint64_t sequence, InterceptionRelease action);
 
     std::function<void()> closed_callback;

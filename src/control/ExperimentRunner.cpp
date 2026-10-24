@@ -1096,7 +1096,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Session read_session;
     Entity read_entity;
     World read_world;
-    ReplacementPermission permission;
+    ExecutionPermission permission;
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
     ExperimentVariables variables;
@@ -1173,7 +1173,7 @@ std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
     };
 }
 
-string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
+string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
     if (permission && !permission->load()) {
         return "Execution was cancelled before acceptance.";
     }

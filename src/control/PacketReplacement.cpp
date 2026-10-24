@@ -141,7 +141,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
 }
 
 expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& selected, const PacketContext& context,
-    uint64_t timeout_ms, Clock::time_point now, ReplacementPermission allowed) {
+    uint64_t timeout_ms, Clock::time_point now, ExecutionPermission allowed) {
     if (allowed && !allowed->load()) {
         return unexpected("Replacement was cancelled before arming.");
     }

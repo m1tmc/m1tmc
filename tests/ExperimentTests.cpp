@@ -122,6 +122,19 @@ void test_local_execution() {
         require(parsed && m1tmc::experiment_requires_session(*parsed) && runner.run(0, 772, source).contains("compatible Minecraft connection") && runner.snapshot().run_id == run,
             "Every network operation, including an unvisited branch, must be rejected before local execution starts.");
     }
+    const string cancellable = "protocol 772\nwait 1\nshow-any number 42\n";
+    m1tmc::ExecutionPermission permission = std::make_shared<std::atomic<bool>>(false);
+    require(runner.run(0, 772, cancellable, nullptr, permission).contains("cancelled before acceptance"),
+        "Revoking execution permission before a queued request is accepted must prevent even a local script from starting.");
+    permission = std::make_shared<std::atomic<bool>>(true);
+    require(runner.run(0, 772, cancellable, nullptr, permission).contains("started locally"),
+        "Ordinary scripts must use the same explicit execution permission as forwarding workflows.");
+    context.restart();
+    context.poll_one();
+    permission->store(false);
+    context.run();
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && network_accesses == 0,
+        "Revocation between engine turns must stop later script steps without accessing a Minecraft session.");
     const string delayed = "protocol 772\nlet counter = 42\nwait 1000\nshow-any number {\"variable\":\"counter\"}\n";
     require(runner.run(0, 772, delayed).contains("started locally"), "A local delayed calculation must remain cancellable.");
     context.restart();
@@ -1752,7 +1765,7 @@ void test_replacement_runner() {
         context,
         [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
         [](string) {},
-        [&](uint64_t session, const m1tmc::PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done, m1tmc::ReplacementPermission) -> std::expected<void, string> {
+        [&](uint64_t session, const m1tmc::PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done, m1tmc::ExecutionPermission) -> std::expected<void, string> {
             require(session == 7 && packet.packet.identifier == 52 && direction == PacketDirection::ClientToServer && timeout == 100,
                 "Replacement must bind the exact session, template and deadline.");
 
@@ -1846,7 +1859,7 @@ void test_inline_replacement_completion() {
         context,
         [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
         [](string) {},
-        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ReplacementPermission) -> expected<void, string> {
+        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ExecutionPermission) -> expected<void, string> {
             ++replacements;
             done(42);
             done(43);
@@ -1872,7 +1885,7 @@ void test_completion_from_previous_step() {
         context,
         [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
         [](string) {},
-        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ReplacementPermission) -> expected<void, string> {
+        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ExecutionPermission) -> expected<void, string> {
             completions.push_back(std::move(done));
             return {};
         },
@@ -2249,7 +2262,7 @@ void test_session_closure_cancels_pending_steps() {
                     ++messages;
                 }
             },
-            [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ReplacementPermission) -> expected<void, string> {
+            [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ExecutionPermission) -> expected<void, string> {
                 completion = std::move(done);
                 return {};
             },

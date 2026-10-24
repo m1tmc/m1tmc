@@ -229,7 +229,7 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
     return proxy ? proxy->entity_alias_server(number) : std::nullopt;
 }
 
-expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
+expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
     if (!number) {
         const auto parsed = parse_experiment_script(source);
         if (!parsed) {
@@ -254,7 +254,7 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
     return unexpected("Connection is no longer active.");
 }
 
-expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ReplacementPermission permission) {
+expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
     if (!session.protocol || (session.number && (event ? !event->eligible_session(session)
         : !session.ready || !session.encrypted || session.state != ProtocolState::Play))) {
         return unexpected("Execution requires an eligible observed event, or a ready encrypted Play session for ordinary scripts.");
@@ -270,7 +270,7 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
     return after.run_id;
 }
 
-expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ReplacementPermission permission) {
+expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ExecutionPermission permission) {
     if (!proxy) {
         return unexpected("Proxy stopped; rule not armed.");
     }
@@ -419,7 +419,7 @@ void ConnectionService::start_experiments() {
         const auto send_packet = [this](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
             return proxy ? proxy->script_send(session, packet, direction) : unexpected("Proxy stopped.");
         };
-        const auto replace_packet = [this](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ReplacementPermission permission) -> expected<void, string> {
+        const auto replace_packet = [this](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ExecutionPermission permission) -> expected<void, string> {
             return proxy ? proxy->script_replace(session, packet, direction, timeout, move(completion), move(permission)) : unexpected("Proxy stopped.");
         };
         const auto cancel_replacement = [this](uint64_t session) {

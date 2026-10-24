@@ -82,7 +82,7 @@ void check_wait_timeout_and_replacement_stop() {
     unsigned cancelled = 0;
     ReplacementCompletion completion;
     ExperimentRunner runner(context, [](auto, const auto&, auto) -> expected<uint64_t, string> { return 1; }, [](const string&) {},
-        [&](auto, const auto&, auto, auto, ReplacementCompletion callback, m1tmc::ReplacementPermission) -> expected<void, string> {
+        [&](auto, const auto&, auto, auto, ReplacementCompletion callback, m1tmc::ExecutionPermission) -> expected<void, string> {
             completion = std::move(callback);
             return {};
         }, [&](auto) { ++cancelled; });
