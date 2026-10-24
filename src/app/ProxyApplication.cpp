@@ -51,7 +51,7 @@ void ProxyApplication::run() {
     start_capture();
     start_agent();
     start_events();
-    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, events, keys);
+    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
     if (options.tui) {
         start_ui();
     }

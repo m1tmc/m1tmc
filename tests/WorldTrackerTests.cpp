@@ -1,5 +1,6 @@
 #include "WorldFixtureSupport.hpp"
 #include "research/WorldTracker.hpp"
+#include "research/WorldGeometry.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
@@ -1066,6 +1067,33 @@ void check_block_identification_and_search() {
     std::cout << "Cancellation response: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopped).count() << " ms\n";
 }
 
+void check_geometry_boundary() {
+    m1tmc::WorldChunk chunk;
+    chunk.status = m1tmc::WorldChunkStatus::Decoded;
+    chunk.height = 1;
+    chunk.sequence = 17;
+    chunk.blocks.resize(256);
+    chunk.blocks[0] = 1;
+    const auto& layout = *m1tmc::get_protocol_definition(772)->chunks;
+    auto mesh = m1tmc::build_world_mesh(chunk, {}, layout, 3);
+    require(mesh && mesh->limited && mesh->faces.size() == 3 && mesh->sequence == 17,
+        "Geometry construction must retain source identity and respect its explicit face budget.");
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    require(!m1tmc::build_world_mesh(chunk, {}, layout, 100, cancelled.get_token()),
+        "Cancelled geometry calculations must not publish a partial mesh.");
+    auto neighbor = chunk;
+    neighbor.blocks.assign(256, 1);
+    mesh = m1tmc::build_world_mesh(chunk, {&neighbor}, layout, 100);
+    require(mesh && mesh->faces.size() == 5, "A known occupied neighbor must hide the shared face.");
+    neighbor.status = m1tmc::WorldChunkStatus::Unloaded;
+    mesh = m1tmc::build_world_mesh(chunk, {&neighbor}, layout, 100);
+    require(mesh && mesh->faces.size() == 6 && (mesh->faces.front().side & 128),
+        "An unloaded neighbor must remain an uncertain boundary, not confirmed solid or known air.");
+    chunk.blocks.clear();
+    require(!m1tmc::build_world_mesh(chunk, {}, layout, 100), "Incomplete decoded storage must be rejected before indexing it.");
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -1081,6 +1109,7 @@ int main(int argc, char** argv) {
         check_block_observations(772);
         check_large_view_coverage();
         check_mesh_progress();
+        check_geometry_boundary();
         check_regions();
         check_block_identification_and_search();
         check_full_column(769);

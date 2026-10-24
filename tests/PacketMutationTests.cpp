@@ -445,7 +445,7 @@ void test_tui(const std::filesystem::path& directory) {
 
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "BYTE INSPECTOR"), "Cases must open the existing byte inspector.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Cases must open the existing byte inspector.");
 
     ui.key('e');
 

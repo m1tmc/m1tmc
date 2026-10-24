@@ -7,8 +7,7 @@
 #include "control/PacketCampaign.hpp"
 #include "transport/ProxyServer.hpp"
 #include "scripting/JavaScriptRuntime.hpp"
-#include "research/WorldTracker.hpp"
-#include "research/WorldActivity.hpp"
+#include "app/ConnectionObservations.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 
@@ -67,9 +66,7 @@ protected:
     std::shared_ptr<AgentKeyStore> keys;
     std::shared_ptr<boost::asio::steady_timer> agent_key_deadline;
     std::unique_ptr<AgentKeyReceiver> agent;
-    std::shared_ptr<PlayPacketEventDispatcher> events;
-    std::shared_ptr<WorldTracker> worlds;
-    std::shared_ptr<WorldActivity> activity;
+    std::unique_ptr<ConnectionObservations> observations;
     std::unique_ptr<ProxyServer> proxy;
     std::vector<std::string> script_trace;
     std::unique_ptr<ExperimentRunner> experiment;
@@ -80,6 +77,7 @@ protected:
 private:
     ProxyServer::PacketObserver packet_observer;
     BlockObserver block_observer;
+    void configure_block_observer();
     void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);
@@ -92,10 +90,8 @@ private:
     std::unique_ptr<boost::asio::ip::tcp::resolver> resolver;
     std::unique_ptr<boost::asio::steady_timer> startup_deadline;
     std::uint64_t startup_generation = 0;
-    std::uint64_t activity_dispatcher_drops = 0;
     std::uint64_t pick_dispatcher_drops = 0;
     std::uint64_t pick_session = 0;
-    std::uint64_t activity_dispatcher_failures = 0;
 };
 
 }

@@ -77,10 +77,10 @@ public:
         start_events();
     }
     void observe(PlayPacketEvent event) {
-        require(events->publish(std::move(event)), "A fixture packet must fit the bounded observation queue.");
+        require(observations->dispatcher()->publish(std::move(event)), "A fixture packet must fit the bounded observation queue.");
     }
     std::shared_ptr<const m1tmc::WorldSnapshot> observed() const {
-        return worlds->snapshot("world-connection");
+        return observations->world_snapshot("world-connection");
     }
 };
 

@@ -49,11 +49,11 @@ class Service : public ConnectionService {
 public:
     using ConnectionService::ConnectionService;
     using ConnectionService::start_events;
-    auto dispatcher() const { return events; }
+    auto dispatcher() const { return observations ? observations->dispatcher() : nullptr; }
     auto runtime() const { return javascript; }
 
     void drain() {
-        events->close();
+        observations->dispatcher()->close();
         auto barrier = javascript->synchronize();
         require(barrier.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "The real dispatcher and JavaScript worker must drain promptly.");
         const auto result = barrier.get();

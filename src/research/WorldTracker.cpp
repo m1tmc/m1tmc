@@ -1,4 +1,5 @@
 #include "research/WorldTracker.hpp"
+#include "research/WorldGeometry.hpp"
 #include "codec/PacketReader.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
@@ -427,7 +428,7 @@ WorldTracker::WorldTracker(WorldTrackerLimits configured, Observer observer) : l
 }
 
 void WorldTracker::stop() {
-    stopped = true;
+    cancellation.request_stop();
 }
 
 void WorldTracker::record_loss() {
@@ -435,7 +436,7 @@ void WorldTracker::record_loss() {
 }
 
 shared_ptr<const WorldSnapshot> WorldTracker::snapshot(const string& session) const {
-    if (stopped) {
+    if (cancellation.stop_requested()) {
         return {};
     }
     std::lock_guard lock(published_mutex);
@@ -605,55 +606,15 @@ void WorldTracker::remesh(State& state, Coordinate coordinate, const ChunkPacket
     }
     const auto started = std::chrono::steady_clock::now();
     const auto& chunk = *found->second;
-    auto mesh = make_shared<WorldMesh>();
-    mesh->sequence = chunk.sequence;
-    mesh->faces.reserve(std::min(limits.faces_per_chunk, size_t{1024}));
     const auto adjacent = [&](int x, int z) -> const WorldChunk* {
         const auto item = state.chunks.find({coordinate.first + x, coordinate.second + z});
         return item != state.chunks.end() && item->second->status == WorldChunkStatus::Decoded ? item->second.get() : nullptr;
     };
-    const WorldChunk* neighbors[]{adjacent(-1, 0), adjacent(1, 0), adjacent(0, -1), adjacent(0, 1)};
-    const auto block_at = [&](int x, int y, int z) -> std::optional<uint16_t> {
-        if (y < 0 || y >= chunk.height) {
-            return {};
-        }
-        const WorldChunk* source = &chunk;
-        if (x < 0 || x > 15) {
-            source = neighbors[x < 0 ? 0 : 1];
-            x = (x + 16) % 16;
-        } else if (z < 0 || z > 15) {
-            source = neighbors[z < 0 ? 2 : 3];
-            z = (z + 16) % 16;
-        }
-        return source ? std::optional<uint16_t>{source->blocks[static_cast<size_t>(y) * 256 + z * 16 + x]} : std::nullopt;
-    };
-    constexpr int directions[6][3]{{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
-    for (int y = chunk.height - 1; y >= 0 && !mesh->limited; --y) {
-        if (stopped) {
-            return;
-        }
-        for (int z = 0; z < 16 && !mesh->limited; ++z) {
-            for (int x = 0; x < 16 && !mesh->limited; ++x) {
-                const auto block = chunk.blocks[static_cast<size_t>(y) * 256 + z * 16 + x];
-                if (world_air(block, layout)) {
-                    continue;
-                }
-                for (unsigned side = 0; side < 6; ++side) {
-                    const auto next = block_at(x + directions[side][0], y + directions[side][1], z + directions[side][2]);
-                    if (next && !world_air(*next, layout)) {
-                        continue;
-                    }
-                    if (mesh->faces.size() == limits.faces_per_chunk) {
-                        mesh->limited = true;
-                        break;
-                    }
-                    mesh->faces.push_back({static_cast<uint16_t>(y), block, static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(z),
-                        static_cast<std::uint8_t>(side | (next ? 0 : 128))});
-                }
-            }
-        }
+    const WorldMeshNeighbors neighbors{adjacent(-1, 0), adjacent(1, 0), adjacent(0, -1), adjacent(0, 1)};
+    auto mesh = build_world_mesh(chunk, neighbors, layout, limits.faces_per_chunk, cancellation.get_token());
+    if (!mesh) {
+        return;
     }
-    mesh->faces.shrink_to_fit();
     ++state.view.mesh_rebuilds;
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
     state.view.mesh_microseconds += elapsed;
@@ -731,7 +692,7 @@ void WorldTracker::queue_mesh(State& state, Coordinate coordinate) {
 }
 
 void WorldTracker::poll() {
-    if (stopped || applied_loss != loss_epoch.load()) {
+    if (cancellation.stop_requested() || applied_loss != loss_epoch.load()) {
         return;
     }
     const auto started = std::chrono::steady_clock::now();
@@ -751,7 +712,7 @@ void WorldTracker::poll() {
         const auto candidates = mesh_candidates(state);
         bool changed = false;
         for (const auto& coordinate : candidates) {
-            if (completed == 4 || stopped) {
+            if (completed == 4 || cancellation.stop_requested()) {
                 break;
             }
             if (!state.dirty.erase(coordinate)) {
@@ -898,7 +859,7 @@ void WorldTracker::replace(State& state, WorldChunk chunk, bool neighbors) {
 }
 
 void WorldTracker::record(const PlayPacketEvent& event) {
-    if (stopped) {
+    if (cancellation.stop_requested()) {
         return;
     }
     if (event.dropped_events_before) {

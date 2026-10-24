@@ -381,7 +381,7 @@ void test_tui(const path& directory) {
 
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "BYTE INSPECTOR"), "Complete response evidence must open the existing read-only inspector.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Complete response evidence must open the existing read-only inspector.");
 
     ui.key('u');
     fixture.observe(response("position", vector<byte>(6000, byte{0}), 202));

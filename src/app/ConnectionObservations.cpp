@@ -1,0 +1,139 @@
+#include "app/ConnectionObservations.hpp"
+
+#include <boost/asio/post.hpp>
+
+#include <atomic>
+#include <iostream>
+#include <syncstream>
+#include <utility>
+
+namespace m1tmc {
+
+struct ConnectionObservations::Delivery {
+    std::atomic<bool> active{true};
+    std::atomic<bool> enabled{false};
+    std::atomic<std::size_t> pending{0};
+    std::atomic<bool> lost{false};
+    std::function<void(const WorldBlockObservation&)> observer;
+    std::weak_ptr<WorldTracker> world;
+};
+
+ConnectionObservations::ConnectionObservations(boost::asio::io_context& context, Outputs outputs)
+    : delivery(std::make_shared<Delivery>()), retained(std::make_shared<WorldActivity>()) {
+    world = std::make_shared<WorldTracker>(WorldTrackerLimits{}, [state = delivery, retained = retained, &context](WorldBlockObservation observed) {
+        retained->record(observed);
+        if (!state->active || !state->enabled) {
+            return;
+        }
+        if (observed.changes.empty() && !observed.action && (observed.packet_name == "map_chunk" || observed.packet_name == "update_view_position")) {
+            return;
+        }
+        if (state->pending.fetch_add(1) >= 32) {
+            --state->pending;
+            state->lost = true;
+            return;
+        }
+        boost::asio::post(context, [state, observed = std::move(observed)] {
+            --state->pending;
+            if (!state->active) {
+                return;
+            }
+            if (state->lost.exchange(false)) {
+                if (const auto world = state->world.lock()) {
+                    world->record_loss();
+                }
+            }
+            if (state->observer) {
+                state->observer(observed);
+            }
+        });
+    });
+    delivery->world = world;
+    events = std::make_shared<PlayPacketEventDispatcher>([log = outputs.log, writer = std::move(outputs.capture), packets = std::move(outputs.packets), world = world, retained = retained](const PlayPacketEvent& event) mutable {
+        retained->record(event);
+        world->record(event);
+        if (packets) {
+            packets(event);
+        }
+        if (event.dropped_events_before) {
+            std::osyncstream(std::cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+        }
+        log_play_packet_event(event, log);
+        if (!writer) {
+            return;
+        }
+        const auto written = writer->write(event);
+        if (written) {
+            return;
+        }
+        if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
+            std::osyncstream(std::cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
+        } else {
+            std::osyncstream(std::cout) << "Play packet capture failed; file capture has been disabled.\n";
+        }
+        writer.reset();
+    }, [world = world, report = std::move(outputs.poll), delayed = 0u](std::size_t pending_chunks) mutable {
+        if (pending_chunks <= 2 || ++delayed >= 8) {
+            world->poll();
+            delayed = 0;
+        }
+        if (report) {
+            report();
+        }
+    }, std::move(outputs.sessions), [world = world, loss = std::move(outputs.loss)](bool lifecycle) {
+        if (!lifecycle) {
+            world->record_loss();
+        }
+        if (loss) {
+            loss(lifecycle);
+        }
+    }, std::chrono::milliseconds{16});
+}
+
+ConnectionObservations::~ConnectionObservations() {
+    stop();
+}
+
+void ConnectionObservations::set_block_observer(std::function<void(const WorldBlockObservation&)> observer) {
+    delivery->observer = std::move(observer);
+    delivery->enabled = static_cast<bool>(delivery->observer);
+}
+
+void ConnectionObservations::stop() {
+    if (!delivery->active.exchange(false)) {
+        return;
+    }
+    events->close();
+    world->stop();
+    stopped_drops = events->dropped_events();
+    stopped_failures = events->sink_failures();
+    events.reset();
+    world.reset();
+    delivery->observer = {};
+}
+
+bool ConnectionObservations::running() const {
+    return delivery->active;
+}
+
+std::shared_ptr<const WorldSnapshot> ConnectionObservations::world_snapshot(const std::string& session) const {
+    return running() ? world->snapshot(session) : nullptr;
+}
+
+std::shared_ptr<const WorldActivitySnapshot> ConnectionObservations::activity_snapshot(const std::string& session, std::uint64_t generation) const {
+    return retained->snapshot(session, generation, dropped_events(), sink_failures());
+}
+
+std::uint64_t ConnectionObservations::dropped_events() const {
+    return events ? events->dropped_events() : stopped_drops;
+}
+
+std::uint64_t ConnectionObservations::sink_failures() const {
+    return events ? events->sink_failures() : stopped_failures;
+}
+
+std::size_t ConnectionObservations::pending_chunks() const {
+    return running() ? events->pending_chunks() : 0;
+}
+
+}

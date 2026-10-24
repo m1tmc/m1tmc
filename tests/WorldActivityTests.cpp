@@ -1,6 +1,7 @@
 #include "WorldActivityTestSupport.hpp"
 #include "codec/PacketReader.hpp"
 
+#include <atomic>
 #include <cstdio>
 #include <future>
 
@@ -232,6 +233,53 @@ void check_tracking_capacity() {
         && view->entries[2].kind == "spawn", "Entity capacity loss must not be reported as actual removal, even with tracker history disabled.");
 }
 
+void check_observation_delivery_lifetime() {
+    boost::asio::io_context context;
+    const auto owner = std::this_thread::get_id();
+    std::size_t delivered = 0;
+    const auto source = fixture(772);
+    std::atomic<std::uint64_t> completed{0};
+    m1tmc::ConnectionObservations::Outputs outputs;
+    outputs.packets = [&](const auto& event) { completed = event.sequence; };
+    auto observations = std::make_unique<m1tmc::ConnectionObservations>(context, std::move(outputs));
+    const auto publish = [&](m1tmc::PlayPacketEvent input) {
+        const auto sequence = input.sequence;
+        require(observations->dispatcher()->publish(std::move(input)), "Fixture observations must fit the dispatcher.");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (completed >= sequence) {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        throw std::runtime_error("World observation did not complete");
+    };
+    publish(registry(772, payload(source, "registry")));
+    publish(event(772, "login", 2, payload(source, "login")));
+    publish(event(772, "map_chunk", 3, payload(source, "chunk")));
+    observations->set_block_observer([&](const auto&) {
+        require(std::this_thread::get_id() == owner, "Block callbacks must execute on the connection context, not the decoder worker.");
+        ++delivered;
+    });
+    publish(block_change(772, 4, 1));
+    context.poll();
+    require(delivered == 1, "Registering an observer after startup must enable delivery.");
+    observations->set_block_observer({});
+    publish(block_change(772, 5, 2));
+    context.restart();
+    context.poll();
+    require(delivered == 1, "Removing an observer must stop callback delivery without stopping collection.");
+    observations->set_block_observer([&](const auto&) { ++delivered; });
+    publish(block_change(772, 6, 3));
+    observations->stop();
+    require(!observations->world_snapshot("world-connection") && observations->activity_snapshot("world-connection", 5)->entries.size() == 3,
+        "Stopping must release terrain while retaining recorded activity.");
+    observations.reset();
+    context.restart();
+    context.poll();
+    require(delivered == 1, "Queued callbacks must be invalidated before their owning observation pipeline is destroyed.");
+}
+
 void check_shutdown_drain() {
     Service service;
     service.prepare();
@@ -285,6 +333,7 @@ int main() {
         check_world_boundaries();
         check_tracking_capacity();
         check_shutdown_drain();
+        check_observation_delivery_lifetime();
         check_dispatcher_overflow();
         std::puts("PASS: observed world activity, provenance, lifetime isolation, bounded movement and retention");
         return 0;

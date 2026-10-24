@@ -209,7 +209,7 @@ void test_packet_and_byte_views() {
     browser.key('u');
     screen = render_test_page(browser.render(40, 180), 180, 40);
 
-    require(contains(screen, "BYTE INSPECTOR") && contains(screen, "entity event 900 original"), "Byte inspection must label the entity event and original payload.");
+    require(contains(screen, "Bytes | Read-only snapshot |") && contains(screen, "entity event 900 original"), "Byte inspection must label the entity event and original payload.");
 
     browser.escape("\x1b[C");
     browser.key('t');
@@ -227,7 +227,7 @@ void test_packet_and_byte_views() {
 
     browser.key('u');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"), "A timeline event must also open directly in the byte inspector.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes | Read-only snapshot |"), "A timeline event must also open directly in the byte inspector.");
     require(fixture.send_commands == 0, "Inspecting an event must never send traffic.");
 }
 
@@ -348,7 +348,7 @@ void test_draft_and_session_boundaries() {
     browser.refresh(2);
 
     require(!browser.selected_event() && browser.selected_entity()->name == "Bob", "Changing sessions must clear event selection and pinned raw data even while paused.");
-    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "BYTE INSPECTOR"), "Session changes must close the old entity byte view.");
+    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes | Read-only snapshot |"), "Session changes must close the old entity byte view.");
 
     browser.key('\r');
 

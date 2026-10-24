@@ -191,7 +191,7 @@ private:
     std::uint64_t touched = 0;
     std::string mesh_session;
     std::atomic<std::uint64_t> loss_epoch{0};
-    std::atomic<bool> stopped{false};
+    std::stop_source cancellation;
     std::uint64_t applied_loss = 0;
     mutable std::mutex published_mutex;
     std::map<std::string, std::shared_ptr<const WorldSnapshot>> published;

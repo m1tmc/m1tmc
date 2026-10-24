@@ -50,7 +50,7 @@ public:
         protocol = selected_protocol;
         options.play_log = PlayLogMode::None;
         start_events();
-        session = std::make_shared<ProxySession>(boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::OfflineIntercept, events, nullptr);
+        session = std::make_shared<ProxySession>(boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::OfflineIntercept, observations->dispatcher(), nullptr);
         session->enable_history();
         ProxySessionTestAccess::context(*session, protocol, ProtocolState::Configuration, 4);
         const auto source = world::fixture(protocol);
@@ -74,11 +74,11 @@ public:
     }
 
     std::shared_ptr<const WorldSnapshot> terrain() const {
-        return worlds->snapshot(session->snapshot(2).identity);
+        return observations->world_snapshot(session->snapshot(2).identity);
     }
 
     std::shared_ptr<const WorldActivitySnapshot> history() const {
-        return activity->snapshot(session->snapshot(2).identity, 5);
+        return observations->activity().snapshot(session->snapshot(2).identity, 5);
     }
 
     WorldPickBinding binding() const {
@@ -90,16 +90,16 @@ public:
     std::uint64_t arm(WorldPickBinding request) {
         request.request = ++next_request;
         request.after_sequence = session->snapshot(2).observation_sequence;
-        require(activity->arm_pick(request).has_value(), "The real activity latch must accept the current fixture world.");
+        require(observations->activity().arm_pick(request).has_value(), "The real activity latch must accept the current fixture world.");
         return request.request;
     }
 
     WorldPickSnapshot pick() const {
-        return activity->pick_snapshot();
+        return observations->activity().pick_snapshot();
     }
 
     void finish() {
-        events->close();
+        observations->dispatcher()->close();
     }
 
     void change_dimension(const std::string& name) {
@@ -121,7 +121,7 @@ public:
     }
 
     void cancel(std::uint64_t request) {
-        activity->cancel_pick(request, "Pick cancelled");
+        observations->activity().cancel_pick(request, "Pick cancelled");
     }
 
     void wait_world(std::uint64_t sequence) const {

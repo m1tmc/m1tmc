@@ -73,7 +73,7 @@ public:
     void prepare() {
         options.play_log = PlayLogMode::None;
         start_events();
-        session = std::make_shared<ProxySession>(boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::Relay, events, nullptr);
+        session = std::make_shared<ProxySession>(boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::Relay, observations->dispatcher(), nullptr);
         session->enable_history();
     }
 
@@ -82,7 +82,7 @@ public:
     }
 
     void finish() {
-        events->close();
+        observations->dispatcher()->close();
     }
 
     std::shared_ptr<const WorldActivitySnapshot> observed(const std::string& identity = "world-connection", std::uint64_t generation = 5) const {
@@ -90,7 +90,7 @@ public:
     }
 
     std::shared_ptr<const WorldSnapshot> terrain() const {
-        return worlds->snapshot("world-connection");
+        return observations->world_snapshot("world-connection");
     }
 
     std::shared_ptr<const WorldActivitySnapshot> await(std::uint64_t count) const {

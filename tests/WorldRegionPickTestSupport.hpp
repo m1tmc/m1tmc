@@ -19,7 +19,7 @@ public:
             checked.selectable = false;
             checked.message = issue;
         }
-        return activity->capture_look_corner(request, checked, expected_corners, session->snapshot(2).observation_sequence);
+        return observations->activity().capture_look_corner(request, checked, expected_corners, session->snapshot(2).observation_sequence);
     }
 
     WorldPickSnapshot wait_corner() const {

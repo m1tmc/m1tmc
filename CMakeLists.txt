@@ -133,6 +133,7 @@ add_library(m1tmc_research STATIC
     src/research/ObservedViewpoint.cpp
     src/research/EntityTracker.cpp
     src/research/WorldTracker.cpp
+    src/research/WorldGeometry.cpp
     src/research/WorldTarget.cpp
     src/research/WorldActivity.cpp
     src/research/FingerprintAnalysis.cpp
@@ -197,6 +198,7 @@ target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
 add_library(m1tmc_connection STATIC
     src/app/ConnectionService.cpp
+    src/app/ConnectionObservations.cpp
     src/app/ConnectionJavaScript.cpp
     src/app/PacketLogging.cpp
     src/app/ProxyOptions.cpp

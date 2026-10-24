@@ -73,6 +73,7 @@ ConnectionService::~ConnectionService() {
 
 void ConnectionService::set_block_observer(BlockObserver observer) {
     block_observer = move(observer);
+    configure_block_observer();
 }
 
 void ConnectionService::set_packet_observer(ProxyServer::PacketObserver observer) {
@@ -107,16 +108,16 @@ uint64_t ConnectionService::next_session_number() const {
 }
 
 size_t ConnectionService::pending_world_chunks() const {
-    return events ? events->pending_chunks() : 0;
+    return observations ? observations->pending_chunks() : 0;
 }
 
 shared_ptr<const WorldSnapshot> ConnectionService::world_snapshot(uint64_t number) const {
-    if (!worlds) {
+    if (!observations) {
         return {};
     }
     for (const auto& session : session_snapshots()) {
         if (session.number == number && session.state == ProtocolState::Play && session.inspecting) {
-            const auto observed = worlds->snapshot(session.identity);
+            const auto observed = observations->world_snapshot(session.identity);
             if (observed && observed->protocol_generation == session.protocol_generation && session.protocol && observed->protocol == *session.protocol) {
                 return observed;
             }
@@ -127,12 +128,11 @@ shared_ptr<const WorldSnapshot> ConnectionService::world_snapshot(uint64_t numbe
 }
 
 shared_ptr<const WorldActivitySnapshot> ConnectionService::world_activity_snapshot(const string& identity, uint64_t generation) const {
-    return activity ? activity->snapshot(identity, generation, events ? events->dropped_events() : activity_dispatcher_drops,
-        events ? events->sink_failures() : activity_dispatcher_failures) : nullptr;
+    return observations ? observations->activity_snapshot(identity, generation) : nullptr;
 }
 
 expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldPickBinding binding) {
-    if (!activity || !events) {
+    if (!observations || !observations->running()) {
         return unexpected("Start an inspectable Minecraft connection before picking");
     }
     const auto world = world_snapshot(number);
@@ -147,8 +147,8 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
             return unexpected("The selected connection, protocol or observed world changed before picking could start");
         }
         binding.after_sequence = session.observation_sequence;
-        const auto drops = events->dropped_events();
-        const auto armed = activity->arm_pick(move(binding));
+        const auto drops = observations->dropped_events();
+        const auto armed = observations->activity().arm_pick(move(binding));
         if (armed) {
             pick_session = number;
             pick_dispatcher_drops = drops;
@@ -159,7 +159,7 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
 }
 
 expected<void, string> ConnectionService::capture_world_corner(uint64_t number, uint64_t request, const WorldTargetResult& result, std::size_t expected_corners) {
-    if (!activity) {
+    if (!observations) {
         return unexpected("Region capture is unavailable");
     }
     const auto pending = world_pick_snapshot();
@@ -174,23 +174,23 @@ expected<void, string> ConnectionService::capture_world_corner(uint64_t number, 
     }
     for (const auto& session : session_snapshots()) {
         if (session.number == number && session.can_observe_entities()) {
-            return activity->capture_look_corner(request, checked, expected_corners, session.observation_sequence);
+            return observations->activity().capture_look_corner(request, checked, expected_corners, session.observation_sequence);
         }
     }
     return unexpected("The intended live connection is no longer available");
 }
 
 void ConnectionService::cancel_world_pick(uint64_t request, const string& reason) {
-    if (activity) {
-        activity->cancel_pick(request, reason);
+    if (observations) {
+        observations->activity().cancel_pick(request, reason);
     }
 }
 
 WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
-    if (!activity) {
+    if (!observations) {
         return {};
     }
-    auto current = activity->pick_snapshot();
+    auto current = observations->activity().pick_snapshot();
     if (current.phase != WorldPickPhase::Waiting && current.phase != WorldPickPhase::Observed) {
         return current;
     }
@@ -201,16 +201,16 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
     if (session == sessions.end() || !session->can_observe_entities() || session->identity != binding.session || session->world_sequence != binding.world_sequence
         || !world || !world->dimension.available || world->session != binding.session || world->protocol_generation != binding.protocol_generation
         || world->dimension_sequence != binding.world_sequence || world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch
-        || !events || events->dropped_events() != pick_dispatcher_drops) {
-        activity->cancel_pick(binding.request, "Pick cancelled: connection, world or observation continuity changed");
+        || !observations->running() || observations->dropped_events() != pick_dispatcher_drops) {
+        observations->activity().cancel_pick(binding.request, "Pick cancelled: connection, world or observation continuity changed");
     } else if (current.target && current.target->entity) {
         const auto entity = entity_snapshot(pick_session, "id:" + to_string(*current.target->entity), false, 1);
         if (entity.entries.empty() || entity.entries.front().state != EntityState::Spawned || entity.entries.front().generation != current.target->lifetime
             || entity.entries.front().world != current.target->world) {
-            activity->cancel_pick(binding.request, "Pick cancelled: the target entity was removed, replaced or lost from tracking");
+            observations->activity().cancel_pick(binding.request, "Pick cancelled: the target entity was removed, replaced or lost from tracking");
         }
     }
-    return activity->pick_snapshot();
+    return observations->activity().pick_snapshot();
 }
 
 EntityTargetSnapshot ConnectionService::targeting_snapshot(uint64_t number) const {
@@ -381,86 +381,27 @@ void ConnectionService::start_events() {
         javascript_loss = javascript->loss_sink();
     }
 #endif
-    activity = make_shared<WorldActivity>();
-    activity_dispatcher_drops = 0;
-    activity_dispatcher_failures = 0;
-    WorldTracker::Observer world_observer;
-    {
-        const auto generation = startup_generation;
-        auto pending = make_shared<std::atomic<size_t>>(0);
-        auto lost = make_shared<std::atomic<bool>>(false);
-        world_observer = [this, generation, pending, lost, retained = activity, forward = static_cast<bool>(block_observer)](WorldBlockObservation observed) {
-            retained->record(observed);
-            if (!forward) {
-                return;
-            }
-            if (observed.changes.empty() && !observed.action && (observed.packet_name == "map_chunk" || observed.packet_name == "update_view_position")) {
-                return;
-            }
-            if (pending->fetch_add(1) >= 32) {
-                --*pending;
-                *lost = true;
-                return;
-            }
-            boost::asio::post(context, [this, generation, pending, lost, observed = move(observed)] {
-                --*pending;
-                if (generation != startup_generation || !worlds) {
-                    return;
-                }
-                if (lost->exchange(false)) {
-                    worlds->record_loss();
-                }
-                if (block_observer) {
-                    for (const auto& session : session_snapshots()) {
-                        if (session.identity == observed.session) {
-                            block_observer(session.number, observed);
-                            break;
-                        }
-                    }
-                }
-            });
-        };
+    observations = make_unique<ConnectionObservations>(context, ConnectionObservations::Outputs{
+        options.play_log, capture, move(javascript_sink), move(javascript_sessions), move(javascript_loss), javascript_reporter});
+    configure_block_observer();
+}
+
+void ConnectionService::configure_block_observer() {
+    if (!observations) {
+        return;
     }
-    worlds = make_shared<WorldTracker>(WorldTrackerLimits{}, move(world_observer));
-    events = make_shared<PlayPacketEventDispatcher>([log = options.play_log, writer = capture, javascript_sink, world = worlds, retained = activity](const PlayPacketEvent& event) mutable {
-        retained->record(event);
-        world->record(event);
-        if (javascript_sink) {
-            javascript_sink(event);
+    if (!block_observer) {
+        observations->set_block_observer({});
+        return;
+    }
+    observations->set_block_observer([this](const WorldBlockObservation& observed) {
+        for (const auto& session : session_snapshots()) {
+            if (session.identity == observed.session) {
+                block_observer(session.number, observed);
+                break;
+            }
         }
-        if (event.dropped_events_before) {
-            osyncstream(cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
-        }
-        log_play_packet_event(event, log);
-        if (!writer) {
-            return;
-        }
-        const auto written = writer->write(event);
-        if (written) {
-            return;
-        }
-        if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
-            osyncstream(cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
-        } else {
-            osyncstream(cout) << "Play packet capture failed; file capture has been disabled.\n";
-        }
-        writer.reset();
-    }, [world = worlds, report = javascript_reporter, delayed = 0u](size_t pending_chunks) mutable {
-        if (pending_chunks <= 2 || ++delayed >= 8) {
-            world->poll();
-            delayed = 0;
-        }
-        if (report) {
-            report();
-        }
-    }, javascript_sessions, [world = worlds, javascript_loss](bool lifecycle) {
-        if (!lifecycle) {
-            world->record_loss();
-        }
-        if (javascript_loss) {
-            javascript_loss(lifecycle);
-        }
-    }, std::chrono::milliseconds{16});
+    });
 }
 
 void ConnectionService::start_experiments() {
@@ -533,7 +474,7 @@ vector<string> ConnectionService::status_lines() const {
     }
 #endif
     if (!capture) {
-        lines.push_back("Capture: off | output drops " + to_string(events ? events->dropped_events() : 0));
+        lines.push_back("Capture: off | output drops " + to_string(observations ? observations->dropped_events() : 0));
     } else {
         const auto status = capture->status();
         string state;
@@ -573,7 +514,7 @@ vector<string> ConnectionService::status_lines() const {
         lines.push_back(move(identifiers));
         lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
     }
-    lines.push_back("Output events dropped: " + to_string(events ? events->dropped_events() : 0) + " | sink failures: " + to_string(events ? events->sink_failures() : 0));
+    lines.push_back("Output events dropped: " + to_string(observations ? observations->dropped_events() : 0) + " | sink failures: " + to_string(observations ? observations->sink_failures() : 0));
     lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
     if (campaign) {
         const auto current = campaign->snapshot();
@@ -590,6 +531,7 @@ vector<string> ConnectionService::status_lines() const {
 }
 
 void ConnectionService::stop_proxy() {
+    const bool ending_observations = observations && observations->running();
     cancel_world_pick(0, "Pick cancelled: proxy stopped");
     string summary;
     cancel_startup();
@@ -612,13 +554,8 @@ void ConnectionService::stop_proxy() {
     if (keys) {
         keys->clear();
     }
-    if (events) {
-        events->close();
-        activity_dispatcher_drops = events->dropped_events();
-        activity_dispatcher_failures = events->sink_failures();
-    }
-    if (worlds) {
-        worlds->stop();
+    if (observations) {
+        observations->stop();
     }
     report_javascript();
     javascript_reporter = {};
@@ -627,17 +564,15 @@ void ConnectionService::stop_proxy() {
         osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
         summary = "Capture flush failed; the capture may be incomplete.";
     }
-    if (events && (events->dropped_events() || events->sink_failures())) {
-        osyncstream(cout) << "Event output summary: " << events->dropped_events() << " dropped, " << events->sink_failures() << " sink failures.\n";
-        summary += " Output events dropped: " + to_string(events->dropped_events()) + "; sink failures: " + to_string(events->sink_failures()) + '.';
+    if (ending_observations && (observations->dropped_events() || observations->sink_failures())) {
+        osyncstream(cout) << "Event output summary: " << observations->dropped_events() << " dropped, " << observations->sink_failures() << " sink failures.\n";
+        summary += " Output events dropped: " + to_string(observations->dropped_events()) + "; sink failures: " + to_string(observations->sink_failures()) + '.';
     }
     campaign.reset();
     proxy.reset();
     agent.reset();
     agent_key_deadline.reset();
     keys.reset();
-    events.reset();
-    worlds.reset();
     capture.reset();
     connection_status = {};
     connection_status.message = summary.empty() ? "Proxy stopped." : move(summary);
@@ -720,7 +655,7 @@ void ConnectionService::finish_start(const UpstreamTarget& target) {
     start_agent();
     start_events();
     try {
-        proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, events, keys);
+        proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
     } catch (const system_error& error) {
         if (error.code() == address_in_use) {
             throw runtime_error("Local proxy port " + to_string(options.listen.port()) + " is already in use. Choose another Listen port in Settings.");
