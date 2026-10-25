@@ -1,10 +1,11 @@
 #pragma once
 
-#include "capture/PlayPacketCaptureOptions.hpp"
 #include "app/PacketLogging.hpp"
+#include "capture/PlayPacketCaptureOptions.hpp"
 #include "transport/ProxyMode.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
+
 #include <cstdint>
 #include <expected>
 #include <filesystem>

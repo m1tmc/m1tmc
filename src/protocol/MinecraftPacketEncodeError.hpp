@@ -2,8 +2,6 @@
 
 namespace m1tmc {
 
-enum class MinecraftPacketEncodeError {
-    InvalidIdentifier
-};
+enum class MinecraftPacketEncodeError { InvalidIdentifier };
 
 }

@@ -1,12 +1,10 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
-#include "ui/TuiLayout.hpp"
-
 #include "control/DraftWorkspace.hpp"
-#include "ui/TuiDocumentEditor.hpp"
 #include "protocol/PacketFieldMap.hpp"
+#include "ui/TuiDocumentEditor.hpp"
+#include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 namespace m1tmc {
 
@@ -34,13 +32,7 @@ public:
 
 private:
     TuiTextInput text_input;
-    enum class InputMode {
-        None,
-        HexEdit,
-        FieldSelection,
-        FieldEdit,
-        SendConfirmation
-    };
+    enum class InputMode { None, HexEdit, FieldSelection, FieldEdit, SendConfirmation };
 
     const PacketDraft* selected_draft() const;
     bool change_selected(DraftAction action, std::vector<std::byte> payload = {}, std::string expression = {});

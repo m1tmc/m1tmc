@@ -1,28 +1,29 @@
 #include "ui/TuiScripts.hpp"
+
 #include "control/ExperimentScript.hpp"
 #include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
-#include <fstream>
 #include <expected>
-#include <utility>
 #include <fcntl.h>
+#include <fstream>
 #include <unistd.h>
+#include <utility>
 
 namespace m1tmc {
 
 using std::expected;
-using std::filesystem::path;
 using std::move;
 using std::optional;
 using std::size_t;
-using std::uint64_t;
-using std::unexpected;
 using std::string;
 using std::string_view;
 using std::to_string;
+using std::uint64_t;
+using std::unexpected;
+using std::filesystem::path;
 
 namespace {
 
@@ -95,7 +96,8 @@ path default_script_directory() {
     return std::filesystem::current_path() / "m1tmc-scripts";
 }
 
-TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {}
+TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {
+}
 
 std::optional<std::int32_t> TuiScripts::execution_protocol() const {
     const auto script = parse_experiment_script(text);
@@ -550,8 +552,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     if (file_view) {
         page.actions = {{"Enter Open script", '\r', !files.empty()}, {"n New script", 'n', text == saved}, {"f Script buffer", 'f'}};
     } else {
-        page.actions = {{"n New script", 'n', text == saved}, {"e Edit", 'e'}, {"s Save", 's'},
-            {"f Saved scripts", 'f'}, {"d Discard", 'd', text != saved},
+        page.actions = {{"n New script", 'n', text == saved}, {"e Edit", 'e'}, {"s Save", 's'}, {"f Saved scripts", 'f'}, {"d Discard", 'd', text != saved},
             {"v Validate", 'v', static_cast<bool>(access.check)},
             {"r Run", 'r', !trace_view && (local || session.has_value()) && text == saved && !name.empty() && static_cast<bool>(access.run)},
             {"x Stop", 'x', static_cast<bool>(access.stop)}, {trace_view ? "t Script buffer" : "t Trace", 't'}};
@@ -563,7 +564,8 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.prompt = "Discard unsaved edits? y/N";
         page.actions = {{"y Discard", 'y'}, {"n Keep", 'n'}};
     } else if (editing) {
-        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear", "Ctrl+E finish | Ctrl+S save | Ctrl+R restore | Shift+drag selects text"};
+        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
+            "Ctrl+E finish | Ctrl+S save | Ctrl+R restore | Shift+drag selects text"};
         page.actions = {{"Ctrl+E Finish", TERMINAL_KEY_FINISH}, {"Ctrl+S Save", TERMINAL_KEY_SAVE}, {"Esc Finish", TERMINAL_KEY_ESCAPE}};
     }
     return page;

@@ -11,11 +11,7 @@
 
 namespace m1tmc {
 
-enum class CommandEvidenceStatus {
-    Complete,
-    Malformed,
-    Limited
-};
+enum class CommandEvidenceStatus { Complete, Malformed, Limited };
 
 struct CommandEvidence {
     CommandEvidenceStatus status = CommandEvidenceStatus::Malformed;

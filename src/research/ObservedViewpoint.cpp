@@ -8,14 +8,14 @@ namespace m1tmc {
 namespace {
 
 bool valid_position(const std::optional<EntityPosition>& value) {
-    return value && std::isfinite(value->x) && std::isfinite(value->y) && std::isfinite(value->z)
-        && std::abs(value->x) <= 30000000 && std::abs(value->z) <= 30000000 && std::abs(value->y) <= 20000000;
+    return value && std::isfinite(value->x) && std::isfinite(value->y) && std::isfinite(value->z) && std::abs(value->x) <= 30000000 &&
+        std::abs(value->z) <= 30000000 && std::abs(value->y) <= 20000000;
 }
 
 void estimate_eye(ObservedViewpoint& result, const std::optional<EntityPose>& pose, bool crouch_intent, bool intent_changed) {
     result.eye_height = crouch_intent ? 1.27 : 1.62;
-    result.eye_evidence = crouch_intent ? "Approximate crouching eye height from client intent; pose unconfirmed"
-        : "Approximate standing eye height; player pose is unobserved";
+    result.eye_evidence =
+        crouch_intent ? "Approximate crouching eye height from client intent; pose unconfirmed" : "Approximate standing eye height; player pose is unobserved";
     if (pose && !pose->stale && !intent_changed) {
         switch (pose->value) {
             case 0:
@@ -48,7 +48,8 @@ bool stale(std::chrono::steady_clock::time_point observed, std::chrono::steady_c
 
 }
 
-ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation, std::chrono::steady_clock::time_point now) {
+ObservedViewpoint observed_player_viewpoint(
+    std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation, std::chrono::steady_clock::time_point now) {
     if (now == std::chrono::steady_clock::time_point{}) {
         now = std::chrono::steady_clock::now();
     }
@@ -62,7 +63,8 @@ ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::op
         result.issue = "Local-player position has no eligible viewpoint provenance";
     } else if (!orientation.issue.empty()) {
         result.issue = orientation.issue;
-    } else if (!orientation.yaw || !orientation.pitch || !std::isfinite(*orientation.yaw) || !std::isfinite(*orientation.pitch) || std::abs(*orientation.pitch) > 90) {
+    } else if (!orientation.yaw || !orientation.pitch || !std::isfinite(*orientation.yaw) || !std::isfinite(*orientation.pitch) ||
+        std::abs(*orientation.pitch) > 90) {
         result.issue = "Local-player orientation is unavailable";
     } else if (!orientation.continuity.sequence || stale(orientation.observed_at, now)) {
         result.issue = "Local-player movement/orientation observations are stale (over 5 seconds)";
@@ -105,7 +107,8 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
     const auto yaw = head ? rotation.head_yaw : rotation.body_yaw;
     if (entity.protocol < 769 || entity.protocol > 772 || entity.local_player) {
         result.issue = "Remote POV rotation decoding requires protocol 769–772 and a remote entity";
-    } else if (entity.state != EntityState::Spawned || entity.observation_gaps.contains("lifetime") || !entity.position_issue.empty() || !valid_position(entity.position)) {
+    } else if (entity.state != EntityState::Spawned || entity.observation_gaps.contains("lifetime") || !entity.position_issue.empty() ||
+        !valid_position(entity.position)) {
         result.issue = "Entity lifetime or position is unavailable; use position-only Follow when available";
     } else if (!yaw || !rotation.pitch || !std::isfinite(*yaw) || !std::isfinite(*rotation.pitch) || std::abs(*rotation.pitch) > 90) {
         result.issue = "Entity yaw/pitch is incomplete; position-only Follow remains available";
@@ -134,12 +137,13 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
     result.head_yaw = rotation.head_yaw;
     result.head_stale = rotation.head_stale;
     result.direction = player_look_direction(result.yaw, result.pitch);
-    result.position_evidence = {entity.position->sequence, entity.position->timestamp_unix_us, entity.position->packet_id, entity.position->direction, entity.position->packet_name};
+    result.position_evidence = {
+        entity.position->sequence, entity.position->timestamp_unix_us, entity.position->packet_id, entity.position->direction, entity.position->packet_name};
     result.angle_evidence = head ? rotation.head_evidence : rotation.body_evidence;
     result.pitch_evidence = rotation.pitch_evidence;
     result.discontinuity = rotation.teleport_sequence;
     result.description = head ? "Remote reconstruction · observed head yaw and packet pitch; held between updates"
-        : "Remote body-orientation reconstruction · observed entity yaw/pitch; head yaw unavailable or stale";
+                              : "Remote body-orientation reconstruction · observed entity yaw/pitch; head yaw unavailable or stale";
     if (stale(result.observed_at, now)) {
         result.description += "; held / stale remote evidence, current perspective unconfirmed";
     }

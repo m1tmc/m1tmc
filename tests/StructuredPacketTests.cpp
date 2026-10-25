@@ -1,10 +1,10 @@
 #include "TestSupport.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/PacketFieldEditor.hpp"
-#include "protocol/ProtocolVersion.hpp"
+#include "codec/VarInt.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
-#include "codec/VarInt.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <bit>
@@ -12,18 +12,18 @@
 #include <stdexcept>
 #include <string_view>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::append_big_endian;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+using m1tmc::decode_packet_structure;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketField;
 using m1tmc::ProtocolState;
 using m1tmc::StructuredDecodeStatus;
-using m1tmc::decode_packet_structure;
 using std::byte;
 using std::size_t;
 using std::string;
@@ -68,7 +68,8 @@ void test_movement() {
 
     const auto& flags = field(result.fields, "flags");
 
-    require(field(flags.children, "onGround").value == "true" && field(flags.children, "hasHorizontalCollision").value == "true", "Movement flags are separate bits.");
+    require(field(flags.children, "onGround").value == "true" && field(flags.children, "hasHorizontalCollision").value == "true",
+        "Movement flags are separate bits.");
 
     payload.pop_back();
     append_big_endian(payload, std::bit_cast<std::uint32_t>(90.0f), 4);
@@ -99,18 +100,17 @@ void test_movement() {
     append_big_endian(correction, 0x101, 4);
     result = decode_packet_structure({0x41, correction}, S2C);
 
-    require(result.status == StructuredDecodeStatus::Complete && field(result.fields, "teleportId").value == "7", "Clientbound position must use its own schema.");
+    require(
+        result.status == StructuredDecodeStatus::Complete && field(result.fields, "teleportId").value == "7", "Clientbound position must use its own schema.");
     require(field(field(result.fields, "flags").children, "x").value == "true" && field(field(result.fields, "flags").children, "yawDelta").value == "true",
         "Relative flags must be visible rather than presented as absolute positions.");
 }
 
 void test_packed_velocity() {
-    const std::pair<vector<byte>, string> samples[]{
-        {{byte{0}}, "0 / 0 / 0"},
-        {{byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}}, "1 / 0 / -1"},
+    const std::pair<vector<byte>, string> samples[]{{{byte{0}}, "0 / 0 / 0"}, {{byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}}, "1 / 0 / -1"},
         {{byte{245}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{1}}, "5 / 0 / -5"},
-        {{byte{247}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{255}, byte{255}, byte{255}, byte{255}, byte{15}}, "17179869183 / 0 / -17179869183"}
-    };
+        {{byte{247}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{255}, byte{255}, byte{255}, byte{255}, byte{15}},
+            "17179869183 / 0 / -17179869183"}};
     for (const auto protocol : {773, 774, 775}) {
         const PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
         const auto id = m1tmc::test::play_packet_identifier(protocol, context.direction, "entity_velocity");
@@ -119,23 +119,27 @@ void test_packed_velocity() {
             payload.insert(payload.end(), bytes.begin(), bytes.end());
             const auto decoded = decode_packet_structure({id, payload}, context);
             const auto& velocity = field(decoded.fields, "velocity");
-            require(decoded.status == StructuredDecodeStatus::Complete && velocity.value == expected && velocity.offset == 1 && velocity.length == bytes.size() && !velocity.encoding,
+            require(decoded.status == StructuredDecodeStatus::Complete && velocity.value == expected && velocity.offset == 1 &&
+                    velocity.length == bytes.size() && !velocity.encoding,
                 "Packed velocity must decode zero, quantized and unsigned extended scales with one exact read-only envelope range.");
             const auto edited = m1tmc::edit_packet_field({id, payload}, context, "entityId=99");
-            require(edited && edited->front() == byte{99} && std::equal(edited->begin() + 1, edited->end(), payload.begin() + 1)
-                && !m1tmc::edit_packet_field({id, payload}, context, "velocity=1"), "Scalar editing must preserve packed velocity bytes without inventing a vector encoder.");
+            require(edited && edited->front() == byte{99} && std::equal(edited->begin() + 1, edited->end(), payload.begin() + 1) &&
+                    !m1tmc::edit_packet_field({id, payload}, context, "velocity=1"),
+                "Scalar editing must preserve packed velocity bytes without inventing a vector encoder.");
             for (size_t size = 0; size < payload.size(); ++size) {
                 const auto truncated = decode_packet_structure({id, vector<byte>(payload.begin(), payload.begin() + size)}, context);
                 require(truncated.status == StructuredDecodeStatus::Malformed, "Every truncated velocity envelope must be rejected.");
                 ranges(truncated.fields, size);
             }
             payload.push_back(byte{0});
-            require(decode_packet_structure({id, payload}, context).status == StructuredDecodeStatus::Malformed, "Packed velocity must not hide unknown trailing bytes.");
+            require(decode_packet_structure({id, payload}, context).status == StructuredDecodeStatus::Malformed,
+                "Packed velocity must not hide unknown trailing bytes.");
         }
         auto overflow = samples[3].first;
         overflow.back() = byte{16};
         overflow.insert(overflow.begin(), byte{42});
-        require(decode_packet_structure({id, overflow}, context).status == StructuredDecodeStatus::Malformed, "Extended scales must retain the existing strict VarInt overflow checks.");
+        require(decode_packet_structure({id, overflow}, context).status == StructuredDecodeStatus::Malformed,
+            "Extended scales must retain the existing strict VarInt overflow checks.");
     }
 }
 
@@ -146,7 +150,8 @@ void test_other_layouts() {
     append_big_endian(health, std::bit_cast<std::uint32_t>(5.0f), 4);
     auto result = decode_packet_structure({0x61, health}, S2C);
 
-    require(result.status == StructuredDecodeStatus::Complete && field(result.fields, "health").value == "18.5", "Health must decode through the shared schema.");
+    require(
+        result.status == StructuredDecodeStatus::Complete && field(result.fields, "health").value == "18.5", "Health must decode through the shared schema.");
 
     vector<byte> block;
     const auto packed = (std::uint64_t{0x3ffffff} << 38) | (std::uint64_t{2} << 12) | 0xfc0;
@@ -156,7 +161,7 @@ void test_other_layouts() {
     const auto& location = field(result.fields, "location");
 
     require(result.status == StructuredDecodeStatus::Complete && field(location.children, "x").value == "-1" && field(location.children, "y").value == "-64" &&
-                field(location.children, "z").value == "2",
+            field(location.children, "z").value == "2",
         "Packed positions must sign-extend each field independently.");
 
     ranges(result.fields, block.size());
@@ -167,7 +172,8 @@ void test_other_layouts() {
 
     result = decode_packet_structure({0x46, {byte{0x81}, byte{1}}}, S2C);
 
-    require(result.status == StructuredDecodeStatus::Partial && result.message.find("128") != string::npos, "Large arrays must stop at a declared inspection limit.");
+    require(result.status == StructuredDecodeStatus::Partial && result.message.find("128") != string::npos,
+        "Large arrays must stop at a declared inspection limit.");
 
     result = decode_packet_structure({0x46, {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}}}, S2C);
 
@@ -188,18 +194,20 @@ void test_other_layouts() {
 
 void test_item_component_counts() {
     constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
-    const vector<byte>
-        bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{2}, byte{0}};
+    const vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'},
+        byte{'t'}, byte{2}, byte{0}};
     auto result = decode_packet_structure({id, bytes}, S2C);
 
-    require(result.status == StructuredDecodeStatus::Complete && result.consumed == bytes.size(), "Item components must resolve counts from the preceding fields.");
+    require(
+        result.status == StructuredDecodeStatus::Complete && result.consumed == bytes.size(), "Item components must resolve counts from the preceding fields.");
 
     const auto& item = field(field(result.fields, "items").children, "[0]");
     const auto& contents = field(item.children, "anonymous");
     const auto& components = field(contents.children, "components");
     const auto& removed = field(contents.children, "removeComponents");
 
-    require(components.children.size() == 1 && removed.children.size() == 1, "Dependent arrays must contain only their entries, with no invented length prefix.");
+    require(
+        components.children.size() == 1 && removed.children.size() == 1, "Dependent arrays must contain only their entries, with no invented length prefix.");
     require(field(field(components.children, "[0]").children, "data").type == "NBT anonymous tag", "A custom item name must expose its complete NBT tag.");
     require(field(field(removed.children, "[0]").children, "type").value.contains("max_damage"), "Removed components must use their own declared count.");
 
@@ -212,10 +220,12 @@ void test_item_component_counts() {
         ranges(result.fields, size);
     }
 
-    require(decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0}, byte{0}, byte{0}}}, S2C).status == StructuredDecodeStatus::Complete,
+    require(
+        decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0}, byte{0}, byte{0}}}, S2C).status == StructuredDecodeStatus::Complete,
         "Empty component arrays must consume no entries.");
 
-    result = decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}, byte{0}}}, S2C);
+    result =
+        decode_packet_structure({id, {byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}, byte{0}}}, S2C);
 
     require(result.status == StructuredDecodeStatus::Malformed && result.message.contains("dependent length"), "Negative dependent counts must be rejected.");
 
@@ -233,8 +243,10 @@ void test_custom_payload_and_unknown() {
     bytes.push_back(byte{0x1b});
     auto result = decode_packet_structure({0x15, bytes}, C2S);
 
-    require(result.status == StructuredDecodeStatus::Partial && result.consumed == bytes.size(), "Custom Payload envelope must decode while its channel data stays opaque.");
-    require(field(result.fields, "channel").value == "\"lab:test\"" && field(result.fields, "data").offset == 9, "Channel name and opaque-data range must be accurate.");
+    require(result.status == StructuredDecodeStatus::Partial && result.consumed == bytes.size(),
+        "Custom Payload envelope must decode while its channel data stays opaque.");
+    require(field(result.fields, "channel").value == "\"lab:test\"" && field(result.fields, "data").offset == 9,
+        "Channel name and opaque-data range must be accurate.");
 
     result = decode_packet_structure({0x15, {byte{2}, byte{0xc0}, byte{0x80}}}, C2S);
 
@@ -247,7 +259,8 @@ void test_custom_payload_and_unknown() {
     auto context = C2S;
     context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
 
-    require(decode_packet_structure({0x15, bytes}, context).status == StructuredDecodeStatus::Unknown, "Schemas must never bleed into another protocol version.");
+    require(
+        decode_packet_structure({0x15, bytes}, context).status == StructuredDecodeStatus::Unknown, "Schemas must never bleed into another protocol version.");
 
     context = C2S;
     context.state = ProtocolState::Login;
@@ -262,26 +275,30 @@ void test_custom_payload_and_unknown() {
 void test_non_play_layouts() {
     for (const auto& definition : m1tmc::supported_protocols()) {
         const PacketContext handshake{definition.version, ProtocolState::Handshake, PacketDirection::ClientToServer};
-        auto packet = *m1tmc::decode_minecraft_packet(*m1tmc::encode_handshake_packet({definition.version, "local.example", 25565, m1tmc::HandshakeIntent::Login}));
+        auto packet =
+            *m1tmc::decode_minecraft_packet(*m1tmc::encode_handshake_packet({definition.version, "local.example", 25565, m1tmc::HandshakeIntent::Login}));
         auto decoded = decode_packet_structure(packet, handshake);
-        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "protocol_version").integer == definition.version
-            && field(decoded.fields, "server_address").value == "\"local.example\"" && field(decoded.fields, "server_port").integer == 25565
-            && field(decoded.fields, "next_state").integer == 2, "Handshake fields must reuse the validated wire layout for each supported protocol.");
+        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "protocol_version").integer == definition.version &&
+                field(decoded.fields, "server_address").value == "\"local.example\"" && field(decoded.fields, "server_port").integer == 25565 &&
+                field(decoded.fields, "next_state").integer == 2,
+            "Handshake fields must reuse the validated wire layout for each supported protocol.");
         ranges(decoded.fields, packet.payload.size());
         packet.payload.back() = byte{9};
-        require(decode_packet_structure(packet, handshake).status == StructuredDecodeStatus::Malformed, "An invalid Handshake intent must not produce plausible fields.");
+        require(decode_packet_structure(packet, handshake).status == StructuredDecodeStatus::Malformed,
+            "An invalid Handshake intent must not produce plausible fields.");
         packet.payload.back() = byte{0x82};
         packet.payload.push_back(byte{0});
         decoded = decode_packet_structure(packet, handshake);
-        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "next_state").integer == 2
-            && field(decoded.fields, "next_state").length == 2, "Field ranges must use observed VarInt widths, not re-encoded canonical widths.");
+        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "next_state").integer == 2 &&
+                field(decoded.fields, "next_state").length == 2,
+            "Field ranges must use observed VarInt widths, not re-encoded canonical widths.");
         for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
             const PacketContext status{definition.version, ProtocolState::Status, direction};
             vector<byte> ping;
             append_big_endian(ping, 42, 8);
             decoded = decode_packet_structure({1, ping}, status);
-            require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "payload").integer == 42
-                && field(decoded.fields, "payload").offset == 0 && field(decoded.fields, "payload").length == 8,
+            require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "payload").integer == 42 &&
+                    field(decoded.fields, "payload").offset == 0 && field(decoded.fields, "payload").length == 8,
                 "Ping and pong fields must refer to the same eight payload bytes in either direction.");
             ping.pop_back();
             require(decode_packet_structure({1, ping}, status).status == StructuredDecodeStatus::Malformed, "Truncated ping values must be malformed.");
@@ -290,8 +307,9 @@ void test_non_play_layouts() {
         const PacketContext status{definition.version, ProtocolState::Status, PacketDirection::ServerToClient};
         const auto text = m1tmc::test::encode_minecraft_string("{\"online\":3}");
         decoded = decode_packet_structure({0, text}, status);
-        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "response_json").encoding->kind == "string"
-            && field(decoded.fields, "response_json").length == text.size(), "Status JSON must remain an exact string with a payload-relative range.");
+        require(decoded.status == StructuredDecodeStatus::Complete && field(decoded.fields, "response_json").encoding->kind == "string" &&
+                field(decoded.fields, "response_json").length == text.size(),
+            "Status JSON must remain an exact string with a payload-relative range.");
         const PacketContext login{definition.version, ProtocolState::Login, PacketDirection::ServerToClient};
         const auto compression = definition.login.set_compression.value_or(3);
         decoded = decode_packet_structure({compression, m1tmc::encode_varint(-1)}, login);
@@ -299,12 +317,15 @@ void test_non_play_layouts() {
             "Compression schemas must exist only in versions that actually have Set Compression.");
         if (definition.login.set_compression) {
             require(field(decoded.fields, "threshold").integer == -1, "Negative compression thresholds must retain their disabling meaning.");
-            require(decode_packet_structure({compression, {byte{0}, byte{0}}}, login).status == StructuredDecodeStatus::Malformed, "Trailing compression bytes must fail validation.");
+            require(decode_packet_structure({compression, {byte{0}, byte{0}}}, login).status == StructuredDecodeStatus::Malformed,
+                "Trailing compression bytes must fail validation.");
         }
     }
-    require(decode_packet_structure({1, vector<byte>(8)}, {999999, ProtocolState::Status, PacketDirection::ServerToClient}).status == StructuredDecodeStatus::Unknown,
+    require(decode_packet_structure({1, vector<byte>(8)}, {999999, ProtocolState::Status, PacketDirection::ServerToClient}).status ==
+            StructuredDecodeStatus::Unknown,
         "Unknown protocols must not borrow supported layouts.");
-    require(decode_packet_structure({1, vector<byte>(8)}, {772, ProtocolState::Status, PacketDirection::ServerToClient}, {.nodes = 0}).status == StructuredDecodeStatus::Partial,
+    require(decode_packet_structure({1, vector<byte>(8)}, {772, ProtocolState::Status, PacketDirection::ServerToClient}, {.nodes = 0}).status ==
+            StructuredDecodeStatus::Partial,
         "Non-Play inspection must honor the existing field budget.");
 }
 

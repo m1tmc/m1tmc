@@ -2,6 +2,7 @@
 
 #include "control/PacketHistory.hpp"
 #include "control/PacketInterception.hpp"
+
 #include <expected>
 #include <functional>
 #include <string_view>
@@ -10,16 +11,7 @@ namespace m1tmc {
 
 inline constexpr std::size_t MAXIMUM_INTERCEPTION_RULE_CHARACTERS = 96;
 
-enum class InterceptionAction {
-    Arm,
-    Forward,
-    Drop,
-    Disable,
-    Edit,
-    EditField,
-    Reset,
-    ForwardEdited
-};
+enum class InterceptionAction { Arm, Forward, Drop, Disable, Edit, EditField, Reset, ForwardEdited };
 
 struct InterceptionCommand {
     InterceptionAction action;

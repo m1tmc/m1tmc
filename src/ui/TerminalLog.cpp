@@ -1,4 +1,5 @@
 #include "ui/TerminalLog.hpp"
+
 #include "ui/TuiLayout.hpp"
 
 #include <algorithm>
@@ -91,7 +92,8 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log) {
     }
     TuiPage page;
     page.title = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
-    page.status = {to_string(frozen.lines.size()) + " lines in this view | " + to_string(frozen.discarded) + " older lines discarded | " + to_string(frozen.truncated) + " lines truncated"};
+    page.status = {to_string(frozen.lines.size()) + " lines in this view | " + to_string(frozen.discarded) + " older lines discarded | " +
+        to_string(frozen.truncated) + " lines truncated"};
     page.primary.title = "Proxy output (all connections)";
     page.primary.wrap = false;
     page.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets"};

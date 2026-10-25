@@ -1,12 +1,12 @@
 #include "TestSupport.hpp"
-#include "control/PacketMutation.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "control/PacketMutationArchive.hpp"
-#include "control/PacketMutationInspection.hpp"
-#include "control/MutationWorkspace.hpp"
-#include "control/PacketHex.hpp"
 #include "control/ExperimentScript.hpp"
 #include "control/ExperimentValue.hpp"
+#include "control/MutationWorkspace.hpp"
+#include "control/PacketHex.hpp"
+#include "control/PacketMutation.hpp"
+#include "control/PacketMutationArchive.hpp"
+#include "control/PacketMutationInspection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #ifdef M1TMC_TEST_TUI
@@ -24,19 +24,24 @@
 #include <set>
 #include <stdexcept>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
 #ifdef M1TMC_TEST_TUI
+using m1tmc::TuiMutations;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
-using m1tmc::TuiMutations;
 #endif
 
+using m1tmc::capture_experiment_value;
+using m1tmc::encode_packet_hex;
+using m1tmc::generate_packet_mutations;
+using m1tmc::load_packet_mutations;
 using m1tmc::MutationWorkspace;
+using m1tmc::packet_mutation_script;
 using m1tmc::PacketDirection;
 using m1tmc::PacketDraftStore;
 using m1tmc::PacketHistoryEntry;
@@ -45,17 +50,12 @@ using m1tmc::PacketMutationMode;
 using m1tmc::PacketMutationRecipe;
 using m1tmc::PacketMutationSource;
 using m1tmc::PacketMutationStatus;
-using m1tmc::ProtocolState;
-using m1tmc::capture_experiment_value;
-using m1tmc::encode_packet_hex;
-using m1tmc::generate_packet_mutations;
-using m1tmc::load_packet_mutations;
-using m1tmc::packet_mutation_script;
 using m1tmc::parse_experiment_script;
 using m1tmc::parse_packet_mutation_recipe;
 using m1tmc::parse_packet_mutations;
-using m1tmc::save_packet_mutations;
+using m1tmc::ProtocolState;
 using m1tmc::save_packet_mutation_script;
+using m1tmc::save_packet_mutations;
 using m1tmc::serialize_packet_mutations;
 using m1tmc::test::v772::find_play_packet_identifier;
 using m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES;
@@ -67,14 +67,13 @@ using std::string_view;
 using std::vector;
 
 PacketMutationSource slot() {
-    return {1,
-        81,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+    return {1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
         {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
 }
 
 PacketMutationSource opaque(size_t bytes = 3) {
-    PacketMutationSource source{1, 82, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {0x7fffffff, vector<byte>(bytes, byte{0})}};
+    PacketMutationSource source{
+        1, 82, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {0x7fffffff, vector<byte>(bytes, byte{0})}};
     for (size_t index = 0; index < bytes; ++index) {
         source.packet.payload[index] = static_cast<byte>((index % 255) + 1);
     }
@@ -103,9 +102,10 @@ void test_field_values() {
 
     require(batch.cases.size() == 6, "Every requested value must remain visible, including rejected values.");
     require(batch.cases[0].status == PacketMutationStatus::Rejected && batch.cases[4].status == PacketMutationStatus::Rejected &&
-                batch.cases[5].status == PacketMutationStatus::Rejected,
+            batch.cases[5].status == PacketMutationStatus::Rejected,
         "Semantic and wire-range failures must be rejected.");
-    require(batch.cases[1].status == PacketMutationStatus::Validated && encode_packet_hex(batch.cases[1].packet->payload) == "0000", "A valid zero slot must be encoded.");
+    require(batch.cases[1].status == PacketMutationStatus::Validated && encode_packet_hex(batch.cases[1].packet->payload) == "0000",
+        "A valid zero slot must be encoded.");
     require(batch.cases[2].status == PacketMutationStatus::Unchanged && batch.cases[3].status == PacketMutationStatus::Validated,
         "Baseline and edited cases must be distinguished.");
     require(!batch.cases[5].packet && !batch.cases[5].reason.empty(), "Unencodable values must retain their reason without invented bytes.");
@@ -123,8 +123,7 @@ void test_field_values() {
 
     const auto boundaries = generated(slot(), "field slotId boundaries");
 
-    require(std::any_of(boundaries.cases.begin(),
-                boundaries.cases.end(),
+    require(std::any_of(boundaries.cases.begin(), boundaries.cases.end(),
                 [](const auto& item) { return item.change == "slotId=32768" && item.status == PacketMutationStatus::Rejected; }),
         "Wire-boundary previews must include a rejected neighbor.");
     require(!generate_packet_mutations(slot(), recipe("field missing 1")), "Missing fields must reject the whole recipe.");
@@ -132,14 +131,12 @@ void test_field_values() {
 }
 
 void test_float_and_packed_fields() {
-    PacketMutationSource position{1,
-        83,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+    PacketMutationSource position{1, 83, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
         {find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "position"), vector<byte>(25, byte{0})}};
     const auto floating = generated(position, "field x -1,0,100.5");
 
     require(floating.cases[0].status == PacketMutationStatus::Validated && floating.cases[1].status == PacketMutationStatus::Unchanged &&
-                floating.cases[2].status == PacketMutationStatus::Validated,
+            floating.cases[2].status == PacketMutationStatus::Validated,
         "Finite coordinate values must support field previews.");
 
     const auto x = capture_experiment_value(*floating.cases[2].packet, position.context, "x");
@@ -155,7 +152,7 @@ void test_float_and_packed_fields() {
     const auto packed = generated(digging, "field location.x -33554432,33554431,33554432");
 
     require(packed.cases[0].status == PacketMutationStatus::Validated && packed.cases[1].status == PacketMutationStatus::Validated &&
-                packed.cases[2].status == PacketMutationStatus::Rejected,
+            packed.cases[2].status == PacketMutationStatus::Rejected,
         "Packed signed positions must respect their actual bit width.");
 
     const auto z = capture_experiment_value(*packed.cases[1].packet, digging.context, "location.z");
@@ -203,19 +200,8 @@ void test_reproducible_bytes() {
 }
 
 void test_limits_and_parser() {
-    for (const string_view text : {"",
-             "shell echo",
-             "bytes 0 1",
-             "bytes 65 1",
-             "bytes 2 -1",
-             "bytes 2 18446744073709551616",
-             "bytes 2 1 -1",
-             "bytes 2 1 4096",
-             "bytes 2 1 0 extra",
-             "field slotId",
-             "field slotId 0,",
-             "field slotId ,1",
-             "field slotId 1\n2"}) {
+    for (const string_view text : {"", "shell echo", "bytes 0 1", "bytes 65 1", "bytes 2 -1", "bytes 2 18446744073709551616", "bytes 2 1 -1", "bytes 2 1 4096",
+             "bytes 2 1 0 extra", "field slotId", "field slotId 0,", "field slotId ,1", "field slotId 1\n2"}) {
         require(!parse_packet_mutation_recipe(text), "Invalid recipes must fail before generation.");
     }
 
@@ -255,7 +241,8 @@ void test_workspace() {
     MutationWorkspace workspace;
     const auto first = workspace.generate(drafts, *id, recipe("field slotId 0,9"));
 
-    require(first && drafts.snapshot().size() == 1 && drafts.find(*id)->packet.payload == source.packet.payload, "Preview must not change drafts or add sends.");
+    require(
+        first && drafts.snapshot().size() == 1 && drafts.find(*id)->packet.payload == source.packet.payload, "Preview must not change drafts or add sends.");
     require(drafts.edit(*id, {byte{0}, byte{7}}).has_value(), "Source draft must remain independently editable.");
 
     const auto staged = workspace.stage(drafts, first->id, 1);
@@ -266,7 +253,8 @@ void test_workspace() {
     const auto count = drafts.snapshot().size();
 
     require(!workspace.stage(drafts, first->id, 2) && drafts.snapshot().size() == count, "Rejected cases must never create drafts.");
-    require(!workspace.generate(drafts, *id, recipe("field missing 1")) && workspace.snapshot()->id == first->id, "Failed generation must preserve the previous preview.");
+    require(!workspace.generate(drafts, *id, recipe("field missing 1")) && workspace.snapshot()->id == first->id,
+        "Failed generation must preserve the previous preview.");
 
     const auto second = workspace.generate(drafts, *id, recipe("field slotId 1"));
 
@@ -278,7 +266,8 @@ void test_workspace() {
     require(!workspace.snapshot() && !workspace.stage(drafts, second->id, 1), "Session cleanup must discard its mutation workspace.");
 
     PacketDraftStore bounded(2, 12);
-    PacketHistoryEntry action{85, source.context, {find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "entity_action"), {byte{1}, byte{0}, byte{0}}}, false};
+    PacketHistoryEntry action{
+        85, source.context, {find_play_packet_identifier(SERVERBOUND_PLAY_PACKET_NAMES, "entity_action"), {byte{1}, byte{0}, byte{0}}}, false};
     const auto original = bounded.create(action);
 
     require(original.has_value(), "VarInt fixture must fit the initial draft budget.");
@@ -369,7 +358,8 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     const auto file = directory / "cases.json";
 
     require(save_packet_mutations(file, batch).has_value() && load_packet_mutations(file).has_value(), "Files must persist and verify their batch.");
-    require(!save_packet_mutations(file, generated(slot(), "field slotId 1")) && load_packet_mutations(file)->id == batch.id, "Saving must never replace an existing file.");
+    require(!save_packet_mutations(file, generated(slot(), "field slotId 1")) && load_packet_mutations(file)->id == batch.id,
+        "Saving must never replace an existing file.");
 
     const auto text = packet_mutation_script(batch);
 
@@ -455,7 +445,8 @@ void test_tui(const std::filesystem::path& directory) {
     ui.key('j');
     ui.key('d');
 
-    require(drafts.snapshot().size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "Rejected cases"), "TUI must block promotion of rejected cases.");
+    require(drafts.snapshot().size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "Rejected cases"),
+        "TUI must block promotion of rejected cases.");
 
     ui.key('S');
     ui.key('\r');
@@ -464,7 +455,8 @@ void test_tui(const std::filesystem::path& directory) {
 
     const auto filename = directory / "scripts" / ("mutations-" + workspace.snapshot()->id.substr(0, 12) + ".m1t");
 
-    require(std::filesystem::exists(filename) && m1tmc::load_experiment_script(filename)->sends == 1, "Exported scripts must use the saved-script directory and extension.");
+    require(std::filesystem::exists(filename) && m1tmc::load_experiment_script(filename)->sends == 1,
+        "Exported scripts must use the saved-script directory and extension.");
 
     ui.key('w');
     ui.key(21);
@@ -486,7 +478,8 @@ void test_tui(const std::filesystem::path& directory) {
     ui.key('k');
     ui.key('d');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "no longer active") && drafts.snapshot().size() == 2, "Closed sessions must not stage new drafts.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "no longer active") && drafts.snapshot().size() == 2,
+        "Closed sessions must not stage new drafts.");
 
     screen = render_test_page(ui.render(24, 80), 80, 24);
 
@@ -497,7 +490,8 @@ void test_tui(const std::filesystem::path& directory) {
     }
     ui.key(27);
 
-    require(!ui.visible && !ui.input_active() && drafts.find(*id)->packet.payload == original.packet.payload, "Esc must close the mutation view without altering the source.");
+    require(!ui.visible && !ui.input_active() && drafts.find(*id)->packet.payload == original.packet.payload,
+        "Esc must close the mutation view without altering the source.");
 }
 #endif
 

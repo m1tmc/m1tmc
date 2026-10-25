@@ -3,10 +3,11 @@
 #include "events/PlayPacketEventSource.hpp"
 #include "scripting/JavaScriptRuntime.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <atomic>
 #include <fstream>
 #include <iostream>
-#include <nlohmann/json.hpp>
 
 namespace {
 
@@ -20,23 +21,21 @@ using m1tmc::ProtocolState;
 using m1tmc::test::require;
 using std::byte;
 using std::string;
-using std::filesystem::path;
 using std::chrono::milliseconds;
+using std::filesystem::path;
 
 struct ManualClock {
     std::atomic<std::int64_t> elapsed{0};
 
-    auto now() const {
-        return std::chrono::steady_clock::time_point(milliseconds(elapsed.load()));
-    }
+    auto now() const { return std::chrono::steady_clock::time_point(milliseconds(elapsed.load())); }
 };
 
 class Files {
 public:
     Files() {
         static unsigned sequence = 0;
-        root = std::filesystem::temp_directory_path() / ("m1tmc-js-modules-"
-            + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + '-' + std::to_string(++sequence));
+        root = std::filesystem::temp_directory_path() /
+            ("m1tmc-js-modules-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + '-' + std::to_string(++sequence));
         require(std::filesystem::create_directory(root), "The module fixture must own a new directory.");
     }
 
@@ -58,7 +57,8 @@ public:
 };
 
 auto finish(std::future<JavaScriptRuntime::Result> future) {
-    require(future.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "Module loading and scheduling must complete within a finite host deadline.");
+    require(
+        future.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "Module loading and scheduling must complete within a finite host deadline.");
     return future.get();
 }
 
@@ -153,7 +153,8 @@ void test_module_graph_and_cache() {
 }
 
 void test_import_errors_and_boundaries() {
-    const std::vector<string> forbidden{"node:fs", "std", "os", "https://example.invalid/a.js", "/tmp/a.js", "../outside.js", "./data.json", "./plugin.so", "./bad\\name.js", "./missing.js"};
+    const std::vector<string> forbidden{
+        "node:fs", "std", "os", "https://example.invalid/a.js", "/tmp/a.js", "../outside.js", "./data.json", "./plugin.so", "./bad\\name.js", "./missing.js"};
     for (const auto& name : forbidden) {
         Files files;
         files.write("outside.js", "throw Error('outside executed');");
@@ -162,8 +163,9 @@ void test_import_errors_and_boundaries() {
         succeeded(runtime.start());
         const auto result = finish(runtime.load_file(entry));
         const auto expected = name == "./missing.js" ? "project/missing.js" : name;
-        require(!result && result.error().find(expected) != string::npos, "Import errors must identify the failed specifier '" + name
-            + "' without executing out-of-scope code: " + (result ? "unexpected success" : result.error()));
+        require(!result && result.error().find(expected) != string::npos,
+            "Import errors must identify the failed specifier '" + name +
+                "' without executing out-of-scope code: " + (result ? "unexpected success" : result.error()));
     }
     Files files;
     const auto entry = files.write("main.mjs", "import './broken.js';");
@@ -178,12 +180,14 @@ void test_import_errors_and_boundaries() {
     JavaScriptRuntime attributes;
     succeeded(attributes.start());
     const auto unsupported = finish(attributes.load_file(entry));
-    require(!unsupported && unsupported.error().find("import attributes") != string::npos, "Unsupported import types must not be silently treated as JavaScript.");
+    require(
+        !unsupported && unsupported.error().find("import attributes") != string::npos, "Unsupported import types must not be silently treated as JavaScript.");
 
     JavaScriptRuntime memory_only;
     succeeded(memory_only.start());
     const auto denied = finish(memory_only.load("import './module.js';", "virtual.mjs"));
-    require(!denied && denied.error().find("load_file") != string::npos, "Programmatic source loading must not implicitly grant access to the working directory.");
+    require(
+        !denied && denied.error().find("load_file") != string::npos, "Programmatic source loading must not implicitly grant access to the working directory.");
 }
 
 void test_symlinks_and_regular_files() {
@@ -241,7 +245,8 @@ void test_state_isolation_and_cleanup() {
     dispatch(runtime, packet(first));
     dispatch(runtime, packet(second));
     dispatch(runtime, packet(first));
-    require(logs(runtime) == std::vector<string>{"1:1:1", "1:1:2", "1:2:2"}, "Independent sessions must preserve their own objects, classes, Maps and arrays across ordinary packets.");
+    require(logs(runtime) == std::vector<string>{"1:1:1", "1:1:2", "1:2:2"},
+        "Independent sessions must preserve their own objects, classes, Maps and arrays across ordinary packets.");
     invalidate(runtime, first, 2, false);
     dispatch(runtime, packet(first, 6, 2));
     require(logs(runtime) == std::vector<string>{"2:1:2"}, "A protocol-generation change must create fresh state without resetting another session.");
@@ -281,7 +286,8 @@ void test_state_factories_and_diagnostics() {
     PlayPacketEventSource source;
     dispatch(runtime, packet(source));
     invalidate(runtime, source, 1, true);
-    require(logs(runtime) == std::vector<string>{"SessionInvalidatedError"}, "State release must precede asynchronous rejection handlers, with useful operation identity and statistics.");
+    require(logs(runtime) == std::vector<string>{"SessionInvalidatedError"},
+        "State release must precede asynchronous rejection handlers, with useful operation identity and statistics.");
 }
 
 void test_limits_and_async_modules() {
@@ -311,7 +317,8 @@ void test_limits_and_async_modules() {
             require(runtime.snapshot().loaded_source_files == 2 && runtime.snapshot().loaded_source_bytes == main.size() + helper.size(),
                 "Sources exactly at the file and byte budgets must remain usable.");
         } else {
-            require(!result && result.error().find("limit") != string::npos, "Module file, aggregate-byte and individual-source budgets must each be enforced.");
+            require(
+                !result && result.error().find("limit") != string::npos, "Module file, aggregate-byte and individual-source budgets must each be enforced.");
         }
     }
 
@@ -325,8 +332,9 @@ void test_limits_and_async_modules() {
     require(!finish(runtime.synchronize()), "A later entry-module rejection must terminate the runtime.");
     runtime.close();
     const auto errors = runtime.take_messages();
-    require(!errors.empty() && errors.back().error && errors.back().text.find("after-await failure") != string::npos
-        && errors.back().text.find("main.mjs") != string::npos, "Asynchronous module failures must retain source filename and stack details.");
+    require(!errors.empty() && errors.back().error && errors.back().text.find("after-await failure") != string::npos &&
+            errors.back().text.find("main.mjs") != string::npos,
+        "Asynchronous module failures must retain source filename and stack details.");
 
     files.write("main.mjs", "try { await import('./absent.js'); } catch (error) { m1tmc.log('caught:' + error.name); }");
     JavaScriptRuntime recovered;
@@ -343,7 +351,8 @@ void test_bundled_program() {
     dispatch(runtime, packet(first));
     dispatch(runtime, packet(second, 3));
     dispatch(runtime, packet(first, 6));
-    require(logs(runtime) == std::vector<string>{first.identity() + ": slot 5 -> 6"}, "The real multi-module program must independently analyze and await related packet fields per session.");
+    require(logs(runtime) == std::vector<string>{first.identity() + ": slot 5 -> 6"},
+        "The real multi-module program must independently analyze and await related packet fields per session.");
     dispatch(runtime, packet(first, 6));
     invalidate(runtime, first, 1, true);
     dispatch(runtime, packet(second, 4));
@@ -352,7 +361,8 @@ void test_bundled_program() {
     dispatch(runtime, packet(second, 4));
     clock.elapsed = 5000;
     settle(runtime);
-    require(logs(runtime) == std::vector<string>{second.identity() + ": waitPacket TimeoutError"}, "The example must handle exact asynchronous deadlines using the shared scheduler.");
+    require(logs(runtime) == std::vector<string>{second.identity() + ": waitPacket TimeoutError"},
+        "The example must handle exact asynchronous deadlines using the shared scheduler.");
     runtime.close();
     require(runtime.snapshot().stopped && runtime.snapshot().pending_timers == 0, "Closing a multi-module program must clear all callbacks and pending work.");
 }
@@ -372,8 +382,9 @@ void test_module_callback_failures_and_cancellation() {
     require(failed, "An unhandled imported callback rejection must stop delivery.");
     runtime.close();
     const auto messages = runtime.take_messages();
-    require(!messages.empty() && messages.back().error && messages.back().text.find("imported callback failure") != string::npos
-        && messages.back().text.find("helper.js:1") != string::npos, "Async callback diagnostics must retain the dependency filename and line.");
+    require(!messages.empty() && messages.back().error && messages.back().text.find("imported callback failure") != string::npos &&
+            messages.back().text.find("helper.js:1") != string::npos,
+        "Async callback diagnostics must retain the dependency filename and line.");
 
     files.write("helper.js", "m1tmc.log('module active'); while (true) {} export function observe() {}");
     JavaScriptLimits limits;
@@ -399,11 +410,11 @@ void test_module_callback_failures_and_cancellation() {
 }
 
 int main() {
-    const std::vector<std::pair<const char*, void (*)()>> tests{
-        {"module graph and cache", test_module_graph_and_cache}, {"import boundaries", test_import_errors_and_boundaries},
-        {"symlinks and regular files", test_symlinks_and_regular_files}, {"session state", test_state_isolation_and_cleanup},
-        {"factories and diagnostics", test_state_factories_and_diagnostics}, {"limits and async modules", test_limits_and_async_modules},
-        {"bundled program", test_bundled_program}, {"module callback failures and cancellation", test_module_callback_failures_and_cancellation}};
+    const std::vector<std::pair<const char*, void (*)()>> tests{{"module graph and cache", test_module_graph_and_cache},
+        {"import boundaries", test_import_errors_and_boundaries}, {"symlinks and regular files", test_symlinks_and_regular_files},
+        {"session state", test_state_isolation_and_cleanup}, {"factories and diagnostics", test_state_factories_and_diagnostics},
+        {"limits and async modules", test_limits_and_async_modules}, {"bundled program", test_bundled_program},
+        {"module callback failures and cancellation", test_module_callback_failures_and_cancellation}};
     try {
         for (const auto& [name, test] : tests) {
             std::cout << "RUN: " << name << std::endl;

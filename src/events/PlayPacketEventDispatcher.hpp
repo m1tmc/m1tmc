@@ -21,8 +21,10 @@ public:
     using SessionSink = std::function<bool(const PlayPacketSessionEvent&)>;
     using LossSink = std::function<void(bool)>;
 
-    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = 1024, std::size_t maximum_bytes = 8 * 1024 * 1024, OutputPoll poll = {}, SessionSink session_sink = {}, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
-    PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink = {}, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
+    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = 1024, std::size_t maximum_bytes = 8 * 1024 * 1024, OutputPoll poll = {},
+        SessionSink session_sink = {}, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
+    PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink = {}, LossSink loss_sink = {},
+        std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
     ~PlayPacketEventDispatcher();
     bool publish(PlayPacketEvent event);
     bool publish_session(PlayPacketSessionEvent event);

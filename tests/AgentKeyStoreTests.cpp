@@ -1,10 +1,10 @@
 #include "TestSupport.hpp"
 #include "agent/AgentKeyStore.hpp"
 
-#include <chrono>
 #include <array>
 #include <atomic>
 #include <barrier>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -14,19 +14,19 @@
 
 namespace {
 
-using m1tmc::test::require;
 using m1tmc::AgentKey;
 using m1tmc::AgentKeyStore;
 using m1tmc::fingerprint_agent_secret;
-using std::byte;
+using m1tmc::test::require;
 using std::array;
 using std::atomic;
 using std::barrier;
-using std::chrono::milliseconds;
+using std::byte;
 using std::string;
 using std::thread;
 using std::uint64_t;
 using std::vector;
+using std::chrono::milliseconds;
 
 AgentKey make_key(uint64_t pid, byte ciphertext_byte, byte secret_byte) {
     const auto fingerprint = fingerprint_agent_secret(vector<byte>(128, ciphertext_byte));
@@ -72,10 +72,13 @@ void test_out_of_order_connections_and_single_use() {
     const auto found_second = store.take(second.fingerprint);
     const auto found_reconnect = store.take(reconnect.fingerprint);
 
-    require(found_first && found_first->process_identifier == 100 && found_first->shared_secret == first.shared_secret, "First connection must obtain only its own secret.");
-    require(found_second && found_second->process_identifier == 200 && found_second->shared_secret == second.shared_secret, "Second connection must obtain only its own secret.");
+    require(found_first && found_first->process_identifier == 100 && found_first->shared_secret == first.shared_secret,
+        "First connection must obtain only its own secret.");
+    require(found_second && found_second->process_identifier == 200 && found_second->shared_secret == second.shared_secret,
+        "Second connection must obtain only its own secret.");
     require(found_reconnect && found_reconnect->shared_secret == reconnect.shared_secret, "Same-PID reconnects must remain distinct.");
-    require(!store.take(first.fingerprint) && !store.take(second.fingerprint) && !store.take(reconnect.fingerprint), "Each registration must be consumable once.");
+    require(
+        !store.take(first.fingerprint) && !store.take(second.fingerprint) && !store.take(reconnect.fingerprint), "Each registration must be consumable once.");
 }
 
 void test_duplicates_capacity_and_expiry() {
@@ -150,7 +153,8 @@ void test_identical_retries_and_conflicting_pids() {
 
     const auto taken = store.take(original.fingerprint);
 
-    require(taken && taken->process_identifier == 200 && taken->shared_secret == original.shared_secret, "The new registration must retain its own PID and secret.");
+    require(taken && taken->process_identifier == 200 && taken->shared_secret == original.shared_secret,
+        "The new registration must retain its own PID and secret.");
     require(!store.take(original.fingerprint), "Accepted retries must still produce only one consumable key.");
 }
 
@@ -170,7 +174,8 @@ void test_idle_purge_and_explicit_clear() {
 
     now += milliseconds(75);
 
-    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(125), "Idle pruning must remove expired keys and return the next live deadline.");
+    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(125),
+        "Idle pruning must remove expired keys and return the next live deadline.");
     require(!store.take(first.fingerprint), "Purged keys must no longer be consumable.");
 
     now += milliseconds(25);

@@ -1,4 +1,5 @@
 #include "transport/ProxyServer.hpp"
+
 #include "transport/ProxySession.hpp"
 
 #include <iostream>
@@ -28,7 +29,8 @@ using std::unexpected;
 using std::vector;
 using std::weak_ptr;
 
-ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
+ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode,
+    shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
     : context(context), acceptor(context, listen_endpoint), target(move(target)), mode(mode), timeouts(timeouts), events(move(events)), keys(move(keys)) {
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
@@ -53,8 +55,8 @@ shared_ptr<ProxySession> ProxyServer::active_session(const SessionSnapshot& bind
         return {};
     }
     const auto current = session->snapshot(binding.number);
-    if (current.identity != binding.identity || current.protocol_generation != binding.protocol_generation || current.protocol != binding.protocol
-        || current.state != binding.state) {
+    if (current.identity != binding.identity || current.protocol_generation != binding.protocol_generation || current.protocol != binding.protocol ||
+        current.state != binding.state) {
         return {};
     }
     return session;
@@ -214,7 +216,8 @@ expected<uint64_t, string> ProxyServer::script_send(uint64_t number, const Minec
     return session->queue_injected_packet(packet, direction, replay_of);
 }
 
-expected<void, string> ProxyServer::script_replace(uint64_t number, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission) {
+expected<void, string> ProxyServer::script_replace(uint64_t number, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms,
+    ReplacementCompletion completion, ExecutionPermission permission) {
     const auto session = active_session(number);
     if (!session) {
         return unexpected("Session is no longer active or does not exist.");
@@ -229,8 +232,8 @@ void ProxyServer::cancel_script_replacement(uint64_t number) {
     }
 }
 
-expected<uint64_t, string> ProxyServer::arm_interception_rule(const SessionSnapshot& binding, const PacketReplacementRequest& packet,
-    PacketDirection direction, uint64_t timeout_ms, string name, ExecutionPermission permission) {
+expected<uint64_t, string> ProxyServer::arm_interception_rule(const SessionSnapshot& binding, const PacketReplacementRequest& packet, PacketDirection direction,
+    uint64_t timeout_ms, string name, ExecutionPermission permission) {
     const auto session = active_session(binding);
     if (!session) {
         return unexpected("Session or protocol generation changed; rule not armed.");
@@ -282,9 +285,7 @@ void ProxyServer::observe_session(uint64_t number, const shared_ptr<ProxySession
         session->set_packet_observer({});
         return;
     }
-    session->set_packet_observer([observer, number](const PlayPacketEvent& event) {
-        (*observer)(number, event);
-    });
+    session->set_packet_observer([observer, number](const PlayPacketEvent& event) { (*observer)(number, event); });
 }
 
 tcp::endpoint ProxyServer::listen_endpoint() const {
@@ -298,7 +299,8 @@ void ProxyServer::start() {
     started = true;
     const auto endpoint = listen_endpoint();
     osyncstream(cout) << "Listening on " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
-    osyncstream(cout) << "Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port() << ")\n";
+    osyncstream(cout) << "Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port()
+                      << ")\n";
     accept_client();
 }
 

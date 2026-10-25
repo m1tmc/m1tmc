@@ -219,7 +219,8 @@ size_t tui_character_at_column(string_view text, size_t column) {
     size_t width = 0;
     while (cursor < text.size()) {
         const size_t next = tui_next_character(text, cursor);
-        const size_t glyph_width = text[cursor] == '\t' ? EDITOR_TAB_COLUMNS - width % EDITOR_TAB_COLUMNS : tui_character_column(text.substr(cursor, next - cursor), next - cursor);
+        const size_t glyph_width =
+            text[cursor] == '\t' ? EDITOR_TAB_COLUMNS - width % EDITOR_TAB_COLUMNS : tui_character_column(text.substr(cursor, next - cursor), next - cursor);
         if (width + glyph_width > column) {
             break;
         }

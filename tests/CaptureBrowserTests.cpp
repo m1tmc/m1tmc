@@ -1,9 +1,9 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/CaptureBrowser.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "ui/CaptureBrowser.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -11,15 +11,15 @@
 #include <stdexcept>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
+using m1tmc::test::mouse_at;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
-using m1tmc::test::mouse_at;
 
 using m1tmc::CaptureBrowser;
 using m1tmc::CaptureIndex;
@@ -47,21 +47,10 @@ struct Fixture {
 };
 
 json packet(string session, int sequence, bool full = true) {
-    json record{{"schema_version", 3},
-        {"payload_mode", full ? "full" : "metadata"},
-        {"event", "play_packet_processed"},
-        {"session_id", session},
-        {"sequence", sequence},
-        {"timestamp_unix_us", 100},
-        {"elapsed_us", 10},
-        {"dropped_events_before", 0},
-        {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8},
-        {"state", "play"},
-        {"direction", "client_to_server"},
-        {"processing_status", "ok"},
-        {"transform", {{"action", "pass"}, {"rules", json::array()}}},
-        {"original", {{"id", 52}, {"payload_size", 2}}},
-        {"result", {{"ref", "original"}}}};
+    json record{{"schema_version", 3}, {"payload_mode", full ? "full" : "metadata"}, {"event", "play_packet_processed"}, {"session_id", session},
+        {"sequence", sequence}, {"timestamp_unix_us", 100}, {"elapsed_us", 10}, {"dropped_events_before", 0}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8},
+        {"state", "play"}, {"direction", "client_to_server"}, {"processing_status", "ok"}, {"transform", {{"action", "pass"}, {"rules", json::array()}}},
+        {"original", {{"id", 52}, {"payload_size", 2}}}, {"result", {{"ref", "original"}}}};
     if (full) {
         record["original"]["payload_hex"] = "0005";
     }
@@ -82,12 +71,14 @@ void test_index_locations() {
     CaptureIndex index(file.path);
 
     require(index.open().has_value(), "Capture index must open.");
-    require(index.entries().size() == 2 && index.stats().invalid == 1 && index.sessions().size() == 2, "Index must preserve sessions and count corrupt records.");
+    require(
+        index.entries().size() == 2 && index.stats().invalid == 1 && index.sessions().size() == 2, "Index must preserve sessions and count corrupt records.");
 
     const auto loaded = index.load(1);
 
     require(loaded && loaded->session == "second" && !loaded->original->payload, "Seek must recover the last record without a newline after an invalid line.");
-    require(index.entries()[1].location.line == 3 && index.entries()[1].location.offset == first.size() + 11, "Location must include CRLF and invalid record bytes.");
+    require(index.entries()[1].location.line == 3 && index.entries()[1].location.offset == first.size() + 11,
+        "Location must include CRLF and invalid record bytes.");
     require(index.load(0)->original->payload->size() == 2, "Backward seeks must still resolve full bytes.");
 
     CaptureIndex limited(file.path, 1);
@@ -141,8 +132,10 @@ void test_lifecycle_index_entries() {
         analysis.add(entry.observation());
     }
 
-    require(analysis.totals().injected == 1 && analysis.totals().bytes == 2, "Indexed replacement and receipt bytes must not be counted as additional packets.");
-    require(index.load(2)->replacement->payload == released.interception->replacement->payload, "Indexed reload must recover the exact edited release payload.");
+    require(
+        analysis.totals().injected == 1 && analysis.totals().bytes == 2, "Indexed replacement and receipt bytes must not be counted as additional packets.");
+    require(
+        index.load(2)->replacement->payload == released.interception->replacement->payload, "Indexed reload must recover the exact edited release payload.");
 }
 
 void test_browser_navigation() {
@@ -157,7 +150,8 @@ void test_browser_navigation() {
 
     CaptureBrowser browser(index, {});
 
-    require(browser.match_count() == 3 && contains(screen_lines(browser.render(120, 40)), "OFFLINE CAPTURE"), "Browser must show all indexed records initially.");
+    require(
+        browser.match_count() == 3 && contains(screen_lines(browser.render(120, 40)), "OFFLINE CAPTURE"), "Browser must show all indexed records initially.");
 
     const auto compact = screen_lines(browser.render(80, 24));
     require(contains(compact, "Recorded packets") && contains(compact, "Selected packet | original") && contains(compact, "p Find bytes"),
@@ -262,7 +256,8 @@ void test_analysis_views() {
         screen_lines(browser.render(160, 40));
     }
 
-    require(browser.match_count() == 1 && contains(screen_lines(browser.render(160, 40)), "unavailable 1"), "Hex search must separate missing bytes from nonmatches.");
+    require(browser.match_count() == 1 && contains(screen_lines(browser.render(160, 40)), "unavailable 1"),
+        "Hex search must separate missing bytes from nonmatches.");
     require(contains(screen_lines(browser.render(160, 40)), "Hex match: result payload offset 0"), "Selected matches must identify the result and offset.");
 
     browser.key('u');
@@ -389,7 +384,8 @@ void test_input_and_limits() {
     CaptureBrowser large_browser(index, {});
     large_browser.key('u');
 
-    require(contains(screen_lines(large_browser.render(120, 40)), "supports up to 64 KiB"), "Oversized byte-inspector payloads must explain the display limit.");
+    require(
+        contains(screen_lines(large_browser.render(120, 40)), "supports up to 64 KiB"), "Oversized byte-inspector payloads must explain the display limit.");
 
     const vector<string_view> args{"file", "--tui", "--packet", "0x34"};
 
@@ -438,7 +434,8 @@ void test_semantic_byte_view() {
 
     browser.key('n');
 
-    require(contains(screen_lines(browser.render(80, 24)), "Field: location.z"), "Offline overlap navigation must select a different owner without changing the bytes.");
+    require(contains(screen_lines(browser.render(80, 24)), "Field: location.z"),
+        "Offline overlap navigation must select a different owner without changing the bytes.");
 
     browser.back();
 

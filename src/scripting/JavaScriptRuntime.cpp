@@ -1,16 +1,17 @@
 #include "scripting/JavaScriptRuntime.hpp"
+
+#include "JavaScriptAsyncSource.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "scripting/JavaScriptModules.hpp"
-#include "JavaScriptAsyncSource.hpp"
 
-#include <quickjs.h>
 #include <nlohmann/json.hpp>
+#include <quickjs.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
-#include <cmath>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -35,9 +36,7 @@ public:
             JS_FreeValue(context, value);
         }
     }
-    Value(Value&& other) noexcept : context(other.context), value(other.value) {
-        other.context = nullptr;
-    }
+    Value(Value&& other) noexcept : context(other.context), value(other.value) { other.context = nullptr; }
     Value& operator=(Value&& other) noexcept {
         if (this != &other) {
             if (context) {
@@ -99,10 +98,8 @@ string direction_name(PacketDirection direction) {
 json packet_fields(const std::vector<PacketField>& fields) {
     auto result = json::array();
     for (const auto& field : fields) {
-        result.push_back({{"name", field.name}, {"type", field.type}, {"value", field.value},
-            {"offset", field.offset}, {"length", field.length},
-            {"integer", field.integer ? json(std::to_string(*field.integer)) : json(nullptr)},
-            {"children", packet_fields(field.children)}});
+        result.push_back({{"name", field.name}, {"type", field.type}, {"value", field.value}, {"offset", field.offset}, {"length", field.length},
+            {"integer", field.integer ? json(std::to_string(*field.integer)) : json(nullptr)}, {"children", packet_fields(field.children)}});
     }
     return result;
 }
@@ -154,7 +151,8 @@ struct JavaScriptRuntime::State {
         std::promise<Result> completion;
     };
 
-    State(JavaScriptLimits limits, std::uint64_t proxy_generation, SchedulerClock clock) : limits(limits), proxy_generation(proxy_generation), clock(std::move(clock)) {}
+    State(JavaScriptLimits limits, std::uint64_t proxy_generation, SchedulerClock clock)
+        : limits(limits), proxy_generation(proxy_generation), clock(std::move(clock)) {}
 
     void message(bool error, string text) {
         text.resize(std::min(text.size(), limits.message_bytes));
@@ -200,13 +198,13 @@ struct JavaScriptRuntime::State {
             bytes += length;
             return true;
         };
-        if (!status.accepting_events || cancelled || event.original.payload.size() > limits.packet_bytes
-            || queue.size() >= limits.queued_tasks || !account(event.session_id.size()) || !account(event.original.payload.size())
-            || !account(event.original.name ? event.original.name->size() : 0)
-            || (event.delivery && !account(event.delivery->error.size()))
-            || (event.interception && (!account(event.interception->action.size())
-                || (event.interception->replacement && !account(event.interception->replacement->payload.size()))))
-            || bytes > limits.queued_bytes - queued_bytes) {
+        if (!status.accepting_events || cancelled || event.original.payload.size() > limits.packet_bytes || queue.size() >= limits.queued_tasks ||
+            !account(event.session_id.size()) || !account(event.original.payload.size()) || !account(event.original.name ? event.original.name->size() : 0) ||
+            (event.delivery && !account(event.delivery->error.size())) ||
+            (event.interception &&
+                (!account(event.interception->action.size()) ||
+                    (event.interception->replacement && !account(event.interception->replacement->payload.size())))) ||
+            bytes > limits.queued_bytes - queued_bytes) {
             ++status.dropped_packets;
             if (status.accepting_events && !cancelled) {
                 notify_loss(false);
@@ -285,7 +283,8 @@ struct JavaScriptRuntime::State {
             error = "JavaScript runtime is not running.";
         } else if ((task.kind == Kind::Load || task.kind == Kind::Call) && load_requested) {
             error = "A runtime accepts one script. Create a new runtime to replace it.";
-        } else if ((task.kind == Kind::Load || task.kind == Kind::Call) && (task.source.size() > limits.source_bytes || task.filename.size() > 1024 || task.filename.find('\0') != string::npos)) {
+        } else if ((task.kind == Kind::Load || task.kind == Kind::Call) &&
+            (task.source.size() > limits.source_bytes || task.filename.size() > 1024 || task.filename.find('\0') != string::npos)) {
             error = "JavaScript source or filename exceeds the input limits.";
         } else if (queue.size() >= limits.queued_tasks || task.bytes > limits.queued_bytes - queued_bytes) {
             error = "JavaScript task queue is full.";
@@ -389,9 +388,9 @@ struct JavaScriptRuntime::State {
             Value meta(context, JS_GetImportMeta(context, module));
             const auto url = JavaScriptModules::file_url(name);
             Value value(context, JS_NewStringLen(context, url.data(), url.size()));
-            return !JS_IsException(meta.get()) && !JS_IsException(value.get())
-                && JS_SetPropertyStr(context, meta.get(), "url", JS_DupValue(context, value.get())) >= 0
-                && JS_SetPropertyStr(context, meta.get(), "main", JS_NewBool(context, main)) >= 0;
+            return !JS_IsException(meta.get()) && !JS_IsException(value.get()) &&
+                JS_SetPropertyStr(context, meta.get(), "url", JS_DupValue(context, value.get())) >= 0 &&
+                JS_SetPropertyStr(context, meta.get(), "main", JS_NewBool(context, main)) >= 0;
         }
 
         static JSModuleDef* load_module(JSContext* context, const char* name, void* opaque, JSValueConst) noexcept {
@@ -430,8 +429,10 @@ struct JavaScriptRuntime::State {
                     {"loadedSourceFiles", engine.modules.file_count()}, {"loadedSourceBytes", engine.modules.byte_count()},
                     {"memoryUsedBytes", memory.memory_used_size}, {"memoryLimitBytes", limits.memory_bytes},
                     {"eventLossGeneration", std::to_string(engine.owner.loss_epoch.load())},
-                    {"limits", {{"timers", limits.timers}, {"packetWaits", limits.packet_waits}, {"sessions", limits.sessions},
-                        {"sourceFiles", limits.module_files}, {"sourceBytes", limits.module_bytes}, {"sourceBytesPerFile", limits.source_bytes}}}}.dump();
+                    {"limits",
+                        {{"timers", limits.timers}, {"packetWaits", limits.packet_waits}, {"sessions", limits.sessions}, {"sourceFiles", limits.module_files},
+                            {"sourceBytes", limits.module_bytes}, {"sourceBytesPerFile", limits.source_bytes}}}}
+                                         .dump();
                 return JS_ParseJSON(context, encoded.c_str(), encoded.size(), "runtime statistics");
             } catch (...) {
                 return JS_ThrowOutOfMemory(context);
@@ -512,9 +513,8 @@ struct JavaScriptRuntime::State {
         static JSValue schedule(JSContext* context, JSValueConst, int count, JSValueConst* arguments) noexcept {
             auto& engine = *static_cast<Engine*>(JS_GetContextOpaque(context));
             double duration = 0;
-            if (count != 2 || !JS_IsFunction(context, arguments[0]) || !JS_IsNumber(arguments[1])
-                || JS_ToFloat64(context, &duration, arguments[1]) < 0 || !std::isfinite(duration)
-                || duration < 0 || duration > 86400000 || std::floor(duration) != duration) {
+            if (count != 2 || !JS_IsFunction(context, arguments[0]) || !JS_IsNumber(arguments[1]) || JS_ToFloat64(context, &duration, arguments[1]) < 0 ||
+                !std::isfinite(duration) || duration < 0 || duration > 86400000 || std::floor(duration) != duration) {
                 return JS_ThrowTypeError(context, "Timer requires a function and an integer delay from 0 to 86400000 milliseconds");
             }
             if (engine.timers.size() >= engine.owner.limits.timers || engine.next_handle > 9007199254740991ULL) {
@@ -522,8 +522,9 @@ struct JavaScriptRuntime::State {
             }
             try {
                 const auto id = engine.next_handle++;
-                engine.timers.emplace(id, Timer{engine.owner.clock() + std::chrono::milliseconds(static_cast<std::int64_t>(duration)),
-                    Value(context, JS_DupValue(context, arguments[0]))});
+                engine.timers.emplace(id,
+                    Timer{engine.owner.clock() + std::chrono::milliseconds(static_cast<std::int64_t>(duration)),
+                        Value(context, JS_DupValue(context, arguments[0]))});
                 return JS_NewInt64(context, static_cast<std::int64_t>(id));
             } catch (...) {
                 return JS_ThrowOutOfMemory(context);
@@ -618,18 +619,18 @@ struct JavaScriptRuntime::State {
             Value api(context, JS_NewObject(context));
             Value packet_function(context, JS_NewCFunction(context, on_packet, "onPacket", 1));
             Value log_function(context, JS_NewCFunction(context, log, "log", 1));
-            if (JS_IsException(api.get()) || JS_IsException(packet_function.get()) || JS_IsException(log_function.get())
-                || JS_SetPropertyStr(context, api.get(), "onPacket", JS_DupValue(context, packet_function.get())) < 0
-                || JS_SetPropertyStr(context, api.get(), "log", JS_DupValue(context, log_function.get())) < 0
-                || JS_SetPropertyStr(context, global.get(), "m1tmc", JS_DupValue(context, api.get())) < 0) {
+            if (JS_IsException(api.get()) || JS_IsException(packet_function.get()) || JS_IsException(log_function.get()) ||
+                JS_SetPropertyStr(context, api.get(), "onPacket", JS_DupValue(context, packet_function.get())) < 0 ||
+                JS_SetPropertyStr(context, api.get(), "log", JS_DupValue(context, log_function.get())) < 0 ||
+                JS_SetPropertyStr(context, global.get(), "m1tmc", JS_DupValue(context, api.get())) < 0) {
                 return unexpected(exception(context));
             }
             Value native(context, JS_NewObject(context));
             if (JS_IsException(native.get())) {
                 return unexpected(exception(context));
             }
-            for (const auto& function : std::vector<std::pair<const char*, JSCFunction*>>{
-                    {"onPacket", on_packet}, {"schedule", schedule}, {"clear", clear_timer}, {"lossEpoch", loss_epoch}, {"expired", expired}, {"runtimeStats", runtime_stats}}) {
+            for (const auto& function : std::vector<std::pair<const char*, JSCFunction*>>{{"onPacket", on_packet}, {"schedule", schedule},
+                     {"clear", clear_timer}, {"lossEpoch", loss_epoch}, {"expired", expired}, {"runtimeStats", runtime_stats}}) {
                 Value callable(context, JS_NewCFunction(context, function.second, function.first, 2));
                 if (JS_IsException(callable.get()) || JS_SetPropertyStr(context, native.get(), function.first, JS_DupValue(context, callable.get())) < 0) {
                     return unexpected(exception(context));
@@ -762,7 +763,9 @@ struct JavaScriptRuntime::State {
                 return unexpected("Invalid JavaScript output: " + exception(context));
             }
             std::size_t length = 0;
-            const auto release = [this](const char* text) { JS_FreeCString(context, text); };
+            const auto release = [this](const char* text) {
+                JS_FreeCString(context, text);
+            };
             std::unique_ptr<const char, decltype(release)> transferred(JS_ToCStringLen(context, &length, encoded.get()), release);
             if (!transferred) {
                 return unexpected("JavaScript output transfer failed: " + exception(context));
@@ -879,25 +882,27 @@ struct JavaScriptRuntime::State {
             const auto& event = task.event;
             json metadata{{"id", event.original.identifier}, {"name", task.name ? json(*task.name) : json(nullptr)},
                 {"protocolVersion", event.original.context.protocol_version}, {"state", state_name(event.original.context.state)},
-                {"direction", direction_name(event.original.context.direction)},
-                {"sessionId", event.session_id}, {"sequence", std::to_string(event.sequence)}, {"origin", origin_name(event.origin)},
-                {"injected", event.injected}, {"timestampUnixUs", std::to_string(event.timestamp_unix_us)}, {"elapsedUs", std::to_string(event.elapsed_us)},
-                {"droppedEventsBefore", std::to_string(event.dropped_events_before)},
+                {"direction", direction_name(event.original.context.direction)}, {"sessionId", event.session_id}, {"sequence", std::to_string(event.sequence)},
+                {"origin", origin_name(event.origin)}, {"injected", event.injected}, {"timestampUnixUs", std::to_string(event.timestamp_unix_us)},
+                {"elapsedUs", std::to_string(event.elapsed_us)}, {"droppedEventsBefore", std::to_string(event.dropped_events_before)},
                 {"replayOf", event.replay_of ? json(std::to_string(*event.replay_of)) : json(nullptr)},
                 {"draftId", event.draft_id ? json(std::to_string(*event.draft_id)) : json(nullptr)},
-                {"decodeError", event.decode_error ? json(*event.decode_error == PacketValidationError::InvalidPacketData ? "invalid_packet_data" : "trailing_packet_data") : json(nullptr)},
+                {"decodeError",
+                    event.decode_error ? json(*event.decode_error == PacketValidationError::InvalidPacketData ? "invalid_packet_data" : "trailing_packet_data")
+                                       : json(nullptr)},
                 {"delivery", nullptr}, {"interception", nullptr},
                 {"proxyGeneration", owner.proxy_generation ? json(std::to_string(owner.proxy_generation)) : json(nullptr)},
                 {"protocolGeneration", event.protocol_generation ? json(std::to_string(*event.protocol_generation)) : json(nullptr)},
                 {"decoded", decoded_packet(event)}};
             if (event.delivery) {
                 metadata["delivery"] = {{"sendSequence", std::to_string(event.delivery->send_sequence)}, {"written", event.delivery->written},
-                    {"error", event.delivery->error}, {"heldSequence", event.delivery->held_sequence ? json(std::to_string(*event.delivery->held_sequence)) : json(nullptr)}};
+                    {"error", event.delivery->error},
+                    {"heldSequence", event.delivery->held_sequence ? json(std::to_string(*event.delivery->held_sequence)) : json(nullptr)}};
             }
             if (event.interception) {
                 metadata["interception"] = {{"heldSequence", std::to_string(event.interception->held_sequence)}, {"action", event.interception->action},
-                    {"bufferedFrames", std::to_string(event.interception->buffered_frames)}, {"bufferedBytes", std::to_string(event.interception->buffered_bytes)},
-                    {"hasReplacement", event.interception->replacement.has_value()}};
+                    {"bufferedFrames", std::to_string(event.interception->buffered_frames)},
+                    {"bufferedBytes", std::to_string(event.interception->buffered_bytes)}, {"hasReplacement", event.interception->replacement.has_value()}};
             }
             const auto encoded = metadata.dump();
             deadline = Clock::now() + owner.limits.turn_time;
@@ -906,7 +911,8 @@ struct JavaScriptRuntime::State {
                 if (JS_IsException(object.get())) {
                     return JS_EXCEPTION;
                 }
-                Value payload(context, JS_NewUint8ArrayCopy(context, reinterpret_cast<const std::uint8_t*>(event.original.payload.data()), event.original.payload.size()));
+                Value payload(context,
+                    JS_NewUint8ArrayCopy(context, reinterpret_cast<const std::uint8_t*>(event.original.payload.data()), event.original.payload.size()));
                 if (JS_IsException(payload.get()) || JS_SetPropertyStr(context, object.get(), "payload", JS_DupValue(context, payload.get())) < 0) {
                     return JS_EXCEPTION;
                 }
@@ -951,7 +957,9 @@ struct JavaScriptRuntime::State {
         Result session(const PlayPacketSessionEvent& event) {
             const auto encoded = json{{"sessionId", event.session_id}, {"protocolVersion", event.context.protocol_version},
                 {"protocolGeneration", std::to_string(event.protocol_generation)}, {"state", state_name(event.context.state)},
-                {"proxyGeneration", owner.proxy_generation ? json(std::to_string(owner.proxy_generation)) : json(nullptr)}, {"closed", event.closed}}.dump();
+                {"proxyGeneration", owner.proxy_generation ? json(std::to_string(owner.proxy_generation)) : json(nullptr)},
+                {"closed",
+                    event.closed}}.dump();
             Value argument(context, JS_ParseJSON(context, encoded.c_str(), encoded.size(), "session"));
             auto parameter = argument.get();
             Value result(context, JS_IsException(parameter) ? JS_EXCEPTION : JS_Call(context, session_handler.get(), JS_UNDEFINED, 1, &parameter));
@@ -1038,9 +1046,7 @@ struct JavaScriptRuntime::State {
                             observed_loss = loss_epoch.load();
                             break;
                         }
-                        const auto session = std::find_if(queue.begin(), queue.end(), [](const Task& queued) {
-                            return queued.kind == Kind::Session;
-                        });
+                        const auto session = std::find_if(queue.begin(), queue.end(), [](const Task& queued) { return queued.kind == Kind::Session; });
                         if (session != queue.end()) {
                             task = std::move(*session);
                             queue.erase(session);
@@ -1059,7 +1065,8 @@ struct JavaScriptRuntime::State {
                         }
                         if (next || engine.call_deadline) {
                             const auto wake = next && engine.call_deadline ? std::min(next->first, *engine.call_deadline)
-                                : next ? next->first : *engine.call_deadline;
+                                : next                                     ? next->first
+                                                                           : *engine.call_deadline;
                             ready.wait_for(lock, wake - clock());
                         } else {
                             ready.wait(lock);
@@ -1162,11 +1169,11 @@ struct JavaScriptRuntime::State {
 
 JavaScriptRuntime::JavaScriptRuntime(JavaScriptLimits limits, std::uint64_t proxy_generation, SchedulerClock clock)
     : state(std::make_shared<State>(limits, proxy_generation, clock ? std::move(clock) : SchedulerClock(Clock::now))) {
-    if (!limits.memory_bytes || !limits.stack_bytes || !limits.source_bytes || !limits.packet_bytes || !limits.queued_tasks
-        || !limits.queued_bytes || !limits.callbacks || !limits.jobs_per_turn || !limits.messages || !limits.message_bytes
-        || !limits.timers || !limits.packet_waits || !limits.sessions || !limits.module_files || !limits.module_bytes || !limits.value_bytes
-        || limits.call_timeout.count() <= 0 || limits.call_timeout > std::chrono::minutes(1)
-        || limits.stack_bytes > 256 * 1024 || limits.turn_time.count() <= 0 || limits.turn_time > std::chrono::minutes(1)) {
+    if (!limits.memory_bytes || !limits.stack_bytes || !limits.source_bytes || !limits.packet_bytes || !limits.queued_tasks || !limits.queued_bytes ||
+        !limits.callbacks || !limits.jobs_per_turn || !limits.messages || !limits.message_bytes || !limits.timers || !limits.packet_waits || !limits.sessions ||
+        !limits.module_files || !limits.module_bytes || !limits.value_bytes || limits.call_timeout.count() <= 0 ||
+        limits.call_timeout > std::chrono::minutes(1) || limits.stack_bytes > 256 * 1024 || limits.turn_time.count() <= 0 ||
+        limits.turn_time > std::chrono::minutes(1)) {
         throw std::invalid_argument("JavaScript resource budgets must be positive and finite.");
     }
 }

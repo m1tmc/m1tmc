@@ -1,7 +1,8 @@
 #include "ui/TuiEntities.hpp"
-#include "ui/TuiLayout.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -11,9 +12,9 @@
 namespace m1tmc {
 
 using std::clamp;
+using std::getline;
 using std::int32_t;
 using std::istringstream;
-using std::getline;
 using std::min;
 using std::move;
 using std::optional;
@@ -73,7 +74,8 @@ void position_lines(vector<string>& lines, const optional<EntityPosition>& posit
     lines.push_back(move(status));
     if (position) {
         lines.push_back("Position evidence: " + position->packet_name + " @ sequence " + to_string(position->sequence) + " | " + elapsed(position->elapsed_us));
-        lines.push_back(string(position->direction == PacketDirection::ClientToServer ? "Client-reported" : "Server-reported") + (position->relative ? " | relative update | absolute baseline #" + to_string(position->anchor_sequence) : " | absolute update"));
+        lines.push_back(string(position->direction == PacketDirection::ClientToServer ? "Client-reported" : "Server-reported") +
+            (position->relative ? " | relative update | absolute baseline #" + to_string(position->anchor_sequence) : " | absolute update"));
     }
 }
 
@@ -87,7 +89,8 @@ void observation_lines(vector<string>& lines, const EntityRecord& entity, bool p
             return;
         }
         const auto& value = found->second;
-        const bool closed = entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || entity.state == EntityState::EvidenceGap;
+        const bool closed = entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset ||
+            entity.state == EntityState::EvidenceGap;
         lines.push_back(key + ": " + value.value + (closed || value.stale ? " [stale]" : "") + (paused ? " [snapshot]" : ""));
         lines.push_back("  " + value.packet_name + " @ sequence " + to_string(value.sequence) + " | " + elapsed(value.elapsed_us));
     };
@@ -183,7 +186,9 @@ bool TuiEntities::retain_packet() {
         message = retained.error();
         return false;
     }
-    if (retained->sequence != event->sequence || retained->injected || retained->context.state != ProtocolState::Play || !is_supported_interception_protocol(retained->context.protocol_version) || retained->context.direction != event->direction || retained->packet.identifier != event->packet_id) {
+    if (retained->sequence != event->sequence || retained->injected || retained->context.state != ProtocolState::Play ||
+        !is_supported_interception_protocol(retained->context.protocol_version) || retained->context.direction != event->direction ||
+        retained->packet.identifier != event->packet_id) {
         message = "Retained packet does not match this entity event. Nothing opened or sent.";
         return false;
     }
@@ -625,7 +630,9 @@ vector<string> TuiEntities::details() const {
     if (packet_view && packet) {
         const auto* event = selected_event();
         lines.push_back("Original received packet | sequence " + to_string(packet->sequence));
-        lines.push_back(string(packet->context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | protocol " + to_string(packet->context.protocol_version) + " | " + packet_id(packet->packet.identifier) + " | " + to_string(packet->packet.payload.size()) + " payload bytes");
+        lines.push_back(string(packet->context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | protocol " +
+            to_string(packet->context.protocol_version) + " | " + packet_id(packet->packet.identifier) + " | " + to_string(packet->packet.payload.size()) +
+            " payload bytes");
         if (event) {
             lines.push_back("Entity " + to_string(event->id) + " | lifetime " + to_string(event->generation) + " | world " + to_string(event->world));
             lines.push_back("Name at event: " + event->name.value_or("unknown"));
@@ -653,7 +660,8 @@ vector<string> TuiEntities::details() const {
             return lines;
         }
         lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
-        lines.push_back("World: " + to_string(entity->world) + " | " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
+        lines.push_back(
+            "World: " + to_string(entity->world) + " | " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
         lines.push_back("Name: " + entity->name.value_or("unknown"));
         lines.push_back("Type: " + entity->type_name.value_or("unknown") + (entity->type_id ? " (#" + to_string(*entity->type_id) + ')' : ""));
         position_lines(lines, entity->position, entity->position_issue, entity->state, paused);
@@ -663,7 +671,8 @@ vector<string> TuiEntities::details() const {
             lines.push_back("Name evidence: " + entity->name_source + " @ sequence " + to_string(entity->name_sequence));
         }
         if (!entity->type_source.empty()) {
-            lines.push_back("Type evidence: " + entity->type_source + " @ sequence " + to_string(entity->type_sequence) + " | protocol " + to_string(entity->protocol));
+            lines.push_back(
+                "Type evidence: " + entity->type_source + " @ sequence " + to_string(entity->type_sequence) + " | protocol " + to_string(entity->protocol));
         }
         if (entity->state == EntityState::ReferenceOnly) {
             lines.push_back("No spawn observed; identity may be unknown.");
@@ -676,7 +685,8 @@ vector<string> TuiEntities::details() const {
     if (const auto* event = selected_event()) {
         lines.emplace_back("");
         lines.push_back("Sequence: " + to_string(event->sequence) + " | " + elapsed(event->elapsed_us));
-        lines.push_back(string(event->direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " " + packet_id(event->packet_id) + " " + event->packet_name);
+        lines.push_back(
+            string(event->direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " " + packet_id(event->packet_id) + " " + event->packet_name);
         lines.push_back("Action: " + event->action + " | lifetime " + to_string(event->generation) + " | world " + to_string(event->world));
         lines.push_back("Name at event: " + event->name.value_or("unknown"));
         lines.push_back("UUID at event: " + event->uuid.value_or("unknown"));
@@ -709,10 +719,10 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.actions.push_back({"n Draft", 'n'});
         if (!message.empty()) {
             if (packet_view) {
-        page.primary = page.secondary;
-        page.secondary = {};
-    }
-    page.message = message;
+                page.primary = page.secondary;
+                page.secondary = {};
+            }
+            page.message = message;
         }
         return page;
     }
@@ -723,9 +733,11 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
     const auto& stats = history_id ? timeline.stats : entities.stats;
     if (history_id) {
-        page.status.push_back("ID " + to_string(*history_id) + " | lifetime " + to_string(history_generation) + " | " + to_string(lifetimes.size()) + "/" + to_string(matching_lifetimes) + " lifetimes | " + to_string(timeline.entries.size()) + "/" + to_string(timeline.matching_events) + " events");
+        page.status.push_back("ID " + to_string(*history_id) + " | lifetime " + to_string(history_generation) + " | " + to_string(lifetimes.size()) + "/" +
+            to_string(matching_lifetimes) + " lifetimes | " + to_string(timeline.entries.size()) + "/" + to_string(timeline.matching_events) + " events");
     } else {
-        page.status.push_back(string(include_closed ? "All retained lifetimes" : "Open lifetimes") + " | " + to_string(entities.entries.size()) + "/" + to_string(entities.matches) + " matches | filter: " + (filter.empty() ? "any" : filter));
+        page.status.push_back(string(include_closed ? "All retained lifetimes" : "Open lifetimes") + " | " + to_string(entities.entries.size()) + "/" +
+            to_string(entities.matches) + " matches | filter: " + (filter.empty() ? "any" : filter));
     }
     page.primary.title = history_id ? "Entity events" : "Entity lifetimes";
     page.primary.wrap = false;
@@ -734,13 +746,15 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     page.primary_columns = min(columns / 3, size_t{60});
     if (history_id) {
         for (const auto& event : timeline.entries) {
-            page.primary.lines.push_back(to_string(event.sequence) + (event.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") + event.packet_name);
+            page.primary.lines.push_back(
+                to_string(event.sequence) + (event.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") + event.packet_name);
         }
     } else {
         for (const auto& entity : entities.entries) {
             const auto label = alias(entity);
             string row = to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + (label ? *label + " [local] | " : "") + entity_label(entity);
-            if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset || entity.state == EntityState::EvidenceGap || !entity.position_issue.empty()) {
+            if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset ||
+                entity.state == EntityState::EvidenceGap || !entity.position_issue.empty()) {
                 row += entity.position ? " [stale]" : " [position unknown]";
             }
             page.primary.lines.push_back(move(row));
@@ -760,19 +774,22 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     } else {
         page.secondary.lines = {"No active connection. Entity snapshots were cleared."};
     }
-    page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) + " | profiles evicted: " + to_string(stats.evicted_profiles));
+    page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) +
+        " | profiles evicted: " + to_string(stats.evicted_profiles));
     page.message = message;
     if (message.empty() && !alias_error.empty()) {
         page.message = alias_error;
     }
-    page.secondary.lines.push_back("Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) + " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history));
+    page.secondary.lines.push_back("Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) +
+        " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history));
     page.shortcuts = {"Arrows select | { } details | Esc back"};
     page.actions = {{"Enter Timeline", '\r', selection}, {"/ Filter", '/'}, {include_closed ? "a Open lifetimes" : "a Include closed", 'a'},
         {"x Clear filter", 'x'}, {paused ? "Space Resume live" : "Space Pause view", ' '}};
     if (packet_view) {
         page.actions = {{"u Bytes", 'u'}, {"n Draft", 'n'}, {"b Timeline", 'b'}};
     } else if (history_id) {
-        page.actions = {{"Enter Original packet", '\r', selection}, {"u Inspect bytes", 'u', selection}, {"n Create draft", 'n', selection}, {"[ Previous lifetime", '['}, {"] Next lifetime", ']'}, {"b Entity list", 'b'}};
+        page.actions = {{"Enter Original packet", '\r', selection}, {"u Inspect bytes", 'u', selection}, {"n Create draft", 'n', selection},
+            {"[ Previous lifetime", '['}, {"] Next lifetime", ']'}, {"b Entity list", 'b'}};
     }
     if (!packet_view) {
         page.actions.push_back({observations_view ? "m Identity / XYZ" : "m Observed state", 'm', selected_entity() != nullptr});

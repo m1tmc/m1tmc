@@ -7,8 +7,8 @@ namespace m1tmc {
 using std::move;
 using std::size_t;
 using std::string;
-using std::uint8_t;
 using std::uint64_t;
+using std::uint8_t;
 using std::vector;
 
 uint8_t packet_field_byte_mask(const PacketFieldRange& field, size_t offset) {

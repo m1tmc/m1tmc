@@ -1,6 +1,6 @@
 #include "TestSupport.hpp"
-#include "crypto/Crypto.hpp"
 #include "codec/Hex.hpp"
+#include "crypto/Crypto.hpp"
 
 #include <cstddef>
 #include <span>
@@ -10,9 +10,9 @@
 
 namespace {
 
-using m1tmc::test::require;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::MinecraftSharedSecret;
+using m1tmc::test::require;
 using std::byte;
 using std::size_t;
 using std::span;
@@ -140,12 +140,9 @@ void test_aes_cfb8_wire_bytes_at_every_split() {
         plaintext[index] = static_cast<byte>(index);
     }
 
-    const vector<byte> expected_ciphertext{
-        byte{0x0a}, byte{0x22}, byte{0xf7}, byte{0x96}, byte{0xe1}, byte{0xb9}, byte{0x3e}, byte{0x90},
-        byte{0x32}, byte{0xcf}, byte{0xf8}, byte{0x04}, byte{0x83}, byte{0x8a}, byte{0xdf}, byte{0xc3},
-        byte{0xa5}, byte{0xe4}, byte{0xb3}, byte{0xff}, byte{0xdd}, byte{0x47}, byte{0x10}, byte{0x85},
-        byte{0x75}, byte{0x53}, byte{0x3e}, byte{0x67}, byte{0x2e}, byte{0xf5}, byte{0xd8}, byte{0xef}
-    };
+    const vector<byte> expected_ciphertext{byte{0x0a}, byte{0x22}, byte{0xf7}, byte{0x96}, byte{0xe1}, byte{0xb9}, byte{0x3e}, byte{0x90}, byte{0x32},
+        byte{0xcf}, byte{0xf8}, byte{0x04}, byte{0x83}, byte{0x8a}, byte{0xdf}, byte{0xc3}, byte{0xa5}, byte{0xe4}, byte{0xb3}, byte{0xff}, byte{0xdd},
+        byte{0x47}, byte{0x10}, byte{0x85}, byte{0x75}, byte{0x53}, byte{0x3e}, byte{0x67}, byte{0x2e}, byte{0xf5}, byte{0xd8}, byte{0xef}};
 
     for (size_t split = 0; split <= plaintext.size(); ++split) {
         auto encryptor = AesCfb8Cipher::create_encryptor(secret);

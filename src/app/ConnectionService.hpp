@@ -1,13 +1,13 @@
 #pragma once
 
-#include "app/ProxySettings.hpp"
 #include "agent/AgentKeyReceiver.hpp"
+#include "app/ConnectionObservations.hpp"
+#include "app/ProxySettings.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "control/ExperimentRunner.hpp"
 #include "control/PacketCampaign.hpp"
-#include "transport/ProxyServer.hpp"
 #include "scripting/JavaScriptRuntime.hpp"
-#include "app/ConnectionObservations.hpp"
+#include "transport/ProxyServer.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 
@@ -31,7 +31,8 @@ public:
     std::shared_ptr<const WorldSnapshot> world_snapshot(std::uint64_t session) const;
     std::shared_ptr<const WorldActivitySnapshot> world_activity_snapshot(const std::string& identity, std::uint64_t protocol_generation) const;
     std::expected<void, std::string> arm_world_pick(std::uint64_t session, WorldPickBinding binding);
-    std::expected<void, std::string> capture_world_corner(std::uint64_t session, std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners);
+    std::expected<void, std::string> capture_world_corner(
+        std::uint64_t session, std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners);
     void cancel_world_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot world_pick_snapshot() const;
     std::size_t pending_world_chunks() const;
@@ -40,9 +41,11 @@ public:
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t generation) const;
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t session) const;
     std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
-    std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {});
+    std::expected<std::uint64_t, std::string> start_script(
+        std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {});
     std::string stop_script(std::uint64_t run_id = 0);
-    std::expected<std::uint64_t, std::string> arm_interception_rule(const SessionSnapshot& binding, std::string_view source, std::string name, ExecutionPermission permission);
+    std::expected<std::uint64_t, std::string> arm_interception_rule(
+        const SessionSnapshot& binding, std::string_view source, std::string name, ExecutionPermission permission);
     void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
     std::vector<PacketReplacementSnapshot> interception_rules(std::uint64_t session);
     ExperimentSnapshot script_snapshot() const;
@@ -59,7 +62,8 @@ protected:
     void start_agent();
     void start_events();
     void start_experiments();
-    std::expected<std::uint64_t, std::string> accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission = {});
+    std::expected<std::uint64_t, std::string> accept_script(
+        const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission = {});
     boost::asio::io_context context;
     ProxyOptions options;
     std::shared_ptr<PlayPacketCaptureWriter> capture;

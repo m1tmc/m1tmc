@@ -1,14 +1,8 @@
 package dev.m1tmc.agent;
 
-import net.bytebuddy.ByteBuddy;
-import net.bytebuddy.asm.Advice;
-import net.bytebuddy.description.method.MethodDescription;
-import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
-
-import javax.crypto.Cipher;
 import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
@@ -27,6 +21,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import javax.crypto.Cipher;
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.asm.Advice;
+import net.bytebuddy.description.method.MethodDescription;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 
 public final class AgentProtocolTests {
     private static final int SHARED_SECRET_BYTES = 16;
@@ -45,27 +44,13 @@ public final class AgentProtocolTests {
             return cipher.doFinal(plaintext);
         }
 
-        public static byte[] a(Key key, byte[] plaintext) {
-            return plaintext;
-        }
-        public static byte[] method_15238(Key key, byte[] plaintext) {
-            return plaintext;
-        }
-        public static byte[] encryptUsingKey(Key key, byte[] plaintext) {
-            return plaintext;
-        }
-        public static byte[] decrypt(Key key, byte[] plaintext) {
-            return plaintext;
-        }
-        public static byte[] anotherMappedName(Key key, byte[] plaintext) {
-            return plaintext;
-        }
-        public static byte[] encrypt(byte[] plaintext) {
-            return plaintext;
-        }
-        public static byte[] generateSecretKey() {
-            return new byte[SHARED_SECRET_BYTES];
-        }
+        public static byte[] a(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] method_15238(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] encryptUsingKey(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] decrypt(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] anotherMappedName(Key key, byte[] plaintext) { return plaintext; }
+        public static byte[] encrypt(byte[] plaintext) { return plaintext; }
+        public static byte[] generateSecretKey() { return new byte[SHARED_SECRET_BYTES]; }
     }
 
     private static void require(boolean condition, String message) {
@@ -75,10 +60,13 @@ public final class AgentProtocolTests {
     }
 
     private static Method instrumentedEncryption() throws Exception {
-        Class<?> instrumented = new ByteBuddy().redefine(EncryptionFixture.class)
-            .name("dev.m1tmc.agent.InstrumentedEncryptionFixture")
-            .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods()))
-            .make().load(AgentProtocolTests.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER).getLoaded();
+        Class<?> instrumented = new ByteBuddy()
+                                    .redefine(EncryptionFixture.class)
+                                    .name("dev.m1tmc.agent.InstrumentedEncryptionFixture")
+                                    .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods()))
+                                    .make()
+                                    .load(AgentProtocolTests.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER)
+                                    .getLoaded();
         return instrumented.getMethod("encrypt", Key.class, byte[].class);
     }
 
@@ -91,7 +79,8 @@ public final class AgentProtocolTests {
     private static void testMatcher() {
         for (Method method : EncryptionFixture.class.getDeclaredMethods()) {
             boolean expected = method.getParameterCount() == 2;
-            require(M1tmcAgent.secretEncryptionMethods().matches(new MethodDescription.ForLoadedMethod(method)) == expected, "Encryption matcher selected the wrong method: " + method);
+            require(M1tmcAgent.secretEncryptionMethods().matches(new MethodDescription.ForLoadedMethod(method)) == expected,
+                "Encryption matcher selected the wrong method: " + method);
         }
     }
 
@@ -108,8 +97,8 @@ public final class AgentProtocolTests {
             encrypt.invoke(null, keys.getPublic(), token);
             require(output.size() == 0, "Verify-token encryption must not publish a secret.");
             byte[] secret = new byte[SHARED_SECRET_BYTES];
-            Arrays.fill(secret, (byte) 0xA5);
-            byte[] result = (byte[]) encrypt.invoke(null, keys.getPublic(), secret);
+            Arrays.fill(secret, (byte)0xA5);
+            byte[] result = (byte[])encrypt.invoke(null, keys.getPublic(), secret);
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
             require(Arrays.equals(decrypt.doFinal(result), secret), "Agent failures must not alter the encrypted login bytes.");
@@ -140,7 +129,7 @@ public final class AgentProtocolTests {
     }
 
     private static void acknowledgeRegistration(SocketChannel connection, byte acknowledgement) throws IOException {
-        ByteBuffer reply = ByteBuffer.wrap(new byte[]{acknowledgement});
+        ByteBuffer reply = ByteBuffer.wrap(new byte[] {acknowledgement});
         while (reply.hasRemaining()) {
             connection.write(reply);
         }
@@ -172,17 +161,21 @@ public final class AgentProtocolTests {
                 }
             });
             byte[] secret = new byte[SHARED_SECRET_BYTES];
-            Arrays.fill(secret, (byte) 0x5A);
-            Future<byte[]> encrypted = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), secret));
+            Arrays.fill(secret, (byte)0x5A);
+            Future<byte[]> encrypted = executor.submit(() -> (byte[])encrypt.invoke(null, keys.getPublic(), secret));
             byte[] message = received.get(3, TimeUnit.SECONDS);
             require(!encrypted.isDone(), "Login must wait until the proxy acknowledges registration.");
             releaseAcknowledgement.complete(null);
             byte[] ciphertext = encrypted.get(3, TimeUnit.SECONDS);
             serverTask.get(3, TimeUnit.SECONDS);
-            require(Arrays.equals(Arrays.copyOfRange(message, 0, PROCESS_IDENTIFIER_OFFSET), new byte[]{'M', '1', 'K', '2'}), "Agent protocol must be versioned.");
+            require(
+                Arrays.equals(Arrays.copyOfRange(message, 0, PROCESS_IDENTIFIER_OFFSET), new byte[] {'M', '1', 'K', '2'}), "Agent protocol must be versioned.");
             require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(), "Agent PID must use big-endian encoding.");
-            require(Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), MessageDigest.getInstance("SHA-256").digest(ciphertext)), "Fingerprint must identify the actual RSA ciphertext.");
-            require(Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secret), "Agent message must preserve the AES secret.");
+            require(
+                Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), MessageDigest.getInstance("SHA-256").digest(ciphertext)),
+                "Fingerprint must identify the actual RSA ciphertext.");
+            require(
+                Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secret), "Agent message must preserve the AES secret.");
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
             require(Arrays.equals(decrypt.doFinal(ciphertext), secret), "Acknowledgement outcome must not modify the Minecraft packet.");
@@ -217,7 +210,7 @@ public final class AgentProtocolTests {
                     received.complete(messages);
                     releaseAcknowledgements.get(3, TimeUnit.SECONDS);
                     for (int index = connections.length - 1; index >= 0; --index) {
-                        acknowledgeRegistration(connections[index], (byte) 1);
+                        acknowledgeRegistration(connections[index], (byte)1);
                     }
                 } catch (Exception exception) {
                     received.completeExceptionally(exception);
@@ -236,10 +229,10 @@ public final class AgentProtocolTests {
             });
             byte[] firstSecret = new byte[SHARED_SECRET_BYTES];
             byte[] secondSecret = new byte[SHARED_SECRET_BYTES];
-            Arrays.fill(firstSecret, (byte) 0x11);
-            Arrays.fill(secondSecret, (byte) 0x22);
-            Future<byte[]> first = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), firstSecret));
-            Future<byte[]> second = executor.submit(() -> (byte[]) encrypt.invoke(null, keys.getPublic(), secondSecret));
+            Arrays.fill(firstSecret, (byte)0x11);
+            Arrays.fill(secondSecret, (byte)0x22);
+            Future<byte[]> first = executor.submit(() -> (byte[])encrypt.invoke(null, keys.getPublic(), firstSecret));
+            Future<byte[]> second = executor.submit(() -> (byte[])encrypt.invoke(null, keys.getPublic(), secondSecret));
             byte[][] messages = received.get(3, TimeUnit.SECONDS);
             require(!first.isDone() && !second.isDone(), "Both logins must await their own acknowledgement.");
             releaseAcknowledgements.complete(null);
@@ -250,9 +243,11 @@ public final class AgentProtocolTests {
                 byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertexts[index]);
                 int matches = 0;
                 for (byte[] message : messages) {
-                    require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(), "Concurrent registrations must retain their shared JVM PID.");
+                    require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(),
+                        "Concurrent registrations must retain their shared JVM PID.");
                     if (Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), fingerprint)) {
-                        require(Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secrets[index]), "Concurrent logins must not exchange secrets.");
+                        require(Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secrets[index]),
+                            "Concurrent logins must not exchange secrets.");
                         ++matches;
                     }
                 }
@@ -277,9 +272,9 @@ public final class AgentProtocolTests {
         KeyPair keys = keyPair();
         testInstrumentationAndFailureIsolation(encrypt, keys);
         if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
-            testWireProtocolAndAcknowledgement(encrypt, keys, (byte) 1);
-            testWireProtocolAndAcknowledgement(encrypt, keys, (byte) 0);
-            testWireProtocolAndAcknowledgement(encrypt, keys, (byte) -1);
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte)1);
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte)0);
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte)-1);
             testConcurrentRegistrations(encrypt, keys);
         }
         System.out.println("Agent protocol tests passed.");

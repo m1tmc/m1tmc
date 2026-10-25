@@ -8,16 +8,9 @@
 
 namespace m1tmc {
 
-enum class StatusPacketDecodeError {
-    UnexpectedPacketIdentifier,
-    InvalidPacketData,
-    TrailingPacketData
-};
+enum class StatusPacketDecodeError { UnexpectedPacketIdentifier, InvalidPacketData, TrailingPacketData };
 
-enum class StatusPacketType {
-    StatusInformation,
-    Ping
-};
+enum class StatusPacketType { StatusInformation, Ping };
 
 struct StatusResponsePacket {
     std::string response_json;

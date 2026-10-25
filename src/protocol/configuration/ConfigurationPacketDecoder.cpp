@@ -1,8 +1,8 @@
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 
 #include "codec/PacketReader.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <cstddef>
 #include <cstdint>

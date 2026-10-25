@@ -1,7 +1,8 @@
 #include "ui/CaptureBrowser.hpp"
+
+#include "control/PacketInspection.hpp"
 #include "ui/TuiCaptureFiles.hpp"
 #include "ui/TuiLayout.hpp"
-#include "control/PacketInspection.hpp"
 
 #include <boost/asio/signal_set.hpp>
 #include <ftxui/component/component.hpp>
@@ -9,24 +10,24 @@
 #include <ftxui/screen/screen.hpp>
 
 #include <algorithm>
-#include <csignal>
 #include <chrono>
+#include <csignal>
 #include <iomanip>
 #include <sstream>
 #include <utility>
 
 namespace m1tmc {
 
-using ftxui::Dimension::Fixed;
 using ftxui::Element;
 using ftxui::Event;
+using ftxui::flex;
 using ftxui::Mouse;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
-using ftxui::flex;
 using ftxui::separator;
 using ftxui::vbox;
+using ftxui::Dimension::Fixed;
 using std::clamp;
 using std::min;
 using std::move;
@@ -77,12 +78,24 @@ CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions opt
 
 TerminalView CaptureBrowser::view() {
     TerminalView view;
-    view.key = [this](unsigned char value) { return key(value); };
-    view.paste = [this](unsigned char value) { paste(value); };
-    view.back = [this] { back(); };
-    view.navigate = [this](int amount) { navigate(amount); };
-    view.render = [this](size_t columns, size_t rows) { return render(columns, rows); };
-    view.escape = [this](string_view sequence) { escape(sequence); };
+    view.key = [this](unsigned char value) {
+        return key(value);
+    };
+    view.paste = [this](unsigned char value) {
+        paste(value);
+    };
+    view.back = [this] {
+        back();
+    };
+    view.navigate = [this](int amount) {
+        navigate(amount);
+    };
+    view.render = [this](size_t columns, size_t rows) {
+        return render(columns, rows);
+    };
+    view.escape = [this](string_view sequence) {
+        escape(sequence);
+    };
     return view;
 }
 
@@ -107,7 +120,8 @@ void CaptureBrowser::filter() {
         if (options.sequence && *options.sequence != entry.sequence) {
             continue;
         }
-        if (options.identifier && *options.identifier != entry.identifier && options.identifier != entry.result_identifier && options.identifier != entry.replacement_identifier) {
+        if (options.identifier && *options.identifier != entry.identifier && options.identifier != entry.result_identifier &&
+            options.identifier != entry.replacement_identifier) {
             continue;
         }
         if (options.event && *options.event != CaptureIndex::event_name(entry.event)) {
@@ -119,7 +133,8 @@ void CaptureBrowser::filter() {
         bool hidden = false;
         for (size_t id = 0; id < hidden_types.size(); ++id) {
             const auto& context = hidden_types[id].context;
-            if (entry.identifier == hidden_types[id].identifier && context.protocol_version == entry.context.protocol_version && context.direction == entry.context.direction) {
+            if (entry.identifier == hidden_types[id].identifier && context.protocol_version == entry.context.protocol_version &&
+                context.direction == entry.context.direction) {
                 hidden = true;
                 break;
             }
@@ -644,7 +659,8 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     string filters;
     if (options.session) {
         const auto found = std::ranges::find(index.sessions(), *options.session);
-        filters = found == index.sessions().end() ? "Unavailable recorded connection" : "Recorded connection " + to_string(found - index.sessions().begin() + 1);
+        filters =
+            found == index.sessions().end() ? "Unavailable recorded connection" : "Recorded connection " + to_string(found - index.sessions().begin() + 1);
     }
     if (options.direction) {
         filters += " | " + string(direction(*options.direction));
@@ -668,7 +684,9 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         page.status.push_back("Filters: " + (filters.starts_with(" | ") ? filters.substr(3) : filters));
     }
     if (options.hex) {
-        page.status.push_back("Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B) | checked " + to_string(search_position) + '/' + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status());
+        page.status.push_back("Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B) | checked " +
+            to_string(search_position) + '/' + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " +
+            to_string(search_errors) + search_status());
     }
     vector<string> content = details;
     if (comparison_view) {
@@ -678,7 +696,8 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         }
     } else if (statistics_view) {
         content = analysis.lines(0, MAXIMUM_ANALYSIS_DISPLAY_LINES);
-        content.insert(content.begin(), "STATISTICS | matching indexed records" + string(searching || search_cancelled || search_errors ? " | PARTIAL SEARCH" : ""));
+        content.insert(
+            content.begin(), "STATISTICS | matching indexed records" + string(searching || search_cancelled || search_errors ? " | PARTIAL SEARCH" : ""));
         if (analysis.incomplete()) {
             content.insert(content.begin() + 1, "Analysis group/counter limit reached; see the table footer for details.");
         }
@@ -687,11 +706,9 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         }
     }
     if (help_view) {
-        content = {
-            "OFFLINE CAPTURE: no sockets, agent, Minecraft session or send commands.",
+        content = {"OFFLINE CAPTURE: no sockets, agent, Minecraft session or send commands.",
             "O opens another file; r reloads appended/changed data when file controls are available.",
-            "Arrows/j/k select; PgUp/PgDn page; Enter toggles full record details.",
-            "Mouse: click rows to select; wheel scrolls the pane under the pointer.",
+            "Arrows/j/k select; PgUp/PgDn page; Enter toggles full record details.", "Mouse: click rows to select; wheel scrolls the pane under the pointer.",
             "{ / } scroll details, including byte interpretations and packed-bit masks.",
             "[ ] scroll details; Esc cancels input first, otherwise returns to the list.",
             "Tab chooses a recorded connection (or all); d direction; o event type.",
@@ -700,13 +717,10 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             "h hides selected original ID for its version/direction; x clears hidden types.",
             "a clears every filter; blank input clears that filter. Ctrl+U clears input.",
             "i opens packet statistics for current matches, including metadata captures.",
-            "p searches hexadecimal byte pairs (e.g. 00 05), 1..256 bytes; blank clears.",
-            "w cycles hex-search scope: any / original / result / replacement.",
-            "Search scans in batches; unavailable bytes and read errors are counted.",
-            "Esc stops a running search; partial results remain clearly labelled.",
+            "p searches hexadecimal byte pairs (e.g. 00 05), 1..256 bytes; blank clears.", "w cycles hex-search scope: any / original / result / replacement.",
+            "Search scans in batches; unavailable bytes and read errors are counted.", "Esc stops a running search; partial results remain clearly labelled.",
             "Search excludes packet IDs/framing and reports the first matching payload offset.",
-            "v chooses original/result/replacement bytes; u opens the byte inspector.",
-            "b pins the chosen variant as a baseline snapshot; B clears it.",
+            "v chooses original/result/replacement bytes; u opens the byte inspector.", "b pins the chosen variant as a baseline snapshot; B clears it.",
             "c compares baseline vs selection; v also changes the right variant there.",
             "The baseline survives filters and session switches; b replaces it explicitly.",
             "Comparison: byte offsets are positional, not insertion/deletion alignment.",
@@ -715,14 +729,11 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             "Byte inspector: f selects decoded fields, n/p cycles byte overlaps, i shows candidates.",
             "[xx] highlights full bytes; {xx} highlights packed bits with exact Masks/Bits below.",
             "Bytes above 64 KiB remain decodable but cannot open in the byte inspector.",
-            "Metadata captures have no recoverable bytes. Lifecycle records may have none.",
-            "Socket write receipts do not confirm Minecraft acceptance.",
+            "Metadata captures have no recoverable bytes. Lifecycle records may have none.", "Socket write receipts do not confirm Minecraft acceptance.",
             "The file is a snapshot. Reload to see newly appended records; filters/baseline reset.",
             "Invalid records are skipped and counted. Index cap: 250000 records / 1024 sessions.",
             "Capture filters and event loss can leave gaps. This is not a completeness check.",
-            "q or Ctrl+C exits the browser. The capture file is never written.",
-            "Read diagnostics (first 10 invalid records):"
-        };
+            "q or Ctrl+C exits the browser. The capture file is never written.", "Read diagnostics (first 10 invalid records):"};
 
         if (index.problems().empty()) {
             content.push_back("None.");
@@ -751,13 +762,18 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         page.primary.selectable = true;
         for (size_t row = first; row < matches.size() && row - first < visible; ++row) {
             const auto& entry = index.entries()[matches[row]];
-            page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)) + (index.sessions().size() > 1 && !options.session ? " | recorded connection " + to_string(entry.session + 1) : ""));
+            page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' +
+                packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") +
+                string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)) +
+                (index.sessions().size() > 1 && !options.session ? " | recorded connection " + to_string(entry.session + 1) : ""));
         }
         if (matches.empty()) {
             if (index.entries().empty()) {
                 page.primary.lines = {"No valid packet records were indexed."};
-                content = {index.stats().lines == 0 ? "This capture file is empty." : "No supported capture records were found. Use ? Help for line diagnostics.",
-                    "Choose a m1tmc JSONL capture with one packet/event record per line.", "Metadata captures can be browsed; they do not contain recoverable packet bytes."};
+                content = {
+                    index.stats().lines == 0 ? "This capture file is empty." : "No supported capture records were found. Use ? Help for line diagnostics.",
+                    "Choose a m1tmc JSONL capture with one packet/event record per line.",
+                    "Metadata captures can be browsed; they do not contain recoverable packet bytes."};
             } else {
                 page.primary.lines = {"No matching indexed records. a clears filters."};
                 content = {"No records match the current session, event and packet filters.", "a clears all filters; O chooses another capture file."};
@@ -776,7 +792,8 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         page.primary.offset = detail_offset;
     }
     if (detail_view || statistics_view || comparison_view || help_view) {
-        page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}, {"u Bytes", 'u'}, {"v Variant", 'v'}, {"b Baseline", 'b'}, {"c Compare", 'c'}, {"i Statistics", 'i'}, {"? Help", '?'}};
+        page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}, {"u Bytes", 'u'}, {"v Variant", 'v'}, {"b Baseline", 'b'}, {"c Compare", 'c'}, {"i Statistics", 'i'},
+            {"? Help", '?'}};
         if (help_view) {
             page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}, {"? Close help", '?'}};
         }
@@ -891,7 +908,8 @@ void CaptureBrowser::mouse(string_view sequence) {
         }
         return;
     }
-    if (mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && editing == Input::None && !view_dirty && displayed.primary.selectable && displayed.primary.selected) {
+    if (mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && editing == Input::None && !view_dirty && displayed.primary.selectable &&
+        displayed.primary.selected) {
         const auto row = areas.primary.row_at(mouse->x, mouse->y);
         if (row) {
             navigate(static_cast<int>(*row) - static_cast<int>(*displayed.primary.selected));
@@ -901,7 +919,7 @@ void CaptureBrowser::mouse(string_view sequence) {
     root->OnEvent(Event::Mouse(sequence, *mouse));
 }
 
-int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& output, std::ostream& errors) {
+int run_capture_browser(const CaptureInspectionOptions& options, std::ostream&, std::ostream& errors) {
     if (!TerminalUi::supported()) {
         errors << "Offline TUI requires an interactive terminal; omit --tui for text output.\n";
         return 1;
@@ -915,7 +933,6 @@ int run_capture_browser(const CaptureInspectionOptions& options, std::ostream& o
         terminal.start();
         context.run();
         terminal.stop();
-        (void)output;
         return files.exit_status();
     } catch (const std::exception& error) {
         errors << "Offline browser failed: " << error.what() << '\n';

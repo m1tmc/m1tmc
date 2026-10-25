@@ -2,6 +2,7 @@
 #include "ui/TuiByteInspector.hpp"
 
 #include <ftxui/screen/screen.hpp>
+
 #include <algorithm>
 #include <charconv>
 #include <functional>
@@ -9,13 +10,13 @@
 #include <limits>
 #include <set>
 
-using m1tmc::test::require;
 using m1tmc::PacketDirection;
 using m1tmc::PacketHistoryEntry;
 using m1tmc::ProtocolState;
 using m1tmc::TuiByteInspector;
 using m1tmc::TuiPage;
 using m1tmc::TuiPageAreas;
+using m1tmc::test::require;
 using std::byte;
 using std::size_t;
 using std::string;
@@ -31,8 +32,8 @@ PacketHistoryEntry packet(size_t count) {
     return result;
 }
 
-void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, size_t edited_bytes, const std::function<bool(size_t)>& selected, bool draft = false,
-    bool comparing = false, size_t original_bytes = 0) {
+void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, size_t edited_bytes, const std::function<bool(size_t)>& selected,
+    bool draft = false, bool comparing = false, size_t original_bytes = 0) {
     const auto page = inspector.render(rows, columns);
 
     require(!page.primary.highlight_selected_row, "Byte selection must never invert the whole active row.");
@@ -50,8 +51,8 @@ void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, 
         const size_t digits = comparing ? 6 : 8;
         size_t start = 0;
         const auto parsed = std::from_chars(line.data(), line.data() + std::min(digits, line.size()), start, 16);
-        const bool hex =
-            line.size() > digits + 2 && parsed.ec == std::errc{} && parsed.ptr == line.data() + digits && line.substr(digits, comparing ? 3 : 2) == (comparing ? " O " : "  ");
+        const bool hex = line.size() > digits + 2 && parsed.ec == std::errc{} && parsed.ptr == line.data() + digits &&
+            line.substr(digits, comparing ? 3 : 2) == (comparing ? " O " : "  ");
         auto mark = [&](size_t column, size_t length) {
             for (size_t index = column; index < expected.size() && index - column < length; ++index) {
                 expected[index] = true;
@@ -88,7 +89,8 @@ void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, 
             const auto& pixel = screen.PixelAt(x, y);
             const auto column = static_cast<size_t>(x - areas.primary.box.x_min);
 
-            require(pixel.inverted == expected[column], "Only selected byte digits and matching ASCII cells may be inverted; offsets, markers, gaps and details stay plain.");
+            require(pixel.inverted == expected[column],
+                "Only selected byte digits and matching ASCII cells may be inverted; offsets, markers, gaps and details stay plain.");
             require(!expected[column] || pixel.bold, "Selected byte cells must remain high contrast without relying on packet colors.");
         }
     }
@@ -109,7 +111,8 @@ void test_byte_ranges_and_resize() {
             for (const auto& range : {std::pair<size_t, size_t>{6, 5}, {15, 3}, {31, 64}, {96, 8}, {0, 1}}) {
                 inspector.offset = range.first;
                 inspector.length = range.second;
-                check_highlights(inspector, rows, columns, 97, [&](size_t index) { return index >= range.first && index - range.first < range.second && index < 97; });
+                check_highlights(
+                    inspector, rows, columns, 97, [&](size_t index) { return index >= range.first && index - range.first < range.second && index < 97; });
             }
         }
     }
@@ -202,7 +205,8 @@ void test_wrapped_spans_and_clipping() {
         ftxui::Render(screen, m1tmc::tui_page_body(page, columns, 24, &areas));
         const size_t width = columns - 2;
         for (size_t position = 0; position < 180; ++position) {
-            const auto& pixel = screen.PixelAt(areas.primary.box.x_min + static_cast<int>(position % width), areas.primary.box.y_min + static_cast<int>(position / width));
+            const auto& pixel =
+                screen.PixelAt(areas.primary.box.x_min + static_cast<int>(position % width), areas.primary.box.y_min + static_cast<int>(position / width));
 
             require(pixel.inverted == ((position >= 2 && position < 6) || (position >= 78 && position < 86)),
                 "Wrapped, overlapping and unordered spans must highlight the same characters across row boundaries.");
@@ -214,7 +218,8 @@ void test_wrapped_spans_and_clipping() {
     auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(80), ftxui::Dimension::Fixed(24));
     ftxui::Render(screen, m1tmc::tui_page_body(page, 80, 24, &areas));
 
-    require(!screen.PixelAt(areas.primary.box.x_min + 74, areas.primary.box.y_min).inverted && screen.PixelAt(areas.primary.box.x_min + 75, areas.primary.box.y_min).inverted,
+    require(!screen.PixelAt(areas.primary.box.x_min + 74, areas.primary.box.y_min).inverted &&
+            screen.PixelAt(areas.primary.box.x_min + 75, areas.primary.box.y_min).inverted,
         "A span beyond the clipped line must be bounded without integer overflow or full-row inversion.");
 }
 

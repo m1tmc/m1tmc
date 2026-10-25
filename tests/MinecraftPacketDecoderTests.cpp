@@ -1,8 +1,7 @@
 #include "TestSupport.hpp"
+#include "codec/VarInt.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
-
-#include "codec/VarInt.hpp"
 
 #include <cstddef>
 #include <stdexcept>
@@ -11,12 +10,12 @@
 
 namespace {
 
-using m1tmc::test::require;
 using m1tmc::decode_minecraft_packet;
-using m1tmc::encode_varint;
 using m1tmc::encode_minecraft_packet;
+using m1tmc::encode_varint;
 using m1tmc::MinecraftPacket;
 using m1tmc::MinecraftPacketEncodeError;
+using m1tmc::test::require;
 using std::byte;
 using std::string;
 using std::vector;

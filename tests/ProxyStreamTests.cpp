@@ -1,6 +1,4 @@
 #include "ProxyTestSupport.hpp"
-#include "transport/ProxyServer.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
@@ -9,7 +7,9 @@
 #include "crypto/Crypto.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "transport/ProxyServer.hpp"
 
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
@@ -30,42 +30,41 @@ using m1tmc::test::require;
 
 namespace {
 
-using m1tmc::test::proxy::C2S;
-using m1tmc::test::proxy::S2C;
-using m1tmc::test::proxy::COMPRESSION;
-using m1tmc::test::proxy::Fixture;
-using m1tmc::test::proxy::encrypted;
-using m1tmc::test::proxy::framed;
-using m1tmc::test::proxy::joined;
 using boost::asio::buffer;
-using boost::asio::ip::tcp;
 using boost::asio::write;
+using boost::asio::ip::tcp;
 using boost::system::error_code;
 using m1tmc::DraftAction;
+using m1tmc::encode_handshake_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::encode_varint;
 using m1tmc::HandshakeIntent;
 using m1tmc::InterceptionAction;
 using m1tmc::MinecraftPacket;
-using m1tmc::PacketCampaignRunner;
 using m1tmc::PacketCampaignOptions;
+using m1tmc::PacketCampaignRunner;
 using m1tmc::PacketCampaignStatus;
 using m1tmc::PacketCampaignWindowStatus;
 using m1tmc::PacketDirection;
+using m1tmc::parse_packet_campaign_evidence;
+using m1tmc::parse_packet_mutation_recipe;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketEventDispatcher;
 using m1tmc::ProtocolState;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
-using m1tmc::encode_handshake_packet;
-using m1tmc::encode_minecraft_frame;
-using m1tmc::encode_varint;
-using m1tmc::parse_packet_mutation_recipe;
-using m1tmc::parse_packet_campaign_evidence;
 using m1tmc::serialize_packet_campaign_evidence;
-using m1tmc::test::v772::find_play_packet_identifier;
+using m1tmc::test::proxy::C2S;
+using m1tmc::test::proxy::COMPRESSION;
+using m1tmc::test::proxy::encrypted;
+using m1tmc::test::proxy::Fixture;
+using m1tmc::test::proxy::framed;
+using m1tmc::test::proxy::joined;
+using m1tmc::test::proxy::S2C;
 using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
+using m1tmc::test::v772::find_play_packet_identifier;
 using std::byte;
 using std::expected;
-using std::chrono::milliseconds;
 using std::int32_t;
 using std::make_shared;
 using std::move;
@@ -75,6 +74,7 @@ using std::span;
 using std::string;
 using std::uint64_t;
 using std::vector;
+using std::chrono::milliseconds;
 
 void test_encrypted_campaign() {
     Fixture fixture;
@@ -183,7 +183,8 @@ void test_encrypted_campaign() {
     fixture.context.restart();
     fixture.context.run_for(milliseconds(10));
 
-    require(runner.snapshot().status == PacketCampaignStatus::Stopped && fixture.peer.available() == 0, "Cancellation during pacing must leave no extra encrypted traffic.");
+    require(runner.snapshot().status == PacketCampaignStatus::Stopped && fixture.peer.available() == 0,
+        "Cancellation during pacing must leave no extra encrypted traffic.");
 
     const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
     const auto forwarded = original;
@@ -229,7 +230,8 @@ void test_status_passthrough() {
 
     require(fixture.receive(fixture.peer, request.size()) == request, "Status requests must remain unchanged.");
 
-    const string json = R"({ "version": {"name":"test", "protocol":772}, "players":{"max":20,"online":1}, "description":{"text":"Original server description"} })";
+    const string json =
+        R"({ "version": {"name":"test", "protocol":772}, "players":{"max":20,"online":1}, "description":{"text":"Original server description"} })";
     auto payload = encode_varint(static_cast<std::int32_t>(json.size()));
     for (char character : json) {
         payload.push_back(static_cast<byte>(character));
@@ -277,7 +279,8 @@ void test_raw_relay_bidirectional() {
     });
     const auto snapshot = fixture.server.session_snapshots().front();
 
-    require(snapshot.protocol == 999 && !snapshot.inspecting && !snapshot.ready, "An unsupported relay protocol must remain connected without inspection or injection.");
+    require(snapshot.protocol == 999 && !snapshot.inspecting && !snapshot.ready,
+        "An unsupported relay protocol must remain connected without inspection or injection.");
 }
 
 void test_encrypted_stream_and_interception() {
@@ -297,12 +300,14 @@ void test_encrypted_stream_and_interception() {
     write(fixture.client, buffer(client_data.data() + 1, client_data.size() - 1));
     fixture.expect_upstream(opaque);
     const auto history = fixture.server.history_snapshot(1, {});
-    const auto slot =
-        std::find_if(history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x34 && entry.context.direction == C2S; });
-    const auto difficulty =
-        std::find_if(history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x0a && entry.context.direction == S2C; });
-    require(slot != history.entries.end() && slot->packet.payload == vector<byte>{byte{0}, byte{5}}, "History must retain original client bytes before interception.");
-    require(difficulty != history.entries.end() && difficulty->packet.payload == vector<byte>{byte{1}, byte{1}}, "History must retain original server bytes before interception.");
+    const auto slot = std::find_if(
+        history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x34 && entry.context.direction == C2S; });
+    const auto difficulty = std::find_if(
+        history.entries.begin(), history.entries.end(), [](const auto& entry) { return entry.packet.identifier == 0x0a && entry.context.direction == S2C; });
+    require(slot != history.entries.end() && slot->packet.payload == vector<byte>{byte{0}, byte{5}},
+        "History must retain original client bytes before interception.");
+    require(difficulty != history.entries.end() && difficulty->packet.payload == vector<byte>{byte{1}, byte{1}},
+        "History must retain original server bytes before interception.");
 
     const auto created = fixture.server.create_draft(1, *slot);
 
@@ -325,7 +330,8 @@ void test_encrypted_stream_and_interception() {
     const auto drafts = fixture.server.draft_snapshot(1);
 
     require(drafts.drafts.front().original_payload == vector<byte>{byte{0}, byte{5}}, "Draft edits and sends must preserve the captured original.");
-    require(drafts.sends.size() == 1 && drafts.sends.front().sequence == *sent && drafts.sends.front().written == true, "A socket write must update only its matching draft send.");
+    require(drafts.sends.size() == 1 && drafts.sends.front().sequence == *sent && drafts.sends.front().written == true,
+        "A socket write must update only its matching draft send.");
 
     fixture.server.interception_command(1, {InterceptionAction::Arm, C2S, 0x34, 0, 30000});
     const auto follower = framed({0x7fff, {byte{92}}}, COMPRESSION);
@@ -333,7 +339,8 @@ void test_encrypted_stream_and_interception() {
     fixture.until([&] { return fixture.server.interception_snapshot(1).frames == 2; });
     const auto held = fixture.server.interception_snapshot(1);
 
-    require(held.held && held.held->packet.payload == vector<byte>{byte{0}, byte{7}}, "Interception must select the original outgoing packet and retain its followers.");
+    require(held.held && held.held->packet.payload == vector<byte>{byte{0}, byte{7}},
+        "Interception must select the original outgoing packet and retain its followers.");
     require(!fixture.server.script_send(1, {0x34, {byte{0}, byte{8}}}, C2S), "Injection must stay blocked in a held direction.");
     require(!fixture.server.send_draft(1, *created), "Draft sends must also stay blocked in a held direction.");
 
@@ -436,7 +443,8 @@ void test_relay_inspection_failure_preserves_traffic() {
     const auto premature_acknowledgement = framed({3, {}});
     write(fixture.client, buffer(premature_acknowledgement));
 
-    require(fixture.receive(fixture.peer, premature_acknowledgement.size()) == premature_acknowledgement, "Relay mode must preserve the packet that caused inspection to stop.");
+    require(fixture.receive(fixture.peer, premature_acknowledgement.size()) == premature_acknowledgement,
+        "Relay mode must preserve the packet that caused inspection to stop.");
     require(!fixture.server.session_snapshots().front().inspecting, "A relay validation failure must disable inspection.");
 
     const vector<byte> opaque_data(100, byte{0xff});
@@ -458,8 +466,10 @@ void test_oversized_lengths_follow_failure_policy() {
         if (mode == ProxyMode::Relay) {
             write(fixture.client, buffer(malformed));
 
-            require(fixture.receive(fixture.peer, malformed.size()) == malformed, "Relay inspection must forward the oversized length prefix and every original trailing byte.");
-            require(!fixture.server.session_snapshots().front().inspecting, "Oversized relay frames must stop inspection without retaining their frame buffer.");
+            require(fixture.receive(fixture.peer, malformed.size()) == malformed,
+                "Relay inspection must forward the oversized length prefix and every original trailing byte.");
+            require(
+                !fixture.server.session_snapshots().front().inspecting, "Oversized relay frames must stop inspection without retaining their frame buffer.");
 
             const vector<byte> following{byte{0}, byte{0xff}, byte{0x80}, byte{1}};
             write(fixture.client, buffer(following));
@@ -542,7 +552,8 @@ void test_shutdown_with_pending_writes() {
     fixture.context.restart();
     fixture.context.run();
 
-    require(receipts.size() == sequences.size() && fixture.server.session_snapshots().empty(), "Late write completions must not duplicate receipts or restore a closed session.");
+    require(receipts.size() == sequences.size() && fixture.server.session_snapshots().empty(),
+        "Late write completions must not duplicate receipts or restore a closed session.");
 }
 
 void test_script_replacement_callback_binding() {

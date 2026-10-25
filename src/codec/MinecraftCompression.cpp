@@ -1,7 +1,7 @@
 #include "codec/MinecraftCompression.hpp"
 
-#include "codec/VarInt.hpp"
 #include "codec/MinecraftFrame.hpp"
+#include "codec/VarInt.hpp"
 
 #include <zlib.h>
 
@@ -56,10 +56,7 @@ expected<vector<byte>, MinecraftCompressionError> decompress_packet(span<const b
 
     const int inflate_result = inflate(&stream, Z_FINISH);
 
-    const bool valid_result =
-        inflate_result == Z_STREAM_END &&
-        stream.total_out == expected_uncompressed_size &&
-        stream.avail_in == 0;
+    const bool valid_result = inflate_result == Z_STREAM_END && stream.total_out == expected_uncompressed_size && stream.avail_in == 0;
 
     inflateEnd(&stream);
 

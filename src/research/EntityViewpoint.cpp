@@ -1,5 +1,5 @@
-#include "research/EntityTracker.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -24,8 +24,8 @@ const PacketField* field(const std::vector<PacketField>& fields, std::string_vie
 }
 
 std::optional<double> angle(const PacketField* value, const std::vector<std::byte>& payload) {
-    if (!value || !value->encoding || value->encoding->kind != "f32" || value->length != 4
-        || value->offset > payload.size() || payload.size() - value->offset < 4) {
+    if (!value || !value->encoding || value->encoding->kind != "f32" || value->length != 4 || value->offset > payload.size() ||
+        payload.size() - value->offset < 4) {
         return {};
     }
     std::uint32_t bits = 0;
@@ -41,8 +41,8 @@ ViewpointEvidence evidence(const PlayPacketEvent& event, std::string_view name) 
 }
 
 TargetEntity target_entity(const EntityRecord& entity) {
-    return {entity.id, entity.generation, entity.world, entity.type_name.value_or(""),
-        entity.position_issue.empty() ? entity.position : std::nullopt, entity.pose};
+    return {
+        entity.id, entity.generation, entity.world, entity.type_name.value_or(""), entity.position_issue.empty() ? entity.position : std::nullopt, entity.pose};
 }
 
 }
@@ -55,8 +55,8 @@ void EntityTracker::invalidate_viewpoint(std::string_view name) {
         orientation.riding = true;
         orientation.riding_unknown = true;
     }
-    if (name == "position" || name == "position_look" || name == "look" || name == "flying" || name == "teleport_confirm"
-        || name == "camera" || name == "set_passengers" || name == "player_input" || name == "entity_action") {
+    if (name == "position" || name == "position_look" || name == "look" || name == "flying" || name == "teleport_confirm" || name == "camera" ||
+        name == "set_passengers" || name == "player_input" || name == "entity_action") {
         orientation.issue = "Player viewpoint continuity lost after an unreadable observation";
         orientation.yaw.reset();
         orientation.pitch.reset();
@@ -66,8 +66,8 @@ void EntityTracker::invalidate_viewpoint(std::string_view name) {
 }
 
 void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_view name, const StructuredPacket& packet) {
-    if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id
-        || event.original.context.protocol_version < 769 || event.original.context.protocol_version > 772 || !local_id) {
+    if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id ||
+        event.original.context.protocol_version < 769 || event.original.context.protocol_version > 772 || !local_id) {
         return;
     }
     const auto* player = find_current(*local_id);
@@ -83,9 +83,8 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
     if (!client && name == "set_passengers" && id && id->integer) {
         const auto* passengers = field(packet.fields, "passengers");
         if (passengers) {
-            const bool present = std::any_of(passengers->children.begin(), passengers->children.end(), [&](const auto& item) {
-                return item.name.starts_with('[') && item.integer == local_id;
-            });
+            const bool present = std::any_of(passengers->children.begin(), passengers->children.end(),
+                [&](const auto& item) { return item.name.starts_with('[') && item.integer == local_id; });
             if (present) {
                 orientation.vehicle = static_cast<std::int32_t>(*id->integer);
                 orientation.riding_unknown = false;
@@ -130,7 +129,8 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
     if (correction) {
         orientation.correction_sequence = event.sequence;
         const auto* teleport = field(packet.fields, "teleportId");
-        orientation.pending_teleport = teleport && teleport->integer ? std::optional<std::int32_t>(static_cast<std::int32_t>(*teleport->integer)) : std::nullopt;
+        orientation.pending_teleport =
+            teleport && teleport->integer ? std::optional<std::int32_t>(static_cast<std::int32_t>(*teleport->integer)) : std::nullopt;
         orientation.needs_position = true;
         orientation.needs_angles = true;
         orientation.issue = "Server position correction: waiting for teleport confirmation and fresh client position/look";
@@ -179,12 +179,13 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
 }
 
 void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent& event, std::string_view name, const StructuredPacket& packet) {
-    if (entity.local_player || entity.state != EntityState::Spawned || event.original.context.direction != PacketDirection::ServerToClient
-        || entity.protocol < 769 || entity.protocol > 772) {
+    if (entity.local_player || entity.state != EntityState::Spawned || event.original.context.direction != PacketDirection::ServerToClient ||
+        entity.protocol < 769 || entity.protocol > 772) {
         return;
     }
     const bool head = name == "entity_head_rotation";
-    const bool body = name == "spawn_entity" || name == "entity_look" || name == "entity_move_look" || name == "entity_teleport" || name == "sync_entity_position";
+    const bool body =
+        name == "spawn_entity" || name == "entity_look" || name == "entity_move_look" || name == "entity_teleport" || name == "sync_entity_position";
     if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id) {
         if (head || body || name == "rel_entity_move") {
             entity.rotation.pitch.reset();
@@ -238,8 +239,9 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
 }
 
 void EntityTracker::invalidate_rotation(const PlayPacketEvent& event, std::string_view name, const StructuredPacket* packet) {
-    if (event.original.context.direction != PacketDirection::ServerToClient
-        || (name != "entity_look" && name != "entity_move_look" && name != "entity_head_rotation" && name != "entity_teleport" && name != "sync_entity_position")) {
+    if (event.original.context.direction != PacketDirection::ServerToClient ||
+        (name != "entity_look" && name != "entity_move_look" && name != "entity_head_rotation" && name != "entity_teleport" &&
+            name != "sync_entity_position")) {
         return;
     }
     const auto* id = packet ? field(packet->fields, "entityId") : nullptr;

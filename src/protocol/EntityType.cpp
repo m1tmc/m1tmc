@@ -1,6 +1,7 @@
 #include "protocol/EntityType.hpp"
-#include "protocol/ProtocolVersion.hpp"
+
 #include "EntityTypeData.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 

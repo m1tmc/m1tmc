@@ -1,6 +1,6 @@
-#include "research/EntityTracker.hpp"
 #include "protocol/EntityType.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <bit>
 #include <cmath>
@@ -16,9 +16,9 @@ using std::int32_t;
 using std::isfinite;
 using std::move;
 using std::numeric_limits;
+using std::optional;
 using std::ostringstream;
 using std::pair;
-using std::optional;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -55,7 +55,8 @@ optional<int32_t> integer(const PacketField* value) {
 }
 
 optional<double> number(const PacketField* value, const vector<byte>& payload) {
-    if (!value || !value->encoding || value->encoding->kind != "f32" || value->length != 4 || value->offset > payload.size() || payload.size() - value->offset < 4) {
+    if (!value || !value->encoding || value->encoding->kind != "f32" || value->length != 4 || value->offset > payload.size() ||
+        payload.size() - value->offset < 4) {
         return {};
     }
     uint32_t bits = 0;

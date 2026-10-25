@@ -4,12 +4,12 @@
 
 namespace {
 
+using m1tmc::WorldBlockPosition;
+using m1tmc::WorldBlockRegion;
+using m1tmc::WorldPickPhase;
 using m1tmc::test::require;
 using m1tmc::test::region_pick::Service;
 using m1tmc::test::world::block_action;
-using m1tmc::WorldPickPhase;
-using m1tmc::WorldBlockPosition;
-using m1tmc::WorldBlockRegion;
 
 void check_interactions(int protocol) {
     Service service;
@@ -25,15 +25,15 @@ void check_interactions(int protocol) {
     service.send(block_action(protocol, "block_place", 0, {100, 90, 100}));
     service.wait_observations(7);
     const auto result = service.pick();
-    require(result.binding.request == request && result.phase == WorldPickPhase::Observed && result.corners[0] && result.corners[1]
-        && result.corners[0]->position == WorldBlockPosition{-17, 90, -1} && result.corners[1]->position == WorldBlockPosition{-33, -10, 16},
+    require(result.binding.request == request && result.phase == WorldPickPhase::Observed && result.corners[0] && result.corners[1] &&
+            result.corners[0]->position == WorldBlockPosition{-17, 90, -1} && result.corners[1]->position == WorldBlockPosition{-33, -10, 16},
         "Two native decoded block attempts must fill exactly two retained corners without a GUI poll, while entities, dig cancellation and duplicate bursts are ignored.");
-    require(result.corners[0]->interaction->sequence > before && result.corners[1]->interaction->sequence > result.corners[0]->interaction->sequence
-        && result.corners[0]->interaction->session == service.session->snapshot(2).identity
-        && result.corners[1]->interaction->kind == "dig_start", "Both corners must retain exact ordered connection-bound packet evidence.");
+    require(result.corners[0]->interaction->sequence > before && result.corners[1]->interaction->sequence > result.corners[0]->interaction->sequence &&
+            result.corners[0]->interaction->session == service.session->snapshot(2).identity && result.corners[1]->interaction->kind == "dig_start",
+        "Both corners must retain exact ordered connection-bound packet evidence.");
     const auto bounds = WorldBlockRegion::from_corners(result.corners[0]->position, result.corners[1]->position);
-    require(bounds.minimum == WorldBlockPosition{-33, -10, -1} && bounds.maximum == WorldBlockPosition{-17, 90, 16}
-        && bounds.volume() == 17u * 101u * 18u, "Negative coordinates, elevations and chunk boundaries must retain inclusive region semantics.");
+    require(bounds.minimum == WorldBlockPosition{-33, -10, -1} && bounds.maximum == WorldBlockPosition{-17, 90, 16} && bounds.volume() == 17u * 101u * 18u,
+        "Negative coordinates, elevations and chunk boundaries must retain inclusive region semantics.");
     const auto summary = m1tmc::summarize_world_region(service.terrain(), bounds);
     require(summary.known == 0 && summary.air == 0, "Missing region terrain must remain unknown rather than known air.");
 }
@@ -45,20 +45,23 @@ void check_cancellation_and_identical() {
     service.cancel(request);
     service.send(block_action(772, "block_place", 0, {0, 70, 0}));
     service.wait_observations(1);
-    require(!service.pick().corners[0] && service.pick().phase == WorldPickPhase::Cancelled, "Cancellation before the first corner must ignore later observations.");
+    require(!service.pick().corners[0] && service.pick().phase == WorldPickPhase::Cancelled,
+        "Cancellation before the first corner must ignore later observations.");
     request = service.arm_region();
     service.send(block_action(772, "block_place", 0, {0, 70, 0}));
     service.wait_corner();
     service.cancel(request);
     service.send(block_action(772, "block_place", 0, {1, 80, 1}));
     service.wait_observations(3);
-    require(!service.pick().corners[0] && service.pick().phase == WorldPickPhase::Cancelled, "Cancellation after one corner must clear pending coordinates without completing a region.");
+    require(!service.pick().corners[0] && service.pick().phase == WorldPickPhase::Cancelled,
+        "Cancellation after one corner must clear pending coordinates without completing a region.");
     request = service.arm_region();
     service.send(block_action(772, "block_place", 0, {0, 70, 0}));
     service.wait_corner();
     service.send(block_action(772, "block_dig", 0, {0, 70, 0}, 0));
     service.wait_observations(5);
-    require(service.pick().phase == WorldPickPhase::Waiting && !service.pick().corners[1], "Rapid same-block forms must not turn one gesture into a complete region.");
+    require(service.pick().phase == WorldPickPhase::Waiting && !service.pick().corners[1],
+        "Rapid same-block forms must not turn one gesture into a complete region.");
     for (int repeat = 0; repeat < 3; ++repeat) {
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         service.send(block_action(772, "block_place", 0, {0, 70, 0}));
@@ -69,8 +72,8 @@ void check_cancellation_and_identical() {
     std::this_thread::sleep_for(std::chrono::milliseconds(260));
     service.send(block_action(772, "block_place", 0, {0, 70, 0}));
     const auto result = service.wait_pick();
-    require(result.corners[0]->position == result.corners[1]->position
-        && WorldBlockRegion::from_corners(result.corners[0]->position, result.corners[1]->position).volume() == 1,
+    require(result.corners[0]->position == result.corners[1]->position &&
+            WorldBlockRegion::from_corners(result.corners[0]->position, result.corners[1]->position).volume() == 1,
         "A deliberate repeated corner after duplicate suppression must produce a one-block cuboid.");
 }
 
@@ -87,11 +90,11 @@ void check_look_and_mixed() {
     auto failed = looked;
     failed.selectable = false;
     failed.message = "Unavailable terrain";
-    require(!service.capture(request, failed, 1) && service.pick().corners[0]->position == WorldBlockPosition{253, 131, 80}
-        && !service.pick().corners[1], "A failed second raycast must preserve the first corner.");
+    require(!service.capture(request, failed, 1) && service.pick().corners[0]->position == WorldBlockPosition{253, 131, 80} && !service.pick().corners[1],
+        "A failed second raycast must preserve the first corner.");
     require(!service.capture(request, looked, 0) && !service.pick().corners[1], "A calculation for an earlier corner stage must not fill the next stage.");
-    require(service.capture(request, looked, 1) && service.pick().phase == WorldPickPhase::Observed
-        && !service.pick().corners[0]->interaction && !service.pick().corners[1]->interaction,
+    require(service.capture(request, looked, 1) && service.pick().phase == WorldPickPhase::Observed && !service.pick().corners[0]->interaction &&
+            !service.pick().corners[1]->interaction,
         "Two explicit Look target captures may select identical distant corners and retain calculation provenance.");
     auto mixed = service.arm_region();
     require(service.capture(mixed, looked, 0).has_value(), "Mixed capture must accept a looked-at first corner.");
@@ -121,8 +124,9 @@ void check_unloaded_corner() {
     service.wait_world(service.session->snapshot(2).observation_sequence);
     service.send(block_action(772, "block_place", 0, {-32, 80, 96}));
     const auto result = service.wait_pick();
-    require(result.corners[0]->position == first.corners[0]->position && result.corners[1]->position == WorldBlockPosition{-32, 80, 96}
-        && !service.terrain()->block(-48, 60, 80), "Unloading the first corner's chunk must preserve its coordinates without claiming its current state is known.");
+    require(result.corners[0]->position == first.corners[0]->position && result.corners[1]->position == WorldBlockPosition{-32, 80, 96} &&
+            !service.terrain()->block(-48, 60, 80),
+        "Unloading the first corner's chunk must preserve its coordinates without claiming its current state is known.");
 }
 
 void check_lifecycle() {

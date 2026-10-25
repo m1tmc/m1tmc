@@ -24,9 +24,7 @@ using std::chrono::milliseconds;
 struct ManualClock {
     std::atomic<std::int64_t> elapsed{0};
 
-    auto now() const {
-        return std::chrono::steady_clock::time_point(milliseconds(elapsed.load()));
-    }
+    auto now() const { return std::chrono::steady_clock::time_point(milliseconds(elapsed.load())); }
 };
 
 auto finish(std::future<JavaScriptRuntime::Result> future) {
@@ -138,7 +136,8 @@ void test_observe_extract_and_competing_waits() {
     PlayPacketEventSource first;
     PlayPacketEventSource other;
     dispatch(runtime, packet(first));
-    require(messages(runtime) == std::vector<string>{"observed:5"}, "An event callback must extract existing decoded fields and suspend without blocking delivery.");
+    require(messages(runtime) == std::vector<string>{"observed:5"},
+        "An event callback must extract existing decoded fields and suspend without blocking delivery.");
     dispatch(runtime, packet(other, 6));
     auto injected = packet(first, 6);
     injected.origin = m1tmc::PlayPacketOrigin::Injected;
@@ -153,7 +152,8 @@ void test_observe_extract_and_competing_waits() {
     const auto matching = packet(first, 6);
     const auto sequence = std::to_string(matching.sequence);
     dispatch(runtime, matching);
-    require(messages(runtime) == std::vector<string>{"matched:" + sequence + ':' + sequence}, "Competing waits must independently resolve from the same immutable original observation.");
+    require(messages(runtime) == std::vector<string>{"matched:" + sequence + ':' + sequence},
+        "Competing waits must independently resolve from the same immutable original observation.");
     require(runtime.snapshot().pending_timers == 0, "Matching waits must clear their timeout timers.");
 }
 
@@ -193,7 +193,8 @@ void test_subscription_order_and_removal() {
     )JS");
     PlayPacketEventSource source;
     dispatch(runtime, packet(source));
-    require(messages(runtime) == std::vector<string>{"first"}, "Removing a later listener during dispatch must take effect immediately; additions wait for another packet.");
+    require(messages(runtime) == std::vector<string>{"first"},
+        "Removing a later listener during dispatch must take effect immediately; additions wait for another packet.");
     dispatch(runtime, packet(source));
     require(messages(runtime) == std::vector<string>{"first", "new"}, "Old unsubscribe handles must not remove replacement listeners.");
 }
@@ -224,10 +225,12 @@ void test_session_and_generation_invalidation() {
         require(messages(runtime) == std::vector<string>{"wait:SessionInvalidatedError", "delay:SessionInvalidatedError"},
             "Ordered session closure or generation changes must invalidate waits, scoped delays and subscriptions.");
         dispatch(runtime, packet(source));
-        require(messages(runtime) == std::vector<string>{"stale:SessionInvalidatedError"}, "A late old packet or retained scope must not revive an invalid session binding.");
+        require(messages(runtime) == std::vector<string>{"stale:SessionInvalidatedError"},
+            "A late old packet or retained scope must not revive an invalid session binding.");
         clock.elapsed = 50;
         settle(runtime);
-        require(messages(runtime) == std::vector<string>{"runtime timer"}, "Unscoped timers belong to the proxy runtime, independently of individual sessions.");
+        require(
+            messages(runtime) == std::vector<string>{"runtime timer"}, "Unscoped timers belong to the proxy runtime, independently of individual sessions.");
     }
 }
 
@@ -247,19 +250,20 @@ void test_loss_and_lifecycle_overflow() {
         std::promise<void> release;
         auto released = release.get_future().share();
         bool blocked = false;
-        PlayPacketEventDispatcher dispatcher([&](const auto&) {
-            if (!blocked) {
-                blocked = true;
-                entered.set_value();
-                released.wait();
-            }
-        }, 1, 1024 * 1024, {}, [](const PlayPacketSessionEvent&) { return false; }, runtime.loss_sink());
+        PlayPacketEventDispatcher dispatcher(
+            [&](const auto&) {
+                if (!blocked) {
+                    blocked = true;
+                    entered.set_value();
+                    released.wait();
+                }
+            },
+            1, 1024 * 1024, {}, [](const PlayPacketSessionEvent&) { return false; }, runtime.loss_sink());
         require(dispatcher.publish(packet(source)), "The controlled output worker must accept its blocking fixture.");
         require(entered_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "The output worker must enter before saturation is tested.");
         require(dispatcher.publish(packet(source)), "One event must fill the controlled output queue.");
-        const bool accepted = lifecycle
-            ? dispatcher.publish_session({source.identity(), {772, ProtocolState::Play, PacketDirection::ClientToServer}, 1, true})
-            : dispatcher.publish(packet(source));
+        const bool accepted = lifecycle ? dispatcher.publish_session({source.identity(), {772, ProtocolState::Play, PacketDirection::ClientToServer}, 1, true})
+                                        : dispatcher.publish(packet(source));
         release.set_value();
         dispatcher.close();
         require(!accepted, "A full output queue must expose loss instead of silently accepting an observation.");
@@ -271,7 +275,8 @@ void test_loss_and_lifecycle_overflow() {
                 "Lifecycle loss must produce an explicit terminal diagnostic.");
         } else {
             settle(runtime);
-            require(messages(runtime) == std::vector<string>{"EventLossError"}, "Output loss must reject a pending wait even if no later packet reaches JavaScript.");
+            require(messages(runtime) == std::vector<string>{"EventLossError"},
+                "Output loss must reject a pending wait even if no later packet reaches JavaScript.");
         }
     }
 }
@@ -323,10 +328,12 @@ void test_lifecycle_bypasses_slow_output() {
     auto entering = entered.get_future();
     std::promise<void> release;
     auto released = release.get_future().share();
-    PlayPacketEventDispatcher dispatcher([&](const auto&) {
-        entered.set_value();
-        released.wait();
-    }, {}, runtime.session_sink(), runtime.loss_sink());
+    PlayPacketEventDispatcher dispatcher(
+        [&](const auto&) {
+            entered.set_value();
+            released.wait();
+        },
+        {}, runtime.session_sink(), runtime.loss_sink());
     require(dispatcher.publish(packet(source)), "The output worker must accept the controlled slow sink.");
     require(entering.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "The controlled output sink must enter.");
     const bool accepted = dispatcher.publish_session({source.identity(), {772, ProtocolState::Play, PacketDirection::ClientToServer}, 1, true});
@@ -369,7 +376,8 @@ void test_wait_limits_raw_loss_and_invalid_contexts() {
                 changed.original.context.state = ProtocolState::Configuration;
             }
             dispatch(runtime, std::move(changed));
-            require(messages(runtime) == std::vector<string>{"SessionInvalidatedError"}, "A changed protocol or state must invalidate the bound wait rather than match it.");
+            require(messages(runtime) == std::vector<string>{"SessionInvalidatedError"},
+                "A changed protocol or state must invalidate the bound wait rather than match it.");
         }
     }
 
@@ -421,7 +429,8 @@ void test_timer_budget_and_pending_teardown() {
             require(runtime.snapshot().stopped && runtime.snapshot().pending_timers == 0 && messages(runtime).empty(),
                 "Shutdown must discard pending promises and callbacks without executing user cleanup after cancellation.");
         }
-        require(!old_packet(packet(source)) && !old_session({source.identity(), {}, 1, true}), "Retained endpoints must not reach destroyed runtimes or later generations.");
+        require(!old_packet(packet(source)) && !old_session({source.identity(), {}, 1, true}),
+            "Retained endpoints must not reach destroyed runtimes or later generations.");
         old_loss(true);
     }
 }

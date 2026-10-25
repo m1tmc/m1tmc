@@ -1,8 +1,7 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
 #include "control/ProxyConnection.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>

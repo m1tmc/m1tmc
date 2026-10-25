@@ -1,6 +1,4 @@
 #include "WorldFixtureSupport.hpp"
-#include "research/WorldTracker.hpp"
-#include "research/WorldGeometry.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
@@ -9,25 +7,27 @@
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "research/WorldGeometry.hpp"
+#include "research/WorldTracker.hpp"
 
 #include <chrono>
-#include <iostream>
 #include <future>
-#include <thread>
+#include <iostream>
 #include <limits>
+#include <thread>
 
 namespace {
 
-using m1tmc::test::require;
-using m1tmc::test::world::event;
-using m1tmc::test::world::fixture;
-using m1tmc::test::world::payload;
-using m1tmc::test::world::registry;
-using m1tmc::test::world::fixed;
-using m1tmc::test::world::integer;
-using m1tmc::test::world::text;
 using m1tmc::WorldChunkStatus;
 using m1tmc::WorldTracker;
+using m1tmc::test::require;
+using m1tmc::test::world::event;
+using m1tmc::test::world::fixed;
+using m1tmc::test::world::fixture;
+using m1tmc::test::world::integer;
+using m1tmc::test::world::payload;
+using m1tmc::test::world::registry;
+using m1tmc::test::world::text;
 using std::byte;
 using std::int32_t;
 using std::uint64_t;
@@ -100,8 +100,8 @@ void check_publication_storage() {
     const auto initial = tracker.snapshot("world-connection");
     tracker.record(m1tmc::test::world::block_action(772, "block_place", 4, {-48, 64, 80}));
     const auto action = tracker.snapshot("world-connection");
-    require(action->revision > initial->revision && action->observation_sequence == 4
-        && &action->chunks.values() == &initial->chunks.values() && action->bytes == initial->bytes,
+    require(action->revision > initial->revision && action->observation_sequence == 4 && &action->chunks.values() == &initial->chunks.values() &&
+            action->bytes == initial->bytes,
         "Client observations must publish current provenance without rebuilding unchanged chunk storage.");
     tracker.record(event(772, "block_change", 5, update(-48, 64, 80, *initial->block(-48, 64, 80) == 0 ? 1 : 0)));
     const auto changed = tracker.snapshot("world-connection");
@@ -135,13 +135,13 @@ void check_client_block_actions(int protocol) {
     const auto bytes = input.original.payload;
     tracker.record(input);
     const auto interaction = observations.back();
-    require(interaction.action && interaction.action->kind == "interact" && interaction.action->position == m1tmc::WorldBlockPosition{-48, 64, 80}
-        && interaction.action->details.at("hand") == 1 && interaction.action->details.at("face") == 1
-        && interaction.action->details.at("hitLocation") == nlohmann::json::array({0.25, 0.5, 0.75})
-        && interaction.action->details.at("insideBlock") == false && interaction.action->details.at("worldBorderHit") == true,
+    require(interaction.action && interaction.action->kind == "interact" && interaction.action->position == m1tmc::WorldBlockPosition{-48, 64, 80} &&
+            interaction.action->details.at("hand") == 1 && interaction.action->details.at("face") == 1 &&
+            interaction.action->details.at("hitLocation") == nlohmann::json::array({0.25, 0.5, 0.75}) &&
+            interaction.action->details.at("insideBlock") == false && interaction.action->details.at("worldBorderHit") == true,
         "The registered decoder must provide the actual targeted position, hand, face, hit and flag values.");
-    require(interaction.changes.empty() && input.original.payload == bytes && tracker.snapshot("world-connection")->chunks.empty()
-        && m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), interaction, {}),
+    require(interaction.changes.empty() && input.original.payload == bytes && tracker.snapshot("world-connection")->chunks.empty() &&
+            m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), interaction, {}),
         "A client attempt must preserve input bytes and require only an observed world, without inventing terrain or a state change.");
     std::uint64_t sequence = 3;
     for (int status = 0; status <= 6; ++status) {
@@ -202,8 +202,8 @@ void check_block_observations(int protocol) {
         require(observations.back().changes.size() == (previous == state ? 0 : 1), "Placement and removal must emit only actual observed transitions.");
         if (previous != state) {
             const auto& change = observations.back().changes.front();
-            require(change.previous == previous && change.current == state && change.position == m1tmc::WorldBlockPosition{-48, 64, 80}
-                && m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), observations.back(), change),
+            require(change.previous == previous && change.current == state && change.position == m1tmc::WorldBlockPosition{-48, 64, 80} &&
+                    m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), observations.back(), change),
                 "Owned transitions must retain exact states, signed coordinates and a current chunk lifetime.");
         }
     }
@@ -220,8 +220,8 @@ void check_block_observations(int protocol) {
     }
     tracker.record(event(protocol, "multi_block_change", 20, section));
     const auto batch = observations.back();
-    require(batch.changes.size() == 3 && batch.changes[0].previous == 0 && batch.changes[0].current == 1
-        && batch.changes[1].previous == 1 && batch.changes[1].current == 2 && batch.changes[2].current == 0,
+    require(batch.changes.size() == 3 && batch.changes[0].previous == 0 && batch.changes[0].current == 1 && batch.changes[1].previous == 1 &&
+            batch.changes[1].current == 2 && batch.changes[2].current == 0,
         "Multiple changes to one coordinate must survive snapshot coalescing, even when the final state is unchanged.");
     const auto retained = batch.changes.front();
     unload(tracker, protocol, -3, 5);
@@ -250,17 +250,20 @@ void check_full_column(int protocol) {
     const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
     const auto decoded = m1tmc::decode_chunk_packet(raw, dimensions->front(), layout);
     require(decoded.has_value(), decoded ? "" : decoded.error());
-    require(decoded->x == -3 && decoded->z == 5 && decoded->blocks.size() == 24 * 4096, "Full columns must preserve signed coordinates and every vertical section.");
+    require(decoded->x == -3 && decoded->z == 5 && decoded->blocks.size() == 24 * 4096,
+        "Full columns must preserve signed coordinates and every vertical section.");
     const auto non_air = std::count_if(decoded->blocks.begin(), decoded->blocks.end(), [&](auto state) { return !m1tmc::world_air(state, layout); });
     require(non_air == source.at("non_air").get<int>(), "Single, indirect, direct and air palettes must match the independently generated fixture.");
     for (const auto& sample : source.at("samples")) {
         const int x = sample[0];
         const int y = sample[1];
         const int z = sample[2];
-        require(decoded->blocks[(y + 64) * 256 + z * 16 + x] == sample[3].get<int>(), "Block order must be Y/Z/X, including non-spanning packed-word boundaries.");
+        require(
+            decoded->blocks[(y + 64) * 256 + z * 16 + x] == sample[3].get<int>(), "Block order must be Y/Z/X, including non-spanning packed-word boundaries.");
     }
     for (const auto size : {std::size_t{0}, std::size_t{7}, raw.size() / 2, raw.size() - 1}) {
-        require(!m1tmc::decode_chunk_packet(std::span(raw).first(size), dimensions->front(), layout), "Truncated section, NBT and light data must be rejected atomically.");
+        require(!m1tmc::decode_chunk_packet(std::span(raw).first(size), dimensions->front(), layout),
+            "Truncated section, NBT and light data must be rejected atomically.");
     }
     auto extra = raw;
     extra.push_back(byte{0});
@@ -269,7 +272,8 @@ void check_full_column(int protocol) {
     require(section_reader.read_span(8).has_value(), "Chunk coordinates must be present.");
     if (layout.nbt_heightmaps) {
         const auto heightmaps = m1tmc::decode_nbt_structure(section_reader.remaining(), {16384, 32, 4096, 2 * 1024 * 1024});
-        require(heightmaps.status == m1tmc::StructuredDecodeStatus::Complete && section_reader.read_span(heightmaps.consumed).has_value(), "Fixture heightmap prefix must decode.");
+        require(heightmaps.status == m1tmc::StructuredDecodeStatus::Complete && section_reader.read_span(heightmaps.consumed).has_value(),
+            "Fixture heightmap prefix must decode.");
     } else {
         const auto count = section_reader.read_varint();
         require(count.has_value(), "Typed heightmap count must decode.");
@@ -319,22 +323,26 @@ void check_full_column(int protocol) {
     require(framed.has_value(), "Compressed terrain packet must frame normally.");
     m1tmc::MinecraftFrameDecoder frames;
     for (std::size_t offset = 0; offset < framed->size(); offset += 71) {
-        require(frames.append(std::span(*framed).subspan(offset, std::min(std::size_t{71}, framed->size() - offset))).has_value(), "Fragmented transport bytes must remain valid.");
+        require(frames.append(std::span(*framed).subspan(offset, std::min(std::size_t{71}, framed->size() - offset))).has_value(),
+            "Fragmented transport bytes must remain valid.");
     }
     const auto frame = frames.next_frame();
     require(frame && *frame, "A complete fragmented packet frame must be available.");
     const auto unpacked = m1tmc::decode_compressed_packet((**frame).packet_data, 256);
     require(unpacked && *unpacked == *encoded, "Forwarded compressed packet bytes must remain unchanged.");
     const auto packet = m1tmc::decode_minecraft_packet(*unpacked);
-    require(packet && packet->identifier == observed.original.identifier && packet->payload == raw, "Packet identity and owned payload must survive normal transport decoding.");
+    require(packet && packet->identifier == observed.original.identifier && packet->payload == raw,
+        "Packet identity and owned payload must survive normal transport decoding.");
     observed.original.payload = packet->payload;
     require(dispatcher.publish(observed), "Actual framed chunk observations must reach the existing dispatcher.");
     dispatcher.close();
     require(tracker.snapshot("world-connection")->pending_meshes == 1, "Mesh work must be deferred out of packet-record processing.");
     tracker.poll();
     auto snapshot = tracker.snapshot("world-connection");
-    require(snapshot && snapshot->protocol_generation == 5 && snapshot->dimension.available && snapshot->world_name == "minecraft:overworld", "Reconstruction must bind the observed connection and world.");
-    require(snapshot->chunks.size() == 1 && snapshot->chunks.front()->blocks == decoded->blocks && !snapshot->chunks.front()->mesh->faces.empty(), "Published immutable chunks must contain real decoded blocks and bounded visible faces.");
+    require(snapshot && snapshot->protocol_generation == 5 && snapshot->dimension.available && snapshot->world_name == "minecraft:overworld",
+        "Reconstruction must bind the observed connection and world.");
+    require(snapshot->chunks.size() == 1 && snapshot->chunks.front()->blocks == decoded->blocks && !snapshot->chunks.front()->mesh->faces.empty(),
+        "Published immutable chunks must contain real decoded blocks and bounded visible faces.");
     require(snapshot->chunks.front()->mesh->faces.size() <= 32768, "Dense terrain must respect its face budget.");
     const auto retained = snapshot;
     require(snapshot->chunk(-3, 5)->loaded_sequence == 3, "A decoded column must retain its actual load observation identity.");
@@ -359,22 +367,27 @@ void check_full_column(int protocol) {
     fixed(unload, static_cast<uint64_t>(-3), 4);
     tracker.record(event(protocol, "unload_chunk", 7, unload));
     snapshot = tracker.snapshot("world-connection");
-    require(snapshot->chunk(-3, 5)->status == WorldChunkStatus::Unloaded && !snapshot->block(-44, -44, 88), "Unloaded chunks must remain distinct from known air and unobserved chunks.");
+    require(snapshot->chunk(-3, 5)->status == WorldChunkStatus::Unloaded && !snapshot->block(-44, -44, 88),
+        "Unloaded chunks must remain distinct from known air and unobserved chunks.");
     require(!snapshot->chunk(200, 200), "Unobserved space must have no fabricated chunk record.");
     tracker.record(event(protocol, "block_change", 8, update(-44, -44, 88, 1)));
     require(tracker.snapshot("world-connection")->ignored_updates == 1, "Updates to missing chunks must not create fictitious complete sections.");
     tracker.record(event(protocol, "map_chunk", 9, raw));
-    require(tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 9, "Reloading an unloaded coordinate must create a distinct load identity even between GUI snapshots.");
+    require(tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 9,
+        "Reloading an unloaded coordinate must create a distinct load identity even between GUI snapshots.");
     tracker.record(event(protocol, "map_chunk", 10, raw));
-    require(tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 9, "A full replacement of a still-loaded chunk must retain its load identity.");
+    require(
+        tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 9, "A full replacement of a still-loaded chunk must retain its load identity.");
     auto broken = raw;
     broken.resize(raw.size() / 2);
     tracker.record(event(protocol, "map_chunk", 11, broken));
     snapshot = tracker.snapshot("world-connection");
-    require(snapshot->chunk(-3, 5)->status == WorldChunkStatus::Unavailable && !snapshot->block(-44, -44, 88), "Malformed replacement chunks must invalidate the old evidence rather than preserve stale blocks.");
+    require(snapshot->chunk(-3, 5)->status == WorldChunkStatus::Unavailable && !snapshot->block(-44, -44, 88),
+        "Malformed replacement chunks must invalidate the old evidence rather than preserve stale blocks.");
     tracker.record(event(protocol, "respawn", 12, respawn(source, 1, "minecraft:the_nether")));
     snapshot = tracker.snapshot("world-connection");
-    require(snapshot->dimension.min_y == 0 && snapshot->dimension.height == 256 && snapshot->chunks.empty(), "Dimension transitions must discard old terrain and use the new registry bounds.");
+    require(snapshot->dimension.min_y == 0 && snapshot->dimension.height == 256 && snapshot->chunks.empty(),
+        "Dimension transitions must discard old terrain and use the new registry bounds.");
     seed(tracker, source, "new-connection");
     require(tracker.snapshot("new-connection")->chunks.empty(), "A reconnect must not inherit another connection's chunks.");
     tracker.record_loss();
@@ -444,8 +457,8 @@ void check_chunk_boundaries() {
             "A shared-edge edit must preserve both old meshes until their replacements are ready.");
         finish_meshes(tracker);
         const auto opened = tracker.snapshot("world-connection");
-        require(opened->chunk(-3, 5)->mesh->faces.size() == left_mesh->faces.size() + 5
-            && opened->chunk(-2, 5)->mesh->faces.size() == right_mesh->faces.size() + 1,
+        require(
+            opened->chunk(-3, 5)->mesh->faces.size() == left_mesh->faces.size() + 5 && opened->chunk(-2, 5)->mesh->faces.size() == right_mesh->faces.size() + 1,
             "Removing a boundary block must expose the exact faces on both sides of the chunk edge.");
         tracker.record(event(protocol, "block_change", 6, update(-33, 0, 88, 1)));
         finish_meshes(tracker);
@@ -476,8 +489,8 @@ void check_chunk_boundaries() {
         pressured.record(event(protocol, "map_chunk", 5, empty));
         finish_meshes(pressured);
         const auto recovered = pressured.snapshot("world-connection");
-        require(recovered->deferred_meshes == 0 && recovered->chunk(-3, 5)->mesh->faces.empty() && recovered->chunk(0, 5)->mesh
-            && recovered->mesh_bytes <= limits.mesh_bytes,
+        require(recovered->deferred_meshes == 0 && recovered->chunk(-3, 5)->mesh->faces.empty() && recovered->chunk(0, 5)->mesh &&
+                recovered->mesh_bytes <= limits.mesh_bytes,
             "Freed mesh storage must resume unrelated deferred work without moving the player, rebuilding blocked meshes repeatedly, or inventing air.");
     }
 }
@@ -510,21 +523,25 @@ void check_large_view_coverage() {
         meshed += chunk->mesh != nullptr;
         faces += chunk->mesh ? chunk->mesh->faces.size() : 0;
     }
-    std::cout << "33x33 full-column protocol fixture: " << retained << "/1089 retained, " << meshed << " meshed, " << faces
-        << " faces, " << view->bytes << " block bytes, " << view->mesh_bytes << " mesh bytes; decode "
-        << std::chrono::duration_cast<std::chrono::milliseconds>(decoded - started).count() << " ms, mesh "
-        << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - decoded).count()
-        << " ms, maximum poll " << maximum_poll << " ms (CPU only)\n";
-    require(retained == 1089 && meshed == 1089 && view->loaded_chunks == 1089 && view->pending_meshes == 0 && view->deferred_meshes == 0
-        && view->evicted == 0 && view->not_retained == 0, "Every successfully decoded loaded column beyond the old count limit must eventually be retained and meshed.");
-    require(view->bytes <= 1024 * 1024 * 1024 && view->mesh_bytes <= 256 * 1024 * 1024, "Large views must remain within explicit data and actual geometry budgets.");
+    std::cout << "33x33 full-column protocol fixture: " << retained << "/1089 retained, " << meshed << " meshed, " << faces << " faces, " << view->bytes
+              << " block bytes, " << view->mesh_bytes << " mesh bytes; decode "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(decoded - started).count() << " ms, mesh "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - decoded).count() << " ms, maximum poll "
+              << maximum_poll << " ms (CPU only)\n";
+    require(retained == 1089 && meshed == 1089 && view->loaded_chunks == 1089 && view->pending_meshes == 0 && view->deferred_meshes == 0 &&
+            view->evicted == 0 && view->not_retained == 0,
+        "Every successfully decoded loaded column beyond the old count limit must eventually be retained and meshed.");
+    require(view->bytes <= 1024 * 1024 * 1024 && view->mesh_bytes <= 256 * 1024 * 1024,
+        "Large views must remain within explicit data and actual geometry budgets.");
     const auto untouched = view->chunk(-16, -16);
     center(tracker, 772, 16, 16);
     tracker.poll();
-    require(tracker.snapshot("world-connection")->chunk(-16, -16) == untouched, "Camera/player priority changes must not erase distant loaded state or reconstruct valid meshes.");
+    require(tracker.snapshot("world-connection")->chunk(-16, -16) == untouched,
+        "Camera/player priority changes must not erase distant loaded state or reconstruct valid meshes.");
     unload(tracker, 772, 16, 16);
     auto current = tracker.snapshot("world-connection");
-    require(current->loaded_chunks == 1088 && current->retained_chunks == 1088 && !current->block(256, 64, 256), "Only an authoritative unload removes an observed loaded column.");
+    require(current->loaded_chunks == 1088 && current->retained_chunks == 1088 && !current->block(256, 64, 256),
+        "Only an authoritative unload removes an observed loaded column.");
     tracker.record(event(772, "respawn", 5000, respawn(source, 1, "minecraft:the_nether")));
     current = tracker.snapshot("world-connection");
     require(current->chunks.empty() && current->loaded_chunks == 0, "Dimension changes must invalidate the entire large view atomically.");
@@ -549,8 +566,7 @@ void check_mesh_progress() {
     for (int x = 0; x < 8; ++x) {
         require(view->chunk(x, 0)->mesh != nullptr, "Continuous nearby changes must not starve older distant mesh jobs.");
     }
-    require(tracker.snapshot("second-world")->chunk(-3, 5)->mesh != nullptr,
-        "An active connection's mesh work must not starve another retained connection.");
+    require(tracker.snapshot("second-world")->chunk(-3, 5)->mesh != nullptr, "An active connection's mesh work must not starve another retained connection.");
 }
 
 void check_movement_retention(int protocol) {
@@ -582,7 +598,8 @@ void check_movement_retention(int protocol) {
         const auto snapshot = tracker.snapshot("world-connection");
         for (const auto& coordinate : loaded) {
             const auto chunk = snapshot->chunk(coordinate.first, coordinate.second);
-            require(chunk && chunk->status == WorldChunkStatus::Decoded, "Every column in the observed 17 by 17 view must remain retained during movement and return visits.");
+            require(chunk && chunk->status == WorldChunkStatus::Decoded,
+                "Every column in the observed 17 by 17 view must remain retained during movement and return visits.");
         }
         require(snapshot->evicted == 0 && snapshot->not_retained == 0, "A normal 289-column server view must not thrash when block or mesh data grows.");
         require(snapshot->bytes <= 1024 * 1024 * 1024 && snapshot->mesh_bytes <= 256 * 1024 * 1024 && snapshot->chunks.size() <= 289 + 128,
@@ -598,7 +615,8 @@ void check_movement_retention(int protocol) {
     require(snapshot->decoded_chunks == 289 + 24 * 17 && snapshot->server_unloads == 24 * 17,
         "Decoded chunk packets, server unloads and actual local evictions must be separate counters.");
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-    std::cout << "Protocol " << protocol << ": 697 full-column fixtures, 24 chunk-boundary crossings, zero local evictions in " << elapsed << " ms (CPU only)\n";
+    std::cout << "Protocol " << protocol << ": 697 full-column fixtures, 24 chunk-boundary crossings, zero local evictions in " << elapsed
+              << " ms (CPU only)\n";
 }
 
 void check_mesh_updates_and_pressure() {
@@ -650,18 +668,20 @@ void check_mesh_updates_and_pressure() {
             bounded.poll();
         }
         auto snapshot = bounded.snapshot("world-connection");
-        require(snapshot->retained_chunks == 9 && snapshot->resource_limited_chunks == 8 && snapshot->chunk(-4, 0) && snapshot->chunk(4, 0), "Local pressure must retain the nearest columns rather than arrival order.");
+        require(snapshot->retained_chunks == 9 && snapshot->resource_limited_chunks == 8 && snapshot->chunk(-4, 0) && snapshot->chunk(4, 0),
+            "Local pressure must retain the nearest columns rather than arrival order.");
         require(snapshot->mesh_bytes <= limits.mesh_bytes && snapshot->mesh_rebuilds >= 2 && snapshot->deferred_meshes == 7 && snapshot->pending_meshes == 0,
             "Mesh pressure must defer distant geometry without repeated reconstruction or block eviction.");
         const auto settled_builds = snapshot->mesh_rebuilds;
         for (int poll = 0; poll < 12; ++poll) {
             bounded.poll();
         }
-        require(bounded.snapshot("world-connection")->mesh_rebuilds == settled_builds, "Memory-limited meshes must not be rebuilt repeatedly while conditions stay unchanged.");
+        require(bounded.snapshot("world-connection")->mesh_rebuilds == settled_builds,
+            "Memory-limited meshes must not be rebuilt repeatedly while conditions stay unchanged.");
         const auto visible_mesh = snapshot->chunk(0, 0)->mesh;
         bounded.record(event(protocol, "block_change", 90, update(4, -44, 8, 9)));
-        require(bounded.snapshot("world-connection")->chunk(0, 0)->mesh == visible_mesh,
-            "Even at the geometry limit a pending block edit must keep its old mesh.");
+        require(
+            bounded.snapshot("world-connection")->chunk(0, 0)->mesh == visible_mesh, "Even at the geometry limit a pending block edit must keep its old mesh.");
         bounded.poll();
         snapshot = bounded.snapshot("world-connection");
         require(snapshot->chunk(0, 0)->mesh && snapshot->chunk(0, 0)->mesh != visible_mesh && snapshot->mesh_evictions == 0,
@@ -694,7 +714,8 @@ void check_mesh_updates_and_pressure() {
         }
         finish_meshes(byte_bounded);
         snapshot = byte_bounded.snapshot("world-connection");
-        require(snapshot->retained_chunks == 3 && snapshot->resource_limited_chunks == 14 && snapshot->bytes <= 768 * 1024 && snapshot->chunk(-1, 0) && snapshot->chunk(0, 0) && snapshot->chunk(1, 0),
+        require(snapshot->retained_chunks == 3 && snapshot->resource_limited_chunks == 14 && snapshot->bytes <= 768 * 1024 && snapshot->chunk(-1, 0) &&
+                snapshot->chunk(0, 0) && snapshot->chunk(1, 0),
             "The byte budget must retain nearby raw columns independently of geometry allocation.");
         const auto builds = snapshot->mesh_rebuilds;
         for (int repeat = 0; repeat < 16; ++repeat) {
@@ -751,8 +772,8 @@ void check_known_packs_and_bounds() {
         unrecognized.record(event(protocol, "login", 2, payload(source, "login")));
         unrecognized.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
         const auto unidentified = unrecognized.snapshot("world-connection");
-        require(unidentified->dimension.available && unidentified->release == "1.21.unknown" && !unidentified->chunks.empty()
-            && !m1tmc::builtin_block_states()->states(protocol, unidentified->release),
+        require(unidentified->dimension.available && unidentified->release == "1.21.unknown" && !unidentified->chunks.empty() &&
+                !m1tmc::builtin_block_states()->states(protocol, unidentified->release),
             "An unrecognized observed release must retain numeric terrain without borrowing protocol-only names.");
         unrecognized.record(event(protocol, "start_configuration", 4, {}));
         require(unrecognized.snapshot("world-connection")->release.empty() && unrecognized.snapshot("world-connection")->chunks.empty(),
@@ -776,10 +797,11 @@ void check_known_packs_and_bounds() {
         }
         finish_meshes(bounded);
         const auto snapshot = bounded.snapshot("world-connection");
-        require(snapshot->retained_chunks == 2 && snapshot->resource_limited_chunks == 3 && snapshot->bytes <= 1024 * 1024 && snapshot->evicted == 3, "Retention must obey both chunk and byte limits.");
-        require(std::any_of(snapshot->chunks.begin(), snapshot->chunks.end(), [](const auto& chunk) {
-            return chunk->mesh && chunk->mesh->limited && chunk->mesh->faces.size() <= 128;
-        }), "Geometry truncation must be explicit while full block data remains accessible.");
+        require(snapshot->retained_chunks == 2 && snapshot->resource_limited_chunks == 3 && snapshot->bytes <= 1024 * 1024 && snapshot->evicted == 3,
+            "Retention must obey both chunk and byte limits.");
+        require(std::any_of(snapshot->chunks.begin(), snapshot->chunks.end(),
+                    [](const auto& chunk) { return chunk->mesh && chunk->mesh->limited && chunk->mesh->faces.size() <= 128; }),
+            "Geometry truncation must be explicit while full block data remains accessible.");
         seed(bounded, source, "next-connection");
         require(!bounded.snapshot("world-connection"), "Session retention must also remain bounded.");
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
@@ -794,7 +816,8 @@ void check_known_packs_and_bounds() {
         "Even a budget unable to retain metadata must terminate safely and explicitly report incomplete coverage counts.");
     WorldTracker unsupported;
     unsupported.record(event(775, "map_chunk", 1, {}));
-    require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos, "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
+    require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos,
+        "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
 }
 
 void check_regions() {
@@ -817,7 +840,8 @@ void check_regions() {
     source->chunks = {left, right};
     const WorldBlockRegion bounds{{-1, -64, -1}, {0, -63, 0}};
     auto summary = m1tmc::summarize_world_region(source, bounds);
-    require(bounds.volume() == 8 && bounds.dimensions() == std::array<std::uint64_t, 3>{2, 2, 2}, "Region dimensions must include both corners across zero and chunk boundaries.");
+    require(bounds.volume() == 8 && bounds.dimensions() == std::array<std::uint64_t, 3>{2, 2, 2},
+        "Region dimensions must include both corners across zero and chunk boundaries.");
     require(summary.known == 4 && summary.air == 2 && summary.states.at(1) == 1 && summary.states.at(9) == 1,
         "Regions must distinguish unobserved cells from known air and count exact observed states.");
     require(bounds.contains(-0.5, -63.5, -0.5) && !bounds.contains(1, -63.5, -0.5) && !bounds.contains(0, std::numeric_limits<double>::quiet_NaN(), 0),
@@ -826,13 +850,14 @@ void check_regions() {
     unloaded->status = WorldChunkStatus::Unloaded;
     source->chunks = {left, unloaded};
     summary = m1tmc::summarize_world_region(source, bounds);
-    require(summary.known == 2 && summary.air == 1 && !summary.states.contains(9), "Server unloads must remove current region contents rather than preserve stale types.");
+    require(summary.known == 2 && summary.air == 1 && !summary.states.contains(9),
+        "Server unloads must remove current region contents rather than preserve stale types.");
     const WorldBlockRegion huge{{-30000000, -64, -30000000}, {30000000, 319, 30000000}};
     const auto started = std::chrono::steady_clock::now();
     summary = m1tmc::summarize_world_region(source, huge);
     require(huge.volume() && summary.known == left->blocks.size(), "Large regions must scan retained observations only, without allocating their volume.");
     std::cout << "Large sparse region: " << *huge.volume() << " cells, " << summary.known << " observed, "
-        << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms\n";
+              << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms\n";
     const WorldBlockRegion overflow{{INT32_MIN, INT32_MIN, INT32_MIN}, {INT32_MAX, INT32_MAX, INT32_MAX}};
     require(!overflow.volume(), "Extreme region volumes must not overflow their counters.");
     std::stop_source stop;
@@ -850,9 +875,7 @@ void check_regions() {
         }
     }
     std::stop_source running;
-    auto pending = std::async(std::launch::async, [many, huge, token = running.get_token()] {
-        return m1tmc::summarize_world_region(many, huge, token);
-    });
+    auto pending = std::async(std::launch::async, [many, huge, token = running.get_token()] { return m1tmc::summarize_world_region(many, huge, token); });
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     running.request_stop();
     require(pending.get().cancelled, "Stopping an active large region scan must discard partial state counts.");
@@ -864,8 +887,8 @@ void check_regions() {
     source->chunks = {solid};
     query.state = 1;
     const auto matches = m1tmc::search_world_blocks(source, {}, query);
-    require(matches.chunks[0]->count == 98304 && matches.chunks[0]->positions.size() == 256
-        && matches.chunks[0]->bounds == WorldBlockRegion{{-16, -64, -16}, {-1, 319, -1}},
+    require(matches.chunks[0]->count == 98304 && matches.chunks[0]->positions.size() == 256 &&
+            matches.chunks[0]->bounds == WorldBlockRegion{{-16, -64, -16}, {-1, 319, -1}},
         "Full match bounds must cover every selected match, including those beyond the display limit.");
     int lowest_sample = 320;
     int highest_sample = -65;
@@ -911,9 +934,8 @@ void check_live_block_search(int protocol) {
     require(result.chunks.size() == 1 && result.chunks[0]->count == 1 && result.scanned == 0,
         "Server unloads must remove matches while reusing unchanged observed columns.");
     const auto* states = mapping->states(protocol);
-    const auto door = std::find_if(states->begin(), states->end(), [](const auto& state) {
-        return state.name == "minecraft:oak_door" && state.properties.at("open") == "true";
-    });
+    const auto door = std::find_if(
+        states->begin(), states->end(), [](const auto& state) { return state.name == "minecraft:oak_door" && state.properties.at("open") == "true"; });
     require(door != states->end(), "Every supported release must contain verified door properties.");
     tracker.record(event(protocol, "block_change", 10001, update(-28, 80, 88, static_cast<int>(door - states->begin()))));
     query.name = "minecraft:oak_door";
@@ -933,32 +955,34 @@ void check_block_identification_and_search() {
     using m1tmc::WorldSnapshot;
     const auto bundled = m1tmc::builtin_block_states();
     require(bundled && bundled == m1tmc::builtin_block_states(), "The verified catalog must be available offline and shared without repeated expansion.");
-    require(bundled->states(769)->size() == 27866 && bundled->states(770)->size() == 27914
-        && bundled->states(771)->size() == 27946 && bundled->states(772)->size() == 27946,
+    require(bundled->states(769)->size() == 27866 && bundled->states(770)->size() == 27914 && bundled->states(771)->size() == 27946 &&
+            bundled->states(772)->size() == 27946,
         "Bundled mappings must cover every state of all verified terrain protocols.");
-    require(bundled->find(769, 4329)->name == "minecraft:diamond_ore" && bundled->find(772, 4338)->name == "minecraft:diamond_ore"
-        && bundled->find(769, 3009)->name == "minecraft:chest" && bundled->find(772, 3018)->name == "minecraft:chest", "Block names must resolve using actual per-version IDs.");
-    require(bundled->find(769, 4688)->name == "minecraft:oak_door" && bundled->find(769, 4688)->properties.at("open") == "false"
-        && bundled->find(772, 4697)->properties.at("open") == "false", "Actual door states must preserve named properties.");
+    require(bundled->find(769, 4329)->name == "minecraft:diamond_ore" && bundled->find(772, 4338)->name == "minecraft:diamond_ore" &&
+            bundled->find(769, 3009)->name == "minecraft:chest" && bundled->find(772, 3018)->name == "minecraft:chest",
+        "Block names must resolve using actual per-version IDs.");
+    require(bundled->find(769, 4688)->name == "minecraft:oak_door" && bundled->find(769, 4688)->properties.at("open") == "false" &&
+            bundled->find(772, 4697)->properties.at("open") == "false",
+        "Actual door states must preserve named properties.");
     require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(773, 4338) && !bundled->find(772, 65535),
         "Unsupported protocols and state IDs must never borrow another release's mapping.");
     auto reports = m1tmc::test::world::synthetic_block_reports();
     const auto decoded = m1tmc::decode_block_state_reports(reports.dump());
     require(decoded.has_value(), "Complete local synthetic reports must import without assuming release equivalence.");
     const auto mapping = std::make_shared<const BlockStateMapping>(*decoded);
-    require(mapping->find(769, 9)->name == "minecraft:diamond_ore" && mapping->find(772, 9)->name == "minecraft:oak_door"
-        && mapping->find(772, 9)->properties.at("open") == "false", "Equal numeric IDs must retain their exact protocol-specific names and properties.");
+    require(mapping->find(769, 9)->name == "minecraft:diamond_ore" && mapping->find(772, 9)->name == "minecraft:oak_door" &&
+            mapping->find(772, 9)->properties.at("open") == "false",
+        "Equal numeric IDs must retain their exact protocol-specific names and properties.");
     require(!mapping->find(773, 9) && !mapping->find(769, 65535), "Missing protocols and invalid state IDs must have no fallback.");
-    require(reports["releases"].size() > 3 && bundled->releases.size() == 5,
-        "The catalog must load additional releases without a fixed report count.");
+    require(reports["releases"].size() > 3 && bundled->releases.size() == 5, "The catalog must load additional releases without a fixed report count.");
     const auto shared = reports["releases"].back()["table"].get<std::size_t>();
     auto different = reports["tables"][shared];
     different[9][0] = "minecraft:different";
     reports["releases"].back()["table"] = reports["tables"].size();
     reports["tables"].push_back(std::move(different));
     auto divergent = m1tmc::decode_block_state_reports(reports.dump());
-    require(divergent && !divergent->find(772, 9) && divergent->find(772, 9, "1.21.7")->name == "minecraft:oak_door"
-        && divergent->find(772, 9, "1.21.8")->name == "minecraft:different",
+    require(divergent && !divergent->find(772, 9) && divergent->find(772, 9, "1.21.7")->name == "minecraft:oak_door" &&
+            divergent->find(772, 9, "1.21.8")->name == "minecraft:different",
         "Different mappings sharing a protocol require the exact observed release.");
     reports["releases"].erase(reports["releases"].size() - 1);
     const auto missing = m1tmc::decode_block_state_reports(reports.dump());
@@ -966,8 +990,7 @@ void check_block_identification_and_search() {
         "A missing release must not invalidate known mappings or borrow another release's table.");
     require(!bundled->find(772, 9, "1.21.99") && !bundled->find(769, 9, "1.21.8"),
         "An explicit unknown or incompatible release must never fall back to protocol-only lookup.");
-    require(bundled->states(771, "1.21.6") == bundled->states(772, "1.21.7")
-        && bundled->states(772, "1.21.7") == bundled->states(772, "1.21.8"),
+    require(bundled->states(771, "1.21.6") == bundled->states(772, "1.21.7") && bundled->states(772, "1.21.7") == bundled->states(772, "1.21.8"),
         "Verified equal release mappings must share a single immutable runtime table.");
     auto metadata_only = reports;
     metadata_only["releases"].push_back({{"release", "1.21.9"}, {"protocol", 773}, {"table", 0}});
@@ -988,7 +1011,8 @@ void check_block_identification_and_search() {
     require(!m1tmc::decode_block_state_reports(malformed.dump()), "Non-text state properties must fail without partial publication.");
     require(!m1tmc::decode_block_state_reports(std::string(32 * 1024 * 1024 + 1, ' ')), "Catalog input must obey its byte bound.");
     reports["tables"][0].erase(3);
-    require(!m1tmc::decode_block_state_reports(reports.dump()) && !m1tmc::decode_block_state_reports("{}"), "Incomplete or malformed tables must fail atomically.");
+    require(
+        !m1tmc::decode_block_state_reports(reports.dump()) && !m1tmc::decode_block_state_reports("{}"), "Incomplete or malformed tables must fail atomically.");
 
     auto snapshot = std::make_shared<WorldSnapshot>();
     snapshot->session = "observed-source";
@@ -1014,13 +1038,15 @@ void check_block_identification_and_search() {
     WorldBlockQuery query;
     query.name = "diamond_ore";
     auto result = m1tmc::search_world_blocks(snapshot, mapping, query);
-    require(result.chunks.size() == 2 && result.chunks[0]->count == 1 && result.chunks[1]->count == 2
-        && result.chunks[0]->positions.front() == m1tmc::WorldBlockPosition{-1, -64, -1}, "Name search must include underground blocks and negative chunk boundaries using actual observed arrays.");
+    require(result.chunks.size() == 2 && result.chunks[0]->count == 1 && result.chunks[1]->count == 2 &&
+            result.chunks[0]->positions.front() == m1tmc::WorldBlockPosition{-1, -64, -1},
+        "Name search must include underground blocks and negative chunk boundaries using actual observed arrays.");
     const auto cached = std::make_shared<const WorldBlockSearch>(result);
     auto unchanged = std::make_shared<WorldSnapshot>(*snapshot);
     unchanged->revision++;
     result = m1tmc::search_world_blocks(unchanged, mapping, query, cached);
-    require(result.scanned == 0 && result.chunks[0] == cached->chunks[0], "Mesh-only snapshots must reuse bounded per-chunk results without scanning block arrays.");
+    require(result.scanned == 0 && result.chunks[0] == cached->chunks[0],
+        "Mesh-only snapshots must reuse bounded per-chunk results without scanning block arrays.");
     auto changed = std::make_shared<WorldChunk>(*left);
     changed->blocks[255] = 1;
     changed->sequence++;
@@ -1030,16 +1056,19 @@ void check_block_identification_and_search() {
         unchanged->chunks = std::move(chunks);
     }
     result = m1tmc::search_world_blocks(unchanged, mapping, query, cached);
-    require(result.chunks[0]->count == 0 && result.scanned == changed->blocks.size() && result.chunks[1] == cached->chunks[1], "Updates must rescan only changed columns while retaining unchanged search results.");
+    require(result.chunks[0]->count == 0 && result.scanned == changed->blocks.size() && result.chunks[1] == cached->chunks[1],
+        "Updates must rescan only changed columns while retaining unchanged search results.");
     query = {};
     query.name = "door";
     query.properties = {{"open", "true"}};
     result = m1tmc::search_world_blocks(snapshot, mapping, query);
-    require(result.chunks[0]->count == 1 && result.chunks[0]->positions[0][1] == -63, "Property filters must use exact observed states rather than block names alone.");
+    require(result.chunks[0]->count == 1 && result.chunks[0]->positions[0][1] == -63,
+        "Property filters must use exact observed states rather than block names alone.");
     query = {};
     query.position = m1tmc::WorldBlockPosition{0, -64, -1};
     result = m1tmc::search_world_blocks(snapshot, {}, query);
-    require(result.scanned == 1 && result.chunks.size() == 1 && result.chunks[0]->count == 1, "Coordinate search must work without metadata and read just the observed coordinate.");
+    require(result.scanned == 1 && result.chunks.size() == 1 && result.chunks[0]->count == 1,
+        "Coordinate search must work without metadata and read just the observed coordinate.");
     query.position = m1tmc::WorldBlockPosition{16, -64, -1};
     require(m1tmc::search_world_blocks(snapshot, {}, query).chunks.empty(), "Unknown terrain must never be treated as matching air or blocks.");
     query = {};
@@ -1052,7 +1081,8 @@ void check_block_identification_and_search() {
     changed->blocks.assign(384 * 256, 1);
     unchanged->chunks = {changed};
     result = m1tmc::search_world_blocks(unchanged, mapping, query);
-    require(result.chunks[0]->count == 384 * 256 && result.chunks[0]->positions.size() == 256, "Counts must be complete while retained positions remain bounded.");
+    require(
+        result.chunks[0]->count == 384 * 256 && result.chunks[0]->positions.size() == 256, "Counts must be complete while retained positions remain bounded.");
     auto unloaded = std::make_shared<WorldChunk>(*changed);
     unloaded->status = WorldChunkStatus::Unloaded;
     unchanged->chunks = {unloaded};
@@ -1081,7 +1111,8 @@ void check_block_identification_and_search() {
     query.state = 1;
     std::stop_source cancellation;
     cancellation.request_stop();
-    require(m1tmc::search_world_blocks(snapshot, mapping, query, {}, cancellation.get_token()).cancelled, "Cancelled search must not publish a completed result.");
+    require(
+        m1tmc::search_world_blocks(snapshot, mapping, query, {}, cancellation.get_token()).cancelled, "Cancelled search must not publish a completed result.");
     m1tmc::WorldChunks::Storage chunks;
     for (int x = 0; x < 300; ++x) {
         auto chunk = std::make_shared<WorldChunk>(*changed);
@@ -1096,14 +1127,14 @@ void check_block_identification_and_search() {
         "Hundreds of columns must produce complete counts and bounded transient result storage.");
     std::cout << "Synthetic 300-column search: " << result.scanned << " states in " << elapsed << " ms\n";
     std::stop_source running;
-    auto pending = std::async(std::launch::async, [snapshot, query, token = running.get_token()] {
-        return m1tmc::search_world_blocks(snapshot, {}, query, {}, token);
-    });
+    auto pending =
+        std::async(std::launch::async, [snapshot, query, token = running.get_token()] { return m1tmc::search_world_blocks(snapshot, {}, query, {}, token); });
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     const auto stopped = std::chrono::steady_clock::now();
     running.request_stop();
     require(pending.get().cancelled, "Stopping a running large search must reject its partial result.");
-    std::cout << "Cancellation response: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopped).count() << " ms\n";
+    std::cout << "Cancellation response: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopped).count()
+              << " ms\n";
 }
 
 void check_chunk_snapshot_storage() {
@@ -1136,8 +1167,7 @@ void check_geometry_boundary() {
         "Geometry construction must retain source identity and respect its explicit face budget.");
     std::stop_source cancelled;
     cancelled.request_stop();
-    require(!m1tmc::build_world_mesh(chunk, {}, layout, 100, cancelled.get_token()),
-        "Cancelled geometry calculations must not publish a partial mesh.");
+    require(!m1tmc::build_world_mesh(chunk, {}, layout, 100, cancelled.get_token()), "Cancelled geometry calculations must not publish a partial mesh.");
     auto neighbor = chunk;
     neighbor.blocks.assign(256, 1);
     mesh = m1tmc::build_world_mesh(chunk, {&neighbor}, layout, 100);

@@ -20,17 +20,11 @@ struct PendingPacketWrite {
 
 class PacketWriteQueue {
 public:
-    bool empty() const {
-        return entries.empty();
-    }
+    bool empty() const { return entries.empty(); }
 
-    bool is_writing(const std::shared_ptr<PendingPacketWrite>& write) const {
-        return write_in_progress && !entries.empty() && entries.front() == write;
-    }
+    bool is_writing(const std::shared_ptr<PendingPacketWrite>& write) const { return write_in_progress && !entries.empty() && entries.front() == write; }
 
-    bool can_push(std::size_t size) const {
-        return entries.size() < MAXIMUM_QUEUED_WRITES && size <= MAXIMUM_QUEUED_BYTES - queued_bytes;
-    }
+    bool can_push(std::size_t size) const { return entries.size() < MAXIMUM_QUEUED_WRITES && size <= MAXIMUM_QUEUED_BYTES - queued_bytes; }
 
     bool push(std::shared_ptr<PendingPacketWrite> write) {
         if (!write || !can_push(write->data.size())) {

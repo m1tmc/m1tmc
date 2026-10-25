@@ -1,7 +1,24 @@
+from dataclasses import dataclass
 import gzip
 import json
 from pathlib import Path
 import struct
+
+
+@dataclass(frozen=True)
+class ProtocolLayout:
+    word_counts: bool
+    void_air: int
+    cave_air: int
+
+
+FORMATS = {
+    769: ProtocolLayout(True, 13971, 13972),
+    770: ProtocolLayout(False, 13981, 13982),
+    771: ProtocolLayout(False, 14013, 14014),
+    772: ProtocolLayout(False, 14013, 14014),
+}
+LIGHT_SECTION_COUNT = 26
 
 
 def varint(value):
@@ -20,30 +37,43 @@ def text(value):
 
 def named(kind, name, value):
     encoded = name.encode()
-    return bytes([kind]) + struct.pack('>H', len(encoded)) + encoded + value
+    return bytes([kind]) + struct.pack(">H", len(encoded)) + encoded + value
 
 
 def compound(fields):
-    return b'\x0a' + b''.join(fields) + b'\x00'
+    return b"\x0a" + b"".join(fields) + b"\x00"
 
 
 def nbt_string(value):
-    return struct.pack('>H', len(value)) + value.encode()
+    return struct.pack(">H", len(value)) + value.encode()
 
 
-def dimension(min_y, height, nether=False):
-    fields = [named(3, 'min_y', struct.pack('>i', min_y)), named(3, 'height', struct.pack('>i', height)),
-              named(3, 'logical_height', struct.pack('>i', 128 if nether else height)),
-              named(6, 'coordinate_scale', struct.pack('>d', 8.0 if nether else 1.0)),
-              named(5, 'ambient_light', struct.pack('>f', 0.1 if nether else 0.0))]
-    for key, value in {'has_skylight': not nether, 'has_ceiling': nether, 'ultrawarm': nether,
-                       'natural': not nether, 'bed_works': not nether, 'respawn_anchor_works': nether,
-                       'piglin_safe': nether, 'has_raids': not nether}.items():
+def dimension(minimum_y, height, nether=False):
+    fields = [
+        named(3, "min_y", struct.pack(">i", minimum_y)),
+        named(3, "height", struct.pack(">i", height)),
+        named(3, "logical_height", struct.pack(">i", 128 if nether else height)),
+        named(6, "coordinate_scale", struct.pack(">d", 8.0 if nether else 1.0)),
+        named(5, "ambient_light", struct.pack(">f", 0.1 if nether else 0.0)),
+    ]
+    flags = {
+        "has_skylight": not nether,
+        "has_ceiling": nether,
+        "ultrawarm": nether,
+        "natural": not nether,
+        "bed_works": not nether,
+        "respawn_anchor_works": nether,
+        "piglin_safe": nether,
+        "has_raids": not nether,
+    }
+    for key, value in flags.items():
         fields.append(named(1, key, bytes([value])))
-    fields.append(named(8, 'effects', nbt_string('minecraft:the_nether' if nether else 'minecraft:overworld')))
-    fields.append(named(8, 'infiniburn', nbt_string('#minecraft:infiniburn_nether' if nether else '#minecraft:infiniburn_overworld')))
-    fields.append(named(3, 'monster_spawn_block_light_limit', struct.pack('>i', 15 if nether else 0)))
-    fields.append(named(3, 'monster_spawn_light_level', struct.pack('>i', 7)))
+    effects = "minecraft:the_nether" if nether else "minecraft:overworld"
+    infiniburn = "#minecraft:infiniburn_nether" if nether else "#minecraft:infiniburn_overworld"
+    fields.append(named(8, "effects", nbt_string(effects)))
+    fields.append(named(8, "infiniburn", nbt_string(infiniburn)))
+    fields.append(named(3, "monster_spawn_block_light_limit", struct.pack(">i", 15 if nether else 0)))
+    fields.append(named(3, "monster_spawn_light_level", struct.pack(">i", 7)))
     return compound(fields)
 
 
@@ -52,31 +82,28 @@ def packed(values, bits):
     per_word = 64 // bits
     for offset in range(0, len(values), per_word):
         word = 0
-        for shift, value in enumerate(values[offset:offset + per_word]):
+        for shift, value in enumerate(values[offset : offset + per_word]):
             word |= value << (shift * bits)
-        output += struct.pack('>Q', word)
+        output += struct.pack(">Q", word)
     return bytes(output)
 
 
-def container(values, bits, palette, prefixed):
+def container(values, bits, palette, word_counts):
     output = bytes([bits])
     if bits == 0:
-        return output + varint(values[0]) + (b'\x00' if prefixed else b'')
+        return output + varint(values[0]) + (b"\x00" if word_counts else b"")
     if palette:
-        output += varint(len(palette)) + b''.join(varint(value) for value in palette)
+        output += varint(len(palette)) + b"".join(varint(value) for value in palette)
         lookup = {value: index for index, value in enumerate(palette)}
         indices = [lookup[value] for value in values]
     else:
         indices = values
     data = packed(indices, bits)
-    return output + (varint(len(data) // 8) if prefixed else b'') + data
-
-
-FORMATS = {769: (True, 13971, 13972), 770: (False, 13981, 13982), 771: (False, 14013, 14014), 772: (False, 14013, 14014)}
+    return output + (varint(len(data) // 8) if word_counts else b"") + data
 
 
 def sample(protocol, x, y, z):
-    air = FORMATS[protocol][2]
+    cave_air = FORMATS[protocol].cave_air
     if y < -48:
         return 1
     if y < -32:
@@ -86,66 +113,106 @@ def sample(protocol, x, y, z):
     if y < 0:
         return (x + z * 9 + y * 13) % 129
     if y < 16:
-        return [0, air, 12001 + (x * 71 + z * 29 + y * 17) % 6000][(x + z + y) % 3]
+        return [0, cave_air, 12001 + (x * 71 + z * 29 + y * 17) % 6000][(x + z + y) % 3]
     surface = 60 + (x // 4 + z // 3) % 8
     if y > surface:
         return 0
-    return 9 if y == surface else (10 if y > surface - 3 else 1)
+    if y == surface:
+        return 9
+    return 10 if y > surface - 3 else 1
 
 
-def make_fixture(protocol):
-    prefixed, void_air, cave_air = FORMATS[protocol]
+def chunk_packet(protocol):
+    layout = FORMATS[protocol]
     sections = bytearray()
     non_air = 0
-    heights = []
-    air_states = {0, void_air, cave_air}
+    air_states = {0, layout.void_air, layout.cave_air}
     for base in range(-64, 320, 16):
         values = [sample(protocol, x, y, z) for y in range(base, base + 16) for z in range(16) for x in range(16)]
         count = sum(value not in air_states for value in values)
         non_air += count
-        sections += struct.pack('>h', count)
+        sections += struct.pack(">h", count)
         palette = sorted(set(values))
         bits = 0 if len(palette) == 1 else max(4, (len(palette) - 1).bit_length())
         if base == 0:
             bits = 15
             palette = None
-        sections += container(values, bits, palette, prefixed)
-        biome_bits = 0 if base > 64 else (2 if base < 0 else 6)
+        sections += container(values, bits, palette, layout.word_counts)
+        if base > 64:
+            biome_bits = 0
+        else:
+            biome_bits = 2 if base < 0 else 6
         biomes = [1] * 64 if biome_bits == 0 else [index % (4 if biome_bits == 2 else 60) for index in range(64)]
-        sections += container(biomes, biome_bits, [0, 1, 2, 3] if biome_bits == 2 else None, prefixed)
-    for z in range(16):
-        for x in range(16):
-            heights.append(61 + (x // 4 + z // 3) % 8 + 64)
+        biome_palette = [0, 1, 2, 3] if biome_bits == 2 else None
+        sections += container(biomes, biome_bits, biome_palette, layout.word_counts)
+    heights = [61 + (x // 4 + z // 3) % 8 + 64 for z in range(16) for x in range(16)]
     height_data = packed(heights, 9)
-    if prefixed:
-        heightmap = compound([named(12, key, struct.pack('>i', len(height_data) // 8) + height_data)
-                              for key in ['MOTION_BLOCKING', 'WORLD_SURFACE']])
+    if layout.word_counts:
+        heightmap = compound([
+            named(12, key, struct.pack(">i", len(height_data) // 8) + height_data)
+            for key in ["MOTION_BLOCKING", "WORLD_SURFACE"]
+        ])
     else:
-        heightmap = varint(2) + b''.join(varint(kind) + varint(len(height_data) // 8) + height_data for kind in [1, 4])
-    block_entity = b'\x23' + struct.pack('>h', 63) + varint(1) + compound([
-        named(8, 'id', nbt_string('minecraft:chest')), named(9, 'Items', b'\x0a\x00\x00\x00\x00')])
-    mask = (1 << 26) - 1
-    light = varint(1) + struct.pack('>Q', mask) + b'\x00\x00' + varint(1) + struct.pack('>Q', mask)
-    light += varint(26) + b''.join(varint(2048) + bytes([255 if index > 6 else 0]) * 2048 for index in range(26)) + b'\x00'
-    chunk = struct.pack('>ii', -3, 5) + heightmap + varint(len(sections)) + sections + varint(1) + block_entity + light
-    registry = text('minecraft:dimension_type') + varint(3)
-    for name, data in [('minecraft:overworld', dimension(-64, 384)), ('minecraft:the_nether', dimension(0, 256, True)),
-                       ('minecraft:the_end', dimension(0, 256))]:
-        registry += text(name) + b'\x01' + data
-    spawn = varint(0) + text('minecraft:overworld') + struct.pack('>q', 123456789) + b'\x00\xff\x00\x00\x00' + varint(0) + varint(63)
-    login = struct.pack('>i', 42) + b'\x00' + varint(3)
-    login += b''.join(text(name) for name in ['minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'])
-    login += varint(20) + varint(10) + varint(10) + b'\x00\x01\x00' + spawn + b'\x00'
-    fixture = {'protocol': protocol, 'provenance': 'Independent full-column protocol fixture; generated, not live-captured',
-               'registry': registry.hex(), 'login': login.hex(), 'chunk': chunk.hex(), 'non_air': non_air,
-               'samples': [[x, y, z, sample(protocol, x, y, z)] for x, y, z in
-                           [(0, -64, 0), (15, -49, 15), (3, -44, 8), (13, -28, 1), (2, -7, 9),
-                            (11, 7, 5), (0, 60, 0), (15, 65, 15), (2, 100, 3), (15, 319, 15)]]}
-    encoded = json.dumps(fixture, separators=(',', ':')).encode()
-    output = Path(__file__).parent / f'{protocol}.json.gz'
+        heightmap = varint(2) + b"".join(varint(kind) + varint(len(height_data) // 8) + height_data for kind in [1, 4])
+    block_entity_data = compound([
+        named(8, "id", nbt_string("minecraft:chest")),
+        named(9, "Items", b"\x0a\x00\x00\x00\x00"),
+    ])
+    block_entity = b"\x23" + struct.pack(">h", 63) + varint(1) + block_entity_data
+    mask = (1 << LIGHT_SECTION_COUNT) - 1
+    light = varint(1) + struct.pack(">Q", mask) + b"\x00\x00" + varint(1) + struct.pack(">Q", mask)
+    sky_light = b"".join(varint(2048) + bytes([255 if index > 6 else 0]) * 2048 for index in range(LIGHT_SECTION_COUNT))
+    light += varint(LIGHT_SECTION_COUNT) + sky_light + b"\x00"
+    chunk = struct.pack(">ii", -3, 5) + heightmap + varint(len(sections)) + sections + varint(1) + block_entity + light
+    return chunk, non_air
+
+
+def registry_packet():
+    registry = text("minecraft:dimension_type") + varint(3)
+    dimensions = [
+        ("minecraft:overworld", dimension(-64, 384)),
+        ("minecraft:the_nether", dimension(0, 256, True)),
+        ("minecraft:the_end", dimension(0, 256)),
+    ]
+    for name, data in dimensions:
+        registry += text(name) + b"\x01" + data
+    return registry
+
+
+def login_packet():
+    worlds = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
+    spawn = varint(0) + text("minecraft:overworld") + struct.pack(">q", 123456789) + b"\x00\xff\x00\x00\x00" + varint(0) + varint(63)
+    login = struct.pack(">i", 42) + b"\x00" + varint(len(worlds))
+    login += b"".join(text(name) for name in worlds)
+    login += varint(20) + varint(10) + varint(10) + b"\x00\x01\x00" + spawn + b"\x00"
+    return login
+
+
+def make_fixture(protocol):
+    chunk, non_air = chunk_packet(protocol)
+    positions = [
+        (0, -64, 0), (15, -49, 15), (3, -44, 8), (13, -28, 1), (2, -7, 9),
+        (11, 7, 5), (0, 60, 0), (15, 65, 15), (2, 100, 3), (15, 319, 15),
+    ]
+    fixture = {
+        "protocol": protocol,
+        "provenance": "Independent full-column protocol fixture; generated, not live-captured",
+        "registry": registry_packet().hex(),
+        "login": login_packet().hex(),
+        "chunk": chunk.hex(),
+        "non_air": non_air,
+        "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions],
+    }
+    encoded = json.dumps(fixture, separators=(",", ":")).encode()
+    output = Path(__file__).parent / f"{protocol}.json.gz"
     output.write_bytes(gzip.compress(encoded, mtime=0))
     print(protocol, len(chunk), len(encoded), output.stat().st_size)
 
 
-for protocol in FORMATS:
-    make_fixture(protocol)
+def main():
+    for protocol in FORMATS:
+        make_fixture(protocol)
+
+
+if __name__ == "__main__":
+    main()

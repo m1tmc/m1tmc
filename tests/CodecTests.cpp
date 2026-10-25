@@ -14,24 +14,24 @@
 
 namespace {
 
-using m1tmc::test::require;
-using m1tmc::MinecraftFrameDecoder;
-using m1tmc::MinecraftFrameDecodeError;
-using m1tmc::MinecraftFrameEncodeError;
+using m1tmc::decode_varint;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::encode_varint;
 using m1tmc::MAXIMUM_FRAME_BUFFER_BYTES;
 using m1tmc::MAXIMUM_MINECRAFT_PACKET_BYTES;
 using m1tmc::MINECRAFT_READ_BUFFER_BYTES;
+using m1tmc::MinecraftFrameDecodeError;
+using m1tmc::MinecraftFrameDecoder;
+using m1tmc::MinecraftFrameEncodeError;
 using m1tmc::VarIntError;
-using m1tmc::decode_varint;
-using m1tmc::encode_varint;
-using m1tmc::encode_minecraft_frame;
+using m1tmc::test::require;
 using std::array;
 using std::byte;
 using std::int32_t;
 using std::numeric_limits;
-using std::string;
 using std::size_t;
 using std::span;
+using std::string;
 using std::vector;
 
 void test_single_byte_varint() {
@@ -119,10 +119,7 @@ void test_varint_encoding() {
 void test_signed_varint_boundaries() {
     const vector<int32_t> values{numeric_limits<int32_t>::min(), -1, 0, 127, 128, numeric_limits<int32_t>::max()};
     const vector<vector<byte>> encoded_values{{byte{0x80}, byte{0x80}, byte{0x80}, byte{0x80}, byte{0x08}},
-        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}},
-        {byte{0x00}},
-        {byte{0x7f}},
-        {byte{0x80}, byte{0x01}},
+        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}}, {byte{0x00}}, {byte{0x7f}}, {byte{0x80}, byte{0x01}},
         {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x07}}};
 
     for (size_t index = 0; index < values.size(); ++index) {
@@ -224,7 +221,8 @@ void test_frame_resource_limits() {
 
     const auto empty = encode_minecraft_frame({});
 
-    require(!empty && empty.error() == MinecraftFrameEncodeError::InvalidPacketLength, "The encoder must reject zero-length frames that the decoder cannot accept.");
+    require(!empty && empty.error() == MinecraftFrameEncodeError::InvalidPacketLength,
+        "The encoder must reject zero-length frames that the decoder cannot accept.");
 
     const vector<byte> oversized_packet(MAXIMUM_MINECRAFT_PACKET_BYTES + 1, byte{0});
     const auto too_large = encode_minecraft_frame(oversized_packet);
@@ -281,7 +279,8 @@ void test_coalesced_cursor_and_compaction() {
     const auto completed = decoder.next_frame();
     const auto following = decoder.next_frame();
 
-    require(completed && completed->has_value() && (**completed).packet_data == vector<byte>{byte{10}, byte{11}, byte{12}}, "Compaction must preserve every partial-frame byte.");
+    require(completed && completed->has_value() && (**completed).packet_data == vector<byte>{byte{10}, byte{11}, byte{12}},
+        "Compaction must preserve every partial-frame byte.");
     require(following && following->has_value() && (**following).packet_data == vector<byte>{byte{13}} && decoder.take_buffered_data().empty(),
         "The following frame must be decoded once and leave no stale data.");
 }

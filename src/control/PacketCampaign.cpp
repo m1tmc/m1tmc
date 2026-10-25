@@ -1,6 +1,7 @@
 #include "control/PacketCampaign.hpp"
 
 #include <boost/asio/steady_timer.hpp>
+
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -28,9 +29,9 @@ using std::string_view;
 using std::uint64_t;
 using std::unexpected;
 using std::weak_ptr;
-using std::chrono::milliseconds;
-using std::chrono::microseconds;
 using std::chrono::duration_cast;
+using std::chrono::microseconds;
+using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 using std::chrono::system_clock;
 
@@ -84,8 +85,8 @@ expected<PacketCampaignOptions, string> parse_packet_campaign_options(string_vie
         const auto parsed = from_chars(value.data(), value.data() + value.size(), number);
         return parsed.ec == errc{} && parsed.ptr == value.data() + value.size();
     };
-    if (!read_unsigned(first, options.first_case) || !read_unsigned(last, options.last_case) || !read_unsigned(delay, options.delay_ms)
-        || (!response.empty() && !read_unsigned(response, options.response_ms))) {
+    if (!read_unsigned(first, options.first_case) || !read_unsigned(last, options.last_case) || !read_unsigned(delay, options.delay_ms) ||
+        (!response.empty() && !read_unsigned(response, options.response_ms))) {
         return unexpected("Campaign settings must be unsigned decimal integers.");
     }
     const auto valid = validate_packet_campaign_options(options);
@@ -97,25 +98,38 @@ expected<PacketCampaignOptions, string> parse_packet_campaign_options(string_vie
 
 string_view packet_campaign_status_name(PacketCampaignStatus status) {
     switch (status) {
-        case PacketCampaignStatus::Idle: return "idle";
-        case PacketCampaignStatus::Running: return "running";
-        case PacketCampaignStatus::Stopping: return "stopping";
-        case PacketCampaignStatus::Completed: return "completed";
-        case PacketCampaignStatus::Stopped: return "stopped";
-        case PacketCampaignStatus::Failed: return "failed";
+        case PacketCampaignStatus::Idle:
+            return "idle";
+        case PacketCampaignStatus::Running:
+            return "running";
+        case PacketCampaignStatus::Stopping:
+            return "stopping";
+        case PacketCampaignStatus::Completed:
+            return "completed";
+        case PacketCampaignStatus::Stopped:
+            return "stopped";
+        case PacketCampaignStatus::Failed:
+            return "failed";
     }
     return "failed";
 }
 
 string_view packet_campaign_case_status_name(PacketCampaignCaseStatus status) {
     switch (status) {
-        case PacketCampaignCaseStatus::Pending: return "pending";
-        case PacketCampaignCaseStatus::Queued: return "queued";
-        case PacketCampaignCaseStatus::Written: return "written";
-        case PacketCampaignCaseStatus::Skipped: return "skipped";
-        case PacketCampaignCaseStatus::Failed: return "failed";
-        case PacketCampaignCaseStatus::Cancelled: return "cancelled";
-        case PacketCampaignCaseStatus::Unconfirmed: return "unconfirmed";
+        case PacketCampaignCaseStatus::Pending:
+            return "pending";
+        case PacketCampaignCaseStatus::Queued:
+            return "queued";
+        case PacketCampaignCaseStatus::Written:
+            return "written";
+        case PacketCampaignCaseStatus::Skipped:
+            return "skipped";
+        case PacketCampaignCaseStatus::Failed:
+            return "failed";
+        case PacketCampaignCaseStatus::Cancelled:
+            return "cancelled";
+        case PacketCampaignCaseStatus::Unconfirmed:
+            return "unconfirmed";
     }
     return "failed";
 }
@@ -196,9 +210,8 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
 
     void schedule_next_case() {
         ++next_case;
-        const bool remaining = any_of(record.cases.begin(), record.cases.end(), [](const PacketCampaignCase& candidate) {
-            return candidate.status == PacketCampaignCaseStatus::Pending;
-        });
+        const bool remaining = any_of(record.cases.begin(), record.cases.end(),
+            [](const PacketCampaignCase& candidate) { return candidate.status == PacketCampaignCaseStatus::Pending; });
         if (remaining) {
             const uint64_t delay = record.options.delay_ms > record.options.response_ms ? record.options.delay_ms - record.options.response_ms : 0;
             schedule(delay, Wait::Send);
@@ -309,7 +322,8 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         }
         for (size_t position = 0; position < record.cases.size(); ++position) {
             auto& item = record.cases[position];
-            if (item.send_sequence != event.delivery->send_sequence || (item.status != PacketCampaignCaseStatus::Queued && item.status != PacketCampaignCaseStatus::Unconfirmed)) {
+            if (item.send_sequence != event.delivery->send_sequence ||
+                (item.status != PacketCampaignCaseStatus::Queued && item.status != PacketCampaignCaseStatus::Unconfirmed)) {
                 continue;
             }
             cancel_timer();
@@ -392,7 +406,9 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     steady_clock::time_point response_deadline;
 };
 
-PacketCampaignRunner::PacketCampaignRunner(io_context& context, Send send, SessionReader sessions) : state(make_shared<State>(context, move(send), move(sessions))) {}
+PacketCampaignRunner::PacketCampaignRunner(io_context& context, Send send, SessionReader sessions)
+    : state(make_shared<State>(context, move(send), move(sessions))) {
+}
 
 PacketCampaignRunner::~PacketCampaignRunner() {
     state->stop();
@@ -464,7 +480,8 @@ PacketCampaignSnapshot PacketCampaignRunner::snapshot() const {
     auto record = state->record;
     if (state->response_case) {
         const auto elapsed = duration_cast<microseconds>(steady_clock::now() - state->response_started).count();
-        record.cases[*state->response_case].responses.elapsed_us = min<uint64_t>(static_cast<uint64_t>(elapsed), record.options.response_ms * MICROSECONDS_PER_MILLISECOND);
+        record.cases[*state->response_case].responses.elapsed_us =
+            min<uint64_t>(static_cast<uint64_t>(elapsed), record.options.response_ms * MICROSECONDS_PER_MILLISECOND);
     }
     return record;
 }

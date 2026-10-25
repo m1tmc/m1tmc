@@ -1,12 +1,10 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
-#include "ui/TuiLayout.hpp"
-
 #include "control/MutationWorkspace.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "ui/TuiByteInspector.hpp"
+#include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <filesystem>
 

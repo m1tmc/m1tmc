@@ -7,8 +7,8 @@
 #include <stdexcept>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -24,21 +24,10 @@ using std::string_view;
 using std::vector;
 
 json packet(string hex = "0005") {
-    return {{"schema_version", 3},
-        {"payload_mode", "full"},
-        {"event", "play_packet_processed"},
-        {"session_id", "session"},
-        {"sequence", 1},
-        {"timestamp_unix_us", 100},
-        {"elapsed_us", 10},
-        {"dropped_events_before", 0},
-        {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8},
-        {"state", "play"},
-        {"direction", "client_to_server"},
-        {"processing_status", "ok"},
-        {"transform", {{"action", "pass"}, {"rules", json::array()}}},
-        {"original", {{"id", 52}, {"payload_size", hex.size() / 2}, {"payload_hex", hex}}},
-        {"result", {{"ref", "original"}}}};
+    return {{"schema_version", 3}, {"payload_mode", "full"}, {"event", "play_packet_processed"}, {"session_id", "session"}, {"sequence", 1},
+        {"timestamp_unix_us", 100}, {"elapsed_us", 10}, {"dropped_events_before", 0}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}, {"state", "play"},
+        {"direction", "client_to_server"}, {"processing_status", "ok"}, {"transform", {{"action", "pass"}, {"rules", json::array()}}},
+        {"original", {{"id", 52}, {"payload_size", hex.size() / 2}, {"payload_hex", hex}}}, {"result", {{"ref", "original"}}}};
 }
 
 void test_comparison() {
@@ -66,7 +55,8 @@ void test_comparison() {
     auto other_context = *right;
     other_context.context.protocol_version = 9999;
 
-    require(compare_captured_packets(*left, other_context).contains("packet context or ID differs"), "Different protocol versions must not align named fields.");
+    require(
+        compare_captured_packets(*left, other_context).contains("packet context or ID differs"), "Different protocol versions must not align named fields.");
 
     auto opaque_left = *left;
     auto opaque_right = *right;
@@ -173,11 +163,8 @@ void test_command() {
     require(run_capture_comparison(args, output, errors) == 0 && errors.str().empty() && output.str().contains("1 changed fields"),
         "CLI comparison must select and decode physical records.");
 
-    for (const auto& invalid : vector<vector<string_view>>{{name, "0", name, "2"},
-             {name, "1", name, "3"},
-             {name, "1", name, "2", "--left-payload", "any"},
-             {name, "1", name, "2", "--right-payload", "replacement"},
-             {name, "1", name, "2", "--wrong", "result"}}) {
+    for (const auto& invalid : vector<vector<string_view>>{{name, "0", name, "2"}, {name, "1", name, "3"}, {name, "1", name, "2", "--left-payload", "any"},
+             {name, "1", name, "2", "--right-payload", "replacement"}, {name, "1", name, "2", "--wrong", "result"}}) {
         require(run_capture_comparison(invalid, output, errors) == 1, "Invalid comparison selections must return errors.");
     }
 }

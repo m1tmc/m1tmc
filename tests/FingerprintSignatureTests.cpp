@@ -1,11 +1,11 @@
 #include "TestSupport.hpp"
-#include "research/FingerprintSignatures.hpp"
+#include "codec/VarInt.hpp"
+#include "control/FingerprintInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "research/FingerprintArchive.hpp"
 #include "research/FingerprintComparison.hpp"
-#include "control/FingerprintInspection.hpp"
-#include "codec/VarInt.hpp"
-#include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "research/FingerprintSignatures.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -14,13 +14,19 @@
 #include <iostream>
 #include <stdexcept>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::encode_minecraft_string;
 using m1tmc::test::packet_bytes;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+using m1tmc::analyze_fingerprint;
+using m1tmc::compare_fingerprint_archives;
+using m1tmc::decode_fingerprint_archive;
+using m1tmc::describe_fingerprint_report;
+using m1tmc::encode_fingerprint_archive;
+using m1tmc::encode_varint;
 using m1tmc::FingerprintAnalysisLimits;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintConfidence;
@@ -28,17 +34,11 @@ using m1tmc::FingerprintFinding;
 using m1tmc::FingerprintFindingKind;
 using m1tmc::FingerprintReport;
 using m1tmc::FingerprintSource;
+using m1tmc::make_fingerprint_archive;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
-using m1tmc::analyze_fingerprint;
-using m1tmc::compare_fingerprint_archives;
-using m1tmc::decode_fingerprint_archive;
-using m1tmc::describe_fingerprint_report;
-using m1tmc::encode_fingerprint_archive;
-using m1tmc::encode_varint;
-using m1tmc::make_fingerprint_archive;
 using nlohmann::json;
 using std::byte;
 using std::cerr;
@@ -75,11 +75,8 @@ MinecraftPacket tree(const vector<string>& roots) {
 }
 
 FingerprintSource source(uint64_t session, int32_t packet, ProtocolState state = ProtocolState::Play, uint64_t sequence = 10) {
-    return {session,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient},
-        packet,
-        state == ProtocolState::Play ? std::optional<uint64_t>{sequence} : std::nullopt,
-        static_cast<std::int64_t>(100 + sequence)};
+    return {session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient}, packet,
+        state == ProtocolState::Play ? std::optional<uint64_t>{sequence} : std::nullopt, static_cast<std::int64_t>(100 + sequence)};
 }
 
 void roots(FingerprintCollector& collector, const vector<string>& names, uint64_t session = 7, uint64_t sequence = 10) {
@@ -87,19 +84,20 @@ void roots(FingerprintCollector& collector, const vector<string>& names, uint64_
     collector.record(packet.payload, source(session, packet.identifier, ProtocolState::Play, sequence));
 }
 
-void custom(FingerprintCollector& collector, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Play, uint64_t sequence = 20) {
+void custom(
+    FingerprintCollector& collector, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Play, uint64_t sequence = 20) {
     auto payload = encode_minecraft_string(channel);
     payload.insert(payload.end(), data.begin(), data.end());
     collector.record(payload,
         source(7,
             state == ProtocolState::Play ? m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER
                                          : m1tmc::test::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER,
-            state,
-            sequence));
+            state, sequence));
 }
 
 const FingerprintFinding* find(const FingerprintReport& report, string_view key, string_view value, uint64_t session = 7) {
-    const auto found = std::ranges::find_if(report.findings, [&](const auto& entry) { return entry.session == session && entry.key == key && entry.value == value; });
+    const auto found =
+        std::ranges::find_if(report.findings, [&](const auto& entry) { return entry.session == session && entry.key == key && entry.value == value; });
     return found == report.findings.end() ? nullptr : &*found;
 }
 
@@ -113,11 +111,14 @@ const FingerprintFinding& finding(const FingerprintReport& report, string_view k
 
 void test_catalog_and_provenance() {
     FingerprintCollector collector;
-    roots(collector, {"essentials:home", "luckperms:lp", "worldedit:/wand", "worldguard:region", "viaversion:viaversion", "grimac:grim", "vulcan:vulcan", "nocheatplus:ncp"});
+    roots(collector,
+        {"essentials:home", "luckperms:lp", "worldedit:/wand", "worldguard:region", "viaversion:viaversion", "grimac:grim", "vulcan:vulcan",
+            "nocheatplus:ncp"});
     const auto snapshot = collector.snapshot();
     const auto report = analyze_fingerprint(snapshot);
 
-    require(report.signature_catalog == "m18.7-1" && snapshot.entries.size() == 1, "The catalog must share the owning original tree instead of duplicating packet storage.");
+    require(report.signature_catalog == "m18.7-1" && snapshot.entries.size() == 1,
+        "The catalog must share the owning original tree instead of duplicating packet storage.");
 
     for (const string_view name : {"Essentials family", "LuckPerms", "WorldEdit", "WorldGuard", "ViaVersion", "GrimAC", "Vulcan", "NoCheatPlus"}) {
         const bool anticheat = name == "GrimAC" || name == "Vulcan" || name == "NoCheatPlus";
@@ -125,42 +126,28 @@ void test_catalog_and_provenance() {
 
         require(row.kind == FingerprintFindingKind::Inferred && row.confidence == FingerprintConfidence::Medium && row.evidence_ids == vector<uint64_t>{1},
             "Specific namespaces must remain candidates with exact original provenance.");
-        require(row.signature_matches.size() == 1 && row.signature_matches[0].signal == "command.namespace" && row.signature_matches[0].source.starts_with("https://") &&
-                    row.signature_matches[0].evidence_ids == row.evidence_ids,
+        require(row.signature_matches.size() == 1 && row.signature_matches[0].signal == "command.namespace" &&
+                row.signature_matches[0].source.starts_with("https://") && row.signature_matches[0].evidence_ids == row.evidence_ids,
             "Each match must expose its stable ID, input signal, primary reference and sample IDs.");
-        require(row.reason.contains("unverified") && row.reason.contains("namespace"), "Confidence and limits must be explained without claiming installation.");
+        require(
+            row.reason.contains("unverified") && row.reason.contains("namespace"), "Confidence and limits must be explained without claiming installation.");
     }
 
-    require(!finding(report, "command.root", "vulcan:vulcan").confidence, "Advertised commands must remain separate from confidence-scored identity inference.");
+    require(
+        !finding(report, "command.root", "vulcan:vulcan").confidence, "Advertised commands must remain separate from confidence-scored identity inference.");
 
     const auto output = describe_fingerprint_report(report);
 
     require(output.contains("vulcan.command") && output.contains("Reference: https://vulcanac.net/wiki/usage/commands/") &&
-                output.contains("No plugin versions or vulnerabilities"),
+            output.contains("No plugin versions or vulnerabilities"),
         "Console findings must show match references and avoid inferred versions or vulnerabilities.");
 }
 
 void test_names_and_suggestions() {
     FingerprintCollector collector;
     roots(collector,
-        {"vulcan",
-            "grim",
-            "luckperms",
-            "home",
-            "help",
-            "fly",
-            "alerts",
-            "lp",
-            "we",
-            "rg",
-            "plugins",
-            "claims",
-            "grimace",
-            "supervulcan",
-            "unknown:vulcan",
-            "essentialsxtra:home",
-            "VULCAN",
-            "vulcanx:help"});
+        {"vulcan", "grim", "luckperms", "home", "help", "fly", "alerts", "lp", "we", "rg", "plugins", "claims", "grimace", "supervulcan", "unknown:vulcan",
+            "essentialsxtra:home", "VULCAN", "vulcanx:help"});
     const auto report = analyze_fingerprint(collector.snapshot());
 
     require(std::ranges::count_if(report.findings, [](const auto& row) { return !row.signature_matches.empty(); }) == 3,
@@ -199,7 +186,8 @@ void test_repetition_and_sessions() {
     report = analyze_fingerprint(collector.snapshot());
     const auto& candidate = finding(report, "anticheat.candidate", "Vulcan");
 
-    require(candidate.confidence == FingerprintConfidence::Medium && candidate.evidence_ids == vector<uint64_t>({1, 2}) && candidate.signature_matches.size() == 2,
+    require(
+        candidate.confidence == FingerprintConfidence::Medium && candidate.evidence_ids == vector<uint64_t>({1, 2}) && candidate.signature_matches.size() == 2,
         "Only a more specific signature may strengthen a candidate, while repeated matches share source IDs.");
     require(candidate.signature_matches[0].evidence_ids == vector<uint64_t>{2} && candidate.signature_matches[1].evidence_ids == vector<uint64_t>({1, 2}),
         "Individual match provenance must remain distinct after candidate aggregation.");
@@ -224,7 +212,8 @@ void test_channels_and_original_validation() {
         entry.last.context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
     }
 
-    require(analyze_fingerprint(unsupported).findings.empty(), "Saved evidence with an unsupported protocol must not borrow known Configuration IDs to infer server findings.");
+    require(analyze_fingerprint(unsupported).findings.empty(),
+        "Saved evidence with an unsupported protocol must not borrow known Configuration IDs to infer server findings.");
 
     auto report = analyze_fingerprint(collector.snapshot());
 
@@ -235,8 +224,8 @@ void test_channels_and_original_validation() {
     report = analyze_fingerprint(collector.snapshot());
     const auto& integration = finding(report, "integration.candidate", "BungeeCord-compatible messaging");
 
-    require(integration.confidence == FingerprintConfidence::Medium && integration.evidence_ids == vector<uint64_t>({2, 3}) && integration.reason.contains("opaque") &&
-                !find(report, "plugin.candidate", "BungeeCord"),
+    require(integration.confidence == FingerprintConfidence::Medium && integration.evidence_ids == vector<uint64_t>({2, 3}) &&
+            integration.reason.contains("opaque") && !find(report, "plugin.candidate", "BungeeCord"),
         "Observed channel use must preserve opaque data and avoid asserting an installed proxy.");
 
     custom(collector, "example:unknown");
@@ -299,7 +288,8 @@ void test_excluded_traffic_and_bounds() {
     auto corrupted = collector.snapshot();
     corrupted.entries[0].value = "wrong tree hash";
 
-    require(analyze_fingerprint(corrupted).findings.empty(), "Signature matching must only receive command roots validated against their owning original packet.");
+    require(
+        analyze_fingerprint(corrupted).findings.empty(), "Signature matching must only receive command roots validated against their owning original packet.");
 }
 
 json historical_report(const m1tmc::FingerprintSnapshot& snapshot) {
@@ -308,15 +298,12 @@ json historical_report(const m1tmc::FingerprintSnapshot& snapshot) {
     const auto report = analyze_fingerprint(snapshot, limits);
     json findings = json::array();
     for (const auto& row : report.findings) {
-        findings.push_back({{"session", row.session},
-            {"kind", m1tmc::fingerprint_finding_kind_name(row.kind)},
-            {"key", row.key},
-            {"value", row.value},
-            {"reason", row.reason},
-            {"confidence", row.confidence ? json(m1tmc::fingerprint_confidence_name(*row.confidence)) : json(nullptr)},
+        findings.push_back({{"session", row.session}, {"kind", m1tmc::fingerprint_finding_kind_name(row.kind)}, {"key", row.key}, {"value", row.value},
+            {"reason", row.reason}, {"confidence", row.confidence ? json(m1tmc::fingerprint_confidence_name(*row.confidence)) : json(nullptr)},
             {"evidence_ids", row.evidence_ids}});
     }
-    return {{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"omitted_findings", report.omitted_findings}, {"findings", findings}};
+    return {{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"omitted_findings", report.omitted_findings},
+        {"findings", findings}};
 }
 
 void test_archives_and_comparison() {
@@ -332,7 +319,8 @@ void test_archives_and_comparison() {
 
     const auto saved = json::parse(*encoded);
 
-    require(saved["analysis_version"] == 4 && saved["report"]["signature_catalog"] == "m18.7-1", "Signature findings need an explicit analysis and catalog version.");
+    require(saved["analysis_version"] == 4 && saved["report"]["signature_catalog"] == "m18.7-1",
+        "Signature findings need an explicit analysis and catalog version.");
 
     size_t index = 0;
     while (!saved["report"]["findings"][index].contains("signature_matches")) {
@@ -367,7 +355,8 @@ void test_archives_and_comparison() {
     const auto comparison = compare_fingerprint_archives(*archive, *make_fingerprint_archive(after.snapshot(), 8));
 
     require(comparison &&
-                std::ranges::any_of(comparison->changes, [](const auto& row) { return row.key == "anticheat.candidate" && row.change == m1tmc::FingerprintChangeKind::Changed; }),
+            std::ranges::any_of(
+                comparison->changes, [](const auto& row) { return row.key == "anticheat.candidate" && row.change == m1tmc::FingerprintChangeKind::Changed; }),
         "Comparison must show stronger, differently sourced signature conclusions.");
 
     FingerprintCollector equivalent;

@@ -8,17 +8,17 @@
 
 namespace {
 
-using m1tmc::test::require;
-using m1tmc::describe_packet;
 using m1tmc::compare_packet_payloads;
-using m1tmc::packet_name;
+using m1tmc::describe_packet;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::packet_name;
 using m1tmc::PacketDirection;
 using m1tmc::PacketDraftStore;
 using m1tmc::PacketHistory;
 using m1tmc::PacketHistoryEntry;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
+using m1tmc::test::require;
 using m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER;
 using std::byte;
 using std::string;
@@ -26,10 +26,8 @@ using std::uint64_t;
 using std::vector;
 
 PacketHistoryEntry slot(uint64_t sequence) {
-    return {sequence,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
-        {SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}},
-        false};
+    return {sequence, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+        {SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}, false};
 }
 
 void test_draft_lifecycle() {
@@ -49,18 +47,20 @@ void test_draft_lifecycle() {
 
     require(edited->packet.payload == vector<byte>{byte{0}, byte{5}}, "Rejected edit must preserve the previous payload.");
     require(edited->source_sequence == 41 && edited->context.direction == PacketDirection::ClientToServer &&
-                edited->packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER,
+            edited->packet.identifier == SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER,
         "Editing must preserve origin, direction, context and ID.");
 
     auto outgoing = *drafts.find(*created);
     outgoing.packet.payload[1] = byte{0};
 
     require(drafts.find(*created)->packet.payload[1] == byte{5}, "Outgoing packet ownership must not mutate or consume the stored draft.");
-    require(describe_packet(drafts.find(*created)->packet, drafts.find(*created)->context).find("0005") != string::npos, "Inspection must show the current edited payload.");
+    require(describe_packet(drafts.find(*created)->packet, drafts.find(*created)->context).find("0005") != string::npos,
+        "Inspection must show the current edited payload.");
     require(compare_packet_payloads(drafts.find(*created)->original_payload, drafts.find(*created)->packet.payload).find("offset 1: 02 -> 05") != string::npos,
         "Comparison must show the original byte and current edit.");
     require(drafts.reset(*created).has_value() && drafts.find(*created)->packet.payload[1] == byte{2}, "Reset must restore the original captured payload.");
-    require(compare_packet_payloads(drafts.find(*created)->original_payload, drafts.find(*created)->packet.payload).find("0 differing byte positions") != string::npos,
+    require(compare_packet_payloads(drafts.find(*created)->original_payload, drafts.find(*created)->packet.payload).find("0 differing byte positions") !=
+            string::npos,
         "Reset comparison must show no differences.");
     require(drafts.erase(*created) && !drafts.find(*created) && !drafts.erase(*created), "Deleted drafts must be unavailable.");
     require(!drafts.edit(*created, {byte{0}, byte{1}}), "Deleted draft edits must fail.");
@@ -72,7 +72,8 @@ void test_draft_lifecycle() {
     PacketDraftStore second_session;
     const auto other = second_session.create(source);
 
-    require(other && second_session.find(*other)->packet.payload[1] == byte{8} && drafts.find(*next)->packet.payload[1] == byte{2}, "Session stores must isolate their payloads.");
+    require(other && second_session.find(*other)->packet.payload[1] == byte{8} && drafts.find(*next)->packet.payload[1] == byte{2},
+        "Session stores must isolate their payloads.");
 }
 
 void test_history_independence() {
@@ -150,7 +151,8 @@ void test_limits_and_validation() {
 
 void test_typed_edit_storage() {
     PacketDraftStore drafts(2, 6);
-    PacketHistoryEntry entry{1, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, {byte{1}, byte{'a'}}}, false};
+    PacketHistoryEntry entry{
+        1, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x2f, {byte{1}, byte{'a'}}}, false};
     const auto created = drafts.create(entry);
 
     require(created.has_value(), "String packet must create a bounded draft.");
@@ -158,7 +160,8 @@ void test_typed_edit_storage() {
     require(drafts.find(*created)->packet.payload == entry.packet.payload, "Failed typed edits must be atomic.");
     require(drafts.edit_field(*created, "name=\"ab\"").has_value(), "Typed string growth within the budget must succeed.");
     require(drafts.find(*created)->original_payload == entry.packet.payload, "Typed edits must preserve the original for comparison and reset.");
-    require(drafts.reset(*created).has_value() && drafts.find(*created)->packet.payload == entry.packet.payload, "Reset must restore the original after a typed edit.");
+    require(drafts.reset(*created).has_value() && drafts.find(*created)->packet.payload == entry.packet.payload,
+        "Reset must restore the original after a typed edit.");
     require(!drafts.edit_field(99, "name=\"x\""), "Missing drafts must reject typed edits.");
 }
 
@@ -191,7 +194,8 @@ void test_inspection_and_comparison() {
 
     const auto large = compare_packet_payloads(vector<byte>(100, byte{1}), vector<byte>(100, byte{2}));
 
-    require(large.find("100 differing byte positions") != string::npos && large.find("offset 32:") == string::npos, "Diff output must be bounded while counting all differences.");
+    require(large.find("100 differing byte positions") != string::npos && large.find("offset 32:") == string::npos,
+        "Diff output must be bounded while counting all differences.");
 }
 
 void test_versioned_drafts() {
@@ -207,10 +211,10 @@ void test_versioned_drafts() {
         const auto edited = drafts.find(*created);
 
         require(edited && edited->context.protocol_version == definition.version && edited->context.direction == entry.context.direction &&
-                    edited->context.state == ProtocolState::Play,
+                edited->context.state == ProtocolState::Play,
             "Typed edits must retain the draft's complete protocol context.");
         require(edited->packet.identifier == entry.packet.identifier && edited->original_payload == entry.packet.payload &&
-                    edited->packet.payload == vector<byte>{byte{0}, byte{5}},
+                edited->packet.payload == vector<byte>{byte{0}, byte{5}},
             "A versioned draft must retain its identity and original bytes independently of edits.");
         require(drafts.reset(*created) && drafts.find(*created)->packet.payload == entry.packet.payload, "Reset must restore the versioned original payload.");
     }

@@ -6,10 +6,10 @@ using m1tmc::PacketHistoryEntry;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
 using m1tmc::test::proxy::C2S;
-using m1tmc::test::proxy::S2C;
 using m1tmc::test::proxy::COMPRESSION;
 using m1tmc::test::proxy::Fixture;
 using m1tmc::test::proxy::framed;
+using m1tmc::test::proxy::S2C;
 using std::byte;
 using std::uint64_t;
 using std::vector;
@@ -60,7 +60,8 @@ void test_one_shot_draft_sending() {
     auto forbidden = source;
     forbidden.packet = {transition, {}};
 
-    require(!fixture.server.send_packet_draft(fixture.session_number, forbidden, {}), "State-transition packets must retain the engine's injection restrictions.");
+    require(
+        !fixture.server.send_packet_draft(fixture.session_number, forbidden, {}), "State-transition packets must retain the engine's injection restrictions.");
     require(fixture.server.draft_snapshot(fixture.session_number).drafts.empty(), "Rejected sources must not leave temporary drafts behind.");
 
     fixture.server.stop();

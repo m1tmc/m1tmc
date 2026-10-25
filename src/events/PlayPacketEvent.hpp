@@ -3,8 +3,8 @@
 #include "protocol/PacketValidation.hpp"
 
 #include <cstdint>
-#include <optional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>

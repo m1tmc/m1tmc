@@ -7,10 +7,7 @@
 
 namespace m1tmc {
 
-enum class PacketValidationError {
-    InvalidPacketData,
-    TrailingPacketData
-};
+enum class PacketValidationError { InvalidPacketData, TrailingPacketData };
 
 std::expected<void, PacketValidationError> validate_play_packet(const MinecraftPacket& packet, const PacketContext& context);
 

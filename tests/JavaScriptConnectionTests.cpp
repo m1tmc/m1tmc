@@ -1,5 +1,5 @@
-#include "TestSupport.hpp"
 #include "ProxyTestSupport.hpp"
+#include "TestSupport.hpp"
 #include "app/ConnectionService.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
@@ -23,8 +23,8 @@ class ScriptFile {
 public:
     explicit ScriptFile(const string& source) {
         static unsigned sequence = 0;
-        path = std::filesystem::temp_directory_path() / ("m1tmc-javascript-"
-            + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(++sequence) + ".js");
+        path = std::filesystem::temp_directory_path() /
+            ("m1tmc-javascript-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(++sequence) + ".js");
         std::ofstream output(path, std::ios::binary);
         output << source;
         require(output.good(), "The script fixture must be written completely.");
@@ -99,10 +99,11 @@ auto received(PlayPacketEventSource& source, int id = 52, std::vector<byte> payl
 }
 
 void test_options_and_load_failures() {
-    const std::vector<std::string_view> arguments{"--mode", "offline-intercept", "--script", "monitor file.js",
-        "--play-log", "none", "127.0.0.1", "25565", "localhost", "25566"};
+    const std::vector<std::string_view> arguments{
+        "--mode", "offline-intercept", "--script", "monitor file.js", "--play-log", "none", "127.0.0.1", "25565", "localhost", "25566"};
     const auto options = m1tmc::parse_proxy_options(arguments);
-    require(options && options->script_path == "monitor file.js", "The normal Community CLI must accept an explicit JavaScript file independently of packet logging.");
+    require(options && options->script_path == "monitor file.js",
+        "The normal Community CLI must accept an explicit JavaScript file independently of packet logging.");
     Service unconfigured;
     unconfigured.start_events();
     require(!unconfigured.runtime(), "Normal proxy use must not create or execute JavaScript implicitly.");
@@ -172,7 +173,8 @@ void test_service_delivery_decoding_and_provenance() {
     require(deliver(received(first, 52, {byte{0}})), "Malformed packet payloads must remain observable with errors.");
     require(deliver(received(second)), "Independent sessions must retain distinct source identities.");
     require(deliver(first.make_injected_event({52, {byte{0}, byte{5}}}, context)), "Injected events must retain their explicit provenance.");
-    require(deliver(first.make_interception_event(context, 52, 1, "forward", 1, 2)), "Interception feedback must remain distinguishable from original observations.");
+    require(deliver(first.make_interception_event(context, 52, 1, "forward", 1, 2)),
+        "Interception feedback must remain distinguishable from original observations.");
     require(deliver(first.make_delivery_event(1, context, 52, true, "")), "Delivery feedback must retain its source identity.");
     service.drain();
     require(service.runtime()->snapshot().processed_packets == 7 && dispatcher->sink_failures() == 0,
@@ -180,8 +182,8 @@ void test_service_delivery_decoding_and_provenance() {
     require(service.status_lines().front().find("processed 7") != string::npos, "The existing status surface must report scripting health.");
     service.stop_proxy();
     const auto log = output.text();
-    require(log.find("JavaScript: {\"count\":7") != string::npos && log.find(first.identity()) != string::npos
-        && log.find(second.identity()) != string::npos && log.find("JavaScript error:") == string::npos,
+    require(log.find("JavaScript: {\"count\":7") != string::npos && log.find(first.identity()) != string::npos && log.find(second.identity()) != string::npos &&
+            log.find("JavaScript error:") == string::npos,
         "The actual asynchronous CLI/TUI reporting path must expose logs and isolated session identities.");
 }
 
@@ -199,7 +201,8 @@ void test_restart_shutdown_and_errors() {
     service.stop_proxy();
     require(old_runtime->snapshot().stopped && !old_sink(received(source)), "Stopping the proxy must terminate callbacks and invalidate retained endpoints.");
     service.start_events();
-    require(!old_dispatcher->publish(received(source)) && !old_sink(received(source)), "Old dispatch and runtime callbacks must not reach a replacement runtime.");
+    require(
+        !old_dispatcher->publish(received(source)) && !old_sink(received(source)), "Old dispatch and runtime callbacks must not reach a replacement runtime.");
     require(service.dispatcher()->publish(received(source)), "A manually restarted proxy must create a new subscription.");
     service.drain();
     require(service.runtime()->snapshot().processed_packets == 1, "The replacement runtime must receive only its own packet deliveries.");
@@ -215,9 +218,11 @@ void test_restart_shutdown_and_errors() {
     require(failing.dispatcher()->publish(received(source)), "Callback errors must be tested through the actual application subscription.");
     failing.dispatcher()->close();
     auto barrier = failing.runtime()->synchronize();
-    require(barrier.wait_for(std::chrono::seconds(3)) == std::future_status::ready && !barrier.get(), "Callback failure must stop script delivery, not crash the application.");
+    require(barrier.wait_for(std::chrono::seconds(3)) == std::future_status::ready && !barrier.get(),
+        "Callback failure must stop script delivery, not crash the application.");
     failing.stop_proxy();
-    require(output.text().find("JavaScript error: Error: callback failure") != string::npos, "Callback exceptions must reach the normal log output, including at shutdown.");
+    require(output.text().find("JavaScript error: Error: callback failure") != string::npos,
+        "Callback exceptions must reach the normal log output, including at shutdown.");
 }
 
 void test_backpressure_and_raw_limits() {
@@ -231,9 +236,11 @@ void test_backpressure_and_raw_limits() {
     require(service.dispatcher()->publish(received(source)), "An oversized scripting event must not break subsequent ordinary delivery.");
     service.drain();
     const auto status = service.runtime()->snapshot();
-    require(status.dropped_packets == 1 && status.processed_packets == 1, "Script budgets must drop only the unsupported event without altering packet output.");
+    require(
+        status.dropped_packets == 1 && status.processed_packets == 1, "Script budgets must drop only the unsupported event without altering packet output.");
     service.stop_proxy();
-    require(output.text().find("JavaScript dropped events: 1") != string::npos, "Script-side event loss must be reported explicitly through the CLI/TUI output.");
+    require(
+        output.text().find("JavaScript dropped events: 1") != string::npos, "Script-side event loss must be reported explicitly through the CLI/TUI output.");
 }
 
 void test_idle_reporting_and_teardown() {
@@ -276,8 +283,8 @@ void test_async_proxy_stop() {
     service.drain();
     require(runtime->snapshot().pending_timers == 2, "The application runtime must retain the timer and future packet timeout independently.");
     service.stop_proxy();
-    require(runtime->snapshot().stopped && runtime->snapshot().pending_timers == 0
-        && output.text().find("unexpected") == string::npos, "Proxy stop must dispose pending timers and asynchronous continuations without running them.");
+    require(runtime->snapshot().stopped && runtime->snapshot().pending_timers == 0 && output.text().find("unexpected") == string::npos,
+        "Proxy stop must dispose pending timers and asynchronous continuations without running them.");
 }
 
 void test_file_modules_and_session_state() {
@@ -288,8 +295,8 @@ void test_file_modules_and_session_state() {
             return ++state.observations;
         }
     )JS");
-    ScriptFile entry("import {count} from './" + helper.path.filename().string()
-        + "'; m1tmc.onPacket(packet => m1tmc.log(packet.sessionId + ':' + count(packet)));");
+    ScriptFile entry(
+        "import {count} from './" + helper.path.filename().string() + "'; m1tmc.onPacket(packet => m1tmc.log(packet.sessionId + ':' + count(packet)));");
     Service service(entry.options());
     service.start_events();
     PlayPacketEventSource first;
@@ -304,10 +311,9 @@ void test_file_modules_and_session_state() {
         "The application must load its entry and dependency once without duplicating packet delivery.");
     service.stop_proxy();
     const auto log = output.text();
-    require(log.find("JavaScript: " + first.identity() + ":1") != string::npos
-        && log.find("JavaScript: " + first.identity() + ":2") != string::npos
-        && log.find("JavaScript: " + second.identity() + ":1") != string::npos
-        && log.find("JavaScript error:") == string::npos, "The normal script option must support imported functions and independent session state.");
+    require(log.find("JavaScript: " + first.identity() + ":1") != string::npos && log.find("JavaScript: " + first.identity() + ":2") != string::npos &&
+            log.find("JavaScript: " + second.identity() + ":1") != string::npos && log.find("JavaScript error:") == string::npos,
+        "The normal script option must support imported functions and independent session state.");
 }
 
 void test_encrypted_proxy_delivery() {
@@ -342,8 +348,8 @@ void test_encrypted_proxy_delivery() {
     require(service.runtime()->snapshot().processed_packets == 3, "The live proxy path must not duplicate original events.");
     service.stop_proxy();
     const auto log = output.text();
-    require(log.find("JavaScript: slot:5:0,5") != string::npos && log.find("JavaScript: slot:7:0,7") != string::npos
-        && log.find("JavaScript: unknown:91") != string::npos && log.find("JavaScript error:") == string::npos,
+    require(log.find("JavaScript: slot:5:0,5") != string::npos && log.find("JavaScript: slot:7:0,7") != string::npos &&
+            log.find("JavaScript: unknown:91") != string::npos && log.find("JavaScript error:") == string::npos,
         "Real encrypted/compressed forwarding must deliver each original packet once to the application script without modifying forwarded bytes.");
 }
 

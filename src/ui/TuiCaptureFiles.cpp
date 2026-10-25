@@ -1,4 +1,5 @@
 #include "ui/TuiCaptureFiles.hpp"
+
 #include "ui/CaptureBrowser.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -11,21 +12,21 @@
 
 namespace m1tmc {
 
-using ftxui::Dimension::Fixed;
 using ftxui::Event;
+using ftxui::flex;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
-using ftxui::flex;
 using ftxui::separator;
 using ftxui::vbox;
-using std::chrono::milliseconds;
-using std::filesystem::path;
+using ftxui::Dimension::Fixed;
 using std::make_unique;
 using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
+using std::chrono::milliseconds;
+using std::filesystem::path;
 
 namespace {
 
@@ -33,11 +34,12 @@ constexpr size_t MAXIMUM_CAPTURE_PATH_BYTES = 4096;
 
 }
 
-TuiCaptureFiles::TuiCaptureFiles(CaptureInspectionOptions options, bool home) : initial_options(move(options)), home(home), action_bar([this](unsigned char value) { key(value); }) {
+TuiCaptureFiles::TuiCaptureFiles(CaptureInspectionOptions options, bool home)
+    : initial_options(move(options)), home(home), action_bar([this](unsigned char value) { key(value); }) {
     root = Renderer(action_bar.component(), [this] {
         const size_t reserved = action_bar.rows(render_columns) + 1;
-        return vbox({tui_page_body(displayed, render_columns, render_rows > reserved ? render_rows - reserved : 1) | flex,
-            separator(), action_bar.render(render_columns)});
+        return vbox({tui_page_body(displayed, render_columns, render_rows > reserved ? render_rows - reserved : 1) | flex, separator(),
+            action_bar.render(render_columns)});
     });
     if (!initial_options.path.empty()) {
         start_load(initial_options.path, false);
@@ -57,7 +59,11 @@ bool TuiCaptureFiles::closed() const {
 }
 
 int TuiCaptureFiles::exit_status() const {
-    return index ? (index->stats().invalid || index->stats().io_error || index->limited() ? 2 : 0) : (failed ? 1 : 0);
+    if (!index) {
+        return failed ? 1 : 0;
+    }
+    const bool incomplete = index->stats().invalid || index->stats().io_error || index->limited();
+    return incomplete ? 2 : 0;
 }
 
 void TuiCaptureFiles::cancel_loading() {

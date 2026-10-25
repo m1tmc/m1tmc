@@ -4,11 +4,11 @@
 
 #include <cassert>
 
+using m1tmc::is_inspection_failure_fatal;
 using m1tmc::is_supported_interception_protocol;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::ProxyMode;
 using m1tmc::supports_protocol_for_mode;
-using m1tmc::is_inspection_failure_fatal;
 
 int main() {
     assert(is_supported_interception_protocol(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8));

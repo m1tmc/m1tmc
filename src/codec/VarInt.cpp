@@ -19,8 +19,8 @@ using std::size_t;
 using std::span;
 using std::to_integer;
 using std::uint32_t;
-using std::unexpected;
 using std::uint8_t;
+using std::unexpected;
 using std::vector;
 
 namespace {

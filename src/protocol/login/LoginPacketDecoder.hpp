@@ -13,12 +13,7 @@
 
 namespace m1tmc {
 
-enum class LoginPacketDecodeError {
-    UnexpectedPacketIdentifier,
-    InvalidPacketData,
-    TrailingPacketData,
-    UnsupportedPacketContext
-};
+enum class LoginPacketDecodeError { UnexpectedPacketIdentifier, InvalidPacketData, TrailingPacketData, UnsupportedPacketContext };
 
 struct LoginStartPacket {
     std::string username;
@@ -48,8 +43,10 @@ struct SetCompressionPacket {
 
 std::expected<std::int32_t, LoginPacketDecodeError> decode_login_packet_identifier(std::span<const std::byte> packet_data);
 std::expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packet(std::span<const std::byte> packet_data, const PacketContext& context);
-std::expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_request_packet(std::span<const std::byte> packet_data, const PacketContext& context);
-std::expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_response_packet(std::span<const std::byte> packet_data, const PacketContext& context);
+std::expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_request_packet(
+    std::span<const std::byte> packet_data, const PacketContext& context);
+std::expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_response_packet(
+    std::span<const std::byte> packet_data, const PacketContext& context);
 std::expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_packet(std::span<const std::byte> packet_data, const PacketContext& context);
 std::expected<LoginSuccessPacket, LoginPacketDecodeError> decode_login_success_packet(std::span<const std::byte> packet_data, const PacketContext& context);
 std::expected<void, LoginPacketDecodeError> decode_login_acknowledged_packet(std::span<const std::byte> packet_data, const PacketContext& context);

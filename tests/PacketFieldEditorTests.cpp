@@ -1,26 +1,26 @@
 #include "TestSupport.hpp"
 #include "protocol/PacketFieldEditor.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "protocol/PacketFieldMap.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <limits>
 #include <stdexcept>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
+using m1tmc::decode_packet_structure;
+using m1tmc::edit_packet_field;
+using m1tmc::encode_packet_field_value;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketFieldEncoding;
 using m1tmc::ProtocolState;
-using m1tmc::decode_packet_structure;
-using m1tmc::edit_packet_field;
-using m1tmc::encode_packet_field_value;
 using std::byte;
 using std::numeric_limits;
 using std::size_t;
@@ -107,13 +107,17 @@ void test_registry_metadata() {
         const auto mapped = m1tmc::make_packet_field_map(original, context);
         const string path = "metadata[0].value.variantId";
         const auto entry = std::find_if(mapped.fields.begin(), mapped.fields.end(), [&](const auto& field) { return field.path == path; });
-        require(mapped.status == m1tmc::StructuredDecodeStatus::Complete && entry != mapped.fields.end() && entry->value == "127"
-            && entry->offset == 3 && entry->length == 2, "Version-specific registry references must expose zero-based IDs and their complete VarInt byte range.");
-        require(m1tmc::edit_packet_fields(original, context, {{path, 127}}) == original.payload, "Unchanged registry references must round-trip byte-for-byte.");
+        require(mapped.status == m1tmc::StructuredDecodeStatus::Complete && entry != mapped.fields.end() && entry->value == "127" && entry->offset == 3 &&
+                entry->length == 2,
+            "Version-specific registry references must expose zero-based IDs and their complete VarInt byte range.");
+        require(
+            m1tmc::edit_packet_fields(original, context, {{path, 127}}) == original.payload, "Unchanged registry references must round-trip byte-for-byte.");
         const auto edited = m1tmc::edit_packet_fields(original, context, {{"entityId", 99}, {path, 300}});
-        require(edited && *edited == vector<byte>{byte{99}, byte{17}, type, byte{173}, byte{2}, byte{255}}, "Atomic reference edits must encode the ID offset and preserve metadata key, type and terminator.");
+        require(edited && *edited == vector<byte>{byte{99}, byte{17}, type, byte{173}, byte{2}, byte{255}},
+            "Atomic reference edits must encode the ID offset and preserve metadata key, type and terminator.");
         for (const json& invalid : {json(-1), json(2147483647), json(1.5), json(true)}) {
-            require(!m1tmc::edit_packet_fields(original, context, {{path, invalid}}), "Registry IDs must reject negative, overflowing, fractional and incompatible values.");
+            require(!m1tmc::edit_packet_fields(original, context, {{path, invalid}}),
+                "Registry IDs must reject negative, overflowing, fractional and incompatible values.");
         }
         MinecraftPacket inline_value{id, {byte{42}, byte{17}, type, byte{0}}};
         m1tmc::test::append_big_endian(inline_value.payload, 2, 4);
@@ -125,20 +129,25 @@ void test_registry_metadata() {
         require(fields.status == m1tmc::StructuredDecodeStatus::Complete && asset != fields.fields.end() && asset->offset == 12 && asset->length == 2,
             "Inline variants must retain exact string-prefix boundaries and all optional fields.");
         const auto changed = m1tmc::edit_packet_fields(inline_value, context, {{inline_path + "width", 7}, {inline_path + "assetId", "minecraft:art"}});
-        require(changed && changed->at(7) == byte{7} && std::equal(inline_value.payload.begin() + 8, inline_value.payload.begin() + 12, changed->begin() + 8)
-            && vector<byte>(changed->end() - 3, changed->end()) == vector<byte>{byte{0}, byte{0}, byte{255}}, "Numeric and string assignments must preserve untouched height, option tags and metadata terminator.");
-        require(decode_packet_structure({id, *changed}, context).status == m1tmc::StructuredDecodeStatus::Complete, "Edited inline variants must decode completely again.");
+        require(changed && changed->at(7) == byte{7} && std::equal(inline_value.payload.begin() + 8, inline_value.payload.begin() + 12, changed->begin() + 8) &&
+                vector<byte>(changed->end() - 3, changed->end()) == vector<byte>{byte{0}, byte{0}, byte{255}},
+            "Numeric and string assignments must preserve untouched height, option tags and metadata terminator.");
+        require(decode_packet_structure({id, *changed}, context).status == m1tmc::StructuredDecodeStatus::Complete,
+            "Edited inline variants must decode completely again.");
         for (size_t size = 0; size < inline_value.payload.size(); ++size) {
-            require(decode_packet_structure({id, vector<byte>(inline_value.payload.begin(), inline_value.payload.begin() + size)}, context).status == m1tmc::StructuredDecodeStatus::Malformed,
+            require(decode_packet_structure({id, vector<byte>(inline_value.payload.begin(), inline_value.payload.begin() + size)}, context).status ==
+                    m1tmc::StructuredDecodeStatus::Malformed,
                 "Every truncated inline metadata payload must fail safely.");
         }
         auto malformed = original;
         malformed.payload = {byte{42}, byte{17}, type, byte{255}, byte{255}, byte{255}, byte{255}, byte{15}, byte{255}};
-        require(decode_packet_structure(malformed, context).status == m1tmc::StructuredDecodeStatus::Malformed, "Negative holder tags must not become registry IDs.");
+        require(decode_packet_structure(malformed, context).status == m1tmc::StructuredDecodeStatus::Malformed,
+            "Negative holder tags must not become registry IDs.");
         malformed = inline_value;
         malformed.payload.push_back(byte{0});
         require(!m1tmc::edit_packet_fields(malformed, context, {{inline_path + "width", 7}}), "Trailing unknown bytes must prevent structured reconstruction.");
-        require(decode_packet_structure(original, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, context.direction}).status == m1tmc::StructuredDecodeStatus::Unknown,
+        require(decode_packet_structure(original, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, context.direction}).status ==
+                m1tmc::StructuredDecodeStatus::Unknown,
             "Unsupported versions must not borrow a known metadata layout.");
     }
 }
@@ -146,30 +155,34 @@ void test_registry_metadata() {
 void test_registry_sets_and_items() {
     const PacketContext context{766, ProtocolState::Play, PacketDirection::ServerToClient};
     const auto id = m1tmc::test::play_packet_identifier(766, context.direction, "entity_metadata");
-    MinecraftPacket wolf{id, {byte{42}, byte{17}, byte{23}, byte{0}, byte{1}, byte{'w'}, byte{1}, byte{'t'}, byte{1}, byte{'a'}, byte{3}, byte{4}, byte{130}, byte{1}, byte{255}}};
+    MinecraftPacket wolf{id,
+        {byte{42}, byte{17}, byte{23}, byte{0}, byte{1}, byte{'w'}, byte{1}, byte{'t'}, byte{1}, byte{'a'}, byte{3}, byte{4}, byte{130}, byte{1}, byte{255}}};
     const string path = "metadata[0].value.variantData.biome.ids[1]";
     const auto fields = m1tmc::make_packet_field_map(wolf, context);
     const auto found = std::find_if(fields.fields.begin(), fields.fields.end(), [&](const auto& field) { return field.path == path; });
-    require(fields.status == m1tmc::StructuredDecodeStatus::Complete && found != fields.fields.end() && found->offset == 12 && found->length == 2 && found->value == "130",
+    require(fields.status == m1tmc::StructuredDecodeStatus::Complete && found != fields.fields.end() && found->offset == 12 && found->length == 2 &&
+            found->value == "130",
         "Registry sets must retain explicit element IDs without applying the holder's ID bias to them.");
     const auto edited = m1tmc::edit_packet_fields(wolf, context, {{path, 131}});
     require(edited && edited->at(12) == byte{131}, "Existing list entries must be editable through their scalar encoder.");
     const auto negative = m1tmc::edit_packet_fields(wolf, context, {{path, -1}});
     const auto structural = m1tmc::edit_packet_fields(wolf, context, {{"metadata[0].value.variantData.biome", 1}});
-    require(!negative && !structural,
-        "Invalid registry elements and structural tag/count changes must be rejected atomically.");
+    require(!negative && !structural, "Invalid registry elements and structural tag/count changes must be rejected atomically.");
     for (size_t size = 0; size < wolf.payload.size(); ++size) {
-        require(decode_packet_structure({id, vector<byte>(wolf.payload.begin(), wolf.payload.begin() + size)}, context).status == m1tmc::StructuredDecodeStatus::Malformed,
+        require(decode_packet_structure({id, vector<byte>(wolf.payload.begin(), wolf.payload.begin() + size)}, context).status ==
+                m1tmc::StructuredDecodeStatus::Malformed,
             "Truncated inline registry sets must never be treated as an empty collection.");
     }
     auto empty = wolf;
     empty.payload.resize(10);
     empty.payload.insert(empty.payload.end(), {byte{1}, byte{255}});
-    require(decode_packet_structure(empty, context).status == m1tmc::StructuredDecodeStatus::Complete, "An explicitly encoded empty set must remain distinct from unavailable data.");
+    require(decode_packet_structure(empty, context).status == m1tmc::StructuredDecodeStatus::Complete,
+        "An explicitly encoded empty set must remain distinct from unavailable data.");
     auto limited = wolf;
     limited.payload[10] = byte{130};
     limited.payload[11] = byte{1};
-    require(decode_packet_structure(limited, context).status == m1tmc::StructuredDecodeStatus::Partial, "Large registry sets must stop at existing inspection budgets.");
+    require(decode_packet_structure(limited, context).status == m1tmc::StructuredDecodeStatus::Partial,
+        "Large registry sets must stop at existing inspection budgets.");
     auto tagged = wolf;
     tagged.payload.resize(10);
     tagged.payload.push_back(byte{0});
@@ -195,15 +208,18 @@ void test_registry_sets_and_items() {
         }
         item.payload.push_back(byte{3});
         const auto decoded = m1tmc::make_packet_field_map(item, item_context);
-        const auto reference = std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.path.ends_with(".instrumentId"); });
+        const auto reference =
+            std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.path.ends_with(".instrumentId"); });
         require(decoded.status == m1tmc::StructuredDecodeStatus::Complete && reference != decoded.fields.end() && reference->value == "2",
             "Equipment must resolve its versioned item-count, component ID and optional holder wrapper layouts.");
         const auto changed = m1tmc::edit_packet_fields(item, item_context, {{reference->path, 300}});
-        require(changed && std::equal(item.payload.begin(), item.payload.end() - 1, changed->begin()) && changed->at(changed->size() - 2) == byte{173} && changed->back() == byte{2},
+        require(changed && std::equal(item.payload.begin(), item.payload.end() - 1, changed->begin()) && changed->at(changed->size() - 2) == byte{173} &&
+                changed->back() == byte{2},
             "Variable-length instrument edits must preserve every untouched equipment byte.");
         auto truncated = item;
         truncated.payload.pop_back();
-        require(decode_packet_structure(truncated, item_context).status == m1tmc::StructuredDecodeStatus::Malformed, "Equipment must not accept a missing holder value.");
+        require(decode_packet_structure(truncated, item_context).status == m1tmc::StructuredDecodeStatus::Malformed,
+            "Equipment must not accept a missing holder value.");
         if (protocol <= 769) {
             const PacketContext creative_context{protocol, ProtocolState::Play, PacketDirection::ClientToServer};
             auto creative = item;
@@ -211,12 +227,13 @@ void test_registry_sets_and_items() {
             creative.payload[0] = byte{0};
             creative.payload[1] = byte{5};
             const auto decoded = m1tmc::make_packet_field_map(creative, creative_context);
-            const auto reference = std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.path.ends_with(".instrumentId"); });
+            const auto reference =
+                std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.path.ends_with(".instrumentId"); });
             require(decoded.status == m1tmc::StructuredDecodeStatus::Complete && reference != decoded.fields.end(),
                 "Serverbound creative slots must expose their declared structured instrument component.");
             const auto changed = m1tmc::edit_packet_fields(creative, creative_context, {{reference->path, 3}});
-            require(changed.has_value(),
-                "Clientbound equipment and serverbound creative slots must use their own packet identities and declared item schemas.");
+            require(
+                changed.has_value(), "Clientbound equipment and serverbound creative slots must use their own packet identities and declared item schemas.");
         }
     }
 }
@@ -235,7 +252,8 @@ void test_variable_width_and_structure() {
 
     edited = edit_packet_field(rename, C2S, "name=\"" + string(128, 'x') + "\"");
 
-    require(edited && edited->size() == 130 && (*edited)[0] == byte{0x80} && (*edited)[1] == byte{1}, "String growth must cross the one-byte length boundary correctly.");
+    require(edited && edited->size() == 130 && (*edited)[0] == byte{0x80} && (*edited)[1] == byte{1},
+        "String growth must cross the one-byte length boundary correctly.");
 
     edited = edit_packet_field(rename, C2S, "name=\"\\u00e9\"");
 
@@ -272,9 +290,11 @@ void test_structured_assignments() {
     const auto edited = m1tmc::edit_packet_fields(position, C2S, {{"x", 101.5}, {"flags.onGround", true}, {"flags.hasHorizontalCollision", false}});
     require(edited && edited->back() == byte{0x81} && std::equal(edited->begin() + 8, edited->end() - 1, position.payload.begin() + 8),
         "Multiple numeric and disjoint Boolean bit edits must preserve every unedited byte and reserved bit.");
-    require(decode_packet_structure({position.identifier, *edited}, C2S).fields.front().value == "101.5", "The complete edited packet must decode to its assigned value.");
+    require(decode_packet_structure({position.identifier, *edited}, C2S).fields.front().value == "101.5",
+        "The complete edited packet must decode to its assigned value.");
     require(!m1tmc::edit_packet_fields(position, C2S, {{"x", 1}, {"x", 2}}), "Duplicate field writes must be rejected.");
-    require(!m1tmc::edit_packet_fields(position, C2S, {{"flags.raw", 0}, {"flags.onGround", true}}), "A whole flag word and one of its bits must not be assigned together.");
+    require(!m1tmc::edit_packet_fields(position, C2S, {{"flags.raw", 0}, {"flags.onGround", true}}),
+        "A whole flag word and one of its bits must not be assigned together.");
     const auto invalid_type = m1tmc::edit_packet_fields(position, C2S, {{"x", 1}, {"flags.onGround", 1}});
     require(!invalid_type && position.payload.back() == byte{0x82},
         "A later incompatible assignment must reject the entire edit without mutating the original packet.");
@@ -283,30 +303,32 @@ void test_structured_assignments() {
     require(m1tmc::edit_packet_fields(rename, C2S, {{"name", name}}) == m1tmc::test::encode_minecraft_string(name),
         "Typed strings must retain exact UTF-8 and escaping while rebuilding variable-width length prefixes.");
     const PacketContext older{47, ProtocolState::Play, PacketDirection::ClientToServer};
-    MinecraftPacket settings{m1tmc::test::play_packet_identifier(47, PacketDirection::ClientToServer, "settings"), m1tmc::test::encode_minecraft_string("en_US")};
+    MinecraftPacket settings{
+        m1tmc::test::play_packet_identifier(47, PacketDirection::ClientToServer, "settings"), m1tmc::test::encode_minecraft_string("en_US")};
     settings.payload.insert(settings.payload.end(), {byte{8}, byte{0}, byte{1}, byte{0xa5}});
     const string locale(128, 'x');
     auto expected_settings = m1tmc::test::encode_minecraft_string(locale);
     expected_settings.insert(expected_settings.end(), {byte{4}, byte{0}, byte{0}, byte{0xa5}});
     require(m1tmc::edit_packet_fields(settings, older, {{"locale", locale}, {"chatColors", false}, {"viewDistance", 4}}) == expected_settings,
         "String growth must relocate later numeric and Boolean edits while retaining untouched fields under the selected version's schema.");
-    require(!m1tmc::edit_packet_fields(rename, C2S, {{"name", string(1, static_cast<char>(0xff))}}), "Invalid UTF-8 must return a validation error rather than escaping the host API.");
-    require(!m1tmc::edit_packet_fields(rename, C2S, {{"name", string(128, 'x')}}, 32), "Intermediate structured payloads must respect the caller's bounded payload budget.");
+    require(!m1tmc::edit_packet_fields(rename, C2S, {{"name", string(1, static_cast<char>(0xff))}}),
+        "Invalid UTF-8 must return a validation error rather than escaping the host API.");
+    require(!m1tmc::edit_packet_fields(rename, C2S, {{"name", string(128, 'x')}}, 32),
+        "Intermediate structured payloads must respect the caller's bounded payload budget.");
     MinecraftPacket keep_alive{m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "keep_alive"), vector<byte>(8)};
     const auto exact = m1tmc::edit_packet_fields(keep_alive, C2S, {{"keepAliveId", numeric_limits<std::int64_t>::min()}});
-    require(exact && exact->front() == byte{0x80} && exact->back() == byte{0}, "Integer assignments must preserve full-width JSON integers without floating-point conversion.");
+    require(exact && exact->front() == byte{0x80} && exact->back() == byte{0},
+        "Integer assignments must preserve full-width JSON integers without floating-point conversion.");
     require(!m1tmc::edit_packet_fields(keep_alive, C2S, {{"keepAliveId", 1.5}}), "Fractional values must not be truncated into integer fields.");
     const auto unknown = m1tmc::edit_packet_fields({0x7fff, {}}, C2S, {{"x", 1}});
     const auto malformed = m1tmc::edit_packet_fields({position.identifier, {}}, C2S, {{"x", 1}});
-    require(!unknown && !malformed,
-        "Unknown and malformed layouts must reject structured assignment.");
+    require(!unknown && !malformed, "Unknown and malformed layouts must reject structured assignment.");
 }
 
 void test_invalid_encoding_descriptors() {
     const vector<byte> payload(9, byte{0xaa});
-    const vector<PacketFieldEncoding> encodings{{"packed_u", 0, 1, 1, numeric_limits<size_t>::max(), {}},
-        {"bit", 0, 1, 1, numeric_limits<size_t>::max(), {}},
-        {"bool", 0, 9, 0, 0, {}}};
+    const vector<PacketFieldEncoding> encodings{
+        {"packed_u", 0, 1, 1, numeric_limits<size_t>::max(), {}}, {"bit", 0, 1, 1, numeric_limits<size_t>::max(), {}}, {"bool", 0, 9, 0, 0, {}}};
     for (const auto& encoding : encodings) {
         const string_view value = encoding.kind == "packed_u" ? "0" : "true";
         const auto encoded = encode_packet_field_value(encoding, value, payload);
@@ -337,12 +359,12 @@ void test_field_conditions() {
     require(text && *text, "Quoted string equalities must retain embedded equals signs.");
     const auto enumeration = m1tmc::matches_packet_field_condition({0x0a, {byte{3}, byte{0}}}, S2C, "difficulty=hard");
     require(enumeration && *enumeration, "Enum labels must use the schema's existing typed encoding.");
-    for (const auto& packet : {MinecraftPacket{0x34, {byte{0}}}, MinecraftPacket{0x34, {byte{0}, byte{5}, byte{0}}},
-             MinecraftPacket{0x7fff, {}}, MinecraftPacket{0x15, {byte{1}, byte{'x'}}}}) {
-        require(!m1tmc::matches_packet_field_condition(packet, C2S, "slotId=5"),
-            "Malformed, trailing, unknown and partial layouts must fail closed.");
+    for (const auto& packet : {MinecraftPacket{0x34, {byte{0}}}, MinecraftPacket{0x34, {byte{0}, byte{5}, byte{0}}}, MinecraftPacket{0x7fff, {}},
+             MinecraftPacket{0x15, {byte{1}, byte{'x'}}}}) {
+        require(!m1tmc::matches_packet_field_condition(packet, C2S, "slotId=5"), "Malformed, trailing, unknown and partial layouts must fail closed.");
     }
-    require(!m1tmc::matches_packet_field_condition(slot, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}, "slotId=5"),
+    require(
+        !m1tmc::matches_packet_field_condition(slot, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}, "slotId=5"),
         "Unsupported protocols must not reuse another protocol's layout.");
     require(!m1tmc::matches_packet_field_condition(slot, S2C, "slotId=5"), "Direction must select the proper schema.");
 }

@@ -8,9 +8,9 @@
 
 namespace {
 
-using m1tmc::test::require;
 using m1tmc::decode_configuration_packet_identifier;
 using m1tmc::decode_finish_configuration_packet;
+using m1tmc::test::require;
 using std::byte;
 using std::string;
 using std::vector;
@@ -41,10 +41,7 @@ void test_finish_configuration_rejects_wrong_identifier() {
 }
 
 void test_finish_configuration_rejects_trailing_data() {
-    const vector<byte> packet_data{
-        byte{0x03},
-        byte{0x00}
-    };
+    const vector<byte> packet_data{byte{0x03}, byte{0x00}};
 
     const auto result = decode_finish_configuration_packet(packet_data, {772, m1tmc::ProtocolState::Configuration, m1tmc::PacketDirection::ClientToServer});
 

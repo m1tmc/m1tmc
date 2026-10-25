@@ -1,8 +1,8 @@
 #include "TestSupport.hpp"
-#include "research/EntityTracker.hpp"
 #include "protocol/EntityType.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -95,7 +95,8 @@ void test_metadata_and_history() {
     tracker.record(health(2));
     auto entity = current(tracker);
 
-    require(entity.observations.at("Health").value == "17.5" && entity.observations.at("Health").sequence == 2 && entity.observations.at("Health").packet_name == "entity_metadata",
+    require(entity.observations.at("Health").value == "17.5" && entity.observations.at("Health").sequence == 2 &&
+            entity.observations.at("Health").packet_name == "entity_metadata",
         "Health must use type-specific metadata and retain its source.");
     require(entity.observations.at("Metadata: shared_flags").value.find("32") != string::npos && !entity.observations.contains("Food"),
         "Other observed metadata must remain visible without inventing food values.");
@@ -138,7 +139,8 @@ void test_metadata_and_history() {
     variant.original.payload.pop_back();
     variant.original.payload.insert(variant.original.payload.end(), {byte{99}, byte{30}, byte{4}, byte{255}});
     variants.record(variant);
-    require(current(variants).observations.at("Health").value == "17.5" && current(variants).observations.at("Metadata #99").value.find("variantId") != string::npos,
+    require(current(variants).observations.at("Health").value == "17.5" &&
+            current(variants).observations.at("Metadata #99").value.find("variantId") != string::npos,
         "A registry-valued metadata entry must preserve existing health and generic observation evidence without guessing its entity-specific meaning.");
 
     tracker.record(packet(6, "entity_destroy", {byte{1}, byte{42}}));
@@ -176,13 +178,14 @@ void test_equipment_decoder_and_observations() {
     auto entity = current(tracker);
 
     require(entity.observations.at("Equipment: main hand").value.find("diamond_sword") != string::npos &&
-                entity.observations.at("Equipment: helmet").value.find("diamond_helmet") != string::npos,
+            entity.observations.at("Equipment: helmet").value.find("diamond_helmet") != string::npos,
         "Equipment slots must resolve the correct version's item names.");
     require(!entity.observations.contains("Equipment: boots"), "Unobserved equipment slots must stay unknown.");
 
     tracker.record(packet(3, "entity_equipment", {byte{42}, byte{5}, byte{0}}));
 
-    require(current(tracker).observations.at("Equipment: helmet").value == "empty (observed)", "An explicit empty stack must clear the previously observed helmet.");
+    require(current(tracker).observations.at("Equipment: helmet").value == "empty (observed)",
+        "An explicit empty stack must clear the previously observed helmet.");
 
     auto bad = equipment(4);
     bad.original.payload.pop_back();
@@ -194,7 +197,8 @@ void test_equipment_decoder_and_observations() {
     EntityTracker legacy;
     legacy.record(packet(1, "entity_equipment", {byte{42}, byte{0}, byte{4}, byte{1}, byte{54}, byte{1}, byte{0}, byte{0}, byte{0}}, 47));
 
-    require(current(legacy).observations.at("Equipment: helmet").value.find("diamond_helmet") != string::npos, "Legacy slot numbers and item IDs must not use modern mappings.");
+    require(current(legacy).observations.at("Equipment: helmet").value.find("diamond_helmet") != string::npos,
+        "Legacy slot numbers and item IDs must not use modern mappings.");
     require(m1tmc::get_entity_item_name(316, 452) == "iron_nugget" && !m1tmc::get_entity_item_name(315, 452),
         "Item catalogs must respect protocol aliases whose entity registries are identical.");
 }
@@ -212,7 +216,8 @@ void test_effects_bounds_and_source_policy() {
 
     tracker.record(packet(3, "remove_entity_effect", {byte{42}, byte{0}}));
 
-    require(current(tracker).observations.at("Effect: Speed (#0)").value == "removed (observed)", "Explicit removals must replace the corresponding effect observation.");
+    require(current(tracker).observations.at("Effect: Speed (#0)").value == "removed (observed)",
+        "Explicit removals must replace the corresponding effect observation.");
 
     auto injected = health(4, 2);
     injected.injected = true;

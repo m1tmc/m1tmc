@@ -2,10 +2,6 @@
 
 namespace m1tmc {
 
-enum class MinecraftPacketDecodeError {
-    MalformedIdentifier,
-    IncompleteIdentifier,
-    InvalidIdentifier
-};
+enum class MinecraftPacketDecodeError { MalformedIdentifier, IncompleteIdentifier, InvalidIdentifier };
 
 }

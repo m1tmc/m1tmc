@@ -2,6 +2,7 @@
 
 #include <boost/asio/ip/address.hpp>
 #include <nlohmann/json.hpp>
+
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
@@ -11,12 +12,12 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::filesystem::path;
 using std::optional;
 using std::size_t;
 using std::string;
 using std::string_view;
 using std::unexpected;
+using std::filesystem::path;
 
 namespace {
 
@@ -52,14 +53,14 @@ bool valid_label(string_view label) {
         return false;
     }
     try {
-        const auto encoded = json(string(label)).dump();
-        (void)encoded;
+        static_cast<void>(json(string(label)).dump());
     } catch (const json::exception&) {
         return false;
     }
     for (size_t index = 0; index < label.size(); ++index) {
         const auto value = static_cast<unsigned char>(label[index]);
-        if (value < 32 || value == 127 || (value == 0xc2 && index + 1 < label.size() && static_cast<unsigned char>(label[index + 1]) < 0xa0) || label.substr(index, 3) == "\xe2\x80\xa8" || label.substr(index, 3) == "\xe2\x80\xa9") {
+        if (value < 32 || value == 127 || (value == 0xc2 && index + 1 < label.size() && static_cast<unsigned char>(label[index + 1]) < 0xa0) ||
+            label.substr(index, 3) == "\xe2\x80\xa8" || label.substr(index, 3) == "\xe2\x80\xa9") {
             return false;
         }
     }
@@ -190,7 +191,8 @@ expected<void, string> EntityAliases::load(path next_file) {
     }
     try {
         const auto document = json::parse(text);
-        if (!document.is_object() || !document.at("version").is_number_unsigned() || document.at("version") != 1 || !document.at("aliases").is_array() || document.at("aliases").size() > MAXIMUM_ENTITY_ALIASES) {
+        if (!document.is_object() || !document.at("version").is_number_unsigned() || document.at("version") != 1 || !document.at("aliases").is_array() ||
+            document.at("aliases").size() > MAXIMUM_ENTITY_ALIASES) {
             return unexpected("Entity aliases use an invalid or unsupported format. Existing file was kept.");
         }
         decltype(entries) loaded;
@@ -261,7 +263,8 @@ expected<void, string> EntityAliases::set(const EntityAliasServer& server, strin
     json document{{"version", 1}, {"aliases", json::array()}};
     for (const auto& [key, value] : changed) {
         const auto split = key.first.rfind(':');
-        document["aliases"].push_back({{"host", key.first.substr(0, split)}, {"port", std::stoul(key.first.substr(split + 1))}, {"uuid", key.second}, {"label", value}});
+        document["aliases"].push_back(
+            {{"host", key.first.substr(0, split)}, {"port", std::stoul(key.first.substr(split + 1))}, {"uuid", key.second}, {"label", value}});
     }
     const string data = document.dump(2) + '\n';
     if (data.size() > MAXIMUM_ALIAS_FILE_BYTES) {

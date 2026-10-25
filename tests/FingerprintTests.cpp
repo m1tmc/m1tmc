@@ -1,27 +1,31 @@
 #include "TestSupport.hpp"
-#include "research/FingerprintCollector.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
 #include "crypto/Crypto.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "research/FingerprintCollector.hpp"
 
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::encode_minecraft_string;
 using m1tmc::test::packet_bytes;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
 using m1tmc::AesCfb8Cipher;
+using m1tmc::decode_compressed_packet;
+using m1tmc::encode_compressed_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::encode_varint;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintEvidence;
 using m1tmc::FingerprintLimits;
@@ -35,10 +39,6 @@ using m1tmc::PlayPacketDelivery;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketInterception;
 using m1tmc::ProtocolState;
-using m1tmc::decode_compressed_packet;
-using m1tmc::encode_compressed_packet;
-using m1tmc::encode_minecraft_frame;
-using m1tmc::encode_varint;
 using m1tmc::test::v772::CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
 using m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
 using std::byte;
@@ -62,9 +62,9 @@ FingerprintSource source(ProtocolState state, uint64_t session = 1, uint64_t seq
     FingerprintSource result;
     result.session = session;
     result.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient};
-    result.packet_id = state == ProtocolState::Status          ? m1tmc::STATUS_INFORMATION_PACKET_IDENTIFIER
-                       : state == ProtocolState::Configuration ? CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER
-                                                               : CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    result.packet_id = state == ProtocolState::Status ? m1tmc::STATUS_INFORMATION_PACKET_IDENTIFIER
+        : state == ProtocolState::Configuration       ? CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER
+                                                      : CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     if (state == ProtocolState::Play) {
         result.play_sequence = sequence;
     }
@@ -96,7 +96,8 @@ bool contains(const FingerprintSnapshot& snapshot, FingerprintSignal signal) {
 
 void test_status_claims() {
     FingerprintCollector collector;
-    const auto payload = encode_minecraft_string(R"({"version":{"name":"Paper 1.21.8","protocol":773},"enforcesSecureChat":true,"favicon":"ignored","plugins":["unverified"]})");
+    const auto payload =
+        encode_minecraft_string(R"({"version":{"name":"Paper 1.21.8","protocol":773},"enforcesSecureChat":true,"favicon":"ignored","plugins":["unverified"]})");
     collector.record(payload, source(ProtocolState::Status, 1));
     auto snapshot = collector.snapshot(1);
 
@@ -110,7 +111,8 @@ void test_status_claims() {
 
     entry(snapshot, FingerprintSignal::StatusProtocol, "773");
     entry(snapshot, FingerprintSignal::SecureChat, "true");
-    collector.record(encode_minecraft_string(R"({"version":{"name":"Other server","protocol":772},"enforcesSecureChat":false})"), source(ProtocolState::Status, 2));
+    collector.record(
+        encode_minecraft_string(R"({"version":{"name":"Other server","protocol":772},"enforcesSecureChat":false})"), source(ProtocolState::Status, 2));
 
     require(collector.snapshot(1).entries.size() == 3 && collector.snapshot(2).entries.size() == 3 && collector.snapshot().entries.size() == 6,
         "Separate connections must retain their own claims after the earlier caller disappears.");
@@ -134,8 +136,8 @@ void test_brands_and_channels() {
 
     entry(snapshot, FingerprintSignal::RegisteredChannel, "example:one");
     entry(snapshot, FingerprintSignal::RegisteredChannel, "example:two");
-    const auto play =
-        std::ranges::find_if(snapshot.entries, [](const auto& item) { return item.signal == FingerprintSignal::ServerBrand && item.first.context.state == ProtocolState::Play; });
+    const auto play = std::ranges::find_if(
+        snapshot.entries, [](const auto& item) { return item.signal == FingerprintSignal::ServerBrand && item.first.context.state == ProtocolState::Play; });
     require(play != snapshot.entries.end() && play->first.play_sequence == 900 && play->sample.payload == brand,
         "Play evidence must retain the original packet sequence and bytes.");
     require(snapshot.stats.relevant_packets == 4 && snapshot.stats.malformed_packets == 0, "Each original relevant packet must be counted once.");
@@ -168,7 +170,8 @@ void test_originals_and_exclusions() {
     collector.record(custom("minecraft:brand", encode_minecraft_string("Client brand")), client);
     const auto snapshot = collector.snapshot();
 
-    require(snapshot.entries.size() == 2 && snapshot.stats.relevant_packets == 1, "Injected, client, bookkeeping, unsupported-version and unrelated packets must be excluded.");
+    require(snapshot.entries.size() == 2 && snapshot.stats.relevant_packets == 1,
+        "Injected, client, bookkeeping, unsupported-version and unrelated packets must be excluded.");
 
     entry(snapshot, FingerprintSignal::ServerBrand, "Original server");
 }
@@ -190,7 +193,8 @@ void test_repetition_and_provenance() {
     collector.record(first, source(ProtocolState::Configuration, 2, 12));
     collector.record(first, source(ProtocolState::Play, 4, 13));
 
-    require(collector.snapshot(2).entries.size() == 2 && collector.snapshot(4).entries.size() == 1, "Evidence must not merge different states or session numbers.");
+    require(
+        collector.snapshot(2).entries.size() == 2 && collector.snapshot(4).entries.size() == 1, "Evidence must not merge different states or session numbers.");
 }
 
 void test_malformed_status() {
@@ -203,9 +207,11 @@ void test_malformed_status() {
     collector.record(trailing, source(ProtocolState::Status));
     collector.record(vector<byte>{byte{255}, byte{255}, byte{255}, byte{255}, byte{127}}, source(ProtocolState::Status));
 
-    require(collector.snapshot().entries.empty() && collector.snapshot().stats.malformed_packets == 6, "Malformed JSON and string envelopes must not create status claims.");
+    require(collector.snapshot().entries.empty() && collector.snapshot().stats.malformed_packets == 6,
+        "Malformed JSON and string envelopes must not create status claims.");
 
-    collector.record(encode_minecraft_string(R"({"version":{"name":17,"protocol":18446744073709551615},"enforcesSecureChat":"true"})"), source(ProtocolState::Status));
+    collector.record(
+        encode_minecraft_string(R"({"version":{"name":17,"protocol":18446744073709551615},"enforcesSecureChat":"true"})"), source(ProtocolState::Status));
 
     require(collector.snapshot().entries.empty(), "Incorrect JSON types and out-of-range protocols must not become evidence.");
 
@@ -369,7 +375,8 @@ void test_frames_compression_and_encryption() {
     }
     const auto snapshot = collector.snapshot();
 
-    require(snapshot.entries.size() == 4 && snapshot.stats.relevant_packets == 2, "Both compressed and uncompressed packet bodies must collect Configuration evidence.");
+    require(snapshot.entries.size() == 4 && snapshot.stats.relevant_packets == 2,
+        "Both compressed and uncompressed packet bodies must collect Configuration evidence.");
 
     collector.record_frame(vector<byte>{byte{128}}, source(ProtocolState::Configuration));
 

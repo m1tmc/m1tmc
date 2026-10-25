@@ -20,11 +20,10 @@
 
 namespace {
 
-using m1tmc::test::require;
 using boost::asio::buffer;
 using boost::asio::io_context;
-using boost::asio::local::stream_protocol;
 using boost::asio::write;
+using boost::asio::local::stream_protocol;
 using boost::system::error_code;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::AGENT_REGISTRATION_BYTE_COUNT;
@@ -32,11 +31,9 @@ using m1tmc::AgentKey;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::AgentKeyStore;
 using m1tmc::fingerprint_agent_secret;
+using m1tmc::test::require;
 using std::array;
 using std::byte;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
-using std::filesystem::path;
 using std::make_unique;
 using std::move;
 using std::size_t;
@@ -44,10 +41,14 @@ using std::string;
 using std::to_string;
 using std::uint64_t;
 using std::vector;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::filesystem::path;
 
 class SocketDirectory {
-  public:
-    SocketDirectory() : directory(std::filesystem::temp_directory_path() / ("m1tmc-session-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
+public:
+    SocketDirectory()
+        : directory(std::filesystem::temp_directory_path() / ("m1tmc-session-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
         require(std::filesystem::create_directory(directory), "Test socket directory must be unique.");
     }
 
@@ -56,11 +57,9 @@ class SocketDirectory {
         std::filesystem::remove_all(directory, ignored);
     }
 
-    path socket_path() const {
-        return directory / "agent.sock";
-    }
+    path socket_path() const { return directory / "agent.sock"; }
 
-  private:
+private:
     path directory;
 };
 
@@ -108,7 +107,8 @@ void verify_login_secret(AgentKeyStore& store, const Registration& expected) {
     const auto fingerprint = fingerprint_agent_secret(expected.encrypted_secret);
     const auto key = store.take(*fingerprint);
 
-    require(key && key->process_identifier == expected.key.process_identifier && key->shared_secret == expected.key.shared_secret, "Login must consume its own registered secret.");
+    require(key && key->process_identifier == expected.key.process_identifier && key->shared_secret == expected.key.shared_secret,
+        "Login must consume its own registered secret.");
     require(!store.take(*fingerprint), "A registered secret must not be consumed twice.");
 
     auto encryptor = AesCfb8Cipher::create_encryptor(expected.key.shared_secret);
@@ -224,7 +224,8 @@ void test_retry_acknowledgements_and_clear() {
     conflict.message.back() = byte{99};
     exchange(conflict, byte{0});
 
-    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(100), "Acknowledged retries must not extend retention of an unused login key.");
+    require(store.purge_expired() == AgentKeyStore::Clock::time_point{} + milliseconds(100),
+        "Acknowledged retries must not extend retention of an unused login key.");
 
     receiver.stop();
     store.clear();

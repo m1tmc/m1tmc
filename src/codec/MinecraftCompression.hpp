@@ -10,7 +10,9 @@
 
 namespace m1tmc {
 
-std::expected<std::vector<std::byte>, MinecraftCompressionError> decode_compressed_packet(std::span<const std::byte> compressed_packet_data, std::int32_t compression_threshold);
-std::expected<std::vector<std::byte>, MinecraftCompressionError> encode_compressed_packet(std::span<const std::byte> packet_data, std::int32_t compression_threshold);
+std::expected<std::vector<std::byte>, MinecraftCompressionError> decode_compressed_packet(
+    std::span<const std::byte> compressed_packet_data, std::int32_t compression_threshold);
+std::expected<std::vector<std::byte>, MinecraftCompressionError> encode_compressed_packet(
+    std::span<const std::byte> packet_data, std::int32_t compression_threshold);
 
 }

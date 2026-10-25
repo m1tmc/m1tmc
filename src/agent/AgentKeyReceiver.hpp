@@ -17,7 +17,8 @@ class AgentKeyReceiver {
 public:
     using KeyHandler = std::function<bool(AgentKey)>;
 
-    AgentKeyReceiver(boost::asio::io_context& input_output_context, std::filesystem::path socket_path, KeyHandler key_handler, std::chrono::milliseconds registration_timeout = std::chrono::seconds(2), std::size_t maximum_connections = 16);
+    AgentKeyReceiver(boost::asio::io_context& input_output_context, std::filesystem::path socket_path, KeyHandler key_handler,
+        std::chrono::milliseconds registration_timeout = std::chrono::seconds(2), std::size_t maximum_connections = 16);
     ~AgentKeyReceiver();
     AgentKeyReceiver(const AgentKeyReceiver&) = delete;
     AgentKeyReceiver& operator=(const AgentKeyReceiver&) = delete;

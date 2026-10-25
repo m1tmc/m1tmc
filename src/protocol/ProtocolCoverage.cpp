@@ -33,8 +33,7 @@ namespace {
 
 class SchemaAudit {
 public:
-    SchemaAudit(const json& direction_types, const json& common_types)
-        : direction_types(direction_types), common_types(common_types) {}
+    SchemaAudit(const json& direction_types, const json& common_types) : direction_types(direction_types), common_types(common_types) {}
 
     void read(const json& definition, size_t depth = 0) {
         ++visited_nodes;
@@ -129,11 +128,8 @@ public:
             return;
         }
 
-        static const set<string> primitive_types{
-            "varint", "varlong", "bool", "UUID", "void", "lpVec3",
-            "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64",
-            "anonymousNbt", "anonOptionalNbt", "nbt", "optionalNbt"
-        };
+        static const set<string> primitive_types{"varint", "varlong", "bool", "UUID", "void", "lpVec3", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",
+            "f32", "f64", "anonymousNbt", "anonOptionalNbt", "nbt", "optionalNbt"};
         if (!primitive_types.contains(kind)) {
             gaps.insert("unsupported type: " + kind);
         }
@@ -190,7 +186,8 @@ private:
     size_t visited_nodes = 0;
 };
 
-constexpr string_view HELP = "Usage: m1tmc protocol-coverage [--protocol number] [--direction c2s|s2c|both] [--status supported|conditional|gaps|missing|all] [--name substring]\n"
+constexpr string_view HELP =
+    "Usage: m1tmc protocol-coverage [--protocol number] [--direction c2s|s2c|both] [--status supported|conditional|gaps|missing|all] [--name substring]\n"
     "m1tmc protocol-coverage --list-protocols\nStatic audit of a bundled Play schema; no connection or capture required.\n";
 
 }
@@ -296,11 +293,12 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
         }
     }
 
-    output << "Protocol " << protocol_version << " | Play schema coverage | static audit\n"
-           << "supported: no identified schema blockers; conditional: runtime selector/flag checks needed.\n"
-           << "gaps: reachable unsupported/opaque data or an audit limit; missing: no schema.\n"
-           << "These are capabilities, not observed decode results or semantic validation. Recursion/traversal gaps require runtime verification. An optional gap may not occur in every packet.\n"
-           << "Runtime limits still apply: 64 KiB payload, 128 array/NBT collection entries, 512 nodes, depth 32. Invalid bytes can be malformed in any category.\n";
+    output
+        << "Protocol " << protocol_version << " | Play schema coverage | static audit\n"
+        << "supported: no identified schema blockers; conditional: runtime selector/flag checks needed.\n"
+        << "gaps: reachable unsupported/opaque data or an audit limit; missing: no schema.\n"
+        << "These are capabilities, not observed decode results or semantic validation. Recursion/traversal gaps require runtime verification. An optional gap may not occur in every packet.\n"
+        << "Runtime limits still apply: 64 KiB payload, 128 array/NBT collection entries, 512 nodes, depth 32. Invalid bytes can be malformed in any category.\n";
 
     array<size_t, 4> counts{};
     map<string, size_t> reasons;
@@ -317,8 +315,7 @@ int run_protocol_coverage(span<const string_view> arguments, ostream& output, os
         }
 
         ++counts[static_cast<size_t>(item.status)];
-        output << label << " 0x" << std::hex << item.identifier << std::dec << ' ' << item.name
-               << " | " << schema_coverage_name(item.status) << '\n';
+        output << label << " 0x" << std::hex << item.identifier << std::dec << ' ' << item.name << " | " << schema_coverage_name(item.status) << '\n';
         for (const string& reason : item.reasons) {
             output << "  " << reason << '\n';
             ++reasons[reason];

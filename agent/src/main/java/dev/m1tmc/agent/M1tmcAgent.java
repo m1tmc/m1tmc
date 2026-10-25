@@ -1,28 +1,23 @@
 package dev.m1tmc.agent;
 
+import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
+import static net.bytebuddy.matcher.ElementMatchers.isStatic;
+import static net.bytebuddy.matcher.ElementMatchers.returns;
+import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
+
+import java.lang.instrument.Instrumentation;
+import java.security.Key;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.matcher.ElementMatcher;
 
-import java.lang.instrument.Instrumentation;
-import java.security.Key;
-
-import static net.bytebuddy.matcher.ElementMatchers.isStatic;
-import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
-import static net.bytebuddy.matcher.ElementMatchers.returns;
-import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
-
 public final class M1tmcAgent {
     private M1tmcAgent() {}
 
-    public static void premain(String arguments, Instrumentation instrumentation) {
-        install(instrumentation);
-    }
+    public static void premain(String arguments, Instrumentation instrumentation) { install(instrumentation); }
 
-    public static void agentmain(String arguments, Instrumentation instrumentation) {
-        install(instrumentation);
-    }
+    public static void agentmain(String arguments, Instrumentation instrumentation) { install(instrumentation); }
 
     static ElementMatcher.Junction<MethodDescription> secretEncryptionMethods() {
         ElementMatcher.Junction<MethodDescription> methods = isStatic();

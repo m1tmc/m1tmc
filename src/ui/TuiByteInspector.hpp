@@ -1,11 +1,9 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
-#include "ui/TuiLayout.hpp"
-
 #include "control/DraftWorkspace.hpp"
 #include "protocol/PacketFieldMap.hpp"
+#include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <string_view>
 
@@ -42,7 +40,8 @@ private:
     std::expected<std::vector<std::byte>, std::string> edited_payload(std::vector<std::byte> replacement) const;
     unsigned int selection_mask(std::size_t index, std::size_t selected_bytes) const;
     void render_header(TuiPage& page) const;
-    std::vector<std::string> detail_panel(const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t width, std::size_t screen_rows) const;
+    std::vector<std::string> detail_panel(
+        const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t width, std::size_t screen_rows) const;
     std::string hex_row(std::size_t start, std::size_t selected_bytes, std::vector<TuiTextRange>& highlights) const;
     void render_footer(TuiPage& page, std::size_t width, std::size_t selected_bytes) const;
     std::size_t payload_extent() const;

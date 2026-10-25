@@ -8,16 +8,16 @@
 namespace {
 
 using m1tmc::test::require;
-using m1tmc::test::activity::Service;
-using m1tmc::test::activity::spawn;
+using m1tmc::test::activity::block_change;
 using m1tmc::test::activity::movement;
 using m1tmc::test::activity::removal;
-using m1tmc::test::activity::block_change;
+using m1tmc::test::activity::Service;
+using m1tmc::test::activity::spawn;
+using m1tmc::test::world::block_action;
 using m1tmc::test::world::event;
 using m1tmc::test::world::fixture;
 using m1tmc::test::world::payload;
 using m1tmc::test::world::registry;
-using m1tmc::test::world::block_action;
 
 void check_entities() {
     Service service;
@@ -39,17 +39,19 @@ void check_entities() {
     require(view && view->observations == 10 && view->entries.size() == 9 && view->coalesced == 1,
         "The real session observation path must retain transitions before snapshots and merge only consecutive movement.");
     const auto& rows = view->entries;
-    require(rows[0].kind == "spawn" && rows[1].kind == "position" && rows[1].observations == 2 && rows[2].kind == "teleport"
-        && rows[3].kind == "remove" && rows[4].kind == "spawn" && rows[5].kind == "tracking_gap" && rows[6].kind == "first_position"
-        && rows[7].kind == "superseded" && rows[8].kind == "spawn", "Removal, tracking loss, recovery and ID reuse must remain distinct.");
-    require(rows[1].sequence == 2 && rows[1].last_sequence == 3 && rows[1].position->x == 2 && rows[1].last_elapsed_us == 3000
-        && rows[1].timestamp_unix_us == 1700000000002000 && rows[1].packet_name == "rel_entity_move" && rows[1].protocol_generation == 5
-        && rows[1].direction == m1tmc::PacketDirection::ServerToClient && rows[0].origin == m1tmc::PlayPacketOrigin::Received,
+    require(rows[0].kind == "spawn" && rows[1].kind == "position" && rows[1].observations == 2 && rows[2].kind == "teleport" && rows[3].kind == "remove" &&
+            rows[4].kind == "spawn" && rows[5].kind == "tracking_gap" && rows[6].kind == "first_position" && rows[7].kind == "superseded" &&
+            rows[8].kind == "spawn",
+        "Removal, tracking loss, recovery and ID reuse must remain distinct.");
+    require(rows[1].sequence == 2 && rows[1].last_sequence == 3 && rows[1].position->x == 2 && rows[1].last_elapsed_us == 3000 &&
+            rows[1].timestamp_unix_us == 1700000000002000 && rows[1].packet_name == "rel_entity_move" && rows[1].protocol_generation == 5 &&
+            rows[1].direction == m1tmc::PacketDirection::ServerToClient && rows[0].origin == m1tmc::PlayPacketOrigin::Received,
         "Aggregates must preserve source timestamps, range, direction and packet provenance without inventing individual rows.");
     require(rows[0].lifetime == rows[3].lifetime && rows[4].lifetime != rows[0].lifetime && rows.back().lifetime != rows[4].lifetime,
         "Numeric entity IDs must retain exact, separate lifetime identities.");
-    require(rows[1].source_sequence() == 3 && rows[1].is_source_packet(movement(3)) && !rows[1].is_source_packet(movement(2))
-        && rows[3].is_source_packet(removal(5)), "Aggregated endpoint and removal provenance must identify exact source occurrences.");
+    require(rows[1].source_sequence() == 3 && rows[1].is_source_packet(movement(3)) && !rows[1].is_source_packet(movement(2)) &&
+            rows[3].is_source_packet(removal(5)),
+        "Aggregated endpoint and removal provenance must identify exact source occurrences.");
     require(rows[7].is_source_packet(spawn(10)) && rows[8].is_source_packet(spawn(10)), "Multiple world events must support the same exact packet occurrence.");
     auto unrelated = movement(3);
     unrelated.session_id = "different-connection";
@@ -98,12 +100,12 @@ void check_blocks(int protocol) {
     const auto view = service.observed();
     require(view && view->entries.size() == 6 && view->entries[0].kind == "block_change" && view->entries[1].kind == "block_change",
         "Initial chunk publication, identical states, malformed updates and unknown baselines must not fabricate changes.");
-    require(view->entries[1].current_state == 0 && view->entries[1].previous_state == 1 && view->entries[0].loaded_sequence == 3
-        && view->entries[0].world_sequence == 2 && view->entries[0].dimension == "minecraft:overworld",
+    require(view->entries[1].current_state == 0 && view->entries[1].previous_state == 1 && view->entries[0].loaded_sequence == 3 &&
+            view->entries[0].world_sequence == 2 && view->entries[0].dimension == "minecraft:overworld",
         "Known air must remain a real confirmed state with chunk and dimension provenance.");
-    require(view->entries[2].kind == "interaction_attempt" && view->entries[3].kind == "dig_start" && view->entries[4].kind == "dig_cancel"
-        && view->entries[5].kind == "dig_finish" && !view->entries[5].current_state
-        && view->entries[2].direction == m1tmc::PacketDirection::ClientToServer, "Client actions must remain attempts with start/cancel/finish phases.");
+    require(view->entries[2].kind == "interaction_attempt" && view->entries[3].kind == "dig_start" && view->entries[4].kind == "dig_cancel" &&
+            view->entries[5].kind == "dig_finish" && !view->entries[5].current_state && view->entries[2].direction == m1tmc::PacketDirection::ClientToServer,
+        "Client actions must remain attempts with start/cancel/finish phases.");
 }
 
 void check_retention_and_isolation() {
@@ -135,8 +137,8 @@ void check_retention_and_isolation() {
         retained.record(action);
     }
     view = retained.snapshot("world-connection", 5, 4, 2);
-    require(view->entries.size() <= 11 && view->omitted_movement == 38 && view->evicted > 0
-        && view->dispatcher_drops == 4 && view->dispatcher_failures == 2, "Movement rate limits, discrete capacity and shared transport diagnostics must be explicit.");
+    require(view->entries.size() <= 11 && view->omitted_movement == 38 && view->evicted > 0 && view->dispatcher_drops == 4 && view->dispatcher_failures == 2,
+        "Movement rate limits, discrete capacity and shared transport diagnostics must be explicit.");
     std::size_t discrete = 0;
     for (std::size_t index = 0; index < view->entries.size(); ++index) {
         discrete += !view->entries[index].movement();
@@ -198,13 +200,14 @@ void check_world_boundaries() {
     service.observe(block_action(772, "block_place", 10, {-48, 64, 80}));
     service.finish();
     const auto view = service.observed();
-    require(view && view->entries.front().dimension == "minecraft:overworld"
-        && view->entries.front().world_sequence == 2 && view->entries.back().dimension == "minecraft:the_nether"
-        && view->entries.back().world_sequence == 8, "Retained events must keep their original dimensions across respawn boundaries.");
+    require(view && view->entries.front().dimension == "minecraft:overworld" && view->entries.front().world_sequence == 2 &&
+            view->entries.back().dimension == "minecraft:the_nether" && view->entries.back().world_sequence == 8,
+        "Retained events must keep their original dimensions across respawn boundaries.");
     std::optional<std::uint64_t> first_lifetime;
     std::optional<std::uint64_t> next_lifetime;
     for (const auto& row : view->entries) {
-        require(row.kind != "block_change" && row.kind != "remove", "Unloads, reload snapshots and dimension changes must not invent block changes or entity removals.");
+        require(row.kind != "block_change" && row.kind != "remove",
+            "Unloads, reload snapshots and dimension changes must not invent block changes or entity removals.");
         if (row.kind == "world_reset") {
             require(row.dimension == "minecraft:overworld" && row.world_sequence == 2, "Closed entity mappings must retain their previous world identity.");
         }
@@ -229,8 +232,8 @@ void check_tracking_capacity() {
     next.entities = entities.record_spatial(next);
     retained.record(next);
     auto view = retained.snapshot("world-connection", 5);
-    require(view->entries.size() == 3 && view->entries[1].kind == "tracking_evicted" && view->entries[1].entity == 42
-        && view->entries[2].kind == "spawn", "Entity capacity loss must not be reported as actual removal, even with tracker history disabled.");
+    require(view->entries.size() == 3 && view->entries[1].kind == "tracking_evicted" && view->entries[1].entity == 42 && view->entries[2].kind == "spawn",
+        "Entity capacity loss must not be reported as actual removal, even with tracker history disabled.");
 }
 
 void check_observation_delivery_lifetime() {
@@ -240,7 +243,9 @@ void check_observation_delivery_lifetime() {
     const auto source = fixture(772);
     std::atomic<std::uint64_t> completed{0};
     m1tmc::ConnectionObservations::Outputs outputs;
-    outputs.packets = [&](const auto& event) { completed = event.sequence; };
+    outputs.packets = [&](const auto& event) {
+        completed = event.sequence;
+    };
     auto observations = std::make_unique<m1tmc::ConnectionObservations>(context, std::move(outputs));
     const auto publish = [&](m1tmc::PlayPacketEvent input) {
         const auto sequence = input.sequence;
@@ -304,7 +309,8 @@ void check_shutdown_drain() {
     service.observe(block_change(772, 4, 1));
     service.stop_proxy();
     const auto view = service.observed();
-    require(view && view->entries.size() == 1 && view->entries.front().kind == "block_change", "Shutdown must drain received block observations before stopping the tracker.");
+    require(view && view->entries.size() == 1 && view->entries.front().kind == "block_change",
+        "Shutdown must drain received block observations before stopping the tracker.");
 }
 
 void check_dispatcher_overflow() {
@@ -312,13 +318,15 @@ void check_dispatcher_overflow() {
     std::promise<void> release;
     auto resume = release.get_future().share();
     bool first = true;
-    m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto&) {
-        if (first) {
-            started.set_value();
-            first = false;
-        }
-        resume.wait();
-    }, 1, 1024);
+    m1tmc::PlayPacketEventDispatcher dispatcher(
+        [&](const auto&) {
+            if (first) {
+                started.set_value();
+                first = false;
+            }
+            resume.wait();
+        },
+        1, 1024);
     require(dispatcher.publish(spawn(1)), "The first small observation must fit.");
     started.get_future().wait();
     require(dispatcher.publish(spawn(2)) && !dispatcher.publish(spawn(3)), "A blocked sink must have a bounded, counted queue.");

@@ -1,14 +1,16 @@
 #include "protocol/PacketCatalog.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/PacketValidation.hpp"
-#include "protocol/play/PlayPacketName.hpp"
+
 #include "protocol/HandshakePacket.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <map>
@@ -189,7 +191,8 @@ public:
             }
             return bits > 0 && bits % 8 == 0 && append(bits / 8);
         }
-        static const map<string, size_t> widths{{"bool", 1}, {"i8", 1}, {"u8", 1}, {"i16", 2}, {"u16", 2}, {"i32", 4}, {"u32", 4}, {"i64", 8}, {"u64", 8}, {"f32", 4}, {"f64", 8}, {"varint", 1}, {"varlong", 1}, {"UUID", 16}};
+        static const map<string, size_t> widths{{"bool", 1}, {"i8", 1}, {"u8", 1}, {"i16", 2}, {"u16", 2}, {"i32", 4}, {"u32", 4}, {"i64", 8}, {"u64", 8},
+            {"f32", 4}, {"f64", 8}, {"varint", 1}, {"varlong", 1}, {"UUID", 16}};
         const auto found = widths.find(type);
         return found != widths.end() && append(found->second);
     }
@@ -223,7 +226,9 @@ vector<PacketCatalogEntry> packet_catalog(int32_t protocol) {
     };
     constexpr auto c2s = PacketDirection::ClientToServer;
     constexpr auto s2c = PacketDirection::ServerToClient;
-    add(ProtocolState::Handshake, c2s, HANDSHAKE_PACKET_IDENTIFIER, "handshake", {"protocol_version: VarInt", "server_address: String", "server_port: Unsigned short", "next_state: VarInt (1 Status, 2 Login, 3 Transfer where supported)"});
+    add(ProtocolState::Handshake, c2s, HANDSHAKE_PACKET_IDENTIFIER, "handshake",
+        {"protocol_version: VarInt", "server_address: String", "server_port: Unsigned short",
+            "next_state: VarInt (1 Status, 2 Login, 3 Transfer where supported)"});
     add(ProtocolState::Status, c2s, STATUS_INFORMATION_PACKET_IDENTIFIER, "status_request", {"Empty payload"});
     add(ProtocolState::Status, c2s, STATUS_PING_PACKET_IDENTIFIER, "ping_request", {"payload: Signed 64-bit integer"});
     add(ProtocolState::Status, s2c, STATUS_INFORMATION_PACKET_IDENTIFIER, "status_response", {"response_json: String"});
@@ -236,9 +241,18 @@ vector<PacketCatalogEntry> packet_catalog(int32_t protocol) {
         start.push_back(definition->login_layout.uuid == LoginUuidMode::Required ? "player_uuid: UUID" : "player_uuid: Optional UUID");
     }
     add(ProtocolState::Login, c2s, definition->login.start, "login_start", move(start));
-    add(ProtocolState::Login, c2s, definition->login.encryption_response, "encryption_response", {"shared_secret: Encrypted byte array", definition->login_layout.signed_encryption_response ? "verify_token or signed response: selected by boolean" : "verify_token: Encrypted byte array", definition->login_layout.short_byte_arrays ? "Array lengths: Unsigned short" : "Array lengths: VarInt"});
-    add(ProtocolState::Login, s2c, definition->login.encryption_request, "encryption_request", {"server_identifier: String", "public_key: Byte array", "verify_token: Byte array", definition->login_layout.authentication_flag ? "should_authenticate: Boolean" : "No explicit authentication flag", definition->login_layout.short_byte_arrays ? "Array lengths: Unsigned short" : "Array lengths: VarInt"});
-    add(ProtocolState::Login, s2c, definition->login.success, "login_success", {definition->login_layout.success_uuid_binary ? "player_uuid: UUID" : "player_uuid: String", "username: String", definition->login_layout.success_properties ? "properties: Counted profile property list" : "No profile property list", definition->login_layout.strict_error_handling ? "strict_error_handling: Boolean" : "No strict-error flag"});
+    add(ProtocolState::Login, c2s, definition->login.encryption_response, "encryption_response",
+        {"shared_secret: Encrypted byte array",
+            definition->login_layout.signed_encryption_response ? "verify_token or signed response: selected by boolean" : "verify_token: Encrypted byte array",
+            definition->login_layout.short_byte_arrays ? "Array lengths: Unsigned short" : "Array lengths: VarInt"});
+    add(ProtocolState::Login, s2c, definition->login.encryption_request, "encryption_request",
+        {"server_identifier: String", "public_key: Byte array", "verify_token: Byte array",
+            definition->login_layout.authentication_flag ? "should_authenticate: Boolean" : "No explicit authentication flag",
+            definition->login_layout.short_byte_arrays ? "Array lengths: Unsigned short" : "Array lengths: VarInt"});
+    add(ProtocolState::Login, s2c, definition->login.success, "login_success",
+        {definition->login_layout.success_uuid_binary ? "player_uuid: UUID" : "player_uuid: String", "username: String",
+            definition->login_layout.success_properties ? "properties: Counted profile property list" : "No profile property list",
+            definition->login_layout.strict_error_handling ? "strict_error_handling: Boolean" : "No strict-error flag"});
     if (definition->login.acknowledged) {
         add(ProtocolState::Login, c2s, *definition->login.acknowledged, "login_acknowledged", {"Empty payload"});
     }
@@ -285,8 +299,8 @@ expected<MinecraftPacket, string> make_packet_preview(const PacketCatalogEntry& 
     }
     const auto entries = packet_catalog(entry.context.protocol_version);
     const bool known = std::ranges::any_of(entries, [&](const auto& candidate) {
-        return candidate.context.state == entry.context.state && candidate.context.direction == entry.context.direction
-            && candidate.identifier == entry.identifier && candidate.name == entry.name;
+        return candidate.context.state == entry.context.state && candidate.context.direction == entry.context.direction &&
+            candidate.identifier == entry.identifier && candidate.name == entry.name;
     });
     if (!known) {
         return unexpected("No supported packet preview for this context.");

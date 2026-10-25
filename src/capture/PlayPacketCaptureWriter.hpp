@@ -15,11 +15,7 @@
 
 namespace m1tmc {
 
-enum class CaptureState {
-    Active,
-    LimitReached,
-    Failed
-};
+enum class CaptureState { Active, LimitReached, Failed };
 
 struct CaptureStatus {
     CaptureState state;
@@ -52,6 +48,7 @@ private:
     std::chrono::steady_clock::time_point last_flush = std::chrono::steady_clock::now();
 };
 
-std::expected<std::shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(const std::filesystem::path& path, PlayPacketCaptureOptions options = {}, bool exclusive = false);
+std::expected<std::shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(
+    const std::filesystem::path& path, PlayPacketCaptureOptions options = {}, bool exclusive = false);
 
 }

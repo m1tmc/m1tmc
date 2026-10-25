@@ -4,8 +4,8 @@
 
 #include <stdexcept>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -70,7 +70,8 @@ void test_history_snapshots() {
 
     const auto stats = evicting.snapshot({});
 
-    require(stats.retained == 1 && stats.retained_bytes == 2 && stats.evicted == 1 && stats.skipped == 1, "Snapshots must expose retention and loss statistics.");
+    require(
+        stats.retained == 1 && stats.retained_bytes == 2 && stats.evicted == 1 && stats.skipped == 1, "Snapshots must expose retention and loss statistics.");
 }
 
 }
@@ -114,7 +115,8 @@ int main() {
 
     const auto bounded = history.snapshot({});
 
-    require(bounded.retained == 1 && bounded.retained_bytes == 3 && bounded.evicted == 3 && bounded.skipped == 1, "Snapshots must report exact retention and omission counters.");
+    require(bounded.retained == 1 && bounded.retained_bytes == 3 && bounded.evicted == 3 && bounded.skipped == 1,
+        "Snapshots must report exact retention and omission counters.");
 
     PacketHistory disabled(0, 0);
     disabled.record(event(1, 0));

@@ -2,6 +2,8 @@
 
 #include "codec/VarInt.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <bit>
 #include <cmath>
 #include <exception>
@@ -10,8 +12,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
-
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -50,7 +50,8 @@ constexpr StructuredDecodeLimits DOCUMENT_LIMITS{.nodes = 262144, .depth = 64, .
 constexpr size_t MAXIMUM_PAYLOAD_BYTES = 65536;
 constexpr size_t MAXIMUM_DOCUMENT_BYTES = 4194304;
 constexpr int MAXIMUM_JSON_DEPTH = 256;
-constexpr string_view NBT_TYPES[]{"end", "byte", "short", "int", "long", "float", "double", "byte_array", "string", "list", "compound", "int_array", "long_array"};
+constexpr string_view NBT_TYPES[]{
+    "end", "byte", "short", "int", "long", "float", "double", "byte_array", "string", "list", "compound", "int_array", "long_array"};
 
 void check(bool condition, string_view message) {
     if (!condition) {
@@ -277,8 +278,7 @@ public:
 
 private:
     unsigned int node_type(const json& node) {
-        check(node.is_object() && node.contains("type") && node.at("type").is_string() && node.contains("value"),
-            "Each NBT tag requires type and value.");
+        check(node.is_object() && node.contains("type") && node.at("type").is_string() && node.contains("value"), "Each NBT tag requires type and value.");
         for (const auto& [key, unused] : node.items()) {
             check(key == "type" || key == "value" || key == "name" || key == "element", "Unknown NBT tag property.");
         }
@@ -302,8 +302,7 @@ private:
     vector<uint32_t> text_units(const json& value) {
         vector<uint32_t> units;
         if (value.is_object()) {
-            check(value.size() == 1 && value.contains("utf16") && value.at("utf16").is_array(),
-                "NBT strings require a JSON string or a utf16 unit array.");
+            check(value.size() == 1 && value.contains("utf16") && value.at("utf16").is_array(), "NBT strings require a JSON string or a utf16 unit array.");
             check(value.at("utf16").size() <= MAXIMUM_NBT_STRING_UNITS, "NBT string is too long.");
             for (const auto& unit : value.at("utf16")) {
                 units.push_back(static_cast<uint32_t>(integer_value(unit, 0, 65535)));
@@ -369,8 +368,7 @@ private:
         if (value.is_string()) {
             const string bits = value.get<string>();
             const size_t digits = type == NBT_TAG_FLOAT ? 8 : 16;
-            check(bits.starts_with("bits:0x") && bits.size() == digits + 7,
-                "Use a numeric float or bits:0x followed by its exact hexadecimal width.");
+            check(bits.starts_with("bits:0x") && bits.size() == digits + 7, "Use a numeric float or bits:0x followed by its exact hexadecimal width.");
             uint64_t raw = 0;
             for (char character : string_view(bits).substr(7)) {
                 int digit = -1;
@@ -521,7 +519,8 @@ vector<byte> encode_document(const PacketDocument& original, const PacketField& 
 
 expected<json, string> read_packet_text_value(const PacketField& field, const vector<byte>& payload) {
     try {
-        check(field.encoding && field.encoding->offset <= payload.size() && field.encoding->length <= payload.size() - field.encoding->offset, "Invalid text field range.");
+        check(field.encoding && field.encoding->offset <= payload.size() && field.encoding->length <= payload.size() - field.encoding->offset,
+            "Invalid text field range.");
         if (field.encoding->kind == "nbt_string") {
             return read_nbt_text(payload, field.encoding->offset);
         }

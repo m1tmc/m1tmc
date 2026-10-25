@@ -1,12 +1,10 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
-#include "ui/TuiLayout.hpp"
-
-#include "research/EntityTracker.hpp"
 #include "control/EntityAliases.hpp"
+#include "research/EntityTracker.hpp"
 #include "ui/TuiByteInspector.hpp"
+#include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <expected>
 #include <functional>

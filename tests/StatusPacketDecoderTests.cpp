@@ -9,10 +9,10 @@
 
 namespace {
 
-using m1tmc::test::require;
 using m1tmc::decode_status_ping_packet;
 using m1tmc::decode_status_request_packet;
 using m1tmc::decode_status_response_packet;
+using m1tmc::test::require;
 using std::array;
 using std::byte;
 using std::string;

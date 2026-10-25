@@ -16,9 +16,11 @@ public:
     PlayPacketEvent make_received_event(MinecraftPacket packet, const PacketContext& context);
     PlayPacketEvent make_injected_event(MinecraftPacket packet, const PacketContext& context);
 
-    PlayPacketEvent make_delivery_event(std::uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, std::string error, std::optional<std::uint64_t> held_sequence = std::nullopt);
+    PlayPacketEvent make_delivery_event(std::uint64_t send_sequence, const PacketContext& context, std::int32_t identifier, bool written, std::string error,
+        std::optional<std::uint64_t> held_sequence = std::nullopt);
 
-    PlayPacketEvent make_interception_event(const PacketContext& context, std::int32_t identifier, std::uint64_t held_sequence, std::string action, std::size_t frames, std::size_t bytes);
+    PlayPacketEvent make_interception_event(
+        const PacketContext& context, std::int32_t identifier, std::uint64_t held_sequence, std::string action, std::size_t frames, std::size_t bytes);
 
 private:
     PlayPacketEvent make_base_event();

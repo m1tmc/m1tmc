@@ -1,4 +1,5 @@
 #include "capture/PlayPacketCaptureSerializer.hpp"
+
 #include "codec/Hex.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
@@ -68,8 +69,8 @@ string_view processing_status(const PlayPacketEvent& event) {
     return "ok";
 }
 
-string packet_record(int32_t identifier, span<const byte> payload, const PacketContext& context,
-    CapturePayloadMode mode, std::optional<string_view> observed_name = {}) {
+string packet_record(
+    int32_t identifier, span<const byte> payload, const PacketContext& context, CapturePayloadMode mode, std::optional<string_view> observed_name = {}) {
     ordered_json record;
     record["id"] = identifier;
     const auto name = observed_name ? observed_name : get_play_packet_name(identifier, context);

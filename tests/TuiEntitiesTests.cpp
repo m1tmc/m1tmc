@@ -1,14 +1,15 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/TuiEntities.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "ui/TerminalUi.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "ui/TerminalUi.hpp"
+#include "ui/TuiEntities.hpp"
+
+#include <boost/asio/signal_set.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include <algorithm>
 #include <bit>
-#include <boost/asio/signal_set.hpp>
-#include <boost/asio/steady_timer.hpp>
 #include <csignal>
 #include <fcntl.h>
 #include <fstream>
@@ -17,8 +18,8 @@
 #include <termios.h>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -186,7 +187,8 @@ void test_observed_state_presentation() {
 
     require(contains(screen, "Health: 17.5") && contains(screen, "Equipment: helmet: diamond_helmet") && contains(screen, "Effect: Speed (#0): amplifier 1"),
         "Entity details must show received health, named equipment and effect observations.");
-    require(contains(screen, "Food/saturation: unknown") && contains(screen, "entity_equipment @ sequence 12") && contains(screen, "Other equipment slots: unknown"),
+    require(contains(screen, "Food/saturation: unknown") && contains(screen, "entity_equipment @ sequence 12") &&
+            contains(screen, "Other equipment slots: unknown"),
         "State details must retain provenance and distinguish unobserved values.");
 
     browser.key(' ');
@@ -245,7 +247,8 @@ void test_local_aliases() {
 
     require(!browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]") && browser.selected_entity()->name == "Bob",
         "Saving must add a distinct local label without changing the observed name.");
-    require(contains(browser.render(40, 160).secondary.lines, "Alias scope: example.org:25565 + observed UUID"), "Alias details must disclose the exact upstream scope.");
+    require(contains(browser.render(40, 160).secondary.lines, "Alias scope: example.org:25565 + observed UUID"),
+        "Alias details must disclose the exact upstream scope.");
 
     browser.key('r');
     browser.key(21);
@@ -260,7 +263,8 @@ void test_local_aliases() {
         browser.paste_character(value);
     }
 
-    require(browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]"), "Pasted controls must not save labels or run entity commands.");
+    require(browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]"),
+        "Pasted controls must not save labels or run entity commands.");
 
     browser.cancel_input();
     browser.key('r');
@@ -268,7 +272,8 @@ void test_local_aliases() {
     type(browser, string(97, 'x'));
     browser.key('\n');
 
-    require(browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]"), "An overflowed alias must not save a truncated label.");
+    require(browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]"),
+        "An overflowed alias must not save a truncated label.");
 
     browser.key(21);
     type(browser, "商人 🐈\n");
@@ -312,7 +317,8 @@ void test_local_aliases() {
 
     reconnected.refresh(1);
 
-    require(!contains(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"), "A server change within the same selected session must clear the old alias scope.");
+    require(!contains(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"),
+        "A server change within the same selected session must clear the old alias scope.");
 
     server = m1tmc::EntityAliasServer{"example.org", 25565};
     reconnected.refresh(1);
@@ -324,7 +330,8 @@ void test_local_aliases() {
     type(reconnected, "Unsaved");
     reconnected.refresh(2);
 
-    require(!reconnected.input_active() && !contains(reconnected.render(40, 160).primary.lines, "Unsaved"), "Switching sessions must discard unfinished alias input.");
+    require(!reconnected.input_active() && !contains(reconnected.render(40, 160).primary.lines, "Unsaved"),
+        "Switching sessions must discard unfinished alias input.");
 
     reconnected.key('r');
     reconnected.refresh(std::nullopt);
@@ -352,7 +359,8 @@ void test_local_aliases() {
     broken.open(1);
     broken.key('r');
 
-    require(!broken.input_active() && !broken.render(40, 160).message.empty(), "Malformed alias files must surface an error without opening a writable rename input.");
+    require(!broken.input_active() && !broken.render(40, 160).message.empty(),
+        "Malformed alias files must surface an error without opening a writable rename input.");
 
     std::filesystem::remove_all(directory);
 }
@@ -362,7 +370,8 @@ void test_lifetimes_and_filters() {
     TuiEntities browser(fixture.access());
     browser.open(1);
 
-    require(browser.selected_entity() && browser.selected_entity()->name == "Bob", "Initial list must show the open lifetime, not an old identity with the same ID.");
+    require(browser.selected_entity() && browser.selected_entity()->name == "Bob",
+        "Initial list must show the open lifetime, not an old identity with the same ID.");
 
     auto screen = render_test_page(browser.render(30, 160), 160, 30);
 
@@ -371,7 +380,8 @@ void test_lifetimes_and_filters() {
 
     browser.key('a');
 
-    require(fixture.last_include_closed && contains(render_test_page(browser.render(30, 160), 160, 30), "Alice"), "All must include closed lifetimes without merging names.");
+    require(fixture.last_include_closed && contains(render_test_page(browser.render(30, 160), 160, 30), "Alice"),
+        "All must include closed lifetimes without merging names.");
 
     browser.key('\r');
     const auto bob_generation = browser.selected_entity()->generation;
@@ -394,7 +404,8 @@ void test_lifetimes_and_filters() {
     browser.key(21);
     type(browser, "aLiCe\n");
 
-    require(fixture.last_filter == "aLiCe" && browser.selected_entity()->name == "Alice", "Name filters must use tracker case-insensitive matching and retain the all toggle.");
+    require(fixture.last_filter == "aLiCe" && browser.selected_entity()->name == "Alice",
+        "Name filters must use tracker case-insensitive matching and retain the all toggle.");
 
     browser.key('/');
     browser.key(21);
@@ -448,7 +459,8 @@ void test_pause_and_session_changes() {
     fixture.first.record(spawn(6, 99, 9));
     browser.refresh(1);
 
-    require(fixture.reads == reads && browser.selected_entity()->id == 42, "A paused snapshot must own its records and avoid refresh reads while traffic continues.");
+    require(fixture.reads == reads && browser.selected_entity()->id == 42,
+        "A paused snapshot must own its records and avoid refresh reads while traffic continues.");
 
     browser.key(' ');
 
@@ -477,7 +489,8 @@ void test_pause_and_session_changes() {
     browser.key('/');
     browser.refresh(std::nullopt);
 
-    require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() && contains(render_test_page(browser.render(30, 160), 160, 30), "No active connection"),
+    require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() &&
+            contains(render_test_page(browser.render(30, 160), 160, 30), "No active connection"),
         "Session closure must clear even paused snapshots and active input.");
 
     browser.close();
@@ -496,8 +509,10 @@ void test_event_identity_and_eviction() {
     browser.key('\n');
     browser.navigate(1);
 
-    require(browser.selected_entity()->name == "LateName" && !browser.selected_event()->name, "Current name evidence must not rewrite an earlier event's unknown identity.");
-    require(contains(render_test_page(browser.render(40, 160), 160, 40), "Name at event: unknown"), "Event details must explicitly display what was known at the time.");
+    require(browser.selected_entity()->name == "LateName" && !browser.selected_event()->name,
+        "Current name evidence must not rewrite an earlier event's unknown identity.");
+    require(contains(render_test_page(browser.render(40, 160), 160, 40), "Name at event: unknown"),
+        "Event details must explicitly display what was known at the time.");
 
     const auto sequence = browser.selected_event()->sequence;
     for (uint64_t next = 8; next < 80; ++next) {
@@ -520,16 +535,15 @@ void test_event_identity_and_eviction() {
     EntityTracker small({1, 2, 10, 65536});
     small.record(spawn(1, 42, 1));
     EntityWorkspaceAccess access{[&small](auto, auto filter, bool closed) { return small.snapshot(filter, closed); },
-        [&small](auto, auto id, auto generation) {
-            return small.history(id, generation);
-        }};
+        [&small](auto, auto id, auto generation) { return small.history(id, generation); }};
     TuiEntities evicting(access);
     evicting.open(1);
     evicting.key('\n');
     small.record(spawn(2, 43, 2));
     evicting.key(' ');
 
-    require(!evicting.selected_entity() && evicting.selected_event()->id == 42 && contains(render_test_page(evicting.render(30, 160), 160, 30), "Lifetime metadata was evicted"),
+    require(!evicting.selected_entity() && evicting.selected_event()->id == 42 &&
+            contains(render_test_page(evicting.render(30, 160), 160, 30), "Lifetime metadata was evicted"),
         "Retained historical events must remain identified even when their lifetime record is evicted.");
 }
 
@@ -539,9 +553,7 @@ void test_bounds_and_terminal_text() {
         tracker.record(spawn(sequence, static_cast<int32_t>(sequence), 1));
     }
     EntityWorkspaceAccess access{[&tracker](auto, auto filter, bool closed) { return tracker.snapshot(filter, closed); },
-        [&tracker](auto, auto id, auto generation) {
-            return tracker.history(id, generation);
-        }};
+        [&tracker](auto, auto id, auto generation) { return tracker.history(id, generation); }};
     TuiEntities browser(access);
     browser.open(1);
 
@@ -614,8 +626,8 @@ void run_terminal_fixture(bool disconnect, std::filesystem::path aliases_file = 
     Fixture fixture;
     add_observed_state(fixture);
     boost::asio::io_context context;
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true},
-        {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
+    vector<SessionSnapshot> sessions{
+        {1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
     termios original{};

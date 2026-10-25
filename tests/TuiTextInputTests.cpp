@@ -1,13 +1,13 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
+#include "control/ExperimentScript.hpp"
+#include "protocol/PacketDocumentEditor.hpp"
+#include "ui/CaptureBrowser.hpp"
+#include "ui/TuiCampaigns.hpp"
 #include "ui/TuiConnection.hpp"
 #include "ui/TuiDocumentEditor.hpp"
 #include "ui/TuiScripts.hpp"
-#include "ui/TuiCampaigns.hpp"
 #include "ui/TuiWorkspace.hpp"
-#include "ui/CaptureBrowser.hpp"
-#include "protocol/PacketDocumentEditor.hpp"
-#include "control/ExperimentScript.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -25,13 +25,6 @@ using m1tmc::ProtocolState;
 using m1tmc::ProxyConnectionAccess;
 using m1tmc::ProxyConnectionSnapshot;
 using m1tmc::ProxySettings;
-using m1tmc::TuiCampaigns;
-using m1tmc::TuiConnection;
-using m1tmc::TuiDocumentEditor;
-using m1tmc::TuiScripts;
-using m1tmc::TuiTextInput;
-using m1tmc::TuiTextLines;
-using m1tmc::TuiTextCursor;
 using m1tmc::read_packet_document;
 using m1tmc::terminal_text;
 using m1tmc::tui_character_at_column;
@@ -39,6 +32,13 @@ using m1tmc::tui_character_column;
 using m1tmc::tui_next_character;
 using m1tmc::tui_previous_character;
 using m1tmc::tui_text_tail;
+using m1tmc::TuiCampaigns;
+using m1tmc::TuiConnection;
+using m1tmc::TuiDocumentEditor;
+using m1tmc::TuiScripts;
+using m1tmc::TuiTextCursor;
+using m1tmc::TuiTextInput;
+using m1tmc::TuiTextLines;
 using m1tmc::valid_tui_utf8;
 using m1tmc::wrap_terminal_lines;
 using m1tmc::test::mouse_at;
@@ -46,13 +46,13 @@ using m1tmc::test::require;
 using nlohmann::json;
 using std::byte;
 using std::expected;
-using std::filesystem::path;
 using std::ifstream;
 using std::istreambuf_iterator;
 using std::size_t;
 using std::string;
 using std::string_view;
 using std::vector;
+using std::filesystem::path;
 
 void append(TuiTextInput& input, string& text, string_view value, size_t limit = 1024, TuiTextLines lines = TuiTextLines::Single) {
     for (const unsigned char character : value) {
@@ -122,7 +122,8 @@ void test_streaming_utf8_and_limits() {
 
     require(text == "é" && input.ready(), "Explicit reset must allow fresh input after overflow.");
 
-    for (const string& invalid : {string("\x80"), string("\xc0\xaf"), string("\xe0\x80\xaf"), string("\xed\xa0\x80"), string("\xf4\x90\x80\x80"), string("\xc3x")}) {
+    for (const string& invalid :
+        {string("\x80"), string("\xc0\xaf"), string("\xe0\x80\xaf"), string("\xed\xa0\x80"), string("\xf4\x90\x80\x80"), string("\xc3x")}) {
         input.reset();
         text.clear();
         append(input, text, invalid);
@@ -143,7 +144,8 @@ void test_newlines_controls_and_display() {
     append(input, text, "00\r\n05\tff", 1024, TuiTextLines::Whitespace);
 
     require(text == "00 05 ff", "Formatted hex and expressions must keep whitespace between pasted tokens.");
-    require(m1tmc::parse_draft_hex("00\r\n05\tff") == vector<byte>{byte{0}, byte{5}, byte{0xff}}, "The Repeater hex parser must accept formatted clipboard bytes.");
+    require(
+        m1tmc::parse_draft_hex("00\r\n05\tff") == vector<byte>{byte{0}, byte{5}, byte{0xff}}, "The Repeater hex parser must accept formatted clipboard bytes.");
 
     input.reset();
     text.clear();
@@ -192,7 +194,8 @@ void test_document_unicode_editing() {
     editor.escape("\x1b[6~");
     editor.paste(0xc3);
 
-    require(!editor.apply() && editor.apply().error().contains("Incomplete UTF-8"), "Applying a partial character must preserve the draft and keep a correctable error.");
+    require(!editor.apply() && editor.apply().error().contains("Incomplete UTF-8"),
+        "Applying a partial character must preserve the draft and keep a correctable error.");
 
     editor.key(8);
 
@@ -221,12 +224,14 @@ void test_document_unicode_editing() {
     editor.escape("\x1b[A");
     page = editor.render(24, 80);
 
-    require(page.primary.lines.front() == "é狐😀" && page.primary.caret == TuiTextCursor{0, 3}, "Up must preserve the visual column without entering a UTF-8 character.");
+    require(page.primary.lines.front() == "é狐😀" && page.primary.caret == TuiTextCursor{0, 3},
+        "Up must preserve the visual column without entering a UTF-8 character.");
 
     editor.escape("\x1b[B");
     page = editor.render(24, 80);
 
-    require(page.primary.lines[1] == "abc" && page.primary.caret == TuiTextCursor{1, 3}, "Down must use the same terminal column across Unicode and ASCII lines.");
+    require(
+        page.primary.lines[1] == "abc" && page.primary.caret == TuiTextCursor{1, 3}, "Down must use the same terminal column across Unicode and ASCII lines.");
 }
 
 void test_copyable_document_and_cursor_placement() {
@@ -240,12 +245,14 @@ void test_copyable_document_and_cursor_placement() {
         copied += line + '\n';
     }
 
-    require(json::parse(copied).at("slotId") == 5 && !copied.contains('|'), "The displayed document must be valid copyable JSON without line numbers or an inserted caret.");
+    require(json::parse(copied).at("slotId") == 5 && !copied.contains('|'),
+        "The displayed document must be valid copyable JSON without line numbers or an inserted caret.");
 
     m1tmc::TuiPageAreas areas;
     const auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
 
-    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].front() == '{', "The JSON area must start at the left edge without a border or gutter in copied rows.");
+    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].front() == '{',
+        "The JSON area must start at the left edge without a border or gutter in copied rows.");
 
     const auto line = page.primary.lines[1];
     const auto value_column = line.find('5');
@@ -265,7 +272,8 @@ void test_copyable_document_and_cursor_placement() {
     editor.key('\r');
     page = editor.render(24, 80);
 
-    require(page.primary.lines == vector<string>{"", ""} && page.primary.caret == TuiTextCursor{1, 0}, "A trailing newline must expose its empty editable line.");
+    require(
+        page.primary.lines == vector<string>{"", ""} && page.primary.caret == TuiTextCursor{1, 0}, "A trailing newline must expose its empty editable line.");
 
     editor.key(21);
     for (const unsigned char value : string("é\t狐😀\nlast")) {
@@ -299,7 +307,8 @@ void test_copyable_document_and_cursor_placement() {
     editor.place_cursor(0, first_column + 2);
     page = editor.render(24, 80);
 
-    require(page.primary.first_column == first_column && page.primary.caret->column == 2, "Clicking a visible column must keep the horizontal viewport stable.");
+    require(
+        page.primary.first_column == first_column && page.primary.caret->column == 2, "Clicking a visible column must keep the horizontal viewport stable.");
 
     page = editor.render(24, 20);
 
@@ -342,19 +351,22 @@ void test_copyable_script_and_cursor_placement() {
     scripts.key('2');
     page = scripts.render(24, 80);
 
-    require(page.primary.lines[1] == "wait 2" && page.primary.caret == TuiTextCursor{1, 6}, "Mouse placement must edit the script character at the requested column.");
+    require(page.primary.lines[1] == "wait 2" && page.primary.caret == TuiTextCursor{1, 6},
+        "Mouse placement must edit the script character at the requested column.");
 
     scripts.key(19);
     page = scripts.render(24, 80);
 
-    require(!page.primary.caret && page.primary.text_area && !scripts.place_cursor(0, 0), "A save-name prompt must hide the code caret and reject stale editor clicks.");
+    require(!page.primary.caret && page.primary.text_area && !scripts.place_cursor(0, 0),
+        "A save-name prompt must hide the code caret and reject stale editor clicks.");
 
     for (const unsigned char value : string("copyable")) {
         scripts.paste(value);
     }
     scripts.key('\r');
 
-    require(file_text(directory.root / "copyable.m1t") == "# café 狐😀\nwait 2\n", "Saving a mouse edit must preserve code bytes without a gutter or caret marker.");
+    require(file_text(directory.root / "copyable.m1t") == "# café 狐😀\nwait 2\n",
+        "Saving a mouse edit must preserve code bytes without a gutter or caret marker.");
 
     page = scripts.render(24, 80);
     screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
@@ -442,7 +454,8 @@ void test_script_unicode_persistence_and_overflow() {
     scripts.key(19);
     scripts.key('\r');
 
-    require(file_text(file) == "# café 狐😀\nwait 1\n" && scripts.input_active(), "An oversized script paste must not replace an existing saved file with its truncated prefix.");
+    require(file_text(file) == "# café 狐😀\nwait 1\n" && scripts.input_active(),
+        "An oversized script paste must not replace an existing saved file with its truncated prefix.");
 
     scripts.cancel_input();
     scripts.key('e');

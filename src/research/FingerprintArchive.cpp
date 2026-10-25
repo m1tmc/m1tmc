@@ -1,4 +1,5 @@
 #include "research/FingerprintArchive.hpp"
+
 #include "codec/Hex.hpp"
 #include "research/CommandEvidence.hpp"
 #include "research/FingerprintContext.hpp"
@@ -19,7 +20,6 @@ namespace m1tmc {
 using nlohmann::json;
 using std::byte;
 using std::expected;
-using std::filesystem::path;
 using std::int32_t;
 using std::int64_t;
 using std::move;
@@ -31,6 +31,7 @@ using std::to_integer;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::filesystem::path;
 
 namespace {
 
@@ -77,10 +78,14 @@ string text_value(const json& value, size_t maximum) {
 
 string_view state_name(ProtocolState state) {
     switch (state) {
-        case ProtocolState::Status: return "status";
-        case ProtocolState::Configuration: return "configuration";
-        case ProtocolState::Play: return "play";
-        default: throw runtime_error("Fingerprint provenance must be Status, Configuration or Play.");
+        case ProtocolState::Status:
+            return "status";
+        case ProtocolState::Configuration:
+            return "configuration";
+        case ProtocolState::Play:
+            return "play";
+        default:
+            throw runtime_error("Fingerprint provenance must be Status, Configuration or Play.");
     }
 }
 
@@ -155,18 +160,10 @@ MinecraftPacket read_packet(const json& value) {
 }
 
 json stats_json(const FingerprintStats& stats) {
-    return {
-        {"evidence", stats.evidence},
-        {"payload_bytes", stats.payload_bytes},
-        {"relevant_packets", stats.relevant_packets},
-        {"malformed_packets", stats.malformed_packets},
-        {"skipped_packets", stats.skipped_packets},
-        {"evicted_evidence", stats.evicted_evidence},
-        {"rejected_signals", stats.rejected_signals},
-        {"requests_observed", stats.requests_observed},
-        {"requests_evicted", stats.requests_evicted},
-        {"responses_unmatched", stats.responses_unmatched}
-    };
+    return {{"evidence", stats.evidence}, {"payload_bytes", stats.payload_bytes}, {"relevant_packets", stats.relevant_packets},
+        {"malformed_packets", stats.malformed_packets}, {"skipped_packets", stats.skipped_packets}, {"evicted_evidence", stats.evicted_evidence},
+        {"rejected_signals", stats.rejected_signals}, {"requests_observed", stats.requests_observed}, {"requests_evicted", stats.requests_evicted},
+        {"responses_unmatched", stats.responses_unmatched}};
 }
 
 FingerprintStats read_stats(const json& value) {
@@ -205,13 +202,8 @@ json finding_json(const FingerprintFinding& finding, uint64_t version) {
     if (version >= 3 && !finding.signature_matches.empty()) {
         row["signature_matches"] = json::array();
         for (const auto& match : finding.signature_matches) {
-            row["signature_matches"].push_back({
-                {"signature", match.signature},
-                {"signal", match.signal},
-                {"value", match.value},
-                {"source", match.source},
-                {"evidence_ids", match.evidence_ids}
-            });
+            row["signature_matches"].push_back({{"signature", match.signature}, {"signal", match.signal}, {"value", match.value}, {"source", match.source},
+                {"evidence_ids", match.evidence_ids}});
         }
     }
     return row;
@@ -226,11 +218,7 @@ json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 4) {
     for (const auto& finding : report.findings) {
         findings.push_back(finding_json(finding, version));
     }
-    json result{
-        {"analyzed_evidence", report.analyzed_evidence},
-        {"omitted_evidence", report.omitted_evidence},
-        {"findings", move(findings)}
-    };
+    json result{{"analyzed_evidence", report.analyzed_evidence}, {"omitted_evidence", report.omitted_evidence}, {"findings", move(findings)}};
     if (version >= 2) {
         result["omitted_findings"] = report.omitted_findings;
     }
@@ -244,9 +232,11 @@ void validate_provenance(const FingerprintEvidence& entry, uint64_t session) {
     const auto& first = entry.first;
     const auto& last = entry.last;
     check(first.session && first.session == last.session && (!session || first.session == session), "Evidence belongs to a different source session.");
-    check(first.context.direction == PacketDirection::ServerToClient && last.context.direction == PacketDirection::ServerToClient, "Fingerprint evidence must come from the server.");
-    check(first.context.state == last.context.state && first.context.protocol_version == last.context.protocol_version &&
-        first.packet_id == last.packet_id && first.packet_id == entry.sample.identifier, "Original packet and evidence provenance disagree.");
+    check(first.context.direction == PacketDirection::ServerToClient && last.context.direction == PacketDirection::ServerToClient,
+        "Fingerprint evidence must come from the server.");
+    check(first.context.state == last.context.state && first.context.protocol_version == last.context.protocol_version && first.packet_id == last.packet_id &&
+            first.packet_id == entry.sample.identifier,
+        "Original packet and evidence provenance disagree.");
     check(first.context.protocol_version >= -1, "Protocol is outside its supported archive range.");
     check(first.timestamp_unix_us >= 0 && last.timestamp_unix_us >= 0, "Evidence timestamps must be nonnegative.");
     bool valid_sequence = !first.play_sequence && !last.play_sequence;
@@ -274,14 +264,17 @@ void validate_archive(const FingerprintArchive& archive) {
     const auto& snapshot = archive.snapshot;
     check(snapshot.enabled, "Fingerprint collection is disabled.");
     check(archive.target.size() <= MAXIMUM_TARGET_CHARACTERS && archive.saved_at_unix_us >= 0, "Invalid fingerprint archive metadata.");
-    check(snapshot.entries.size() <= MAXIMUM_ARCHIVE_EVIDENCE && snapshot.stats.evidence <= MAXIMUM_ARCHIVE_EVIDENCE && snapshot.stats.evidence >= snapshot.entries.size(), "Invalid fingerprint evidence count.");
+    check(snapshot.entries.size() <= MAXIMUM_ARCHIVE_EVIDENCE && snapshot.stats.evidence <= MAXIMUM_ARCHIVE_EVIDENCE &&
+            snapshot.stats.evidence >= snapshot.entries.size(),
+        "Invalid fingerprint evidence count.");
     check(snapshot.stats.payload_bytes <= MAXIMUM_ARCHIVE_PAYLOAD_BYTES, "Fingerprint sample budget exceeds 1 MiB.");
     check(!archive.session || !snapshot.entries.empty(), "No retained evidence matches the selected session.");
     std::set<uint64_t> ids;
     size_t bytes = 0;
     for (const auto& entry : snapshot.entries) {
         check(entry.id && entry.observations && ids.insert(entry.id).second, "Fingerprint evidence IDs must be positive and unique.");
-        check(!entry.value.empty() && entry.value.size() <= MAXIMUM_EVIDENCE_VALUE_BYTES && entry.sample.payload.size() <= MAXIMUM_EVIDENCE_PACKET_BYTES, "Evidence exceeds its value or packet limit.");
+        check(!entry.value.empty() && entry.value.size() <= MAXIMUM_EVIDENCE_VALUE_BYTES && entry.sample.payload.size() <= MAXIMUM_EVIDENCE_PACKET_BYTES,
+            "Evidence exceeds its value or packet limit.");
         validate_provenance(entry, archive.session);
         bytes += entry.sample.payload.size();
         if (entry.request) {
@@ -338,18 +331,9 @@ json evidence_json(const FingerprintEvidence& entry) {
 
 FingerprintSignal read_signal(const json& value) {
     const auto name = text_value(value, MAXIMUM_ARCHIVE_SIGNAL_CHARACTERS);
-    constexpr FingerprintSignal signals[]{
-        FingerprintSignal::StatusVersion,
-        FingerprintSignal::StatusProtocol,
-        FingerprintSignal::SecureChat,
-        FingerprintSignal::PayloadChannel,
-        FingerprintSignal::ServerBrand,
-        FingerprintSignal::RegisteredChannel,
-        FingerprintSignal::CommandTree,
-        FingerprintSignal::CommandSuggestion,
-        FingerprintSignal::SystemMessage,
-        FingerprintSignal::MenuTitle
-    };
+    constexpr FingerprintSignal signals[]{FingerprintSignal::StatusVersion, FingerprintSignal::StatusProtocol, FingerprintSignal::SecureChat,
+        FingerprintSignal::PayloadChannel, FingerprintSignal::ServerBrand, FingerprintSignal::RegisteredChannel, FingerprintSignal::CommandTree,
+        FingerprintSignal::CommandSuggestion, FingerprintSignal::SystemMessage, FingerprintSignal::MenuTitle};
     for (const auto signal : signals) {
         if (fingerprint_signal_name(signal) == name) {
             return signal;
@@ -364,8 +348,11 @@ FingerprintEvidence read_evidence(const json& row, uint64_t analysis_version) {
     entry.value = text_value(row.at("value"), MAXIMUM_EVIDENCE_VALUE_BYTES);
     entry.observations = unsigned_number(row.at("observations"));
     entry.signal = read_signal(row.at("signal"));
-    check(analysis_version >= 2 || (entry.signal != FingerprintSignal::CommandTree && entry.signal != FingerprintSignal::CommandSuggestion), "Command evidence requires analysis version 2.");
-    check(analysis_version >= 4 || (entry.signal != FingerprintSignal::SystemMessage && entry.signal != FingerprintSignal::MenuTitle && !row.contains("request")), "Gameplay and request context require analysis version 4.");
+    check(analysis_version >= 2 || (entry.signal != FingerprintSignal::CommandTree && entry.signal != FingerprintSignal::CommandSuggestion),
+        "Command evidence requires analysis version 2.");
+    check(
+        analysis_version >= 4 || (entry.signal != FingerprintSignal::SystemMessage && entry.signal != FingerprintSignal::MenuTitle && !row.contains("request")),
+        "Gameplay and request context require analysis version 4.");
     entry.first = read_source(row.at("first"));
     entry.last = read_source(row.at("last"));
     entry.sample = read_packet(row.at("original"));
@@ -416,9 +403,7 @@ expected<FingerprintArchive, string> make_fingerprint_archive(const FingerprintS
     archive.session = session;
     archive.saved_at_unix_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (session != 0) {
-        std::erase_if(archive.snapshot.entries, [session](const FingerprintEvidence& entry) {
-            return entry.first.session != session;
-        });
+        std::erase_if(archive.snapshot.entries, [session](const FingerprintEvidence& entry) { return entry.first.session != session; });
     }
     try {
         validate_archive(archive);
@@ -435,17 +420,9 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
         for (const auto& entry : archive.snapshot.entries) {
             evidence.push_back(evidence_json(entry));
         }
-        json document{
-            {"format", "m1tmc-fingerprint"},
-            {"schema_version", 1},
-            {"analysis_version", 4},
-            {"saved_at_unix_us", archive.saved_at_unix_us},
-            {"target", archive.target},
-            {"session_scope", archive.session},
-            {"collector_totals", stats_json(archive.snapshot.stats)},
-            {"evidence", move(evidence)},
-            {"report", report_json(archive.snapshot)}
-        };
+        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 4}, {"saved_at_unix_us", archive.saved_at_unix_us},
+            {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)},
+            {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
         auto result = document.dump(2, ' ', true) + '\n';
         check(result.size() <= MAXIMUM_FILE_BYTES, "Fingerprint export exceeds the 4 MiB file limit.");
         return result;
@@ -461,8 +438,9 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
     try {
         const auto document = parse_document(text);
         const auto analysis_version = unsigned_number(document.at("analysis_version"));
-        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 &&
-            analysis_version >= 1 && analysis_version <= 4, "Unsupported fingerprint schema or analysis version.");
+        check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && analysis_version >= 1 &&
+                analysis_version <= 4,
+            "Unsupported fingerprint schema or analysis version.");
         FingerprintArchive archive;
         archive.snapshot.enabled = true;
         archive.target = text_value(document.at("target"), MAXIMUM_TARGET_CHARACTERS);
@@ -475,7 +453,8 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
             archive.snapshot.entries.push_back(read_evidence(row, analysis_version));
         }
         validate_archive(archive);
-        check(document.at("report") == report_json(archive.snapshot, analysis_version), "Saved findings do not match the original evidence and analysis version.");
+        check(document.at("report") == report_json(archive.snapshot, analysis_version),
+            "Saved findings do not match the original evidence and analysis version.");
         return archive;
     } catch (const std::exception& error) {
         return unexpected(string("Invalid fingerprint file: ") + error.what());

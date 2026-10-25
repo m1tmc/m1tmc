@@ -10,6 +10,7 @@
 #endif
 
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -19,15 +20,17 @@
 namespace {
 
 #ifdef M1TMC_TEST_TUI
-using m1tmc::test::render_test_page;
-using m1tmc::test::screen_width;
 using m1tmc::MutationWorkspaceAccess;
 using m1tmc::PacketDraft;
 using m1tmc::TuiMutations;
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_width;
 #endif
 
-using m1tmc::test::require;
 using boost::asio::io_context;
+using m1tmc::generate_packet_mutations;
+using m1tmc::load_packet_campaign_evidence;
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketCampaignOptions;
 using m1tmc::PacketCampaignRunner;
@@ -36,27 +39,20 @@ using m1tmc::PacketCampaignWindowStatus;
 using m1tmc::PacketDirection;
 using m1tmc::PacketMutationBatch;
 using m1tmc::PacketMutationSource;
-using m1tmc::PlayPacketEvent;
-using m1tmc::PlayPacketDelivery;
-using m1tmc::ProtocolState;
-using m1tmc::SessionSnapshot;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
-using m1tmc::generate_packet_mutations;
-using m1tmc::load_packet_campaign_evidence;
 using m1tmc::parse_packet_campaign_options;
 using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::PlayPacketDelivery;
+using m1tmc::PlayPacketEvent;
+using m1tmc::ProtocolState;
 using m1tmc::save_packet_campaign_evidence;
 using m1tmc::serialize_packet_campaign_evidence;
+using m1tmc::SessionSnapshot;
+using m1tmc::test::require;
 using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using nlohmann::json;
 using std::byte;
 using std::cout;
 using std::expected;
-using std::filesystem::path;
-using std::filesystem::create_directory;
-using std::filesystem::exists;
-using std::filesystem::remove_all;
-using std::filesystem::temp_directory_path;
 using std::ifstream;
 using std::int32_t;
 using std::move;
@@ -68,11 +64,14 @@ using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
+using std::filesystem::create_directory;
+using std::filesystem::exists;
+using std::filesystem::path;
+using std::filesystem::remove_all;
+using std::filesystem::temp_directory_path;
 
 PacketMutationBatch generated() {
-    const PacketMutationSource source{1,
-        81,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+    const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
         {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     const auto recipe = parse_packet_mutation_recipe("field slotId 0,1");
     const auto batch = generate_packet_mutations(source, *recipe);
@@ -115,7 +114,9 @@ struct Fixture {
                   sent.push_back(packet);
                   return 100 + sent.size();
               },
-              [](uint64_t number) -> optional<SessionSnapshot> { return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}; }) {}
+              [](uint64_t number) -> optional<SessionSnapshot> {
+                  return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true};
+              }) {}
 
     void pump(milliseconds duration = milliseconds(1)) {
         context.restart();
@@ -139,16 +140,15 @@ struct Fixture {
         runner.observer()(1, event);
     }
 
-    void observe(const PlayPacketEvent& event, uint64_t session = 1) {
-        runner.observer()(session, event);
-    }
+    void observe(const PlayPacketEvent& event, uint64_t session = 1) { runner.observer()(session, event); }
 };
 
 void test_window_settings() {
     const auto old = parse_packet_campaign_options("1 2 250");
     const auto current = parse_packet_campaign_options("1 2 250 500");
 
-    require(old && old->response_ms == 0 && current && current->response_ms == 500, "Legacy settings must remain write-only and explicit response timing must be retained.");
+    require(old && old->response_ms == 0 && current && current->response_ms == 500,
+        "Legacy settings must remain write-only and explicit response timing must be retained.");
     require(parse_packet_campaign_options("1 2 0 0").has_value(), "Explicit zero must disable response observation.");
 
     for (string_view text : {"1 2 0 -1", "1 2 0 10001", "1 64 0 1000", "1 2 0 500 extra", "1 2 0 999999999999999999999"}) {
@@ -186,7 +186,8 @@ void test_observation_boundaries() {
 
     require(result.cases[0].responses.observed_packets == 1 && result.cases[0].responses.inventory_updates == 1,
         "Only original server packets from the selected context must enter the window.");
-    require(result.cases[0].responses.packets[0].packet.payload == inventory.original.payload && result.cases[0].packet->payload == vector<byte>{byte{0}, byte{0}},
+    require(
+        result.cases[0].responses.packets[0].packet.payload == inventory.original.payload && result.cases[0].packet->payload == vector<byte>{byte{0}, byte{0}},
         "Evidence must retain both candidate and original response bytes.");
 
     fixture.pump(milliseconds(10));
@@ -203,9 +204,11 @@ void test_observation_boundaries() {
     fixture.pump(milliseconds(40));
     result = fixture.runner.snapshot();
 
-    require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 1 && result.cases[1].responses.observed_packets == 1,
+    require(
+        result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 1 && result.cases[1].responses.observed_packets == 1,
         "Windows must remain separate across case boundaries and include the last case.");
-    require(result.cases[0].responses.status == PacketCampaignWindowStatus::Completed && result.cases[1].responses.status == PacketCampaignWindowStatus::Completed,
+    require(
+        result.cases[0].responses.status == PacketCampaignWindowStatus::Completed && result.cases[1].responses.status == PacketCampaignWindowStatus::Completed,
         "Completed windows must be retained independently of write status.");
 }
 
@@ -217,7 +220,7 @@ void test_quiet_stopped_and_closed_windows() {
     const auto result = quiet.runner.snapshot();
 
     require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 0 &&
-                m1tmc::describe_campaign_responses(result.cases[0].responses).contains("No server packets observed"),
+            m1tmc::describe_campaign_responses(result.cases[0].responses).contains("No server packets observed"),
         "Quiet windows must report missing observations without inventing an outcome.");
 
     Fixture stopped;
@@ -236,7 +239,7 @@ void test_quiet_stopped_and_closed_windows() {
     closed.runner.closed_observer()(1);
 
     require(closed.runner.snapshot().status == PacketCampaignStatus::Failed && closed.runner.snapshot().session_closed &&
-                closed.runner.snapshot().cases[0].responses.session_closed,
+            closed.runner.snapshot().cases[0].responses.session_closed,
         "Closure during the window must be recorded as transport evidence for that window.");
 
     Fixture later;
@@ -246,7 +249,7 @@ void test_quiet_stopped_and_closed_windows() {
     later.runner.closed_observer()(1);
 
     require(later.runner.snapshot().status == PacketCampaignStatus::Completed && later.runner.snapshot().session_closed &&
-                !later.runner.snapshot().cases[0].responses.session_closed,
+            !later.runner.snapshot().cases[0].responses.session_closed,
         "Later closure must stay separate from an already completed observation window.");
 }
 
@@ -258,7 +261,7 @@ void test_disconnect_and_retention() {
     disconnect.pump(milliseconds(5));
 
     require(disconnect.runner.snapshot().status == PacketCampaignStatus::Failed && disconnect.sent.size() == 1 &&
-                disconnect.runner.snapshot().cases[0].responses.disconnect_packets == 1,
+            disconnect.runner.snapshot().cases[0].responses.disconnect_packets == 1,
         "A server disconnect packet must preserve evidence and cancel future sends.");
 
     Fixture bounded;
@@ -274,8 +277,9 @@ void test_disconnect_and_retention() {
 
     require(observed.observed_packets == 40 && observed.player_corrections == 40 && observed.omitted_packets == 8 && observed.packets.size() == 32,
         "Retention limits must not silently lose observed packet counts or packet-type summaries.");
-    require(observed.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES && observed.packets[0].packet.payload.size() == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD &&
-                observed.packets[0].payload_truncated && observed.packets[0].validation_failed && observed.packets.back().packet.payload.empty(),
+    require(observed.retained_bytes == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_BYTES &&
+            observed.packets[0].packet.payload.size() == m1tmc::MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD && observed.packets[0].payload_truncated &&
+            observed.packets[0].validation_failed && observed.packets.back().packet.payload.empty(),
         "Byte retention must be bounded and incomplete evidence clearly marked.");
 
     bounded.observe(response("kick_disconnect", {byte{0}}, 300));
@@ -298,10 +302,10 @@ void test_export(const path& directory) {
     const auto document = json::parse(*saved);
 
     require(document["schema_version"] == 1 && document["causal_attribution"] == false && document["minecraft_acceptance_confirmed"] == false &&
-                document["capture_session_id"] == "capture-session-fixture",
+            document["capture_session_id"] == "capture-session-fixture",
         "Export must record its evidence scope and stable capture session explicitly.");
     require(document["cases"][0]["candidate_payload_hex"] == "0000" && document["cases"][0]["send_sequence"] == 101 &&
-                document["cases"][0]["responses"]["packets"][0]["retained_payload_hex"] == "0001000500",
+            document["cases"][0]["responses"]["packets"][0]["retained_payload_hex"] == "0001000500",
         "Export must retain replayable candidate bytes, actual response bytes and capture sequence references.");
 
     const auto file = directory / "evidence.json";
@@ -381,14 +385,16 @@ void test_tui(const path& directory) {
 
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Complete response evidence must open the existing read-only inspector.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"),
+        "Complete response evidence must open the existing read-only inspector.");
 
     ui.key('u');
     fixture.observe(response("position", vector<byte>(6000, byte{0}), 202));
     ui.key('j');
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "payload is incomplete"), "Truncated evidence must not masquerade as a complete inspectable packet.");
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "payload is incomplete"),
+        "Truncated evidence must not masquerade as a complete inspectable packet.");
 
     ui.key('E');
     ui.key(21);

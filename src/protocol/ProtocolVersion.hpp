@@ -3,6 +3,7 @@
 #include "protocol/PacketContext.hpp"
 
 #include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -21,11 +22,7 @@ struct LoginPacketIdentifiers {
     std::optional<std::int32_t> set_compression;
 };
 
-enum class LoginUuidMode {
-    Missing,
-    Optional,
-    Required
-};
+enum class LoginUuidMode { Missing, Optional, Required };
 
 struct LoginPacketLayout {
     LoginUuidMode uuid;

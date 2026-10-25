@@ -3,6 +3,7 @@ cmake-build-*/
 build-*/
 bin/
 tools/
+scripts/
 
 .vscode/
 .idea/
@@ -23,3 +24,5 @@ compile_commands.json
 .env
 
 *.jsonl
+
+.clang-format

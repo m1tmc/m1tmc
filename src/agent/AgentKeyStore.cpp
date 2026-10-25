@@ -6,7 +6,6 @@
 
 namespace m1tmc {
 
-using std::chrono::milliseconds;
 using std::int64_t;
 using std::invalid_argument;
 using std::lock_guard;
@@ -16,6 +15,7 @@ using std::numeric_limits;
 using std::optional;
 using std::size_t;
 using std::uint64_t;
+using std::chrono::milliseconds;
 
 AgentKeyStore::AgentKeyStore(milliseconds lifetime, size_t capacity, Now now) : lifetime(lifetime), capacity(capacity), now(move(now)) {
     if (lifetime <= milliseconds::zero() || capacity == 0 || !this->now) {

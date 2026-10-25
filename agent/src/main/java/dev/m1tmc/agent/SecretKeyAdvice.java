@@ -1,7 +1,5 @@
 package dev.m1tmc.agent;
 
-import net.bytebuddy.asm.Advice;
-
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
@@ -16,6 +14,7 @@ import java.security.Key;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.util.concurrent.TimeUnit;
+import net.bytebuddy.asm.Advice;
 
 public final class SecretKeyAdvice {
     private static final int SHARED_SECRET_BYTES = 16;
@@ -50,7 +49,7 @@ public final class SecretKeyAdvice {
             long processIdentifier = ProcessHandle.current().pid();
             byte[] ciphertextFingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertext);
             ByteBuffer registration = ByteBuffer.allocate(REGISTRATION_BYTES);
-            registration.put(new byte[]{'M', '1', 'K', '2'});
+            registration.put(new byte[] {'M', '1', 'K', '2'});
             registration.putLong(processIdentifier);
             registration.put(ciphertextFingerprint);
             registration.put(plaintext);

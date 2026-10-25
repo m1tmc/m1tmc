@@ -2,8 +2,6 @@
 
 namespace m1tmc {
 
-enum class VarIntError {
-    TooLong
-};
+enum class VarIntError { TooLong };
 
 }

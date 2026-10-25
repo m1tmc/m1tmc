@@ -13,21 +13,22 @@ using boost::system::error_code;
 using std::cout;
 using std::expected;
 using std::int32_t;
-using std::size_t;
-using std::filesystem::path;
 using std::make_unique;
 using std::move;
-using std::osyncstream;
 using std::optional;
+using std::osyncstream;
 using std::runtime_error;
+using std::size_t;
 using std::string;
 using std::string_view;
 using std::to_string;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::filesystem::path;
 
-ProxyApplication::ProxyApplication(ProxyOptions options) : ConnectionService(move(options)), signals(context, SIGINT, SIGTERM) {}
+ProxyApplication::ProxyApplication(ProxyOptions options) : ConnectionService(move(options)), signals(context, SIGINT, SIGTERM) {
+}
 
 ProxyApplication::~ProxyApplication() {
     shutdown();
@@ -78,7 +79,8 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
     scripts.run = [this](uint64_t number, string_view source) {
         const auto started = start_script(number, source);
         return started ? (number ? string("Script started for session ") + to_string(number) + ". Stop cancels future steps."
-            : string("Local calculation started. No Minecraft connection is used.")) : started.error();
+                                 : string("Local calculation started. No Minecraft connection is used."))
+                       : started.error();
     };
     scripts.stop = [this] {
         return stop_script();

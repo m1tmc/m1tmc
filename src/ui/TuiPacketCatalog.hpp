@@ -1,8 +1,8 @@
 #pragma once
 
+#include "control/SessionSnapshot.hpp"
 #include "protocol/PacketCatalog.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "control/SessionSnapshot.hpp"
 #include "ui/TuiLayout.hpp"
 
 namespace m1tmc {

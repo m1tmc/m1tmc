@@ -1,7 +1,9 @@
 #include "protocol/ProtocolVersion.hpp"
+
 #include "ProtocolCatalogData.hpp"
 
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <map>
 #include <mutex>

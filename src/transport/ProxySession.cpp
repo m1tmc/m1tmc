@@ -1,11 +1,12 @@
 #include "transport/ProxySession.hpp"
+
 #include "protocol/ProtocolVersion.hpp"
 
 #include <boost/asio/error.hpp>
 #include <boost/system/system_error.hpp>
 
-#include <chrono>
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
@@ -13,14 +14,12 @@
 
 namespace m1tmc {
 
-using boost::asio::error::operation_aborted;
 using boost::asio::io_context;
-using boost::asio::ip::tcp;
 using boost::asio::steady_timer;
+using boost::asio::error::operation_aborted;
+using boost::asio::ip::tcp;
 using boost::system::error_code;
 using boost::system::system_error;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::byte;
 using std::cout;
 using std::expected;
@@ -37,12 +36,14 @@ using std::string_view;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 
-ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode,
-    shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
+ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events,
+    shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
     : client_socket(move(client)), server_socket(context), interception_timer(context), protocol_timer(context), inactivity_timer(context),
-      client_write_timer(context), server_write_timer(context), timeouts(timeouts), upstream_target(move(target)),
-      proxy_mode(mode), play_event_dispatcher(move(events)), agent_key_store(move(keys)) {
+      client_write_timer(context), server_write_timer(context), timeouts(timeouts), upstream_target(move(target)), proxy_mode(mode),
+      play_event_dispatcher(move(events)), agent_key_store(move(keys)) {
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
     }
@@ -61,9 +62,7 @@ void ProxySession::connect_to_server() {
     connection_started = true;
     arm_protocol_timeout(timeouts.connect, "connecting to the server");
     const shared_ptr<ProxySession> session = shared_from_this();
-    server_socket.async_connect(upstream_target.endpoint, [session](const error_code& error) {
-        session->handle_server_connect(error);
-    });
+    server_socket.async_connect(upstream_target.endpoint, [session](const error_code& error) { session->handle_server_connect(error); });
 }
 
 void ProxySession::handle_server_connect(const error_code& error) {
@@ -222,7 +221,8 @@ void ProxySession::close_connection() {
     optional<PlayPacketEvent> interception_closed;
     if (interception.head()) {
         const auto& head = *interception.head();
-        interception_closed = play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes());
+        interception_closed = play_event_source.make_interception_event(
+            head.context, head.packet.identifier, head.sequence, "session_closed", interception.queued_frames(), interception.queued_bytes());
     }
     interception.clear();
 
@@ -245,8 +245,8 @@ void ProxySession::close_connection() {
     client_writes.cancel(operation_aborted);
     server_writes.cancel(operation_aborted);
 
-    osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count
-                     << " bytes, server -> client: " << server_to_client_byte_count << " bytes.\n";
+    osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count
+                      << " bytes.\n";
     if (callback) {
         callback();
     }

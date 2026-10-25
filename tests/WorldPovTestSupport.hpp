@@ -5,7 +5,8 @@
 
 namespace m1tmc::test::pov {
 
-inline PlayPacketEvent spawn(int protocol, int id, const std::string& type = "player", std::array<double, 3> position = {-47.5, 64, 80.5}, int yaw = 0, int pitch = 0) {
+inline PlayPacketEvent spawn(
+    int protocol, int id, const std::string& type = "player", std::array<double, 3> position = {-47.5, 64, 80.5}, int yaw = 0, int pitch = 0) {
     int type_id = -1;
     for (int candidate = 0; candidate < 512; ++candidate) {
         if (get_entity_type_name(protocol, candidate, true) == type) {

@@ -1,9 +1,9 @@
 #include "TestSupport.hpp"
-#include "research/FingerprintAnalysis.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
+#include "control/FingerprintInspection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "research/FingerprintAnalysis.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -11,13 +11,15 @@
 #include <iostream>
 #include <stdexcept>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::encode_minecraft_string;
 using m1tmc::test::packet_bytes;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+using m1tmc::analyze_fingerprint;
+using m1tmc::describe_fingerprint_report;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintConfidence;
 using m1tmc::FingerprintFinding;
@@ -27,8 +29,6 @@ using m1tmc::FingerprintReport;
 using m1tmc::FingerprintSource;
 using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
-using m1tmc::analyze_fingerprint;
-using m1tmc::describe_fingerprint_report;
 using nlohmann::json;
 using std::byte;
 using std::cerr;
@@ -48,7 +48,8 @@ void status(FingerprintCollector& collector, uint64_t session, const json& value
     collector.record(encode_minecraft_string(value.dump()), source);
 }
 
-void custom(FingerprintCollector& collector, uint64_t session, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Configuration) {
+void custom(
+    FingerprintCollector& collector, uint64_t session, string_view channel, const vector<byte>& data = {}, ProtocolState state = ProtocolState::Configuration) {
     auto payload = encode_minecraft_string(channel);
     payload.insert(payload.end(), data.begin(), data.end());
     FingerprintSource source;
@@ -60,8 +61,8 @@ void custom(FingerprintCollector& collector, uint64_t session, string_view chann
 }
 
 FingerprintFinding finding(const FingerprintReport& report, uint64_t session, FingerprintFindingKind kind, string_view key, string_view value) {
-    const auto found =
-        std::ranges::find_if(report.findings, [&](const auto& item) { return item.session == session && item.kind == kind && item.key == key && item.value == value; });
+    const auto found = std::ranges::find_if(
+        report.findings, [&](const auto& item) { return item.session == session && item.kind == kind && item.key == key && item.value == value; });
     require(found != report.findings.end(), "Expected finding was not produced.");
 
     return *found;
@@ -150,8 +151,10 @@ void test_conflicts_and_provenance() {
         "Every conflicting candidate must be weakened, including the most recent.");
     require(finding(report, 2, FingerprintFindingKind::Conflict, "software.family", "multiple candidates").evidence_ids == conflict.evidence_ids,
         "Family conflict evidence must be deduplicated and complete.");
-    require(collector.snapshot().entries[1].value == "Paper" && collector.snapshot().entries[3].value == "Fabric", "Analysis must leave retained original evidence intact.");
-    require(describe_fingerprint_report(report) == describe_fingerprint_report(analyze_fingerprint(snapshot)), "Report order and confidence must be deterministic.");
+    require(collector.snapshot().entries[1].value == "Paper" && collector.snapshot().entries[3].value == "Fabric",
+        "Analysis must leave retained original evidence intact.");
+    require(describe_fingerprint_report(report) == describe_fingerprint_report(analyze_fingerprint(snapshot)),
+        "Report order and confidence must be deterministic.");
 }
 
 void test_changed_claims() {
@@ -177,22 +180,17 @@ void test_token_boundaries_and_unknowns() {
         FingerprintCollector collector;
         custom(collector, 1, "minecraft:brand", encode_minecraft_string(value));
 
-        require(count(analyze_fingerprint(collector.snapshot()), FingerprintFindingKind::Inferred) == 0, "Substrings and unknown brands must not become software-family findings.");
+        require(count(analyze_fingerprint(collector.snapshot()), FingerprintFindingKind::Inferred) == 0,
+            "Substrings and unknown brands must not become software-family findings.");
     }
     for (const string_view value : {"Paper", "PAPER", " Paper ", "Paper 1.21.8", "Paper/1.21.8", "Paper-1.21.8", "Paper(compatible)"}) {
         FingerprintCollector collector;
         custom(collector, 1, "minecraft:brand", encode_minecraft_string(value));
         finding(analyze_fingerprint(collector.snapshot()), 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
     }
-    for (const auto& [brand, family] : vector<pair<string_view, string_view>>{{"Purpur", "Purpur"},
-             {"Spigot", "Spigot"},
-             {"CraftBukkit", "CraftBukkit"},
-             {"Bukkit", "Bukkit"},
-             {"fabric-loader", "Fabric"},
-             {"Forge", "Forge"},
-             {"NeoForge", "NeoForge"},
-             {"quilt-loader", "Quilt"},
-             {"vanilla", "Vanilla-compatible"}}) {
+    for (const auto& [brand, family] :
+        vector<pair<string_view, string_view>>{{"Purpur", "Purpur"}, {"Spigot", "Spigot"}, {"CraftBukkit", "CraftBukkit"}, {"Bukkit", "Bukkit"},
+            {"fabric-loader", "Fabric"}, {"Forge", "Forge"}, {"NeoForge", "NeoForge"}, {"quilt-loader", "Quilt"}, {"vanilla", "Vanilla-compatible"}}) {
         FingerprintCollector collector;
         custom(collector, 1, "minecraft:brand", encode_minecraft_string(brand));
         finding(analyze_fingerprint(collector.snapshot()), 1, FingerprintFindingKind::Inferred, "software.family", family);
@@ -221,7 +219,8 @@ void test_partial_coverage_and_bounds() {
 
     report = analyze_fingerprint(snapshot, {128, 3});
 
-    require(report.analyzed_evidence == 0 && report.omitted_evidence == 2 && report.findings.empty(), "Overlong values must be omitted, not truncated into misleading findings.");
+    require(report.analyzed_evidence == 0 && report.omitted_evidence == 2 && report.findings.empty(),
+        "Overlong values must be omitted, not truncated into misleading findings.");
 
     auto invalid = snapshot;
     invalid.entries.front().first.context.direction = PacketDirection::ClientToServer;
@@ -240,10 +239,12 @@ void test_display() {
     custom(collector, 1, "minecraft:brand", encode_minecraft_string("Paper\n\033[31m"));
     const auto output = describe_fingerprint_report(analyze_fingerprint(collector.snapshot()));
 
-    require(output.find("Paper\\n\\u001b[31m") != string::npos && output.find('\033') == string::npos, "Advertised values must not inject terminal control sequences.");
+    require(output.find("Paper\\n\\u001b[31m") != string::npos && output.find('\033') == string::npos,
+        "Advertised values must not inject terminal control sequences.");
     require(output.find("inferred software.family=\"Paper\" confidence=medium evidence=2") != string::npos,
         "Findings must display confidence and the original supporting evidence ID.");
-    require(describe_fingerprint_report(analyze_fingerprint({})).find("disabled") != string::npos, "Disabled collection must remain distinct from an enabled empty report.");
+    require(describe_fingerprint_report(analyze_fingerprint({})).find("disabled") != string::npos,
+        "Disabled collection must remain distinct from an enabled empty report.");
     require(describe_fingerprint_report(analyze_fingerprint(FingerprintCollector{}.snapshot())).find("No retained evidence") != string::npos,
         "An empty report must explain how to obtain Status evidence.");
 }

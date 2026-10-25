@@ -1,38 +1,39 @@
 #include "control/PacketInspection.hpp"
+
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
-#include <limits>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace m1tmc {
 
 using std::bit_cast;
 using std::byte;
-using std::int32_t;
-using std::int64_t;
-using std::numeric_limits;
-using std::setprecision;
-using std::string_view;
-using std::to_string;
-using std::uint32_t;
-using std::uint64_t;
-using std::vector;
 using std::dec;
 using std::hex;
+using std::int32_t;
+using std::int64_t;
 using std::max;
 using std::min;
+using std::numeric_limits;
 using std::ostringstream;
 using std::setfill;
+using std::setprecision;
 using std::setw;
 using std::size_t;
 using std::span;
 using std::string;
+using std::string_view;
 using std::to_integer;
+using std::to_string;
+using std::uint32_t;
+using std::uint64_t;
+using std::vector;
 
 namespace {
 
@@ -170,7 +171,8 @@ string compare_packet_payloads(span<const byte> original, span<const byte> edite
         }
         ++changed;
     }
-    output << dec << changed << " differing byte positions; " << left_label << "=" << original.size() << " bytes, " << right_label << "=" << edited.size() << " bytes.";
+    output << dec << changed << " differing byte positions; " << left_label << "=" << original.size() << " bytes, " << right_label << "=" << edited.size()
+           << " bytes.";
     if (changed > MAXIMUM_DISPLAYED_BYTE_CHANGES) {
         output << " First 32 positions shown.";
     }

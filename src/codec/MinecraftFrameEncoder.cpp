@@ -1,7 +1,7 @@
 #include "codec/MinecraftFrameEncoder.hpp"
 
-#include "codec/VarInt.hpp"
 #include "codec/MinecraftFrame.hpp"
+#include "codec/VarInt.hpp"
 
 #include <cstdint>
 #include <expected>

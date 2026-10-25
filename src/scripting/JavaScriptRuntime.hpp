@@ -2,6 +2,8 @@
 
 #include "events/PlayPacketEvent.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <expected>
 #include <filesystem>
@@ -10,7 +12,6 @@
 #include <memory>
 #include <mutex>
 #include <thread>
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 

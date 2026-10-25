@@ -6,10 +6,10 @@
 namespace m1tmc {
 
 using boost::system::error_code;
-using std::filesystem::path;
 using std::move;
 using std::runtime_error;
 using std::string;
+using std::filesystem::path;
 
 void ProxyApplication::run_interactive(ProxySettings settings, const path& settings_file, string message) {
     if (!TerminalUi::supported()) {

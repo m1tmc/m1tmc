@@ -1,4 +1,5 @@
 #include "ui/TuiWorkspace.hpp"
+
 #include "ui/TuiModel.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -13,21 +14,19 @@
 namespace m1tmc {
 
 using ftxui::Button;
-using ftxui::Container::Horizontal;
-using ftxui::Container::Vertical;
-using ftxui::Dimension::Fixed;
 using ftxui::Element;
 using ftxui::Event;
+using ftxui::flex;
 using ftxui::Mouse;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
-using ftxui::flex;
 using ftxui::separator;
 using ftxui::vbox;
+using ftxui::Container::Horizontal;
+using ftxui::Container::Vertical;
+using ftxui::Dimension::Fixed;
 using std::array;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::min;
 using std::move;
 using std::size_t;
@@ -35,6 +34,8 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::vector;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 
 namespace {
 
@@ -46,8 +47,8 @@ constexpr auto FILE_DOUBLE_CLICK_INTERVAL = milliseconds(500);
 
 TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
     InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs)
-    : sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs),
-      repeater(move(drafts)), intercept(move(interception)), scripts(move(scripts)), action_bar([this](unsigned char value) { key(value); }), section_bar([this](unsigned char value) { key(value); }) {
+    : sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs), repeater(move(drafts)), intercept(move(interception)),
+      scripts(move(scripts)), action_bar([this](unsigned char value) { key(value); }), section_bar([this](unsigned char value) { key(value); }) {
     build_controls();
 }
 
@@ -99,8 +100,8 @@ void TuiWorkspace::save_preferences() {
 
 void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t rows) const {
     result.primary.packet_colors = packet_colors_enabled();
-    result.resizable = result.resizable && !help && !input_active() && !mutations.visible && !inspector.visible
-        && !result.primary.text_area && !result.primary.caret && !result.secondary.title.empty();
+    result.resizable = result.resizable && !help && !input_active() && !mutations.visible && !inspector.visible && !result.primary.text_area &&
+        !result.primary.caret && !result.secondary.title.empty();
     if (!result.resizable) {
         return;
     }
@@ -152,8 +153,7 @@ void TuiWorkspace::update_drag(const Mouse& mouse) {
 bool TuiWorkspace::drag_mouse(const Mouse& mouse) {
     const bool modified = mouse.shift || mouse.meta || mouse.control;
     if (pane_drag) {
-        if (modified || mouse.x < 0 || mouse.y < 0 || mouse.button != Mouse::Left
-            || (mouse.motion != Mouse::Moved && mouse.motion != Mouse::Released)) {
+        if (modified || mouse.x < 0 || mouse.y < 0 || mouse.button != Mouse::Left || (mouse.motion != Mouse::Moved && mouse.motion != Mouse::Released)) {
             cancel_drag();
             return true;
         }
@@ -769,15 +769,32 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
     }
     if (page == Page::Packets && model.packet_view == TuiPacketView::Catalog && value != '1' && value != '2' && value != '3' && value != '4') {
         switch (value) {
-            case '/': begin_filter('C'); break;
-            case 'p': begin_filter('p'); break;
-            case 'P': catalog.follow_session(); break;
-            case 's': catalog.cycle_phase(); break;
-            case 'd': catalog.cycle_direction(); break;
-            case 'a': catalog.clear_filters(); break;
-            case 'n': create_catalog_draft(false); break;
-            case 't': create_catalog_draft(true); break;
-            default: break;
+            case '/':
+                begin_filter('C');
+                break;
+            case 'p':
+                begin_filter('p');
+                break;
+            case 'P':
+                catalog.follow_session();
+                break;
+            case 's':
+                catalog.cycle_phase();
+                break;
+            case 'd':
+                catalog.cycle_direction();
+                break;
+            case 'a':
+                catalog.clear_filters();
+                break;
+            case 'n':
+                create_catalog_draft(false);
+                break;
+            case 't':
+                create_catalog_draft(true);
+                break;
+            default:
+                break;
         }
         return;
     }
@@ -1009,7 +1026,7 @@ bool TuiWorkspace::key(unsigned char value) {
     return false;
 }
 
-TuiPage TuiWorkspace::render_info(size_t rows, size_t columns) {
+TuiPage TuiWorkspace::render_info(size_t, size_t) {
     TuiPage page_view;
     page_view.title = help ? "Help | current workspace" : "Status | connection and capture";
     page_view.primary.title = help ? "Workspace controls" : "Connection and capture status";
@@ -1029,8 +1046,6 @@ TuiPage TuiWorkspace::render_info(size_t rows, size_t columns) {
             page_view.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
         }
     }
-    static_cast<void>(rows);
-    static_cast<void>(columns);
     return page_view;
 }
 
@@ -1052,14 +1067,29 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
                     result = model.render(columns, rows);
                 }
                 break;
-            case Page::Repeater: result = repeater.render(rows, columns, model.connection_status()); break;
-            case Page::Intercept: result = intercept.render(rows, columns); break;
-            case Page::Scripts: result = scripts.render(rows, columns); break;
-            case Page::Entities: result = entities.render(rows, columns); break;
-            case Page::Server: result = fingerprint.render(rows, columns); break;
-            case Page::Campaigns: result = campaigns.render(rows, columns); break;
-            case Page::Logs: result = log_view.render(rows, logs); break;
-            case Page::Status: break;
+            case Page::Repeater:
+                result = repeater.render(rows, columns, model.connection_status());
+                break;
+            case Page::Intercept:
+                result = intercept.render(rows, columns);
+                break;
+            case Page::Scripts:
+                result = scripts.render(rows, columns);
+                break;
+            case Page::Entities:
+                result = entities.render(rows, columns);
+                break;
+            case Page::Server:
+                result = fingerprint.render(rows, columns);
+                break;
+            case Page::Campaigns:
+                result = campaigns.render(rows, columns);
+                break;
+            case Page::Logs:
+                result = log_view.render(rows, logs);
+                break;
+            case Page::Status:
+                break;
         }
         if (page == Page::Scripts || page == Page::Intercept || page == Page::Entities) {
             const auto connection = model.connection_status();
@@ -1092,7 +1122,8 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     if (layout_controls && layout_available) {
         result.title += " | Layout controls";
         result.sections.clear();
-        result.actions = {{"r Reset pane sizes", 'r', result.resizable && !result.secondary.title.empty()}, {packet_colors_enabled() ? "c Packet colors: on" : "c Packet colors: off", 'c'}, {"Ctrl+L Done", TERMINAL_KEY_LAYOUT}};
+        result.actions = {{"r Reset pane sizes", 'r', result.resizable && !result.secondary.title.empty()},
+            {packet_colors_enabled() ? "c Packet colors: on" : "c Packet colors: off", 'c'}, {"Ctrl+L Done", TERMINAL_KEY_LAYOUT}};
         result.shortcuts = {"Drag the pane border | Release saves | Esc cancels an active drag",
             "Movement cyan | Entities magenta | Inventory green | Chat yellow | World blue",
             "Connection gray | NO_COLOR disables packet colors | Esc closes controls"};
@@ -1112,22 +1143,19 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
 }
 
 void TuiWorkspace::build_controls() {
-    constexpr array<string_view, 9> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
+    constexpr array<string_view, 9> labels{
+        "F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
     for (size_t index = 0; index < labels.size(); ++index) {
         navigation_labels.push_back(string(labels[index]));
         auto style = tui_button_style();
         style.transform = [this, index](const ftxui::EntryState& state) {
             return tui_button_label(state, static_cast<size_t>(page) == index);
         };
-        navigation_buttons.push_back(Button(string(labels[index]), [this, index] {
-            select_page(static_cast<Page>(index));
-        }, style));
+        navigation_buttons.push_back(Button(string(labels[index]), [this, index] { select_page(static_cast<Page>(index)); }, style));
     }
     navigation_controls = Horizontal(navigation_buttons);
     auto controls = Vertical({navigation_controls, section_bar.component(), action_bar.component()});
-    root = Renderer(controls, [this] {
-        return screen_view();
-    });
+    root = Renderer(controls, [this] { return screen_view(); });
 }
 
 void TuiWorkspace::scroll_details_to(size_t offset) {
@@ -1144,12 +1172,23 @@ void TuiWorkspace::scroll_details_to(size_t offset) {
                     model.detail_offset = offset;
                 }
                 break;
-            case Page::Repeater: repeater.scroll_to(offset); break;
-            case Page::Intercept: intercept.scroll_to(offset); break;
-            case Page::Entities: entities.scroll_to(offset); break;
-            case Page::Server: fingerprint.scroll_to(offset); break;
-            case Page::Campaigns: campaigns.scroll_to(offset); break;
-            default: break;
+            case Page::Repeater:
+                repeater.scroll_to(offset);
+                break;
+            case Page::Intercept:
+                intercept.scroll_to(offset);
+                break;
+            case Page::Entities:
+                entities.scroll_to(offset);
+                break;
+            case Page::Server:
+                fingerprint.scroll_to(offset);
+                break;
+            case Page::Campaigns:
+                campaigns.scroll_to(offset);
+                break;
+            default:
+                break;
         }
     }
 }
@@ -1177,8 +1216,7 @@ Element TuiWorkspace::screen_view() {
     const size_t reserved = navigation_rows + action_rows;
     const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
     return vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator(), section_bar.render(render_columns),
-        tui_page_body(displayed, render_columns, content_rows, &areas) | flex,
-        separator(), action_bar.render(render_columns)});
+        tui_page_body(displayed, render_columns, content_rows, &areas) | flex, separator(), action_bar.render(render_columns)});
 }
 
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
@@ -1220,8 +1258,8 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
             action_bar.set(displayed.actions);
             section_bar.set(displayed.sections);
         }
-        if (displayed.primary.double_click_opens && previous_primary.double_click_opens
-            && displayed.primary.title == previous_primary.title && displayed.primary.lines == previous_primary.lines) {
+        if (displayed.primary.double_click_opens && previous_primary.double_click_opens && displayed.primary.title == previous_primary.title &&
+            displayed.primary.lines == previous_primary.lines) {
             displayed.primary.offset = previous_primary.offset;
         }
         view_dirty = false;
@@ -1231,8 +1269,9 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     if (displayed.primary.double_click_opens) {
         displayed.primary.offset = areas.primary.first_row;
     }
-    if (file_click && (!displayed.primary.double_click_opens || file_click->row >= displayed.primary.lines.size()
-        || displayed.primary.lines[file_click->row] != file_click->filename)) {
+    if (file_click &&
+        (!displayed.primary.double_click_opens || file_click->row >= displayed.primary.lines.size() ||
+            displayed.primary.lines[file_click->row] != file_click->filename)) {
         file_click.reset();
     }
     if (!displayed.secondary.title.empty()) {
@@ -1269,9 +1308,8 @@ void TuiWorkspace::click_row(const Mouse& mouse, size_t row) {
     const auto now = steady_clock::now();
     const bool file = displayed.primary.double_click_opens;
     const auto current_row = file_click ? file_click->row : *displayed.primary.selected;
-    const bool open = file && file_click && file_click->released && row == file_click->row
-        && displayed.primary.lines[row] == file_click->filename && mouse.y == file_click->y
-        && std::abs(mouse.x - file_click->x) <= 1 && now - file_click->time <= FILE_DOUBLE_CLICK_INTERVAL;
+    const bool open = file && file_click && file_click->released && row == file_click->row && displayed.primary.lines[row] == file_click->filename &&
+        mouse.y == file_click->y && std::abs(mouse.x - file_click->x) <= 1 && now - file_click->time <= FILE_DOUBLE_CLICK_INTERVAL;
     if (open) {
         key('\r');
         return;
@@ -1297,8 +1335,8 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     }
     const bool plain_click = mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->shift && !mouse->meta && !mouse->control;
     if (file_click && mouse->motion == Mouse::Released) {
-        if (mouse->button == Mouse::Left && !mouse->shift && !mouse->meta && !mouse->control
-            && mouse->y == file_click->y && std::abs(mouse->x - file_click->x) <= 1) {
+        if (mouse->button == Mouse::Left && !mouse->shift && !mouse->meta && !mouse->control && mouse->y == file_click->y &&
+            std::abs(mouse->x - file_click->x) <= 1) {
             file_click->released = true;
         } else {
             file_click.reset();

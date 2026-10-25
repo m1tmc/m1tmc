@@ -2,15 +2,16 @@
 #include "control/EntityAliases.hpp"
 
 #include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::EntityAliases;
 using m1tmc::EntityAliasServer;
+using m1tmc::test::require;
 using nlohmann::json;
 using std::string;
 
@@ -30,9 +31,7 @@ struct Directory {
         path = pattern;
     }
 
-    ~Directory() {
-        std::filesystem::remove_all(path);
-    }
+    ~Directory() { std::filesystem::remove_all(path); }
 };
 
 string read(const std::filesystem::path& file) {
@@ -68,7 +67,8 @@ void test_keys_and_persistence() {
     require(aliases.find({"other.org", 25565}, UUID) == "Other server", "Saving must reload other completed writes before replacing the file.");
     require(aliases.set({"[2001:0db8:0:0:0:0:0:1]", 25565}, UUID, "IPv6 trader").has_value() && aliases.find({"2001:db8::1", 25565}, UUID) == "IPv6 trader",
         "Equivalent IPv6 spellings must share a scope.");
-    require(aliases.set(SERVER, UUID, " ").has_value() && !aliases.find(SERVER, UUID), "Saving an empty trimmed label must remove only this server and UUID alias.");
+    require(aliases.set(SERVER, UUID, " ").has_value() && !aliases.find(SERVER, UUID),
+        "Saving an empty trimmed label must remove only this server and UUID alias.");
     require(restarted.load(file).has_value() && !restarted.find(SERVER, UUID) && restarted.find({"other.org", 25565}, UUID) == "Other server",
         "Removal must survive reopening and preserve other servers.");
 
@@ -89,23 +89,17 @@ void test_invalid_values_and_write_failures() {
     require(aliases.load(file).has_value() && aliases.set(SERVER, UUID, "Kept").has_value(), "Failure tests need a valid initial alias.");
 
     const auto original = read(file);
-    for (const string& label : {string(97, 'a'),
-             string("bad\nlabel"),
-             string("bad\x1b[2J"),
-             string("bad\x7f"),
-             string("\xc2\x85"),
-             string("\xc0\xaf"),
-             string("\xed\xa0\x80"),
-             string("\xe2\x80\xa8"),
-             string("\xe2\x80\xa9")}) {
+    for (const string& label : {string(97, 'a'), string("bad\nlabel"), string("bad\x1b[2J"), string("bad\x7f"), string("\xc2\x85"), string("\xc0\xaf"),
+             string("\xed\xa0\x80"), string("\xe2\x80\xa8"), string("\xe2\x80\xa9")}) {
         require(!aliases.set(SERVER, UUID, label) && read(file) == original && aliases.find(SERVER, UUID) == "Kept",
             "Invalid, oversized and terminal-control labels must preserve disk and memory.");
     }
-    for (const string& uuid :
-        {string{}, string("42"), string("00000000-0000-0000-0000-000000000000"), string("0123456789abcdef0123456789abcdef"), string("x1234567-89ab-cdef-0123-456789abcdef")}) {
+    for (const string& uuid : {string{}, string("42"), string("00000000-0000-0000-0000-000000000000"), string("0123456789abcdef0123456789abcdef"),
+             string("x1234567-89ab-cdef-0123-456789abcdef")}) {
         require(!aliases.set(SERVER, uuid, "No") && read(file) == original, "Missing, nil, malformed and numeric identities must not become persistent keys.");
     }
-    for (const EntityAliasServer& server : {EntityAliasServer{"", 25565}, {"example.org", 0}, {"bad\nserver", 25565}, {"a:b", 25565}, {"a..b", 25565}, {string(254, 'a'), 25565}}) {
+    for (const EntityAliasServer& server :
+        {EntityAliasServer{"", 25565}, {"example.org", 0}, {"bad\nserver", 25565}, {"a:b", 25565}, {"a..b", 25565}, {string(254, 'a'), 25565}}) {
         require(!aliases.set(server, UUID, "No") && read(file) == original, "Invalid server identities must not change saved aliases.");
     }
     write(file, "malformed externally");
@@ -200,7 +194,7 @@ void test_bounded_strict_loads() {
 
     require(aliases.load(file).has_value() && !aliases.set(SERVER, UUID, "No"), "Capacity must be bounded without evicting saved aliases.");
     require(aliases.set({"server0", 25565}, UUID, "Updated").has_value() && aliases.set({"server1", 25565}, UUID, "").has_value() &&
-                aliases.set(SERVER, UUID, "Now fits").has_value(),
+            aliases.set(SERVER, UUID, "Now fits").has_value(),
         "Existing aliases must remain editable and removable at capacity.");
 
     value["aliases"].push_back(value["aliases"][0]);

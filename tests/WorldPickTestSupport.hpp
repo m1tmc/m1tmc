@@ -2,8 +2,8 @@
 
 #include "WorldActivityTestSupport.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
-#include "protocol/MinecraftPacketEncoder.hpp"
 #include "codec/PacketReader.hpp"
+#include "protocol/MinecraftPacketEncoder.hpp"
 
 #include <algorithm>
 
@@ -50,7 +50,8 @@ public:
         protocol = selected_protocol;
         options.play_log = PlayLogMode::None;
         start_events();
-        session = std::make_shared<ProxySession>(boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::OfflineIntercept, observations->dispatcher(), nullptr);
+        session = std::make_shared<ProxySession>(
+            boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::OfflineIntercept, observations->dispatcher(), nullptr);
         session->enable_history();
         ProxySessionTestAccess::context(*session, protocol, ProtocolState::Configuration, 4);
         const auto source = world::fixture(protocol);
@@ -73,13 +74,9 @@ public:
         require(forwarded && *forwarded == *wire, "Picking must preserve exact framed packet bytes and forwarding order.");
     }
 
-    std::shared_ptr<const WorldSnapshot> terrain() const {
-        return observations->world_snapshot(session->snapshot(2).identity);
-    }
+    std::shared_ptr<const WorldSnapshot> terrain() const { return observations->world_snapshot(session->snapshot(2).identity); }
 
-    std::shared_ptr<const WorldActivitySnapshot> history() const {
-        return observations->activity().snapshot(session->snapshot(2).identity, 5);
-    }
+    std::shared_ptr<const WorldActivitySnapshot> history() const { return observations->activity().snapshot(session->snapshot(2).identity, 5); }
 
     WorldPickBinding binding() const {
         const auto source = terrain();
@@ -94,13 +91,9 @@ public:
         return request.request;
     }
 
-    WorldPickSnapshot pick() const {
-        return observations->activity().pick_snapshot();
-    }
+    WorldPickSnapshot pick() const { return observations->activity().pick_snapshot(); }
 
-    void finish() {
-        observations->dispatcher()->close();
-    }
+    void finish() { observations->dispatcher()->close(); }
 
     void change_dimension(const std::string& name) {
         const auto source = world::fixture(protocol);
@@ -120,9 +113,7 @@ public:
         wait_world(session->snapshot(2).observation_sequence);
     }
 
-    void cancel(std::uint64_t request) {
-        observations->activity().cancel_pick(request, "Pick cancelled");
-    }
+    void cancel(std::uint64_t request) { observations->activity().cancel_pick(request, "Pick cancelled"); }
 
     void wait_world(std::uint64_t sequence) const {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);

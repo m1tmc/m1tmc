@@ -2,6 +2,8 @@
 
 #include "events/PlayPacketEvent.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -12,20 +14,12 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
 struct StructuredPacket;
 
-enum class EntityState {
-    ReferenceOnly,
-    Spawned,
-    Removed,
-    Superseded,
-    WorldReset,
-    EvidenceGap
-};
+enum class EntityState { ReferenceOnly, Spawned, Removed, Superseded, WorldReset, EvidenceGap };
 
 struct EntityPosition {
     double x = 0;

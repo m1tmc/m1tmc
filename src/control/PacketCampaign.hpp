@@ -1,11 +1,12 @@
 #pragma once
 
-#include "control/PacketMutation.hpp"
 #include "control/PacketCampaignAnalysis.hpp"
+#include "control/PacketMutation.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "events/PlayPacketEvent.hpp"
 
 #include <boost/asio/io_context.hpp>
+
 #include <functional>
 #include <memory>
 

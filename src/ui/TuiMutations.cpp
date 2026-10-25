@@ -1,8 +1,9 @@
 #include "ui/TuiMutations.hpp"
-#include "ui/TuiLayout.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -26,7 +27,8 @@ constexpr size_t MUTATION_DISPLAY_ID_CHARACTERS = 12;
 
 }
 
-TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(move(access)), script_directory(move(script_directory)) {
+TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory)
+    : access(move(access)), script_directory(move(script_directory)) {
     campaign_directory = this->script_directory.empty() ? std::filesystem::path("m1tmc-campaigns") : this->script_directory.parent_path() / "campaigns";
 }
 
@@ -40,37 +42,36 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
     run_options.response_ms = DEFAULT_CAMPAIGN_RESPONSE_MS;
     configured_options = false;
     message = "g opens the recipe editor. Generating, saving and copying cases sends nothing.";
-    detail =
-        "field <path> <value,value,...>\n"
-        "field <path> boundaries\n"
-        "bytes <1..64 cases> <seed> [payload offset]\n"
-        "\n"
-        "Examples:\n"
-        "field slotId -1,0,1,8,9\n"
-        "field x -1,0,1,100.5\n"
-        "field flags.onGround false,true\n"
-        "bytes 16 0\n"
-        "bytes 16 0 1\n"
-        "\n"
-        "Each case starts from the same source snapshot. Byte cases xor one payload byte; packet ID, direction and protocol state stay unchanged.\n"
-        "\n"
-        "Limits: 64 cases, 4 KiB source/candidate payload. Rejected cases remain inspectable and cannot be copied to drafts or scripts. "
-        "Validated means current validators passed; server acceptance is unverified. Opaque means layout is partial or unknown.\n"
-        "\n"
-        "Copy a case to a draft before using the existing send controls. Script export writes send statements but does not run them.\n"
-        "\n"
-        "r runs an explicit case range: <first case> <last case> <delay ms> [response ms]. Example: 1 4 250 500. "
-        "Rejected cases are skipped. One case is queued at a time; pacing begins after its write confirmation. "
-        "x or leaving this view cancels future cases. An already queued packet may still be written. "
-        "Written confirms the socket write, not Minecraft acceptance.\n"
-        "\n"
-        "Response windows start after confirmed writes and do not overlap. The next case waits for both its delay and the response window. "
-        "0 disables response observation. v shows retained original server packets; u opens a complete response in the read-only byte inspector. "
-        "E saves the current run's evidence. Packet timing and packet-type summaries do not establish causation or acceptance.\n"
-        "\n"
-        "t edits timing without sending. p saves recipe and timing settings; l loads them onto this draft. "
-        "Loading settings clears the old preview. Generate again with g and review the cases before r starts a campaign. "
-        "F9 opens saved results and settings; b pins a baseline and c compares two saved runs.";
+    detail = "field <path> <value,value,...>\n"
+             "field <path> boundaries\n"
+             "bytes <1..64 cases> <seed> [payload offset]\n"
+             "\n"
+             "Examples:\n"
+             "field slotId -1,0,1,8,9\n"
+             "field x -1,0,1,100.5\n"
+             "field flags.onGround false,true\n"
+             "bytes 16 0\n"
+             "bytes 16 0 1\n"
+             "\n"
+             "Each case starts from the same source snapshot. Byte cases xor one payload byte; packet ID, direction and protocol state stay unchanged.\n"
+             "\n"
+             "Limits: 64 cases, 4 KiB source/candidate payload. Rejected cases remain inspectable and cannot be copied to drafts or scripts. "
+             "Validated means current validators passed; server acceptance is unverified. Opaque means layout is partial or unknown.\n"
+             "\n"
+             "Copy a case to a draft before using the existing send controls. Script export writes send statements but does not run them.\n"
+             "\n"
+             "r runs an explicit case range: <first case> <last case> <delay ms> [response ms]. Example: 1 4 250 500. "
+             "Rejected cases are skipped. One case is queued at a time; pacing begins after its write confirmation. "
+             "x or leaving this view cancels future cases. An already queued packet may still be written. "
+             "Written confirms the socket write, not Minecraft acceptance.\n"
+             "\n"
+             "Response windows start after confirmed writes and do not overlap. The next case waits for both its delay and the response window. "
+             "0 disables response observation. v shows retained original server packets; u opens a complete response in the read-only byte inspector. "
+             "E saves the current run's evidence. Packet timing and packet-type summaries do not establish causation or acceptance.\n"
+             "\n"
+             "t edits timing without sending. p saves recipe and timing settings; l loads them onto this draft. "
+             "Loading settings clears the old preview. Generate again with g and review the cases before r starts a campaign. "
+             "F9 opens saved results and settings; b pins a baseline and c compares two saved runs.";
 }
 
 void TuiMutations::close() {
@@ -347,7 +348,8 @@ void TuiMutations::navigate(int offset) {
         refresh_campaign();
         const auto item = selected_campaign_case();
         if (item && !item->responses.packets.empty()) {
-            selected_response = static_cast<size_t>(std::clamp(static_cast<long long>(selected_response) + offset, 0LL, static_cast<long long>(item->responses.packets.size() - 1)));
+            selected_response = static_cast<size_t>(
+                std::clamp(static_cast<long long>(selected_response) + offset, 0LL, static_cast<long long>(item->responses.packets.size() - 1)));
             detail_offset = 0;
         }
         return;
@@ -415,7 +417,8 @@ void TuiMutations::key(unsigned char value) {
     }
     if (value == 't' || value == 'p' || value == 'l') {
         if (value == 't') {
-            input = to_string(run_options.first_case) + " " + to_string(run_options.last_case) + " " + to_string(run_options.delay_ms) + " " + to_string(run_options.response_ms);
+            input = to_string(run_options.first_case) + " " + to_string(run_options.last_case) + " " + to_string(run_options.delay_ms) + " " +
+                to_string(run_options.response_ms);
             editing = Input::Timing;
         } else {
             input = value == 'p' ? (campaign_directory / "campaign-settings.json").string() : "";
@@ -497,7 +500,8 @@ void TuiMutations::key(unsigned char value) {
             message = "No active draft workspace.";
         } else {
             const auto created = access.stage(*session, batch->id, item.index);
-            message = created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; F2 opens drafts." : created.error();
+            message =
+                created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; F2 opens drafts." : created.error();
         }
     } else if (value == 'u') {
         if (!item.packet) {
@@ -548,14 +552,17 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
             }
         }
         page.title = "MUTATIONS | Campaign " + to_string(campaign->run_id) + ' ' + string(packet_campaign_status_name(campaign->status));
-        page.status.front() = "Written " + to_string(written) + '/' + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued) + " | skipped " + to_string(skipped) + " | response " + to_string(campaign->options.response_ms) + " ms";
+        page.status.front() = "Written " + to_string(written) + '/' + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued) +
+            " | skipped " + to_string(skipped) + " | response " + to_string(campaign->options.response_ms) + " ms";
     }
     if (source) {
-        page.status.push_back("Connection-bound source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) + " | one saved source snapshot per batch");
+        page.status.push_back("Connection-bound source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) +
+            " | one saved source snapshot per batch");
     }
     page.status.push_back("Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text));
     if (batch) {
-        page.status.push_back("Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) + " cases | current validators only; server acceptance unverified");
+        page.status.push_back("Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) +
+            " cases | current validators only; server acceptance unverified");
     }
     page.primary.title = "CASES";
     page.primary.wrap = false;
@@ -568,7 +575,8 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     if (campaign && batch && selected < batch->cases.size()) {
         for (const auto& item : campaign->cases) {
             if (item.index == batch->cases[selected].index) {
-                description = "Campaign: " + string(packet_campaign_case_status_name(item.status)) + "\n" + describe_campaign_responses(item.responses) + "\n" + description;
+                description = "Campaign: " + string(packet_campaign_case_status_name(item.status)) + "\n" + describe_campaign_responses(item.responses) + "\n" +
+                    description;
                 if (item.send_sequence) {
                     description = "Send sequence: " + to_string(*item.send_sequence) + '\n' + description;
                 }
@@ -607,18 +615,34 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     page.secondary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - columns / 3 - 2));
     page.message = message;
     page.shortcuts = {"j/k select | [ ] details | Esc packets (stops campaign)"};
-    page.actions = {{"g Recipe", 'g'}, {"t Timing", 't'}, {"p Save settings", 'p'}, {"l Load settings", 'l'}, {"r Run", 'r'}, {"x Stop", 'x'}, {"v Responses", 'v'}, {"d Draft", 'd'}, {"u Bytes", 'u'}, {"w JSON", 'w'}, {"S Script", 'S'}, {"E Evidence", 'E'}};
+    page.actions = {{"g Recipe", 'g'}, {"t Timing", 't'}, {"p Save settings", 'p'}, {"l Load settings", 'l'}, {"r Run", 'r'}, {"x Stop", 'x'},
+        {"v Responses", 'v'}, {"d Draft", 'd'}, {"u Bytes", 'u'}, {"w JSON", 'w'}, {"S Script", 'S'}, {"E Evidence", 'E'}};
     if (editing != Input::None) {
         string label = "JSON path: ";
         switch (editing) {
-            case Input::Recipe: label = "Recipe: "; break;
-            case Input::ScriptPath: label = "Script path: "; break;
-            case Input::Campaign: label = "Run first last delay response-ms: "; break;
-            case Input::EvidencePath: label = "Evidence path: "; break;
-            case Input::Timing: label = "Settings first last delay response-ms: "; break;
-            case Input::SettingsSave: label = "Save settings path: "; break;
-            case Input::SettingsLoad: label = "Load settings path: "; break;
-            default: break;
+            case Input::Recipe:
+                label = "Recipe: ";
+                break;
+            case Input::ScriptPath:
+                label = "Script path: ";
+                break;
+            case Input::Campaign:
+                label = "Run first last delay response-ms: ";
+                break;
+            case Input::EvidencePath:
+                label = "Evidence path: ";
+                break;
+            case Input::Timing:
+                label = "Settings first last delay response-ms: ";
+                break;
+            case Input::SettingsSave:
+                label = "Save settings path: ";
+                break;
+            case Input::SettingsLoad:
+                label = "Load settings path: ";
+                break;
+            default:
+                break;
         }
         const size_t available = columns > label.size() ? columns - label.size() : 0;
         page.prompt = label + tui_text_tail(input, available);

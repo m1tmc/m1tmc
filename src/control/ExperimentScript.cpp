@@ -1,12 +1,15 @@
 #include "control/ExperimentScript.hpp"
-#include "control/PacketReplacement.hpp"
-#include "protocol/ProtocolVersion.hpp"
+
 #include "control/ExperimentFlow.hpp"
 #include "control/ExperimentValue.hpp"
 #include "control/PacketHex.hpp"
 #include "control/PacketInjection.hpp"
+#include "control/PacketReplacement.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <charconv>
 #include <cmath>
@@ -15,7 +18,6 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -29,23 +31,36 @@ bool ExperimentRegion::contains(const std::array<double, 3>& position) const {
 }
 
 nlohmann::json experiment_region_value(const ExperimentRegion& region) {
-    return {{"minimum", region.minimum}, {"maximum", region.maximum}, {"dimension", region.dimension},
-        {"event", region.block_changes ? "block_change" : !region.block_action.empty() ? "block_" + region.block_action : region.entering ? "enter" : "leave"}, {"localPlayer", region.local_player}};
+    std::string event;
+    if (region.block_changes) {
+        event = "block_change";
+    } else if (!region.block_action.empty()) {
+        event = "block_" + region.block_action;
+    } else {
+        event = region.entering ? "enter" : "leave";
+    }
+    return {{"minimum", region.minimum}, {"maximum", region.maximum}, {"dimension", region.dimension}, {"event", event}, {"localPlayer", region.local_player}};
 }
 
 std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value) {
-    if (!value.is_object() || value.size() != 5 || !value.contains("minimum") || !value.contains("maximum")
-        || !value.contains("dimension") || !value["dimension"].is_string() || !value.contains("event") || !value["event"].is_string()
-        || !value.contains("localPlayer") || !value["localPlayer"].is_boolean()) {
+    if (!value.is_object() || value.size() != 5 || !value.contains("minimum") || !value.contains("maximum") || !value.contains("dimension") ||
+        !value["dimension"].is_string() || !value.contains("event") || !value["event"].is_string() || !value.contains("localPlayer") ||
+        !value["localPlayer"].is_boolean()) {
         return std::unexpected("Choose region bounds, a dimension and an event.");
     }
     ExperimentRegion region;
     region.dimension = value["dimension"].get<std::string>();
-    if (region.dimension.empty() || region.dimension.size() > 512 || std::any_of(region.dimension.begin(), region.dimension.end(), [](unsigned char ch) { return ch < 32 || ch == 127; })
-        || (value["event"] != "enter" && value["event"] != "leave" && value["event"] != "block_change" && value["event"] != "block_interact" && value["event"] != "block_dig")) {
+    if (region.dimension.empty() || region.dimension.size() > 512 ||
+        std::any_of(region.dimension.begin(), region.dimension.end(), [](unsigned char ch) { return ch < 32 || ch == 127; }) ||
+        (value["event"] != "enter" && value["event"] != "leave" && value["event"] != "block_change" && value["event"] != "block_interact" &&
+            value["event"] != "block_dig")) {
         return std::unexpected("Choose an observed dimension and an event.");
     }
-    region.block_action = value["event"] == "block_interact" ? "interact" : value["event"] == "block_dig" ? "dig" : "";
+    if (value["event"] == "block_interact") {
+        region.block_action = "interact";
+    } else if (value["event"] == "block_dig") {
+        region.block_action = "dig";
+    }
     region.block_changes = value["event"] == "block_change";
     region.entering = value["event"] == "enter";
     region.local_player = value["localPlayer"].get<bool>();
@@ -58,13 +73,14 @@ std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohm
         }
         region.minimum[axis] = value["minimum"][axis].get<double>();
         region.maximum[axis] = value["maximum"][axis].get<double>();
-        if (!std::isfinite(region.minimum[axis]) || !std::isfinite(region.maximum[axis]) || region.minimum[axis] >= region.maximum[axis]
-            || region.minimum[axis] < -2147483648.0 || region.maximum[axis] > 2147483648.0) {
+        if (!std::isfinite(region.minimum[axis]) || !std::isfinite(region.maximum[axis]) || region.minimum[axis] >= region.maximum[axis] ||
+            region.minimum[axis] < -2147483648.0 || region.maximum[axis] > 2147483648.0) {
             return std::unexpected("Region minimum must be below its exclusive maximum, within block coordinate bounds.");
         }
     }
-    if (region.block_event() && (region.local_player || std::any_of(region.minimum.begin(), region.minimum.end(), [](double v) { return std::floor(v) != v; })
-        || std::any_of(region.maximum.begin(), region.maximum.end(), [](double v) { return std::floor(v) != v; }))) {
+    if (region.block_event() && (region.local_player || std::any_of(region.minimum.begin(), region.minimum.end(), [](double v) {
+            return std::floor(v) != v;
+        }) || std::any_of(region.maximum.begin(), region.maximum.end(), [](double v) { return std::floor(v) != v; }))) {
         return std::unexpected("Block events require whole block bounds and no entity filter.");
     }
     return region;
@@ -208,8 +224,8 @@ public:
                 string value;
                 string extra;
                 uint64_t budget = 0;
-                if (statements || budget_declared || !script.observations.empty() || !(fields >> value) || (fields >> extra) || !parse_unsigned_integer(value, budget)
-                    || !budget || budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
+                if (statements || budget_declared || !script.observations.empty() || !(fields >> value) || (fields >> extra) ||
+                    !parse_unsigned_integer(value, budget) || !budget || budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
                     return unexpected("Line " + to_string(source.number) + ": budget requires 1..16384 executed steps, once before commands.");
                 }
                 script.execution_budget = budget;
@@ -246,9 +262,9 @@ public:
                 std::getline(tokens >> std::ws, expression);
                 auto value = nlohmann::json::parse(expression, nullptr, false);
                 const auto checked = evaluate_experiment_input(value, variables, true, inputs);
-                if (!branches.empty() || !loops.empty() || script.observations.size() == 32 || !checked
-                    || !experiment_input_matches(*checked, type)) {
-                    return unexpected("Line " + to_string(source.number) + ": Show Any requires an available native value after all workflow actions, within 32 observations.");
+                if (!branches.empty() || !loops.empty() || script.observations.size() == 32 || !checked || !experiment_input_matches(*checked, type)) {
+                    return unexpected("Line " + to_string(source.number) +
+                        ": Show Any requires an available native value after all workflow actions, within 32 observations.");
                 }
                 script.observations.emplace(source.number, std::pair{type, std::move(value)});
                 continue;
@@ -276,7 +292,8 @@ public:
             script.sends += (script.sends - sends_before) * (weight - 1);
             script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
             if (executed_steps > script.execution_budget) {
-                return unexpected("Line " + to_string(source.number) + ": Loop bounds require " + to_string(executed_steps) + " executed steps; configured budget is " + to_string(script.execution_budget) + ".");
+                return unexpected("Line " + to_string(source.number) + ": Loop bounds require " + to_string(executed_steps) +
+                    " executed steps; configured budget is " + to_string(script.execution_budget) + ".");
             }
             if (script.sends > maximum_sends) {
                 return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 64 sends/replacements.");
@@ -286,18 +303,19 @@ public:
             }
             script.steps.push_back(move(step));
         }
-        if (std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) { return step.action == ExperimentAction::Replace && step.input.has_value(); })
-            && (script.steps.size() != 1 || !script.observations.empty())) {
+        if (std::any_of(script.steps.begin(), script.steps.end(),
+                [](const auto& step) { return step.action == ExperimentAction::Replace && step.input.has_value(); }) &&
+            (script.steps.size() != 1 || !script.observations.empty())) {
             return unexpected("Inline interception must be the only script operation.");
         }
         if (script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs))) {
             return unexpected("Script requires at least one send.");
         }
         if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
-            return step.action != ExperimentAction::Store && step.action != ExperimentAction::If && step.action != ExperimentAction::Else
-                && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::While
-                && step.action != ExperimentAction::EndWhile && step.action != ExperimentAction::Wait;
-        })) {
+                return step.action != ExperimentAction::Store && step.action != ExperimentAction::If && step.action != ExperimentAction::Else &&
+                    step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::While &&
+                    step.action != ExperimentAction::EndWhile && step.action != ExperimentAction::Wait;
+            })) {
             return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
         return move(script);
@@ -330,7 +348,8 @@ private:
         const auto placeholder = experiment_input_placeholder(conditional ? "boolean" : step.field);
         const auto key = "loop:" + step.name;
         if (!parse_unsigned_integer(limit, count) || !count || count > (conditional ? MAXIMUM_SCRIPT_EXECUTION_BUDGET : MAXIMUM_SCRIPT_LOOP_ITEMS)) {
-            return unexpected(conditional ? "while-input requires a 1..16384 iteration ceiling and a boolean input." : "foreach requires a 1..1024 item limit.");
+            return unexpected(
+                conditional ? "while-input requires a 1..16384 iteration ceiling and a boolean input." : "foreach requires a 1..1024 item limit.");
         }
         if (!conditional && (!experiment_name(step.name) || !placeholder || inputs.contains(key) || inputs.size() == maximum_variables)) {
             return unexpected("foreach requires a unique name, element type and an available input binding.");
@@ -421,19 +440,23 @@ private:
             string timeout;
             tokens >> direction >> identifier >> timeout;
             const auto selector = parse_packet_selector(direction, identifier);
-            if (!selector || !parse_unsigned_integer(timeout, step.wait_ms) || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
+            if (!selector || !parse_unsigned_integer(timeout, step.wait_ms) || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
+                step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
                 return unexpected("Use intercept <c2s|s2c> <packet-id> <100..10000 timeout-ms> <rule-json>.");
             }
             string source;
             std::getline(tokens >> std::ws, source);
             nlohmann::json value;
             try {
-                value = nlohmann::json::parse(source, [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
-                    if (depth > 24) {
-                        throw std::runtime_error("Interception JSON exceeds its nesting limit.");
-                    }
-                    return true;
-                }, false);
+                value = nlohmann::json::parse(
+                    source,
+                    [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+                        if (depth > 24) {
+                            throw std::runtime_error("Interception JSON exceeds its nesting limit.");
+                        }
+                        return true;
+                    },
+                    false);
             } catch (const std::runtime_error&) {
                 return unexpected("Interception JSON exceeds its nesting limit.");
             }
@@ -476,7 +499,8 @@ private:
         if (action == "send") {
             return send_packet(step, argument);
         }
-        return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
+        return unexpected(
+            "Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
     }
 
     expected<void, string> store(ExperimentStep& step, const string& argument) {
@@ -539,7 +563,8 @@ private:
             }
             step.action = action == "set-input" ? ExperimentAction::SetValue : ExperimentAction::Let;
             if (action == "let-input") {
-                if (((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) || (!variables.contains(step.name) && variables.size() == maximum_variables)) {
+                if (((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) ||
+                    (!variables.contains(step.name) && variables.size() == maximum_variables)) {
                     return unexpected("Initialize input variables outside conditionals and loops, within the 32-variable limit.");
                 }
                 variables[step.name] = 0;
@@ -558,10 +583,12 @@ private:
             return unexpected("JavaScript requires a new variable outside conditional and loop blocks, within the 32-variable limit.");
         }
         const auto definition = nlohmann::json::parse(source, nullptr, false);
-        if (!definition.is_object() || definition.size() != 3 || !definition.contains("function") || !definition["function"].is_string()
-            || definition["function"].get_ref<const string&>().empty() || !definition.contains("output") || !definition["output"].is_string()
-            || !experiment_name(definition["output"].get<string>()) || !definition.contains("inputs") || !definition["inputs"].is_object() || definition["inputs"].size() > 16) {
-            return unexpected("Use javascript <variable> with a JSON object containing function, inputs (numeric expressions), and output (one numeric port name).");
+        if (!definition.is_object() || definition.size() != 3 || !definition.contains("function") || !definition["function"].is_string() ||
+            definition["function"].get_ref<const string&>().empty() || !definition.contains("output") || !definition["output"].is_string() ||
+            !experiment_name(definition["output"].get<string>()) || !definition.contains("inputs") || !definition["inputs"].is_object() ||
+            definition["inputs"].size() > 16) {
+            return unexpected(
+                "Use javascript <variable> with a JSON object containing function, inputs (numeric expressions), and output (one numeric port name).");
         }
         ExperimentJavaScript call{definition["function"].get<string>(), {}, definition["output"].get<string>()};
         for (const auto& input : definition["inputs"].items()) {
@@ -620,7 +647,8 @@ private:
         tokens >> step.name;
         std::getline(tokens >> std::ws, value);
         if (!valid_template_name(step.name)) {
-            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            return unexpected(
+                "Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
         }
         if (templates.contains(step.name)) {
             return unexpected("Template already exists: " + step.name);
@@ -648,7 +676,8 @@ private:
         tokens >> step.name;
         std::getline(tokens >> std::ws, step.expression);
         if (!valid_template_name(step.name)) {
-            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            return unexpected(
+                "Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
         }
         const auto found = templates.find(step.name);
         if (found == templates.end()) {
@@ -760,8 +789,8 @@ private:
         string timeout;
         string extra;
         tokens >> step.name >> timeout;
-        if (!templates.contains(step.name) || !parse_unsigned_integer(timeout, step.wait_ms)
-            || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || (tokens >> extra)) {
+        if (!templates.contains(step.name) || !parse_unsigned_integer(timeout, step.wait_ms) || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
+            step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || (tokens >> extra)) {
             return unexpected("Use replace-next <template> <100..10000 timeout-ms>.");
         }
         step.action = ExperimentAction::Replace;

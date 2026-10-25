@@ -1,4 +1,5 @@
 #include "control/FingerprintFiles.hpp"
+
 #include "control/FingerprintInspection.hpp"
 #include "research/FingerprintComparison.hpp"
 
@@ -9,8 +10,8 @@
 
 namespace m1tmc {
 
-using std::expected;
 using nlohmann::json;
+using std::expected;
 using std::move;
 using std::size_t;
 using std::span;
@@ -30,8 +31,10 @@ expected<uint64_t, string> positive_number(string_view text) {
     return value;
 }
 
-constexpr string_view INSPECTION_HELP = "Usage: m1tmc inspect-fingerprint <file> [--session <number>] [--evidence <id>]\nSaved files are read-only; evidence IDs refer to this file's original packet samples.\n";
-constexpr string_view COMPARISON_HELP = "Usage: m1tmc compare-fingerprints <before-file> <after-file> [--before-session <number>] [--after-session <number>]\nSelect one session per side when a file contains several sessions. Session numbers are local to each recording.\nExit 0 means comparison completed; differences are not errors. No packets are sent.\n";
+constexpr string_view INSPECTION_HELP =
+    "Usage: m1tmc inspect-fingerprint <file> [--session <number>] [--evidence <id>]\nSaved files are read-only; evidence IDs refer to this file's original packet samples.\n";
+constexpr string_view COMPARISON_HELP =
+    "Usage: m1tmc compare-fingerprints <before-file> <after-file> [--before-session <number>] [--after-session <number>]\nSelect one session per side when a file contains several sessions. Session numbers are local to each recording.\nExit 0 means comparison completed; differences are not errors. No packets are sent.\n";
 
 }
 
@@ -82,7 +85,8 @@ int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& 
         }
         output << describe_fingerprint_packet(*found);
     } else {
-        output << "Saved fingerprint | target=" << json(archive->target).dump(-1, ' ', true) << " | saved_at_unix_us=" << archive->saved_at_unix_us << '\n' << describe_fingerprint_report(analyze_fingerprint(archive->snapshot));
+        output << "Saved fingerprint | target=" << json(archive->target).dump(-1, ' ', true) << " | saved_at_unix_us=" << archive->saved_at_unix_us << '\n'
+               << describe_fingerprint_report(analyze_fingerprint(archive->snapshot));
     }
     return 0;
 }

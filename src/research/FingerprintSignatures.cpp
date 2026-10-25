@@ -1,8 +1,9 @@
 #include "research/FingerprintSignatures.hpp"
-#include "research/FingerprintContext.hpp"
+
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "research/FingerprintContext.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,16 +37,17 @@ struct Signature {
     string_view source;
 };
 
-constexpr array<Signature, 8> SIGNATURES{{
-    {"essentials.command", "Essentials family", "plugin.candidate", "essentials", "essentials", "https://github.com/EssentialsX/Essentials/blob/2.x/Essentials/src/main/resources/plugin.yml"},
+constexpr array<Signature, 8> SIGNATURES{{{"essentials.command", "Essentials family", "plugin.candidate", "essentials", "essentials",
+                                              "https://github.com/EssentialsX/Essentials/blob/2.x/Essentials/src/main/resources/plugin.yml"},
     {"luckperms.command", "LuckPerms", "plugin.candidate", "luckperms", "luckperms", "https://luckperms.net/wiki/Command-Usage"},
     {"worldedit.command", "WorldEdit", "plugin.candidate", "worldedit", "worldedit", "https://worldedit.enginehub.org/en/latest/commands/"},
     {"worldguard.command", "WorldGuard", "plugin.candidate", "worldguard", "worldguard", "https://worldguard.enginehub.org/en/latest/commands/"},
-    {"viaversion.command", "ViaVersion", "plugin.candidate", "viaversion", "viaversion", "https://viaversion.atlassian.net/wiki/spaces/VIAVERSION/pages/54100023/Installation"},
+    {"viaversion.command", "ViaVersion", "plugin.candidate", "viaversion", "viaversion",
+        "https://viaversion.atlassian.net/wiki/spaces/VIAVERSION/pages/54100023/Installation"},
     {"grimac.command", "GrimAC", "anticheat.candidate", "grim", "grimac", "https://github.com/GrimAnticheat/Grim/wiki/Commands"},
     {"vulcan.command", "Vulcan", "anticheat.candidate", "vulcan", "vulcan", "https://vulcanac.net/wiki/usage/commands/"},
-    {"nocheatplus.command", "NoCheatPlus", "anticheat.candidate", "nocheatplus", "nocheatplus", "https://github.com/NoCheatPlus/NoCheatPlus/blob/master/NCPPlugin/src/main/resources/plugin.yml"}
-}};
+    {"nocheatplus.command", "NoCheatPlus", "anticheat.candidate", "nocheatplus", "nocheatplus",
+        "https://github.com/NoCheatPlus/NoCheatPlus/blob/master/NCPPlugin/src/main/resources/plugin.yml"}}};
 
 string candidate_reason(string_view key, string_view candidate) {
     if (key == "integration.candidate") {
@@ -57,10 +59,10 @@ string candidate_reason(string_view key, string_view candidate) {
     return "Command-name signature suggests this candidate. Names can be customized, reused, hidden or proxied; installation, implementation location and version are unverified. Compatible forks may expose the same commands.";
 }
 
-void add_match(vector<FingerprintFinding>& findings, const FingerprintEvidence& evidence, string_view id, string_view key, string_view candidate, string_view signal, string_view value, string_view source, FingerprintConfidence confidence) {
-    auto finding = std::ranges::find_if(findings, [&](const FingerprintFinding& entry) {
-        return entry.session == evidence.first.session && entry.key == key && entry.value == candidate;
-    });
+void add_match(vector<FingerprintFinding>& findings, const FingerprintEvidence& evidence, string_view id, string_view key, string_view candidate,
+    string_view signal, string_view value, string_view source, FingerprintConfidence confidence) {
+    auto finding = std::ranges::find_if(
+        findings, [&](const FingerprintFinding& entry) { return entry.session == evidence.first.session && entry.key == key && entry.value == candidate; });
     if (finding == findings.end()) {
         const auto reason = candidate_reason(key, candidate);
         findings.push_back({evidence.first.session, FingerprintFindingKind::Inferred, string(key), string(candidate), reason, confidence, {evidence.id}});
@@ -72,9 +74,8 @@ void add_match(vector<FingerprintFinding>& findings, const FingerprintEvidence& 
     if (std::ranges::find(finding->evidence_ids, evidence.id) == finding->evidence_ids.end()) {
         finding->evidence_ids.push_back(evidence.id);
     }
-    const auto match = std::ranges::find_if(finding->signature_matches, [&](const FingerprintSignatureMatch& entry) {
-        return entry.signature == id && entry.signal == signal && entry.value == value;
-    });
+    const auto match = std::ranges::find_if(finding->signature_matches,
+        [&](const FingerprintSignatureMatch& entry) { return entry.signature == id && entry.signal == signal && entry.value == value; });
     if (match == finding->signature_matches.end()) {
         finding->signature_matches.push_back({string(id), string(signal), string(value), string(source), {evidence.id}});
     } else if (std::ranges::find(match->evidence_ids, evidence.id) == match->evidence_ids.end()) {
@@ -211,9 +212,8 @@ void explain_confidence(FingerprintFinding& candidate) {
         }
         return;
     }
-    const bool only_completions = std::ranges::all_of(candidate.signature_matches, [](const FingerprintSignatureMatch& match) {
-        return match.signal.starts_with("command.completion.");
-    });
+    const bool only_completions = std::ranges::all_of(
+        candidate.signature_matches, [](const FingerprintSignatureMatch& match) { return match.signal.starts_with("command.completion."); });
     if (only_completions) {
         candidate.reason += " Low confidence reflects an exact transaction-matched autocomplete root signature; registration and execution are unverified.";
     } else if (*candidate.confidence == FingerprintConfidence::Medium) {
@@ -225,7 +225,8 @@ void explain_confidence(FingerprintFinding& candidate) {
 
 }
 
-void append_fingerprint_signatures(FingerprintReport& report, span<const FingerprintEvidence* const> evidence, span<const FingerprintCommandTree> commands, FingerprintAnalysisLimits limits) {
+void append_fingerprint_signatures(
+    FingerprintReport& report, span<const FingerprintEvidence* const> evidence, span<const FingerprintCommandTree> commands, FingerprintAnalysisLimits limits) {
     vector<FingerprintFinding> candidates;
     for (const auto& tree : commands) {
         match_command_roots(candidates, tree, limits.value_bytes);
@@ -242,7 +243,8 @@ void append_fingerprint_signatures(FingerprintReport& report, span<const Fingerp
         }
         const bool used = entry->signal == FingerprintSignal::PayloadChannel;
         const auto confidence = used ? FingerprintConfidence::Medium : FingerprintConfidence::Low;
-        add_match(candidates, *entry, "bungeecord.messaging", "integration.candidate", "BungeeCord-compatible messaging", fingerprint_signal_name(entry->signal), entry->value, "https://docs.papermc.io/paper/dev/plugin-messaging/", confidence);
+        add_match(candidates, *entry, "bungeecord.messaging", "integration.candidate", "BungeeCord-compatible messaging",
+            fingerprint_signal_name(entry->signal), entry->value, "https://docs.papermc.io/paper/dev/plugin-messaging/", confidence);
     }
     std::ranges::sort(candidates, [](const FingerprintFinding& left, const FingerprintFinding& right) {
         return tie(left.session, left.key, left.value) < tie(right.session, right.key, right.value);

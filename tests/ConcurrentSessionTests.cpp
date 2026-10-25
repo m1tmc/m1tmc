@@ -17,11 +17,11 @@ using m1tmc::PlayPacketEvent;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
 using m1tmc::test::proxy::C2S;
-using m1tmc::test::proxy::S2C;
 using m1tmc::test::proxy::COMPRESSION;
 using m1tmc::test::proxy::Fixture;
 using m1tmc::test::proxy::framed;
 using m1tmc::test::proxy::joined;
+using m1tmc::test::proxy::S2C;
 using std::byte;
 using std::expected;
 using std::map;
@@ -42,7 +42,8 @@ MinecraftPacket slot_packet(const Fixture& fixture, byte slot) {
 void register_key(const Fixture& fixture) {
     const auto fingerprint = m1tmc::fingerprint_agent_secret(vector<byte>{fixture.ciphertext_byte});
 
-    require(fingerprint && fixture.keys->store({1, *fingerprint, fixture.shared_secret}), "Same-PID login keys must coexist before either connection enables encryption.");
+    require(fingerprint && fixture.keys->store({1, *fingerprint, fixture.shared_secret}),
+        "Same-PID login keys must coexist before either connection enables encryption.");
 }
 
 void arm_hold(Fixture& fixture, PacketDirection direction, std::int32_t identifier) {
@@ -77,11 +78,13 @@ void test_encrypted_connections_and_workspaces_are_isolated() {
     second.expect_upstream(second_frame);
     const auto held = first.server.interception_snapshot(first.session_number);
 
-    require(held.held && !first.server.interception_snapshot(second.session_number).held, "Another connection's traffic must not enter or release the selected hold.");
+    require(held.held && !first.server.interception_snapshot(second.session_number).held,
+        "Another connection's traffic must not enter or release the selected hold.");
 
     const auto first_history = first.server.history_snapshot(first.session_number, {C2S, first_packet.identifier});
 
-    require(!first_history.entries.empty() && first_history.entries.front().packet.payload == first_packet.payload, "The first history must contain its own held bytes.");
+    require(!first_history.entries.empty() && first_history.entries.front().packet.payload == first_packet.payload,
+        "The first history must contain its own held bytes.");
 
     const auto second_history = first.server.history_snapshot(second.session_number, {C2S, second_packet.identifier});
 
@@ -97,9 +100,11 @@ void test_encrypted_connections_and_workspaces_are_isolated() {
 
     const auto draft = first.server.create_draft(first.session_number, *source);
 
-    require(draft.has_value() && first.server.draft_snapshot(second.session_number).drafts.empty(), "Draft storage must remain local to its selected connection.");
+    require(
+        draft.has_value() && first.server.draft_snapshot(second.session_number).drafts.empty(), "Draft storage must remain local to its selected connection.");
     require(!first.server.send_draft(second.session_number, *draft), "A draft identifier from another connection must not send bytes.");
-    require(first.server.change_draft(first.session_number, {DraftAction::Edit, *draft, {byte{0}, byte{4}}}).has_value(), "The owning draft must remain editable.");
+    require(
+        first.server.change_draft(first.session_number, {DraftAction::Edit, *draft, {byte{0}, byte{4}}}).has_value(), "The owning draft must remain editable.");
 
     const auto injected = first.server.script_send(second.session_number, slot_packet(second, byte{6}), C2S);
     const auto sent_draft = first.server.send_draft(first.session_number, *draft);
@@ -133,8 +138,10 @@ void test_encrypted_connections_and_workspaces_are_isolated() {
         }
     }
 
-    require(identities.size() == 2 && identities[first.session_number] != identities[second.session_number], "Concurrent connections must never share capture identities.");
-    require(receipts[first.session_number] == 2 && receipts[second.session_number] == 1, "Write receipts must remain bound to the owning release, draft or injection.");
+    require(identities.size() == 2 && identities[first.session_number] != identities[second.session_number],
+        "Concurrent connections must never share capture identities.");
+    require(receipts[first.session_number] == 2 && receipts[second.session_number] == 1,
+        "Write receipts must remain bound to the owning release, draft or injection.");
 
     first.server.stop();
 }
@@ -154,10 +161,7 @@ void test_closure_leaves_other_replacements_active() {
     const auto replacement = slot_packet(second, byte{5});
 
     require(first.server
-                .script_replace(second.session_number,
-                    replacement,
-                    C2S,
-                    1000,
+                .script_replace(second.session_number, replacement, C2S, 1000,
                     [&](expected<uint64_t, string> result) {
                         require(result.has_value(), "Closing another session must not cancel this connection's replacement.");
 
@@ -207,14 +211,16 @@ void test_mixed_protocols_and_reconnect() {
 
     require(reconnect.session_number > modern.session_number && reconnect.server.draft_snapshot(reconnect.session_number).drafts.empty(),
         "Reconnects must receive a fresh session number and workspace.");
-    require(!reconnect.server.packet_snapshot(legacy.session_number, old_source.sequence), "A reconnect must not restore packet bytes under a retired session number.");
+    require(!reconnect.server.packet_snapshot(legacy.session_number, old_source.sequence),
+        "A reconnect must not restore packet bytes under a retired session number.");
 
     reconnect.client_packet(framed(slot_packet(reconnect, byte{4}), COMPRESSION));
     modern.client_packet(new_frame);
     reconnect.expect_upstream(framed(slot_packet(reconnect, byte{4}), COMPRESSION));
     modern.expect_upstream(new_frame);
 
-    require(reconnect.server.session_snapshots().size() == 2, "Replacing a legacy connection must preserve the modern connection's encrypted stream and protocol state.");
+    require(reconnect.server.session_snapshots().size() == 2,
+        "Replacing a legacy connection must preserve the modern connection's encrypted stream and protocol state.");
 
     reconnect.server.stop();
 }

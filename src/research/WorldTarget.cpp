@@ -25,8 +25,8 @@ Point position(const EntityPosition& value) {
 }
 
 bool valid_position(const EntityPosition& value) {
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z)
-        && std::abs(value.x) <= 30000000 && std::abs(value.z) <= 30000000 && std::abs(value.y) <= 20000000;
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::abs(value.x) <= 30000000 && std::abs(value.z) <= 30000000 &&
+        std::abs(value.y) <= 20000000;
 }
 
 std::string viewpoint_issue(const WorldTargetInput& input, std::chrono::steady_clock::time_point now) {
@@ -39,8 +39,8 @@ std::string viewpoint_issue(const WorldTargetInput& input, std::chrono::steady_c
         return "Observed world/dimension data is unavailable";
     }
     const auto& source = *input.source;
-    if (source.session != observed.session || source.protocol != observed.protocol || source.protocol_generation != observed.protocol_generation
-        || source.dimension_sequence != observed.world_sequence || source.world_name != observed.dimension || observed.player->world != observed.world) {
+    if (source.session != observed.session || source.protocol != observed.protocol || source.protocol_generation != observed.protocol_generation ||
+        source.dimension_sequence != observed.world_sequence || source.world_name != observed.dimension || observed.player->world != observed.world) {
         return "Player and terrain belong to different connection, protocol or dimension observations";
     }
     return {};
@@ -112,7 +112,8 @@ std::array<double, 3> player_look_direction(double yaw, double pitch) {
     return result;
 }
 
-WorldTargetResult target_observed_world(const WorldTargetInput& input, double maximum_distance, std::stop_token stop, std::chrono::steady_clock::time_point now) {
+WorldTargetResult target_observed_world(
+    const WorldTargetInput& input, double maximum_distance, std::stop_token stop, std::chrono::steady_clock::time_point now) {
     const auto started = std::chrono::steady_clock::now();
     if (now == std::chrono::steady_clock::time_point{}) {
         now = started;
@@ -184,12 +185,12 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
         const auto chunk_z = chunk_coordinate(cell[2]);
         const auto found = chunks.find(chunk_key(chunk_x, chunk_z));
         const auto* chunk = found == chunks.end() ? nullptr : found->second;
-        bool known = chunk && chunk->status == WorldChunkStatus::Decoded && cell[1] >= chunk->min_y
-            && static_cast<std::int64_t>(cell[1]) < static_cast<std::int64_t>(chunk->min_y) + chunk->height;
+        bool known = chunk && chunk->status == WorldChunkStatus::Decoded && cell[1] >= chunk->min_y &&
+            static_cast<std::int64_t>(cell[1]) < static_cast<std::int64_t>(chunk->min_y) + chunk->height;
         std::uint16_t state = 0;
         if (known) {
-            const auto index = static_cast<std::size_t>(cell[1] - chunk->min_y) * 256
-                + static_cast<std::size_t>(cell[2] - chunk_z * 16) * 16 + cell[0] - chunk_x * 16;
+            const auto index =
+                static_cast<std::size_t>(cell[1] - chunk->min_y) * 256 + static_cast<std::size_t>(cell[2] - chunk_z * 16) * 16 + cell[0] - chunk_x * 16;
             known = index < chunk->blocks.size();
             if (known) {
                 state = chunk->blocks[index];
@@ -246,7 +247,8 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
         }
         if (!entity_hit || *intersection < entity_hit->distance) {
             entity_hit = WorldRayHit{*intersection, ray_point(result.origin, result.direction, *intersection), {}, {}, 0, entity,
-                entity.type == "player" ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
+                entity.type == "player"
+                    ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
                     : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable."};
         }
     }
@@ -257,15 +259,15 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
         result.intersections.push_back(*block_hit);
     }
     if (result.intersections.empty()) {
-        result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain"
-            : "No intersection within the configured distance";
+        result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain" : "No intersection within the configured distance";
     } else if (result.first_unknown && *result.first_unknown <= result.intersections.front().distance) {
         result.message = "Candidate beyond unavailable terrain: a nearer obstruction cannot be excluded; selection withheld";
     } else if (entity_hit && ambiguous) {
         result.message = "Ambiguous approximate entity target: multiple entity proxies meet the ray at nearly the same distance";
     } else {
         result.selectable = true;
-        result.message = entity_hit ? "Looked-at entity candidate · approximate box and eye origin" : "Looked-at block candidate · full-voxel geometry and approximate eye origin";
+        result.message = entity_hit ? "Looked-at entity candidate · approximate box and eye origin"
+                                    : "Looked-at block candidate · full-voxel geometry and approximate eye origin";
     }
     if (result.entities_unavailable) {
         result.message += "; " + std::to_string(result.entities_unavailable) + " entities lack supported geometry/position";
@@ -281,28 +283,26 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
     if (!issue.empty()) {
         return issue;
     }
-    if (!result.source || !current.source || !same_world_source(*result.source, *current.source)
-        || result.source->loss_epoch != current.source->loss_epoch || !result.player || !current.observed.player
-        || result.player->lifetime != current.observed.player->lifetime || result.player->world != current.observed.player->world) {
+    if (!result.source || !current.source || !same_world_source(*result.source, *current.source) || result.source->loss_epoch != current.source->loss_epoch ||
+        !result.player || !current.observed.player || result.player->lifetime != current.observed.player->lifetime ||
+        result.player->world != current.observed.player->world) {
         return "Target calculation belongs to an earlier connection, world or player lifetime";
     }
     if (!same_world_blocks(*result.source, *current.source)) {
         return "Observed terrain changed during targeting; select looked-at target again";
     }
-    if (result.orientation.position.sequence != current.observed.orientation.position.sequence
-        || result.orientation.angles.sequence != current.observed.orientation.angles.sequence
-        || result.player->pose != current.observed.player->pose
-        || result.orientation.crouch_intent != current.observed.orientation.crouch_intent
-        || result.orientation.pose_intent_changed != current.observed.orientation.pose_intent_changed) {
+    if (result.orientation.position.sequence != current.observed.orientation.position.sequence ||
+        result.orientation.angles.sequence != current.observed.orientation.angles.sequence || result.player->pose != current.observed.player->pose ||
+        result.orientation.crouch_intent != current.observed.orientation.crouch_intent ||
+        result.orientation.pose_intent_changed != current.observed.orientation.pose_intent_changed) {
         return "Player position, orientation or pose changed during targeting; try again";
     }
     if (!result.intersections.empty() && result.intersections.front().entity) {
         const auto& target = *result.intersections.front().entity;
-        const auto found = std::find_if(current.observed.entities.begin(), current.observed.entities.end(), [&](const auto& entity) {
-            return entity.id == target.id && entity.lifetime == target.lifetime && entity.world == target.world;
-        });
-        if (found == current.observed.entities.end() || !found->position || !target.position
-            || found->position->sequence != target.position->sequence || found->pose != target.pose) {
+        const auto found = std::find_if(current.observed.entities.begin(), current.observed.entities.end(),
+            [&](const auto& entity) { return entity.id == target.id && entity.lifetime == target.lifetime && entity.world == target.world; });
+        if (found == current.observed.entities.end() || !found->position || !target.position || found->position->sequence != target.position->sequence ||
+            found->pose != target.pose) {
             return "Entity target moved, despawned or changed lifetime during targeting; try again";
         }
     }

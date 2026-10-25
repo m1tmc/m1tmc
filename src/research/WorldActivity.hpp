@@ -106,9 +106,10 @@ public:
     std::expected<void, std::string> arm_pick(WorldPickBinding binding);
     void cancel_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot pick_snapshot() const;
-    std::expected<void, std::string> capture_look_corner(std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);
-    std::shared_ptr<const WorldActivitySnapshot> snapshot(const std::string& session, std::uint64_t protocol_generation,
-        std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
+    std::expected<void, std::string> capture_look_corner(
+        std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);
+    std::shared_ptr<const WorldActivitySnapshot> snapshot(
+        const std::string& session, std::uint64_t protocol_generation, std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
 
 private:
     struct State {

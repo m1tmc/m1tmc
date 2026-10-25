@@ -1,4 +1,5 @@
 #include "capture/PlayPacketCaptureWriter.hpp"
+
 #include "capture/PlayPacketCaptureSerializer.hpp"
 
 #include <ios>
@@ -6,8 +7,6 @@
 
 namespace m1tmc {
 
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::expected;
 using std::lock_guard;
 using std::make_shared;
@@ -16,6 +15,8 @@ using std::ofstream;
 using std::shared_ptr;
 using std::uint64_t;
 using std::unexpected;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 
 namespace {
 
@@ -25,7 +26,8 @@ constexpr auto CAPTURE_FLUSH_INTERVAL = milliseconds(250);
 }
 
 PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream, PlayPacketCaptureOptions options)
-    : options(move(options)), output_stream(move(output_stream)) {}
+    : options(move(options)), output_stream(move(output_stream)) {
+}
 
 expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush_locked() {
     output_stream.flush();
@@ -95,7 +97,8 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush() {
     return flush_locked();
 }
 
-expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(const std::filesystem::path& path, PlayPacketCaptureOptions options, bool exclusive) {
+expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_play_packet_capture_writer(
+    const std::filesystem::path& path, PlayPacketCaptureOptions options, bool exclusive) {
     ofstream output_stream(path, std::ios::out | std::ios::binary | (exclusive ? std::ios::noreplace : std::ios::trunc));
     if (!output_stream) {
         return unexpected(PlayPacketCaptureError::OpenFailed);

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "research/FingerprintCollector.hpp"
 #include "research/FingerprintAnalysis.hpp"
+#include "research/FingerprintCollector.hpp"
 
 #include <string>
 

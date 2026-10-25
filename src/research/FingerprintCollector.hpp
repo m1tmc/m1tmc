@@ -96,7 +96,8 @@ public:
     std::optional<FingerprintEvidence> find(std::uint64_t id) const;
 
 private:
-    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree = {}, std::optional<FingerprintRequest> request = {});
+    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source,
+        std::shared_ptr<const CommandEvidence> command_tree = {}, std::optional<FingerprintRequest> request = {});
     void record_status(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_custom_payload(std::span<const std::byte> payload, const FingerprintSource& source);
     void record_registered_channels(std::span<const std::byte> data, std::span<const std::byte> payload, const FingerprintSource& source);

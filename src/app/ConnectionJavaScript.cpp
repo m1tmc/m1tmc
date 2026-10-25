@@ -41,8 +41,8 @@ void ConnectionService::start_javascript() {
         }
         const auto status = runtime->snapshot();
         if (status.dropped_packets != output->dropped_packets || status.dropped_messages != output->dropped_messages) {
-            std::osyncstream(std::cout) << "JavaScript dropped events: " << status.dropped_packets
-                << "; dropped log messages: " << status.dropped_messages << ". Proxy forwarding is unchanged.\n";
+            std::osyncstream(std::cout) << "JavaScript dropped events: " << status.dropped_packets << "; dropped log messages: " << status.dropped_messages
+                                        << ". Proxy forwarding is unchanged.\n";
             output->dropped_packets = status.dropped_packets;
             output->dropped_messages = status.dropped_messages;
         }

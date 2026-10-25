@@ -1,23 +1,26 @@
 #include "TestSupport.hpp"
-#include "control/PacketInterception.hpp"
-#include "protocol/ProtocolVersion.hpp"
+#include "codec/MinecraftCompression.hpp"
+#include "codec/MinecraftFrameDecoder.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketInjection.hpp"
-#include "codec/MinecraftFrameDecoder.hpp"
-#include "codec/MinecraftCompression.hpp"
+#include "control/PacketInterception.hpp"
 #include "crypto/Crypto.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <array>
 #include <stdexcept>
 #include <utility>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
 using m1tmc::AesCfb8Cipher;
+using m1tmc::decode_compressed_packet;
+using m1tmc::decode_minecraft_packet;
+using m1tmc::encode_injected_packet;
 using m1tmc::InterceptionStep;
 using m1tmc::MinecraftFrameDecoder;
 using m1tmc::MinecraftPacket;
@@ -26,9 +29,6 @@ using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketInterception;
 using m1tmc::ProtocolState;
-using m1tmc::decode_compressed_packet;
-using m1tmc::decode_minecraft_packet;
-using m1tmc::encode_injected_packet;
 using std::array;
 using std::byte;
 using std::int32_t;
@@ -46,7 +46,8 @@ const PacketInterception::Clock::time_point NOW{};
 void test_rules() {
     const auto armed = m1tmc::parse_interception_rule("c2s 0x34 30000");
 
-    require(armed && armed->action == m1tmc::InterceptionAction::Arm && armed->direction == C2S.direction && armed->identifier == 52 && armed->timeout_ms == 30000,
+    require(
+        armed && armed->action == m1tmc::InterceptionAction::Arm && armed->direction == C2S.direction && armed->identifier == 52 && armed->timeout_ms == 30000,
         "Rules must retain the exact selector and timeout without a console session field.");
 
     const auto defaults = m1tmc::parse_interception_rule("s2c 10");
@@ -54,7 +55,8 @@ void test_rules() {
     require(defaults && defaults->timeout_ms == 5000 && defaults->direction == S2C.direction, "Default timeout must be five seconds.");
     require(m1tmc::parse_interception_rule("c2s 52 100").has_value(), "The minimum timeout must remain accepted.");
 
-    for (const auto* text : {"", "c2s", "any 52", "c2s -1", "c2s 0x", "c2s 2147483648", "c2s 52 99", "c2s 52 30001", "c2s 52 5000 extra", "c2s 52 18446744073709551616"}) {
+    for (const auto* text :
+        {"", "c2s", "any 52", "c2s -1", "c2s 0x", "c2s 2147483648", "c2s 52 99", "c2s 52 30001", "c2s 52 5000 extra", "c2s 52 18446744073709551616"}) {
         require(!m1tmc::parse_interception_rule(text), string("Invalid rule accepted: ") + text);
     }
 
@@ -76,7 +78,8 @@ void test_hold_and_release() {
     packet.payload[1] = byte{8};
 
     require(queue.head()->packet.payload == SLOT.payload && queue.head()->sequence == 4, "Held inspection must own the outgoing packet.");
-    require(queue.blocks(C2S.direction) && !queue.blocks(S2C.direction) && !queue.armed(), "A hold must block only its direction and consume the one-shot rule.");
+    require(
+        queue.blocks(C2S.direction) && !queue.blocks(S2C.direction) && !queue.armed(), "A hold must block only its direction and consume the one-shot rule.");
     require(!queue.arm(S2C.direction, 10, milliseconds(5000)), "Rearming must not replace a held packet.");
     require(queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW).step == InterceptionStep::Buffered, "Nonmatching followers must wait behind the head.");
     require(queue.offer(SLOT, S2C, 6, {byte{6}}, NOW).output == vector<byte>{byte{6}}, "Opposite traffic must continue while held.");
@@ -93,7 +96,8 @@ void test_hold_and_release() {
 
     require(!queue.release(4, true) && queue.head()->sequence == 8, "An earlier hold command must not affect a newly held packet.");
     require(queue.disable() == vector<byte>{byte{8}} && !queue.head(), "Disable must release unchanged.");
-    require(!queue.arm(C2S.direction, -1, milliseconds(5000)) && !queue.arm(C2S.direction, 52, milliseconds(99)), "Invalid rules must be rejected by the backend too.");
+    require(!queue.arm(C2S.direction, -1, milliseconds(5000)) && !queue.arm(C2S.direction, 52, milliseconds(99)),
+        "Invalid rules must be rejected by the backend too.");
 }
 
 void test_limits_and_deadline() {
@@ -161,7 +165,8 @@ void test_small_packet_burst() {
     }
     const auto overflow = queue.offer({99, {}}, C2S, 4097, {byte{3}}, NOW + milliseconds(20000));
 
-    require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} && overflow.output.back() == byte{3},
+    require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} &&
+            overflow.output.back() == byte{3},
         "The larger frame budget must still enforce ordered overflow release.");
 }
 
@@ -204,7 +209,8 @@ void test_edit_lifecycle() {
 
     const auto revision = queue.revision();
 
-    require(!queue.edit_field(42, "slotId=9") && queue.revision() == revision && queue.edited()->payload[1] == byte{7}, "Invalid edits must roll back without changing revision.");
+    require(!queue.edit_field(42, "slotId=9") && queue.revision() == revision && queue.edited()->payload[1] == byte{7},
+        "Invalid edits must roll back without changing revision.");
     require(!queue.edit(41, {}) && !queue.edit(42, vector<byte>(65537)), "Stale or oversized edits must fail.");
     require(queue.deadline() == deadline && queue.queued_bytes() == 2, "Editing must not extend the timeout or replace the original wire queue.");
     require(queue.reset(42).has_value() && !queue.edited() && queue.revision() > revision, "Reset must restore the original working copy.");
@@ -222,7 +228,8 @@ void test_edit_lifecycle() {
 
         const auto result = bounded.offer({99, {}}, C2S, 2, {byte{2}}, NOW + milliseconds(timeout ? 100 : 0));
 
-        require(result.output == vector<byte>{byte{1}, byte{2}} && !bounded.edited(), "Timeout and overflow must discard unsent edits and preserve original bytes.");
+        require(result.output == vector<byte>{byte{1}, byte{2}} && !bounded.edited(),
+            "Timeout and overflow must discard unsent edits and preserve original bytes.");
     }
     PacketInterception budget(2, 4);
 

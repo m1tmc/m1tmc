@@ -18,7 +18,8 @@ bool javascript_file(const path& file) {
 }
 
 JavaScriptModules::JavaScriptModules(std::size_t file_limit, std::size_t byte_limit, std::size_t source_limit)
-    : file_limit(file_limit), byte_limit(byte_limit), source_limit(source_limit) {}
+    : file_limit(file_limit), byte_limit(byte_limit), source_limit(source_limit) {
+}
 
 std::expected<string, string> JavaScriptModules::open_entry(const path& file) {
     std::error_code error;
@@ -38,8 +39,8 @@ std::expected<string, string> JavaScriptModules::resolve(const string& base, con
     if (root.empty() || !sources.contains(base)) {
         return unexpected("Local imports require a file-backed entry loaded with load_file");
     }
-    if (name.size() > 1024 || (!name.starts_with("./") && !name.starts_with("../"))
-        || name.find_first_of("\\:?#") != string::npos || !javascript_file(path(name))) {
+    if (name.size() > 1024 || (!name.starts_with("./") && !name.starts_with("../")) || name.find_first_of("\\:?#") != string::npos ||
+        !javascript_file(path(name))) {
         return unexpected("Only explicit relative .js/.mjs imports are supported");
     }
     std::error_code error;
@@ -97,8 +98,8 @@ string JavaScriptModules::file_url(const string& name) {
         result += '/';
     }
     for (const unsigned char character : name) {
-        const bool plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
-            || (character >= '0' && character <= '9') || string("/-._~:").find(character) != string::npos;
+        const bool plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||
+            string("/-._~:").find(character) != string::npos;
         if (plain) {
             result += static_cast<char>(character);
         } else {

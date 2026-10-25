@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/TuiWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "ui/TuiWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,15 +14,15 @@
 #include <thread>
 #include <utility>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
+using m1tmc::test::mouse_at;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
-using m1tmc::test::mouse_at;
 
 using m1tmc::DraftAction;
 using m1tmc::DraftCommand;
@@ -34,8 +34,8 @@ using m1tmc::InterceptionSnapshot;
 using m1tmc::InterceptionWorkspaceAccess;
 using m1tmc::PacketDirection;
 using m1tmc::PacketDraftStore;
-using m1tmc::PacketHistoryEntry;
 using m1tmc::PacketHistory;
+using m1tmc::PacketHistoryEntry;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
 using m1tmc::ScriptWorkspaceAccess;
@@ -53,7 +53,8 @@ using std::unexpected;
 using std::vector;
 
 constexpr array<string_view, 9> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
-constexpr array<string_view, 9> labels{"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
+constexpr array<string_view, 9> labels{
+    "F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
 
 bool contains(const vector<string>& screen, string_view text) {
     return std::ranges::any_of(screen, [text](const auto& line) { return line.contains(text); });
@@ -136,7 +137,8 @@ struct Fixture {
                     intercept.armed = true;
                     intercept.direction = command.direction;
                     intercept.identifier = command.identifier;
-                } else if (command.action == InterceptionAction::Forward || command.action == InterceptionAction::Drop || command.action == InterceptionAction::Disable) {
+                } else if (command.action == InterceptionAction::Forward || command.action == InterceptionAction::Drop ||
+                    command.action == InterceptionAction::Disable) {
                     intercept.held.reset();
                     intercept.armed = false;
                 }
@@ -151,18 +153,14 @@ struct Fixture {
             ++script_runs;
             return string("Started.");
         };
-        return TuiWorkspace([this] { return sessions; },
-            [this](auto, const auto& filter) { return history.snapshot(filter); },
-            draft_access(),
-            [] { return vector<string>{"Capture: off", "Output controls: \x1b[2J"}; },
-            interception_access(),
-            scripts,
-            log);
+        return TuiWorkspace([this] { return sessions; }, [this](auto, const auto& filter) { return history.snapshot(filter); }, draft_access(),
+            [] { return vector<string>{"Capture: off", "Output controls: \x1b[2J"}; }, interception_access(), scripts, log);
     }
 };
 
 struct FileDirectory {
-    std::filesystem::path root = std::filesystem::temp_directory_path() / ("m1tmc-mouse-files-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::path root =
+        std::filesystem::temp_directory_path() / ("m1tmc-mouse-files-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 
     FileDirectory() {
         std::filesystem::create_directories(root / "scripts");
@@ -239,7 +237,8 @@ void test_navigation_and_help() {
     ui.escape(keys[7]);
     ui.key('\t');
 
-    require(contains(screen_lines(ui.render(80, 24)), "Connection 1 of 2"), "Tab on Status must update the selected connection without exposing its internal ID.");
+    require(
+        contains(screen_lines(ui.render(80, 24)), "Connection 1 of 2"), "Tab on Status must update the selected connection without exposing its internal ID.");
     require(ui.key('q'), "q must quit outside an editor.");
 }
 
@@ -271,7 +270,8 @@ void test_filter_cancellation() {
     }
     ui.back();
 
-    require(contains(screen_lines(ui.render(80, 24)), "held_item_slot") && fixture.sends == 0, "Cancelled paste must neither change the filter nor trigger shortcut actions.");
+    require(contains(screen_lines(ui.render(80, 24)), "held_item_slot") && fixture.sends == 0,
+        "Cancelled paste must neither change the filter nor trigger shortcut actions.");
 
     ui.escape(keys[6]);
 
@@ -289,7 +289,8 @@ void test_editor_and_send_cancellation() {
     ui.refresh();
     ui.key('n');
 
-    require(fixture.drafts.snapshot().size() == 1 && contains(screen_lines(ui.render(80, 24)), "[F2 Repeater]"), "Creating a draft must open Repeater without sending.");
+    require(fixture.drafts.snapshot().size() == 1 && contains(screen_lines(ui.render(80, 24)), "[F2 Repeater]"),
+        "Creating a draft must open Repeater without sending.");
 
     ui.key('e');
     ui.key(21);
@@ -358,8 +359,8 @@ void test_interception_cancellation() {
 
     require(fixture.interception_commands == 1 && fixture.intercept.armed, "An explicit rule confirmation must still arm.");
 
-    fixture.intercept.held =
-        m1tmc::PacketHistoryEntry{77, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+    fixture.intercept.held = m1tmc::PacketHistoryEntry{
+        77, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
     ui.refresh();
     ui.key('f');
     ui.escape(keys[7]);
@@ -374,12 +375,14 @@ void test_interception_cancellation() {
 
     ui.back();
 
-    require(fixture.intercept.held && contains(screen_lines(ui.render(80, 24)), "HELD #77"), "Leaving Intercept must keep the hold and show its status on the packet screen.");
+    require(fixture.intercept.held && contains(screen_lines(ui.render(80, 24)), "HELD #77"),
+        "Leaving Intercept must keep the hold and show its status on the packet screen.");
 
     fixture.intercept.held->sequence = 12345678901234567890ULL;
     ui.refresh();
 
-    require(contains(screen_lines(ui.render(80, 24)), "HELD #12345678901234567890 | 10000 ms"), "The held sequence and timeout must remain visible on a narrow terminal.");
+    require(contains(screen_lines(ui.render(80, 24)), "HELD #12345678901234567890 | 10000 ms"),
+        "The held sequence and timeout must remain visible on a narrow terminal.");
 
     ui.escape(keys[2]);
     ui.key('d');
@@ -397,7 +400,8 @@ void test_script_buffer_and_resize() {
     type(ui, "send c2s 0x34 0000\n");
     ui.escape(keys[0]);
 
-    require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]") && fixture.script_runs == 0, "A function key during script editing must not execute or discard the buffer.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]") && fixture.script_runs == 0,
+        "A function key during script editing must not execute or discard the buffer.");
 
     ui.back();
 
@@ -455,7 +459,8 @@ void test_file_mouse_opening() {
     click(ui, frame, "second.m1t");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Saved scripts") && !contains(screen_lines(frame), "# second script"), "A single click must select a script without opening it.");
+    require(contains(screen_lines(frame), "Saved scripts") && !contains(screen_lines(frame), "# second script"),
+        "A single click must select a script without opening it.");
 
     click(ui, frame, "second.m1t");
     frame = ui.render(80, 24);
@@ -575,7 +580,8 @@ void test_packet_filter_controls_and_pins() {
     ui.refresh();
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "ID 0x34") && !contains(screen_lines(frame), "2 s2c"), "A mouse-opened packet-ID filter must change only the displayed packet list.");
+    require(contains(screen_lines(frame), "ID 0x34") && !contains(screen_lines(frame), "2 s2c"),
+        "A mouse-opened packet-ID filter must change only the displayed packet list.");
 
     click(ui, frame, "d Direction");
     ui.refresh();
@@ -587,7 +593,8 @@ void test_packet_filter_controls_and_pins() {
     ui.refresh();
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No packets in this view."), "Combining ID and direction filters must show an empty list without selecting a placeholder row.");
+    require(contains(screen_lines(frame), "No packets in this view."),
+        "Combining ID and direction filters must show an empty list without selecting a placeholder row.");
 
     click(ui, frame, "Ctrl+F Done");
     frame = ui.render(80, 24);
@@ -624,7 +631,8 @@ void test_packet_filter_controls_and_pins() {
     click(ui, frame, "B Pinned");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Pinned packets | Temporary") && contains(screen_lines(frame), "expire") && !contains(screen_lines(frame), "Space Follow live"),
+    require(contains(screen_lines(frame), "Pinned packets | Temporary") && contains(screen_lines(frame), "expire") &&
+            !contains(screen_lines(frame), "Space Follow live"),
         "Pinned views must explain their session lifetime and omit ineffective live/pause controls.");
 
     click(ui, frame, "b Unpin");
@@ -665,7 +673,8 @@ void test_packet_subsections() {
     click(ui, frame, "3 Watchlist");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "[3 Watchlist]") && contains(screen_lines(frame), "Watched types | 1/32"), "Watchlist must show the selected packet type.");
+    require(contains(screen_lines(frame), "[3 Watchlist]") && contains(screen_lines(frame), "Watched types | 1/32"),
+        "Watchlist must show the selected packet type.");
 
     click(ui, frame, "Enter Open traffic");
     ui.refresh();
@@ -714,7 +723,8 @@ void test_packet_subsections() {
             const auto lines = screen_lines(ui.render(dimensions.first, dimensions.second));
             assert_layout(lines, dimensions.second, dimensions.first);
 
-            require(contains(lines, "1 Live") && contains(lines, "2 Hidden") && contains(lines, "3 Watchlist"), "All subsection controls must remain visible at supported sizes.");
+            require(contains(lines, "1 Live") && contains(lines, "2 Hidden") && contains(lines, "3 Watchlist"),
+                "All subsection controls must remain visible at supported sizes.");
         }
     }
     ui.key('2');
@@ -759,7 +769,8 @@ void test_packet_catalog_workflow() {
     click(ui, frame, "4 Catalog");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "[4 Catalog]") && contains(screen_lines(frame), "Reference: 772"), "F1 must expose the selected session's protocol catalog by mouse.");
+    require(contains(screen_lines(frame), "[4 Catalog]") && contains(screen_lines(frame), "Reference: 772"),
+        "F1 must expose the selected session's protocol catalog by mouse.");
 
     click(ui, frame, "/ Search");
     type(ui, "HELD_ITEM");
@@ -780,7 +791,8 @@ void test_packet_catalog_workflow() {
     click(ui, frame, "t Create template");
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "[template]") && fixture.drafts.find(1)->source_sequence == 0 && fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{0}},
+    require(contains(screen_lines(frame), "[template]") && fixture.drafts.find(1)->source_sequence == 0 &&
+            fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{0}},
         "Template creation must create a labeled local draft with valid placeholder bytes and no invented source packet.");
     require(contains(screen_lines(frame), "Review its defaults") && fixture.sends == 0, "Template creation must explain placeholder values and send nothing.");
 
@@ -819,14 +831,16 @@ void test_packet_catalog_workflow() {
     ui.key('t');
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Reference: 47") && fixture.drafts.snapshot().size() == 2, "Browsing another protocol must not create drafts for the current session.");
+    require(contains(screen_lines(frame), "Reference: 47") && fixture.drafts.snapshot().size() == 2,
+        "Browsing another protocol must not create drafts for the current session.");
 
     ui.key('p');
     ui.key(21);
     type(ui, "999999");
     ui.key('\r');
 
-    require(contains(screen_lines(ui.render(80, 24)), "Choose a supported protocol"), "Invalid catalog protocol input must keep the edit open and explain the error.");
+    require(contains(screen_lines(ui.render(80, 24)), "Choose a supported protocol"),
+        "Invalid catalog protocol input must keep the edit open and explain the error.");
 
     ui.back();
 
@@ -849,7 +863,8 @@ void test_packet_catalog_workflow() {
     ui.key('s');
     ui.key('d');
 
-    require(contains(screen_lines(ui.render(80, 24)), "Status s2c 0x0 status_response"), "Direction and phase filtering must combine without mixing identical IDs.");
+    require(contains(screen_lines(ui.render(80, 24)), "Status s2c 0x0 status_response"),
+        "Direction and phase filtering must combine without mixing identical IDs.");
 
     ui.key('a');
     for (const auto& dimensions : {std::pair{80U, 24U}, std::pair{120U, 40U}, std::pair{200U, 70U}}) {
@@ -973,7 +988,8 @@ void test_remaining_workspace_layouts() {
 
     ui.escape(keys[6]);
 
-    require(contains(screen_lines(ui.render(80, 24)), "Proxy output (all connections)"), "Logs must identify their scope independently of the selected session.");
+    require(
+        contains(screen_lines(ui.render(80, 24)), "Proxy output (all connections)"), "Logs must identify their scope independently of the selected session.");
 
     ui.escape(keys[4]);
     fixture.sessions.clear();
@@ -1015,7 +1031,8 @@ void test_pane_dragging_and_preferences() {
     frame = ui.render(120, 40);
     const auto wide = pane_divider(frame);
 
-    require(wide.x >= original.x + 15 && contains(screen_lines(frame), "Following live traffic"), "A divider drag must resize the panes without pausing or selecting traffic.");
+    require(wide.x >= original.x + 15 && contains(screen_lines(frame), "Following live traffic"),
+        "A divider drag must resize the panes without pausing or selecting traffic.");
 
     const auto saved = m1tmc::load_tui_preferences(preferences_file);
 
@@ -1085,7 +1102,8 @@ void test_pane_dragging_and_preferences() {
     click(ui, frame, "Ctrl+L Layout");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Layout controls") && contains(screen_lines(frame), "r Reset pane sizes"), "Layout reset and color controls must be available by mouse.");
+    require(contains(screen_lines(frame), "Layout controls") && contains(screen_lines(frame), "r Reset pane sizes"),
+        "Layout reset and color controls must be available by mouse.");
 
     click(ui, frame, "r Reset pane sizes");
     frame = ui.render(120, 40);
@@ -1111,7 +1129,8 @@ void test_pane_dragging_and_preferences() {
     ui.back();
     frame = ui.render(120, 40);
 
-    require(!contains(screen_lines(frame), "Layout controls") && contains(screen_lines(frame), "[1 Live]"), "Esc must close layout controls before leaving the current view.");
+    require(!contains(screen_lines(frame), "Layout controls") && contains(screen_lines(frame), "[1 Live]"),
+        "Esc must close layout controls before leaving the current view.");
 
     const auto before = pane_divider(frame);
     drag_divider(ui, before, 8, false);
@@ -1177,11 +1196,13 @@ void test_packet_and_repeater_responsive_layout() {
     ui.key('c');
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Original vs edited") && contains(screen_lines(frame), "c Show edited"), "Comparison must have a clear return action.");
+    require(
+        contains(screen_lines(frame), "Original vs edited") && contains(screen_lines(frame), "c Show edited"), "Comparison must have a clear return action.");
 
     ui.key('r');
 
-    require(contains(screen_lines(ui.render(80, 24)), "[original]") && fixture.sends == 0, "Resetting a draft must restore its original badge without sending.");
+    require(
+        contains(screen_lines(ui.render(80, 24)), "[original]") && fixture.sends == 0, "Resetting a draft must restore its original badge without sending.");
 }
 
 void test_scrolled_file_mouse_opening() {
@@ -1232,7 +1253,8 @@ void test_campaign_file_mouse_opening() {
 
     const m1tmc::PacketCampaignSettings settings{*recipe, {1, 2, 250, 7500, 500}};
 
-    require(m1tmc::save_packet_campaign_settings(directory.root / "campaigns/settings.json", settings).has_value(), "The saved settings fixture must be written.");
+    require(
+        m1tmc::save_packet_campaign_settings(directory.root / "campaigns/settings.json", settings).has_value(), "The saved settings fixture must be written.");
 
     m1tmc::PacketCampaignSnapshot saved;
     saved.run_id = 9;
@@ -1256,7 +1278,8 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Saved files") && !contains(screen_lines(frame), "Runs | campaign settings"), "A single click in Runs must only select a saved file.");
+    require(contains(screen_lines(frame), "Saved files") && !contains(screen_lines(frame), "Runs | campaign settings"),
+        "A single click in Runs must only select a saved file.");
 
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
@@ -1270,7 +1293,8 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "run.json");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Saved campaign 9") && contains(screen_lines(frame), "1 pending"), "Double-clicking a saved run must open its retained cases.");
+    require(contains(screen_lines(frame), "Saved campaign 9") && contains(screen_lines(frame), "1 pending"),
+        "Double-clicking a saved run must open its retained cases.");
 
     click(ui, frame, "1 pending");
     click(ui, frame, "1 pending");
@@ -1320,13 +1344,15 @@ void test_mouse_navigation_and_actions() {
     click(ui, editing, "F3 Intercept");
     const auto blocked = screen_lines(ui.render(120, 30));
 
-    require(contains(blocked, "[F2 Repeater]") && contains(blocked, "Finish the edit"), "Mouse navigation must preserve unfinished edits and explain why the switch was blocked.");
+    require(contains(blocked, "[F2 Repeater]") && contains(blocked, "Finish the edit"),
+        "Mouse navigation must preserve unfinished edits and explain why the switch was blocked.");
 
     click(ui, ui.render(120, 30), "Esc Cancel");
     click(ui, ui.render(120, 30), "s Send once");
     auto confirmation = ui.render(120, 30);
 
-    require(contains(screen_lines(confirmation), "SEND draft 1") && fixture.sends == 0, "The Send button must open the existing confirmation without transmitting.");
+    require(contains(screen_lines(confirmation), "SEND draft 1") && fixture.sends == 0,
+        "The Send button must open the existing confirmation without transmitting.");
 
     ui.mouse(mouse_at(confirmation, "Enter Send once", 32));
 
@@ -1334,7 +1360,8 @@ void test_mouse_navigation_and_actions() {
 
     click(ui, confirmation, "Enter Send once");
 
-    require(fixture.sends == 1 && fixture.last_send_session == fixture.sessions.back().number, "Confirming by mouse must send exactly once to the selected session.");
+    require(fixture.sends == 1 && fixture.last_send_session == fixture.sessions.back().number,
+        "Confirming by mouse must send exactly once to the selected session.");
 
     ui.mouse(mouse_at(confirmation, "Enter Send once", 0));
 
@@ -1423,7 +1450,8 @@ void test_pane_scrolling_and_boundaries() {
         frame = ui.render(80, 24, 2);
     }
 
-    require(contains(screen_lines(frame), "ASCII (. = non-printable): AAAAAAAA"), "Every byte interpretation must remain reachable below an 80x24 terminal header.");
+    require(contains(screen_lines(frame), "ASCII (. = non-printable): AAAAAAAA"),
+        "Every byte interpretation must remain reachable below an 80x24 terminal header.");
 
     ui.key('u');
     frame = ui.render(80, 24);
@@ -1433,7 +1461,8 @@ void test_pane_scrolling_and_boundaries() {
     frame = ui.render(80, 24);
     ui.mouse(mouse_at(frame, "1 [original]", 65));
 
-    require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"), "Mouse scrolling during confirmation must not change or consume the send action.");
+    require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"),
+        "Mouse scrolling during confirmation must not change or consume the send action.");
 }
 
 void test_script_mouse_caret() {
@@ -1474,7 +1503,8 @@ void test_script_mouse_caret() {
     type(ui, "mouse-edited");
     ui.key('\r');
 
-    require(!ui.caret() && contains(screen_lines(ui.render(80, 24)), "wait 2") && fixture.script_runs == 0, "Saving a mouse-positioned script edit must not run it.");
+    require(!ui.caret() && contains(screen_lines(ui.render(80, 24)), "wait 2") && fixture.script_runs == 0,
+        "Saving a mouse-positioned script edit must not run it.");
 
     std::ifstream saved(directory.root / "scripts/mouse-edited.m1t");
     const string contents{std::istreambuf_iterator<char>(saved), std::istreambuf_iterator<char>()};
@@ -1572,7 +1602,8 @@ void test_document_mouse_caret() {
     ui.mouse(click, 2);
     ui.render(120, 40, 2);
 
-    require(fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0, "Old click areas after resizing must not modify or send a packet.");
+    require(fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0,
+        "Old click areas after resizing must not modify or send a packet.");
 }
 
 }

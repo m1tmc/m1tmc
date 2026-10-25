@@ -1,12 +1,13 @@
 #include "app/ConnectionService.hpp"
+
 #include "research/WorldTarget.hpp"
 
 #include <boost/asio/error.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/system/system_error.hpp>
 
-#include <exception>
 #include <algorithm>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
@@ -14,9 +15,9 @@
 
 namespace m1tmc {
 
-using boost::asio::ip::tcp;
-using boost::asio::error::address_in_use;
 using boost::asio::steady_timer;
+using boost::asio::error::address_in_use;
+using boost::asio::ip::tcp;
 using boost::system::error_code;
 using boost::system::system_error;
 using std::cout;
@@ -64,7 +65,8 @@ void schedule_agent_key_expiry(const shared_ptr<AgentKeyStore>& store, const sha
 
 }
 
-ConnectionService::ConnectionService(ProxyOptions initial) : options(move(initial)) {}
+ConnectionService::ConnectionService(ProxyOptions initial) : options(move(initial)) {
+}
 
 ConnectionService::~ConnectionService() {
     context.stop();
@@ -140,10 +142,10 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
         if (session.number != number) {
             continue;
         }
-        if (!session.can_observe_entities() || session.identity != binding.session || session.protocol != binding.protocol
-            || session.protocol_generation != binding.protocol_generation || !world || !world->dimension.available
-            || session.world_sequence != binding.world_sequence || world->dimension_sequence != binding.world_sequence
-            || world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch) {
+        if (!session.can_observe_entities() || session.identity != binding.session || session.protocol != binding.protocol ||
+            session.protocol_generation != binding.protocol_generation || !world || !world->dimension.available ||
+            session.world_sequence != binding.world_sequence || world->dimension_sequence != binding.world_sequence || world->world_name != binding.dimension ||
+            world->loss_epoch != binding.loss_epoch) {
             return unexpected("The selected connection, protocol or observed world changed before picking could start");
         }
         binding.after_sequence = session.observation_sequence;
@@ -158,7 +160,8 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
     return unexpected("The selected Minecraft connection is no longer available");
 }
 
-expected<void, string> ConnectionService::capture_world_corner(uint64_t number, uint64_t request, const WorldTargetResult& result, std::size_t expected_corners) {
+expected<void, string> ConnectionService::capture_world_corner(
+    uint64_t number, uint64_t request, const WorldTargetResult& result, std::size_t expected_corners) {
     if (!observations) {
         return unexpected("Region capture is unavailable");
     }
@@ -198,15 +201,16 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
     const auto& binding = current.binding;
     const auto sessions = session_snapshots();
     const auto session = std::find_if(sessions.begin(), sessions.end(), [this](const auto& value) { return value.number == pick_session; });
-    if (session == sessions.end() || !session->can_observe_entities() || session->identity != binding.session || session->world_sequence != binding.world_sequence
-        || !world || !world->dimension.available || world->session != binding.session || world->protocol_generation != binding.protocol_generation
-        || world->dimension_sequence != binding.world_sequence || world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch
-        || !observations->running() || observations->dropped_events() != pick_dispatcher_drops) {
+    if (session == sessions.end() || !session->can_observe_entities() || session->identity != binding.session ||
+        session->world_sequence != binding.world_sequence || !world || !world->dimension.available || world->session != binding.session ||
+        world->protocol_generation != binding.protocol_generation || world->dimension_sequence != binding.world_sequence ||
+        world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch || !observations->running() ||
+        observations->dropped_events() != pick_dispatcher_drops) {
         observations->activity().cancel_pick(binding.request, "Pick cancelled: connection, world or observation continuity changed");
     } else if (current.target && current.target->entity) {
         const auto entity = entity_snapshot(pick_session, "id:" + to_string(*current.target->entity), false, 1);
-        if (entity.entries.empty() || entity.entries.front().state != EntityState::Spawned || entity.entries.front().generation != current.target->lifetime
-            || entity.entries.front().world != current.target->world) {
+        if (entity.entries.empty() || entity.entries.front().state != EntityState::Spawned || entity.entries.front().generation != current.target->lifetime ||
+            entity.entries.front().world != current.target->world) {
             observations->activity().cancel_pick(binding.request, "Pick cancelled: the target entity was removed, replaced or lost from tracking");
         }
     }
@@ -229,7 +233,8 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
     return proxy ? proxy->entity_alias_server(number) : std::nullopt;
 }
 
-expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
+expected<uint64_t, string> ConnectionService::start_script(
+    uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
     if (!number) {
         const auto parsed = parse_experiment_script(source);
         if (!parsed) {
@@ -254,9 +259,10 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
     return unexpected("Connection is no longer active.");
 }
 
-expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
-    if (!session.protocol || (session.number && (event ? !event->eligible_session(session)
-        : !session.ready || !session.encrypted || session.state != ProtocolState::Play))) {
+expected<uint64_t, string> ConnectionService::accept_script(
+    const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
+    if (!session.protocol ||
+        (session.number && (event ? !event->eligible_session(session) : !session.ready || !session.encrypted || session.state != ProtocolState::Play))) {
         return unexpected("Execution requires an eligible observed event, or a ready encrypted Play session for ordinary scripts.");
     }
     const auto before = experiment->snapshot().run_id;
@@ -270,13 +276,14 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
     return after.run_id;
 }
 
-expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ExecutionPermission permission) {
+expected<uint64_t, string> ConnectionService::arm_interception_rule(
+    const SessionSnapshot& binding, std::string_view source, string name, ExecutionPermission permission) {
     if (!proxy) {
         return unexpected("Proxy stopped; rule not armed.");
     }
     const auto parsed = parse_experiment_script(source);
-    if (!parsed || parsed->steps.size() != 1 || parsed->steps.front().action != ExperimentAction::Replace || !parsed->steps.front().input
-        || binding.protocol != parsed->protocol_version) {
+    if (!parsed || parsed->steps.size() != 1 || parsed->steps.front().action != ExperimentAction::Replace || !parsed->steps.front().input ||
+        binding.protocol != parsed->protocol_version) {
         return unexpected(parsed ? "Expected one native interception rule matching the session protocol." : parsed.error());
     }
     const auto& step = parsed->steps.front();
@@ -363,7 +370,8 @@ void ConnectionService::start_agent() {
     } catch (const system_error& failure) {
         string message = "Java-agent socket '" + options.agent_socket->string() + "': " + failure.code().message() + '.';
         if (failure.code() == address_in_use) {
-            message += " Another proxy may be using this path, or a socket file remains from an earlier run. Stop other proxies and check that the path is unused before removing a leftover socket.";
+            message +=
+                " Another proxy may be using this path, or a socket file remains from an earlier run. Stop other proxies and check that the path is unused before removing a leftover socket.";
         }
         throw runtime_error(message);
     }
@@ -381,8 +389,9 @@ void ConnectionService::start_events() {
         javascript_loss = javascript->loss_sink();
     }
 #endif
-    observations = make_unique<ConnectionObservations>(context, ConnectionObservations::Outputs{
-        options.play_log, capture, move(javascript_sink), move(javascript_sessions), move(javascript_loss), javascript_reporter});
+    observations = make_unique<ConnectionObservations>(context,
+        ConnectionObservations::Outputs{
+            options.play_log, capture, move(javascript_sink), move(javascript_sessions), move(javascript_loss), javascript_reporter});
     configure_block_observer();
 }
 
@@ -419,7 +428,8 @@ void ConnectionService::start_experiments() {
         const auto send_packet = [this](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
             return proxy ? proxy->script_send(session, packet, direction) : unexpected("Proxy stopped.");
         };
-        const auto replace_packet = [this](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ExecutionPermission permission) -> expected<void, string> {
+        const auto replace_packet = [this](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout,
+                                        ReplacementCompletion completion, ExecutionPermission permission) -> expected<void, string> {
             return proxy ? proxy->script_replace(session, packet, direction, timeout, move(completion), move(permission)) : unexpected("Proxy stopped.");
         };
         const auto cancel_replacement = [this](uint64_t session) {
@@ -431,7 +441,9 @@ void ConnectionService::start_experiments() {
             auto snapshot = proxy ? proxy->entity_snapshot(session, "id:" + to_string(id), false, 1) : EntitySnapshot{};
             return snapshot.entries.empty() ? std::nullopt : optional<EntityRecord>{move(snapshot.entries.front())};
         };
-        experiment = make_unique<ExperimentRunner>(context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session, read_entity, [this](uint64_t session) { return world_snapshot(session); });
+        experiment = make_unique<ExperimentRunner>(
+            context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session, read_entity,
+            [this](uint64_t session) { return world_snapshot(session); });
     }
     if (!proxy) {
         return;
@@ -442,17 +454,18 @@ void ConnectionService::start_experiments() {
     };
     campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
     const auto generation = startup_generation;
-    proxy->set_packet_observer([this, generation, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
-        if (generation != startup_generation) {
-            return;
-        }
-        script(number, event);
-        cases(number, event);
-        const auto observer = packet_observer;
-        if (observer) {
-            observer(number, event);
-        }
-    });
+    proxy->set_packet_observer(
+        [this, generation, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+            if (generation != startup_generation) {
+                return;
+            }
+            script(number, event);
+            cases(number, event);
+            const auto observer = packet_observer;
+            if (observer) {
+                observer(number, event);
+            }
+        });
     proxy->set_session_closed_observer([this, generation, script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
         if (generation == startup_generation) {
             script(number);
@@ -466,11 +479,10 @@ vector<string> ConnectionService::status_lines() const {
 #ifdef M1TMC_HAS_JAVASCRIPT
     if (javascript) {
         const auto script = javascript->snapshot();
-        lines.push_back("JavaScript: " + string(script.accepting_events ? "observing" : "stopped")
-            + " | processed " + to_string(script.processed_packets) + " | dropped " + to_string(script.dropped_packets)
-            + " | log drops " + to_string(script.dropped_messages));
-        lines.push_back("JavaScript sources: " + to_string(script.loaded_source_files) + " files | " + to_string(script.loaded_source_bytes)
-            + " bytes | pending timers " + to_string(script.pending_timers));
+        lines.push_back("JavaScript: " + string(script.accepting_events ? "observing" : "stopped") + " | processed " + to_string(script.processed_packets) +
+            " | dropped " + to_string(script.dropped_packets) + " | log drops " + to_string(script.dropped_messages));
+        lines.push_back("JavaScript sources: " + to_string(script.loaded_source_files) + " files | " + to_string(script.loaded_source_bytes) +
+            " bytes | pending timers " + to_string(script.pending_timers));
     }
 #endif
     if (!capture) {
@@ -514,7 +526,8 @@ vector<string> ConnectionService::status_lines() const {
         lines.push_back(move(identifiers));
         lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
     }
-    lines.push_back("Output events dropped: " + to_string(observations ? observations->dropped_events() : 0) + " | sink failures: " + to_string(observations ? observations->sink_failures() : 0));
+    lines.push_back("Output events dropped: " + to_string(observations ? observations->dropped_events() : 0) +
+        " | sink failures: " + to_string(observations ? observations->sink_failures() : 0));
     lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
     if (campaign) {
         const auto current = campaign->snapshot();
@@ -566,7 +579,8 @@ void ConnectionService::stop_proxy() {
     }
     if (ending_observations && (observations->dropped_events() || observations->sink_failures())) {
         osyncstream(cout) << "Event output summary: " << observations->dropped_events() << " dropped, " << observations->sink_failures() << " sink failures.\n";
-        summary += " Output events dropped: " + to_string(observations->dropped_events()) + "; sink failures: " + to_string(observations->sink_failures()) + '.';
+        summary +=
+            " Output events dropped: " + to_string(observations->dropped_events()) + "; sink failures: " + to_string(observations->sink_failures()) + '.';
     }
     campaign.reset();
     proxy.reset();
@@ -620,9 +634,8 @@ expected<void, string> ConnectionService::begin_start(const ProxySettings& setti
             connection_status.message = "Server address lookup timed out. Check the address and try again.";
         }
     });
-    resolver->async_resolve(options.target_host, to_string(options.target_port), [this, generation](const error_code& error, const tcp::resolver::results_type& targets) {
-        handle_resolved_target(error, targets, generation);
-    });
+    resolver->async_resolve(options.target_host, to_string(options.target_port),
+        [this, generation](const error_code& error, const tcp::resolver::results_type& targets) { handle_resolved_target(error, targets, generation); });
     return {};
 }
 

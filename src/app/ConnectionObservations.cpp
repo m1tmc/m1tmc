@@ -52,45 +52,51 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
         });
     });
     delivery->world = world;
-    events = std::make_shared<PlayPacketEventDispatcher>([log = outputs.log, writer = std::move(outputs.capture), packets = std::move(outputs.packets), world = world, retained = retained](const PlayPacketEvent& event) mutable {
-        retained->record(event);
-        world->record(event);
-        if (packets) {
-            packets(event);
-        }
-        if (event.dropped_events_before) {
-            std::osyncstream(std::cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
-        }
-        log_play_packet_event(event, log);
-        if (!writer) {
-            return;
-        }
-        const auto written = writer->write(event);
-        if (written) {
-            return;
-        }
-        if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
-            std::osyncstream(std::cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
-        } else {
-            std::osyncstream(std::cout) << "Play packet capture failed; file capture has been disabled.\n";
-        }
-        writer.reset();
-    }, [world = world, report = std::move(outputs.poll), delayed = 0u](std::size_t pending_chunks) mutable {
-        if (pending_chunks <= 2 || ++delayed >= 8) {
-            world->poll();
-            delayed = 0;
-        }
-        if (report) {
-            report();
-        }
-    }, std::move(outputs.sessions), [world = world, loss = std::move(outputs.loss)](bool lifecycle) {
-        if (!lifecycle) {
-            world->record_loss();
-        }
-        if (loss) {
-            loss(lifecycle);
-        }
-    }, std::chrono::milliseconds{16});
+    events = std::make_shared<PlayPacketEventDispatcher>(
+        [log = outputs.log, writer = std::move(outputs.capture), packets = std::move(outputs.packets), world = world, retained = retained](
+            const PlayPacketEvent& event) mutable {
+            retained->record(event);
+            world->record(event);
+            if (packets) {
+                packets(event);
+            }
+            if (event.dropped_events_before) {
+                std::osyncstream(std::cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+            }
+            log_play_packet_event(event, log);
+            if (!writer) {
+                return;
+            }
+            const auto written = writer->write(event);
+            if (written) {
+                return;
+            }
+            if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
+                std::osyncstream(std::cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
+            } else {
+                std::osyncstream(std::cout) << "Play packet capture failed; file capture has been disabled.\n";
+            }
+            writer.reset();
+        },
+        [world = world, report = std::move(outputs.poll), delayed = 0u](std::size_t pending_chunks) mutable {
+            if (pending_chunks <= 2 || ++delayed >= 8) {
+                world->poll();
+                delayed = 0;
+            }
+            if (report) {
+                report();
+            }
+        },
+        std::move(outputs.sessions),
+        [world = world, loss = std::move(outputs.loss)](bool lifecycle) {
+            if (!lifecycle) {
+                world->record_loss();
+            }
+            if (loss) {
+                loss(lifecycle);
+            }
+        },
+        std::chrono::milliseconds{16});
 }
 
 ConnectionObservations::~ConnectionObservations() {

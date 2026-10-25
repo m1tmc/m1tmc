@@ -16,16 +16,17 @@
 namespace {
 
 #ifdef M1TMC_TEST_TUI
-using m1tmc::test::render_test_page;
-using m1tmc::test::screen_lines;
-using m1tmc::test::screen_width;
 using m1tmc::MutationWorkspaceAccess;
 using m1tmc::PacketDraft;
 using m1tmc::TuiMutations;
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
 #endif
 
-using m1tmc::test::require;
 using boost::asio::io_context;
+using m1tmc::generate_packet_mutations;
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketCampaignCaseStatus;
 using m1tmc::PacketCampaignOptions;
@@ -34,14 +35,13 @@ using m1tmc::PacketCampaignStatus;
 using m1tmc::PacketDirection;
 using m1tmc::PacketMutationBatch;
 using m1tmc::PacketMutationSource;
-using m1tmc::PlayPacketEvent;
-using m1tmc::PlayPacketDelivery;
-using m1tmc::ProtocolState;
-using m1tmc::SessionSnapshot;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
-using m1tmc::generate_packet_mutations;
 using m1tmc::parse_packet_campaign_options;
 using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::PlayPacketDelivery;
+using m1tmc::PlayPacketEvent;
+using m1tmc::ProtocolState;
+using m1tmc::SessionSnapshot;
+using m1tmc::test::require;
 using std::byte;
 using std::cout;
 using std::expected;
@@ -58,9 +58,7 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 PacketMutationBatch generated(string_view specification = "field slotId 0,9,1,2") {
-    const PacketMutationSource source{1,
-        81,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+    const PacketMutationSource source{1, 81, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
         {m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{2}}}};
     const auto recipe = parse_packet_mutation_recipe(specification);
 
@@ -86,7 +84,8 @@ struct Fixture {
         : runner(
               context,
               [this](uint64_t number, const MinecraftPacket& packet, PacketDirection direction, uint64_t source) -> expected<uint64_t, string> {
-                  require(number == 1 && direction == PacketDirection::ClientToServer && source == 81, "Sends must keep the selected session, direction and source identity.");
+                  require(number == 1 && direction == PacketDirection::ClientToServer && source == 81,
+                      "Sends must keep the selected session, direction and source identity.");
 
                   if (!send_error.empty()) {
                       return unexpected(send_error);
@@ -121,10 +120,11 @@ void test_settings_and_preflight() {
 
     const auto single = parse_packet_campaign_options(" 2 2 250\t");
 
-    require(single && single->first_case == 2 && single->last_case == 2 && single->delay_ms == 250, "Settings must preserve an explicit single-case selection.");
+    require(
+        single && single->first_case == 2 && single->last_case == 2 && single->delay_ms == 250, "Settings must preserve an explicit single-case selection.");
 
-    for (string_view text :
-        {"", "1 2", "1 2 3 extra", "0 1 0", "2 1 0", "1 65 0", "-1 2 0", "+1 2 0", "1 2 -1", "1 2 10001", "1 64 10000", "1 2 999999999999999999999", "1x 2 0"}) {
+    for (string_view text : {"", "1 2", "1 2 3 extra", "0 1 0", "2 1 0", "1 65 0", "-1 2 0", "+1 2 0", "1 2 -1", "1 2 10001", "1 64 10000",
+             "1 2 999999999999999999999", "1x 2 0"}) {
         require(!parse_packet_campaign_options(text), "Invalid settings must fail before a run starts.");
     }
 
@@ -210,7 +210,7 @@ void test_serial_delivery_and_pacing() {
 
     require(result.status == PacketCampaignStatus::Completed && result.cases.size() == 4, "Completion must retain every selected case.");
     require(result.cases[0].status == PacketCampaignCaseStatus::Written && result.cases[1].status == PacketCampaignCaseStatus::Skipped &&
-                result.cases[2].status == PacketCampaignCaseStatus::Written && result.cases[3].status == PacketCampaignCaseStatus::Written,
+            result.cases[2].status == PacketCampaignCaseStatus::Written && result.cases[3].status == PacketCampaignCaseStatus::Written,
         "Results must distinguish skipped candidates from confirmed socket writes.");
 }
 
@@ -267,7 +267,8 @@ void test_failures_and_session_closure() {
     failed.deliver(101, false, 1, string(1000, 'x'));
     failed.pump();
 
-    require(failed.runner.snapshot().status == PacketCampaignStatus::Failed && failed.packets.size() == 1 && failed.runner.snapshot().cases[0].error.size() == 512,
+    require(
+        failed.runner.snapshot().status == PacketCampaignStatus::Failed && failed.packets.size() == 1 && failed.runner.snapshot().cases[0].error.size() == 512,
         "Write failures must stop future cases and bound error retention.");
 
     Fixture closed;
@@ -276,14 +277,16 @@ void test_failures_and_session_closure() {
     closed.runner.closed_observer()(1);
     closed.pump();
 
-    require(closed.packets.empty() && closed.runner.snapshot().status == PacketCampaignStatus::Failed, "Closing the selected session must cancel an initial scheduled send.");
+    require(closed.packets.empty() && closed.runner.snapshot().status == PacketCampaignStatus::Failed,
+        "Closing the selected session must cancel an initial scheduled send.");
 
     Fixture pending;
     pending.start();
     pending.pump();
     pending.runner.closed_observer()(1);
 
-    require(pending.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Failed, "Session closure must resolve an unconfirmed write without claiming success.");
+    require(pending.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Failed,
+        "Session closure must resolve an unconfirmed write without claiming success.");
 
     Fixture changed;
     changed.start({1, 4, 1});
@@ -292,7 +295,8 @@ void test_failures_and_session_closure() {
     changed.session->state = ProtocolState::Configuration;
     changed.pump(milliseconds(5));
 
-    require(changed.packets.size() == 1 && changed.runner.snapshot().status == PacketCampaignStatus::Failed, "Each new case must recheck the original session context.");
+    require(changed.packets.size() == 1 && changed.runner.snapshot().status == PacketCampaignStatus::Failed,
+        "Each new case must recheck the original session context.");
 }
 
 void test_unconfirmed_write() {
@@ -323,7 +327,8 @@ void test_unconfirmed_write() {
     stopped.runner.stop();
     stopped.pump(milliseconds(70));
 
-    require(stopped.runner.snapshot().status == PacketCampaignStatus::Failed && stopped.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Unconfirmed,
+    require(
+        stopped.runner.snapshot().status == PacketCampaignStatus::Failed && stopped.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Unconfirmed,
         "Stopping must preserve the queued packet's original write confirmation deadline.");
 }
 
@@ -339,7 +344,9 @@ void test_destroy_pending_runner() {
                 ++sends;
                 return 1;
             },
-            [](uint64_t number) -> optional<SessionSnapshot> { return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}; });
+            [](uint64_t number) -> optional<SessionSnapshot> {
+                return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true};
+            });
         require(runner.start(1, generated(), {1, 4, 0}).has_value(), "Lifetime fixture must schedule.");
 
         observe = runner.observer();
@@ -370,7 +377,9 @@ void test_restart_from_send_callback() {
             }
             return 102;
         },
-        [](uint64_t number) -> optional<SessionSnapshot> { return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}; });
+        [](uint64_t number) -> optional<SessionSnapshot> {
+            return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true};
+        });
     current = &runner;
 
     require(runner.start(1, batch, {1, 4, 0}).has_value(), "Callback fixture must start.");

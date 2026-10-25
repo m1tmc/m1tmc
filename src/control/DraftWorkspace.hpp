@@ -1,17 +1,13 @@
 #pragma once
 
 #include "control/PacketDraftStore.hpp"
+
 #include <deque>
 #include <functional>
 
 namespace m1tmc {
 
-enum class DraftAction {
-    Edit,
-    EditField,
-    Reset,
-    Delete
-};
+enum class DraftAction { Edit, EditField, Reset, Delete };
 
 struct DraftCommand {
     DraftAction action;

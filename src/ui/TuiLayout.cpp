@@ -1,4 +1,5 @@
 #include "ui/TuiLayout.hpp"
+
 #include "ui/TuiTextInput.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -12,33 +13,33 @@
 
 namespace m1tmc {
 
-using ftxui::ButtonOption;
+using ftxui::bold;
 using ftxui::Button;
-using ftxui::Component;
+using ftxui::ButtonOption;
 using ftxui::Color;
-using ftxui::Container::Horizontal;
-using ftxui::Dimension::Fixed;
+using ftxui::color;
+using ftxui::Component;
+using ftxui::dim;
 using ftxui::Element;
 using ftxui::Elements;
 using ftxui::EntryState;
+using ftxui::filler;
+using ftxui::flex;
+using ftxui::hbox;
+using ftxui::inverted;
 using ftxui::Mouse;
+using ftxui::reflect;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
-using ftxui::string_width;
-using ftxui::bold;
-using ftxui::color;
-using ftxui::dim;
-using ftxui::flex;
-using ftxui::filler;
-using ftxui::hbox;
-using ftxui::inverted;
-using ftxui::reflect;
 using ftxui::separator;
 using ftxui::size;
+using ftxui::string_width;
 using ftxui::text;
 using ftxui::vbox;
 using ftxui::window;
+using ftxui::Container::Horizontal;
+using ftxui::Dimension::Fixed;
 using std::array;
 using std::min;
 using std::move;
@@ -64,13 +65,20 @@ const auto ACCENT = Color::CyanLight;
 
 Color packet_color(TuiPacketFamily family) {
     switch (family) {
-        case TuiPacketFamily::Movement: return Color::CyanLight;
-        case TuiPacketFamily::Entity: return Color::MagentaLight;
-        case TuiPacketFamily::Inventory: return Color::GreenLight;
-        case TuiPacketFamily::Chat: return Color::YellowLight;
-        case TuiPacketFamily::World: return Color::BlueLight;
-        case TuiPacketFamily::Connection: return Color::GrayLight;
-        default: return Color::Default;
+        case TuiPacketFamily::Movement:
+            return Color::CyanLight;
+        case TuiPacketFamily::Entity:
+            return Color::MagentaLight;
+        case TuiPacketFamily::Inventory:
+            return Color::GreenLight;
+        case TuiPacketFamily::Chat:
+            return Color::YellowLight;
+        case TuiPacketFamily::World:
+            return Color::BlueLight;
+        case TuiPacketFamily::Connection:
+            return Color::GrayLight;
+        default:
+            return Color::Default;
     }
 }
 
@@ -146,11 +154,13 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     for (size_t row = first; row < lines.size() && row - first < visible; ++row) {
         const auto contents = terminal_text(lines[row], width);
         auto line = text(contents);
-        if (panel.packet_colors && !panel.wrap && !text_area && (!panel.selected || row != *panel.selected) && row < panel.packet_labels.size() && panel.packet_labels[row]) {
+        if (panel.packet_colors && !panel.wrap && !text_area && (!panel.selected || row != *panel.selected) && row < panel.packet_labels.size() &&
+            panel.packet_labels[row]) {
             const auto& label = *panel.packet_labels[row];
             if (label.family != TuiPacketFamily::Other && label.offset < contents.size()) {
                 const size_t length = min(label.length, contents.size() - label.offset);
-                line = hbox({text(contents.substr(0, label.offset)), text(contents.substr(label.offset, length)) | color(packet_color(label.family)), text(contents.substr(label.offset + length))});
+                line = hbox({text(contents.substr(0, label.offset)), text(contents.substr(label.offset, length)) | color(packet_color(label.family)),
+                    text(contents.substr(label.offset + length))});
             }
         }
         if (row < highlights.size() && !highlights[row].empty()) {
@@ -337,7 +347,8 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
             primary_rows = panel_rows / 2;
         }
         primary_rows = std::clamp(primary_rows, size_t{1}, std::max(size_t{1}, panel_rows - 1));
-        auto primary = panel_view(page.primary, columns, primary_rows, primary_area) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(primary_rows + PANEL_BORDER_ROWS));
+        auto primary = panel_view(page.primary, columns, primary_rows, primary_area) |
+            size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(primary_rows + PANEL_BORDER_ROWS));
         auto secondary = panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows), secondary_area);
         if (areas) {
             primary = primary | reflect(areas->primary_frame);
@@ -450,7 +461,8 @@ Element tui_button_rows(const vector<Component>& buttons, const vector<string>& 
     return vbox(rows);
 }
 
-TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(move(activate)), controls(Horizontal({})) {}
+TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(move(activate)), controls(Horizontal({})) {
+}
 
 void TuiActionBar::set(const vector<TuiAction>& next) {
     if (actions == next) {
@@ -467,13 +479,9 @@ void TuiActionBar::set(const vector<TuiAction>& next) {
             style.transform = [active = action.active](const EntryState& state) {
                 return tui_button_label(state, active);
             };
-            button = Button(action.label, [this, value = action.key] {
-                activate(value);
-            }, style);
+            button = Button(action.label, [this, value = action.key] { activate(value); }, style);
         } else {
-            button = Renderer([label = action.label] {
-                return text(' ' + label + ' ') | dim;
-            });
+            button = Renderer([label = action.label] { return text(' ' + label + ' ') | dim; });
         }
         buttons.push_back(button);
         labels.push_back(action.label);

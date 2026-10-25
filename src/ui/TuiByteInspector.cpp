@@ -1,7 +1,8 @@
 #include "ui/TuiByteInspector.hpp"
-#include "ui/TuiLayout.hpp"
-#include "control/PacketInspection.hpp"
+
 #include "control/PacketHex.hpp"
+#include "control/PacketInspection.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -106,7 +107,8 @@ bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& pack
 }
 
 bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& source, DraftWorkspaceAccess workspace) {
-    if (source.original_payload.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES || !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) {
+    if (source.original_payload.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES ||
+        !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) {
         return false;
     }
     draft = source;
@@ -174,7 +176,8 @@ void TuiByteInspector::begin_edit() {
         message = "Removed bytes have no editable range. Select an edited byte.";
         return;
     }
-    if (field_mode && (fields.status != StructuredDecodeStatus::Complete || selected_field >= fields.fields.size() || !fields.fields[selected_field].encoding)) {
+    if (field_mode &&
+        (fields.status != StructuredDecodeStatus::Complete || selected_field >= fields.fields.size() || !fields.fields[selected_field].encoding)) {
         message = "Field edit needs a complete scalar layout. Press f for raw bytes.";
         return;
     }
@@ -263,9 +266,7 @@ void TuiByteInspector::apply_edit() {
     length = max(size_t{1}, replacement_bytes);
     offset = entry.packet.payload.empty() ? 0 : min(offset, entry.packet.payload.size() - 1);
     if (field_mode) {
-        const auto found = std::find_if(fields.fields.begin(), fields.fields.end(), [&path](const PacketFieldRange& field) {
-            return field.path == path;
-        });
+        const auto found = std::find_if(fields.fields.begin(), fields.fields.end(), [&path](const PacketFieldRange& field) { return field.path == path; });
         if (found != fields.fields.end()) {
             select_field(static_cast<size_t>(found - fields.fields.begin()));
         }
@@ -437,7 +438,8 @@ void TuiByteInspector::key(unsigned char value) {
 }
 
 vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) const {
-    vector<string> lines{"Field: " + field.path + " [" + field.type + ", @" + to_string(field.offset) + "+" + to_string(field.length) + "]", "Value: " + field.value};
+    vector<string> lines{
+        "Field: " + field.path + " [" + field.type + ", @" + to_string(field.offset) + "+" + to_string(field.length) + "]", "Value: " + field.value};
     if (!field.encoding || !field.encoding->bits) {
         lines.push_back("Range: full bytes; offsets exclude packet ID, compression and framing.");
         if (!field.encoding) {
@@ -446,7 +448,8 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
         return lines;
     }
     const auto& encoding = *field.encoding;
-    lines.push_back("Packed: " + to_string(encoding.bits) + " bits, lsb=" + to_string(encoding.shift) + " in @" + to_string(encoding.offset) + "+" + to_string(encoding.length) + " (network byte order)");
+    lines.push_back("Packed: " + to_string(encoding.bits) + " bits, lsb=" + to_string(encoding.shift) + " in @" + to_string(encoding.offset) + "+" +
+        to_string(encoding.length) + " (network byte order)");
     string masks = "Masks:";
     string bits = "Bits:";
     for (size_t index = field.offset; index < field.offset + field.length; ++index) {
@@ -504,14 +507,23 @@ void TuiByteInspector::render_header(TuiPage& page) const {
     page.title = string(draft ? "Bytes | Local draft | " : "Bytes | Read-only snapshot | ") + label;
     std::ostringstream identity;
     identity << "0x" << std::hex << entry.packet.identifier;
-    page.status.push_back(packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identity.str() + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes");
-    page.status.push_back("Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates");
+    page.status.push_back(packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") +
+        " | " + identity.str() + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes");
+    page.status.push_back("Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " +
+        (little_endian ? "little-endian" : "big-endian") + " candidates");
     string status = "unknown";
     switch (fields.status) {
-        case StructuredDecodeStatus::Complete: status = "complete"; break;
-        case StructuredDecodeStatus::Partial: status = "partial"; break;
-        case StructuredDecodeStatus::Malformed: status = "malformed"; break;
-        default: break;
+        case StructuredDecodeStatus::Complete:
+            status = "complete";
+            break;
+        case StructuredDecodeStatus::Partial:
+            status = "partial";
+            break;
+        case StructuredDecodeStatus::Malformed:
+            status = "malformed";
+            break;
+        default:
+            break;
     }
     string layout = "Layout: " + status + " (" + to_string(fields.consumed) + "/" + to_string(bytes.size()) + "B) | [xx] bytes, {xx} bits";
     if (draft) {
@@ -558,7 +570,8 @@ vector<string> TuiByteInspector::detail_panel(const vector<size_t>& overlaps, si
         for (size_t row = 0; row < rows && first + row < count; ++row) {
             const auto index = indices[first + row];
             const auto& field = fields.fields[index];
-            panel.push_back(string(index == selected_field ? "> " : "  ") + field.path + " = " + field.value + " [@" + to_string(field.offset) + "+" + to_string(field.length) + "]");
+            panel.push_back(string(index == selected_field ? "> " : "  ") + field.path + " = " + field.value + " [@" + to_string(field.offset) + "+" +
+                to_string(field.length) + "]");
         }
         if (first || first + rows < count) {
             panel.push_back("More fields available; use n/p to cycle all overlaps.");

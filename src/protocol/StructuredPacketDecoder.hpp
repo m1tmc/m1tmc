@@ -26,12 +26,7 @@ inline constexpr unsigned int NBT_TAG_COMPOUND = 10;
 inline constexpr unsigned int NBT_TAG_INT_ARRAY = 11;
 inline constexpr unsigned int NBT_TAG_LONG_ARRAY = 12;
 
-enum class StructuredDecodeStatus {
-    Complete,
-    Partial,
-    Unknown,
-    Malformed
-};
+enum class StructuredDecodeStatus { Complete, Partial, Unknown, Malformed };
 
 struct PacketFieldEncoding {
     std::string kind;

@@ -1,6 +1,7 @@
 #include "ui/TuiPreferences.hpp"
 
 #include <nlohmann/json.hpp>
+
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
@@ -10,12 +11,12 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::filesystem::path;
 using std::ifstream;
 using std::optional;
 using std::size_t;
 using std::string;
 using std::unexpected;
+using std::filesystem::path;
 
 namespace {
 
@@ -86,7 +87,8 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
     }
     try {
         const auto document = json::parse(text);
-        if (!document.is_object() || document.at("version") != 1 || !document.at("packet_colors").is_boolean() || !document.at("panes").is_object() || document.at("panes").size() > MAXIMUM_PANE_VIEWS) {
+        if (!document.is_object() || document.at("version") != 1 || !document.at("packet_colors").is_boolean() || !document.at("panes").is_object() ||
+            document.at("panes").size() > MAXIMUM_PANE_VIEWS) {
             return unexpected("Workbench preferences use an invalid or unsupported format.");
         }
         TuiPreferences preferences;
@@ -97,7 +99,8 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
             }
             TuiPaneSize size;
             for (const auto& [key, number] : value.items()) {
-                if ((key != "width_percent" && key != "height_percent") || !number.is_number_unsigned() || number.get<size_t>() < 10 || number.get<size_t>() > 90) {
+                if ((key != "width_percent" && key != "height_percent") || !number.is_number_unsigned() || number.get<size_t>() < 10 ||
+                    number.get<size_t>() > 90) {
                     return unexpected("Pane proportions must be integers from 10 to 90 percent.");
                 }
                 (key == "width_percent" ? size.width_percent : size.height_percent) = number.get<size_t>();

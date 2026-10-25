@@ -1,4 +1,5 @@
 #include "control/PacketDraftStore.hpp"
+
 #include "control/PacketInjection.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 
@@ -30,7 +31,8 @@ size_t reserved_draft_bytes(size_t original_size, size_t current_size) {
 
 }
 
-PacketDraftStore::PacketDraftStore(size_t maximum_drafts, size_t maximum_bytes) : maximum_drafts(maximum_drafts), maximum_bytes(maximum_bytes) {}
+PacketDraftStore::PacketDraftStore(size_t maximum_drafts, size_t maximum_bytes) : maximum_drafts(maximum_drafts), maximum_bytes(maximum_bytes) {
+}
 
 expected<uint64_t, string> PacketDraftStore::create(const PacketHistoryEntry& entry) {
     const size_t payload_size = entry.packet.payload.size();

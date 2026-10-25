@@ -29,8 +29,8 @@ struct ObservedViewpoint {
     std::string issue;
 };
 
-ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation,
-    std::chrono::steady_clock::time_point now = {});
+ObservedViewpoint observed_player_viewpoint(
+    std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation, std::chrono::steady_clock::time_point now = {});
 ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chrono::steady_clock::time_point now = {});
 
 struct WorldTargetInput {
@@ -69,9 +69,8 @@ struct WorldTargetResult {
 };
 
 std::array<double, 3> player_look_direction(double yaw, double pitch);
-WorldTargetResult target_observed_world(const WorldTargetInput& input, double maximum_distance = 1024,
-    std::stop_token stop = {}, std::chrono::steady_clock::time_point now = {});
-std::string world_target_unavailable(const WorldTargetResult& result, const WorldTargetInput& current,
-    std::chrono::steady_clock::time_point now = {});
+WorldTargetResult target_observed_world(
+    const WorldTargetInput& input, double maximum_distance = 1024, std::stop_token stop = {}, std::chrono::steady_clock::time_point now = {});
+std::string world_target_unavailable(const WorldTargetResult& result, const WorldTargetInput& current, std::chrono::steady_clock::time_point now = {});
 
 }

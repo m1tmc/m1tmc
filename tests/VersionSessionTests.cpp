@@ -12,6 +12,8 @@
 namespace {
 
 using m1tmc::CaptureRecord;
+using m1tmc::create_play_packet_capture_writer;
+using m1tmc::decode_packet_structure;
 using m1tmc::DraftAction;
 using m1tmc::FingerprintSignal;
 using m1tmc::InterceptionAction;
@@ -22,26 +24,22 @@ using m1tmc::PlayPacketEventDispatcher;
 using m1tmc::ProtocolDefinition;
 using m1tmc::ProtocolState;
 using m1tmc::ProxyMode;
-using m1tmc::StructuredDecodeStatus;
-using m1tmc::create_play_packet_capture_writer;
-using m1tmc::decode_packet_structure;
 using m1tmc::read_capture;
+using m1tmc::StructuredDecodeStatus;
 using m1tmc::supported_protocols;
 using m1tmc::test::append_big_endian;
 using m1tmc::test::encode_minecraft_string;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
 using m1tmc::test::proxy::C2S;
-using m1tmc::test::proxy::S2C;
 using m1tmc::test::proxy::Fixture;
 using m1tmc::test::proxy::framed;
 using m1tmc::test::proxy::joined;
+using m1tmc::test::proxy::S2C;
 using std::array;
 using std::byte;
-using std::chrono::steady_clock;
 using std::cout;
 using std::expected;
-using std::filesystem::path;
 using std::ifstream;
 using std::int32_t;
 using std::make_shared;
@@ -54,14 +52,17 @@ using std::string_view;
 using std::to_string;
 using std::uint64_t;
 using std::vector;
+using std::chrono::steady_clock;
+using std::filesystem::path;
 
 constexpr int32_t OPAQUE_PACKET_IDENTIFIER = 32767;
 constexpr size_t OPAQUE_PAYLOAD_BYTES = 512;
 constexpr array<optional<int32_t>, 4> COMPRESSION_SETTINGS{nullopt, -1, 0, 256};
 
 class CaptureDirectory {
-  public:
-    CaptureDirectory() : directory(std::filesystem::temp_directory_path() / ("m1tmc-version-sessions-" + to_string(steady_clock::now().time_since_epoch().count()))) {
+public:
+    CaptureDirectory()
+        : directory(std::filesystem::temp_directory_path() / ("m1tmc-version-sessions-" + to_string(steady_clock::now().time_since_epoch().count()))) {
         require(std::filesystem::create_directory(directory), "The version capture directory must be unique.");
     }
 
@@ -74,7 +75,7 @@ class CaptureDirectory {
         return directory / (to_string(version) + '-' + (compression ? to_string(*compression) : "none") + ".jsonl");
     }
 
-  private:
+private:
     path directory;
 };
 
@@ -102,7 +103,7 @@ void verify_capture(const path& file, const vector<PlayPacketEvent>& events, int
             const auto& event = events[position++];
 
             require(record.session == event.session_id && record.sequence == event.sequence && record.context.protocol_version == version &&
-                        record.context.direction == event.original.context.direction,
+                    record.context.direction == event.original.context.direction,
                 "Reopened capture records must preserve their owning session, sequence, protocol and direction.");
 
             if (record.original) {
@@ -139,7 +140,8 @@ void exercise_encrypted_session(const ProtocolDefinition& definition, optional<i
     fixture.expect_upstream(framed(client_brand, compression));
     const auto history = fixture.server.history_snapshot(fixture.session_number, {C2S, client_brand.identifier});
 
-    require(!history.entries.empty() && history.entries.front().packet.payload == client_brand.payload, "The selected protocol must retain the original client brand bytes.");
+    require(!history.entries.empty() && history.entries.front().packet.payload == client_brand.payload,
+        "The selected protocol must retain the original client brand bytes.");
 
     const auto& source = history.entries.front();
 
@@ -151,7 +153,8 @@ void exercise_encrypted_session(const ProtocolDefinition& definition, optional<i
     require(draft.has_value(), "The active session must stage its captured brand packet as a draft.");
     require(fixture.server.change_draft(fixture.session_number, {DraftAction::EditField, *draft, {}, "data.brand=\"modded\""}).has_value(),
         "A typed brand edit must rebuild the selected protocol's enclosing lengths.");
-    require(fixture.server.send_draft(fixture.session_number, *draft).has_value(), "The explicitly edited draft must queue through the live encrypted connection.");
+    require(
+        fixture.server.send_draft(fixture.session_number, *draft).has_value(), "The explicitly edited draft must queue through the live encrypted connection.");
 
     fixture.expect_upstream(framed(brand_packet(definition, C2S, "modded"), compression));
 
@@ -167,7 +170,9 @@ void exercise_encrypted_session(const ProtocolDefinition& definition, optional<i
 
     const string edited_brand(300, 'b');
 
-    require(fixture.server.interception_command(fixture.session_number, {InterceptionAction::EditField, S2C, 0, held->sequence, 1000, {}, "data.brand=\"" + edited_brand + "\""})
+    require(fixture.server
+                .interception_command(
+                    fixture.session_number, {InterceptionAction::EditField, S2C, 0, held->sequence, 1000, {}, "data.brand=\"" + edited_brand + "\""})
                 .contains("saved"),
         "A growing typed hold edit must remain valid across short lengths and compression boundaries.");
     require(fixture.server.interception_command(fixture.session_number, {InterceptionAction::Forward, S2C, 0, held->sequence}).contains("queued"),
@@ -219,10 +224,7 @@ void test_configuration_restarts_cancel_replacements() {
         const auto replacement = brand_packet(definition, C2S, "vanilla");
 
         require(fixture.server
-                    .script_replace(fixture.session_number,
-                        replacement,
-                        C2S,
-                        1000,
+                    .script_replace(fixture.session_number, replacement, C2S, 1000,
                         [&](expected<uint64_t, string> result) {
                             require(!result && result.error().contains("Configuration"), "A valid restart must cancel its pending replacement explicitly.");
                             require(fixture.server.session_snapshots().size() == 1 && !fixture.server.session_snapshots().front().ready,
@@ -256,7 +258,8 @@ void test_configuration_restarts_cancel_replacements() {
 
         require(fixture.server.session_snapshots().front().ready && fixture.server.session_snapshots().front().state == ProtocolState::Play,
             "Reconfiguration must restore the same native encrypted Play connection.");
-        require(fixture.server.script_send(fixture.session_number, replacement, C2S).has_value(), "Explicit injection must resume only after Configuration completes.");
+        require(fixture.server.script_send(fixture.session_number, replacement, C2S).has_value(),
+            "Explicit injection must resume only after Configuration completes.");
 
         fixture.expect_upstream(framed(replacement, compression));
         fixture.server.stop();

@@ -1,21 +1,20 @@
 #include "TestSupport.hpp"
 #include "app/PacketLogging.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <iostream>
 #include <sstream>
-
 #include <stdexcept>
 #include <string>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
-using m1tmc::PacketDirection;
 using m1tmc::PacketContext;
+using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
@@ -26,13 +25,14 @@ using std::string;
 
 void test_login_logs_are_metadata_only() {
     m1tmc::PlayPacketEventSource source;
-    const auto event = source.make_received_event({127, {std::byte{0x41}, std::byte{0x42}, std::byte{0x43}}}, {772, ProtocolState::Login, PacketDirection::ServerToClient});
+    const auto event =
+        source.make_received_event({127, {std::byte{0x41}, std::byte{0x42}, std::byte{0x43}}}, {772, ProtocolState::Login, PacketDirection::ServerToClient});
     std::ostringstream output;
     auto* previous = std::cout.rdbuf(output.rdbuf());
     m1tmc::log_play_packet_event(event, PlayLogMode::All);
     std::cout.rdbuf(previous);
-    require(output.str().find("LOGIN packet") != string::npos && output.str().find("3 bytes") != string::npos
-        && output.str().find("Hex:") == string::npos && output.str().find("41 42 43") == string::npos,
+    require(output.str().find("LOGIN packet") != string::npos && output.str().find("3 bytes") != string::npos && output.str().find("Hex:") == string::npos &&
+            output.str().find("41 42 43") == string::npos,
         "Automatic Login event logs must retain useful metadata without dumping raw authentication-related bytes.");
 }
 

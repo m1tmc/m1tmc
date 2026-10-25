@@ -1,31 +1,31 @@
 #include "TestSupport.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketJsonEditor.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <bit>
-#include <stdexcept>
 #include <span>
+#include <stdexcept>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::append_big_endian;
 using m1tmc::test::append_nbt_tag;
 using m1tmc::test::append_nbt_text;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+using m1tmc::edit_packet_document;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
 using m1tmc::read_packet_document;
-using m1tmc::edit_packet_document;
 using nlohmann::json;
 using std::byte;
 using std::size_t;
@@ -87,7 +87,8 @@ void test_compound_round_trip() {
     append_big_endian(bytes, 1, 1);
     MinecraftPacket packet{identifier("system_chat"), bytes};
 
-    require(m1tmc::decode_packet_structure(packet, S2C).status == m1tmc::StructuredDecodeStatus::Partial, "Normal inspection must retain its small preview budget.");
+    require(m1tmc::decode_packet_structure(packet, S2C).status == m1tmc::StructuredDecodeStatus::Partial,
+        "Normal inspection must retain its small preview budget.");
 
     const auto paths = m1tmc::packet_document_paths(packet, S2C);
 
@@ -95,7 +96,8 @@ void test_compound_round_trip() {
 
     auto document = read(packet, "content");
 
-    require(document["value"][0]["value"] == string(400, 'x') && document["value"][1]["value"] == 9223372036854775807LL && document["value"][2]["value"].size() == 200,
+    require(document["value"][0]["value"] == string(400, 'x') && document["value"][1]["value"] == 9223372036854775807LL &&
+            document["value"][2]["value"].size() == 200,
         "Full documents must preserve long strings, exact longs, duplicate names and arrays beyond the preview limit.");
     require(replaced(packet, "content", document).payload == bytes, "An untouched document must preserve original wire bytes.");
 
@@ -133,7 +135,8 @@ void test_nested_item_document() {
     const auto changed = replaced(packet, path, value);
 
     require(read(changed, path) == value, "A resized nested item NBT document must round-trip.");
-    require(std::equal(bytes.begin(), bytes.begin() + 8, changed.payload.begin()) && changed.payload[changed.payload.size() - 2] == byte{2} && changed.payload.back() == byte{0},
+    require(std::equal(bytes.begin(), bytes.begin() + 8, changed.payload.begin()) && changed.payload[changed.payload.size() - 2] == byte{2} &&
+            changed.payload.back() == byte{0},
         "Item counts, removed components and the carried item must remain unchanged.");
     require(packet.payload == bytes && replaced(packet, path, read(packet, path)).payload == bytes,
         "Opening and saving an unchanged item document must preserve every original byte.");
@@ -200,7 +203,8 @@ void test_float_bits() {
     const MinecraftPacket packet{identifier("kick_disconnect"), bytes};
     auto document = read(packet, "reason");
 
-    require(document["value"][0]["value"] == "bits:0x7fc01234" && document["value"][1]["value"] == "bits:0x7ff0000000000000", "Nonfinite floats must expose exact bits.");
+    require(document["value"][0]["value"] == "bits:0x7fc01234" && document["value"][1]["value"] == "bits:0x7ff0000000000000",
+        "Nonfinite floats must expose exact bits.");
 
     document["value"][2]["value"] = 0.0;
     const auto changed = replaced(packet, "reason", document);
@@ -256,23 +260,21 @@ void test_json_and_strings() {
     const auto plain = string_packet(string(10000, 'a'));
     const auto opened = read_packet_document(plain, C2S, "name");
 
-    require(opened && opened->format == m1tmc::PacketDocumentFormat::String && json::parse(opened->text) == string(10000, 'a'), "Plain strings must open fully with JSON quoting.");
-    require(!edit_packet_document(packet, C2S, "name", "{invalid") && !edit_packet_document(plain, C2S, "name", "123"), "Invalid JSON and unquoted string edits must be rejected.");
+    require(opened && opened->format == m1tmc::PacketDocumentFormat::String && json::parse(opened->text) == string(10000, 'a'),
+        "Plain strings must open fully with JSON quoting.");
+    require(!edit_packet_document(packet, C2S, "name", "{invalid") && !edit_packet_document(plain, C2S, "name", "123"),
+        "Invalid JSON and unquoted string edits must be rejected.");
 }
 
 void test_rejections() {
     const MinecraftPacket packet{identifier("kick_disconnect"), {byte{10}, byte{0}}};
-    for (const auto& value : {R"({"type":"unknown","value":0})",
-             R"({"type":"byte","value":128})",
-             R"({"type":"long","value":9223372036854775808})",
-             R"({"type":"end","value":1})",
-             R"({"type":"string","value":1})",
-             R"({"type":"list","element":"int","value":[{"type":"string","value":"wrong"}]})",
-             R"({"type":"compound","value":[{"type":"int","value":1}]})",
-             R"({"type":"byte_array","value":[1.5]})",
+    for (const auto& value : {R"({"type":"unknown","value":0})", R"({"type":"byte","value":128})", R"({"type":"long","value":9223372036854775808})",
+             R"({"type":"end","value":1})", R"({"type":"string","value":1})", R"({"type":"list","element":"int","value":[{"type":"string","value":"wrong"}]})",
+             R"({"type":"compound","value":[{"type":"int","value":1}]})", R"({"type":"byte_array","value":[1.5]})",
              R"({"type":"compound","value":[],"typo":1})"})
         require(!edit_packet_document(packet, S2C, "reason", value), "Invalid NBT documents must not apply.");
-    require(!read_packet_document(packet, S2C, "missing") && !read_packet_document({32767, {}}, S2C, "reason"), "Unknown layouts and paths must not invent a document.");
+    require(!read_packet_document(packet, S2C, "missing") && !read_packet_document({32767, {}}, S2C, "reason"),
+        "Unknown layouts and paths must not invent a document.");
 
     const auto huge = json{{"type", "string"}, {"value", string(65536, 'x')}};
 
@@ -353,7 +355,7 @@ void test_packet_json_coordinates() {
         "Malformed and oversized packet JSON input must be rejected.");
     require(!m1tmc::edit_packet_json(packet, C2S, string(300, '[') + "0" + string(300, ']')), "Packet JSON parsing must enforce its nesting limit.");
     require(!m1tmc::read_packet_json({32767, {}}, C2S) && !m1tmc::read_packet_json({packet.identifier, {byte{0}}}, C2S) &&
-                !m1tmc::read_packet_json(packet, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}),
+            !m1tmc::read_packet_json(packet, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ClientToServer}),
         "Unknown, malformed and unsupported packet layouts must remain unavailable for JSON editing.");
 }
 
@@ -366,7 +368,8 @@ void test_packet_json_flags_and_numbers() {
     const MinecraftPacket position{identifier("position", PacketDirection::ClientToServer), bytes};
     auto value = packet_json(position);
 
-    require(value["flags"] == json{{"onGround", false}, {"hasHorizontalCollision", true}}, "Known flags must be readable booleans without a conflicting raw field.");
+    require(value["flags"] == json{{"onGround", false}, {"hasHorizontalCollision", true}},
+        "Known flags must be readable booleans without a conflicting raw field.");
 
     value["x"] = 0.1;
     value["flags"]["onGround"] = true;
@@ -387,7 +390,8 @@ void test_packet_json_flags_and_numbers() {
     const MinecraftPacket look{identifier("look", PacketDirection::ClientToServer), bytes};
     value = packet_json(look);
 
-    require(value["yaw"].is_string() && m1tmc::edit_packet_json(look, C2S, value.dump()) == bytes, "Non-finite floats must keep their exact original bits when unchanged.");
+    require(value["yaw"].is_string() && m1tmc::edit_packet_json(look, C2S, value.dump()) == bytes,
+        "Non-finite floats must keep their exact original bits when unchanged.");
 
     value["pitch"] = 0.1;
     const auto rounded = m1tmc::edit_packet_json(look, C2S, value.dump());
@@ -411,11 +415,13 @@ void test_packet_json_flags_and_numbers() {
 
     const MinecraftPacket noncanonical{identifier("close_window", PacketDirection::ClientToServer), {byte{0x81}, byte{0}}};
 
-    require(m1tmc::edit_packet_json(noncanonical, C2S, packet_json(noncanonical).dump()) == noncanonical.payload, "Untouched noncanonical VarInts must pass byte-for-byte.");
+    require(m1tmc::edit_packet_json(noncanonical, C2S, packet_json(noncanonical).dump()) == noncanonical.payload,
+        "Untouched noncanonical VarInts must pass byte-for-byte.");
 
     const MinecraftPacket empty{identifier("tick_end", PacketDirection::ClientToServer), {}};
 
-    require(packet_json(empty) == json::object() && m1tmc::edit_packet_json(empty, C2S, "{}") == empty.payload, "Empty known packets must open as empty JSON objects.");
+    require(packet_json(empty) == json::object() && m1tmc::edit_packet_json(empty, C2S, "{}") == empty.payload,
+        "Empty known packets must open as empty JSON objects.");
 }
 
 void test_packet_json_arrays() {
@@ -434,7 +440,8 @@ void test_packet_json_arrays() {
     expected[3] = expected[8] = byte{17};
     expected[13] = byte{3};
 
-    require(edited && *edited == expected && packet_json({packet.identifier, *edited}) == value, "Nested array and option scalar edits must rewrite only their encoded bytes.");
+    require(edited && *edited == expected && packet_json({packet.identifier, *edited}) == value,
+        "Nested array and option scalar edits must rewrite only their encoded bytes.");
 
     value["changedSlots"].push_back(value["changedSlots"][0]);
 
@@ -454,12 +461,7 @@ void test_packet_json_arrays() {
 void test_adjacent_string_edits_preserve_original_bytes() {
     vector<byte> bytes(8, byte{0});
     bytes.push_back(byte{1});
-    bytes.insert(bytes.end(), {
-        byte{0x81}, byte{0}, byte{'a'},
-        byte{0x81}, byte{0}, byte{'b'},
-        byte{0x80}, byte{0},
-        byte{3}, byte{'e'}, byte{'n'}, byte{'d'}
-    });
+    bytes.insert(bytes.end(), {byte{0x81}, byte{0}, byte{'a'}, byte{0x81}, byte{0}, byte{'b'}, byte{0x80}, byte{0}, byte{3}, byte{'e'}, byte{'n'}, byte{'d'}});
     const MinecraftPacket packet{identifier("update_sign", PacketDirection::ClientToServer), bytes};
     auto value = packet_json(packet);
     value["text1"] = string(128, 'x');
@@ -473,7 +475,8 @@ void test_adjacent_string_edits_preserve_original_bytes() {
     const auto edited = m1tmc::edit_packet_json(packet, C2S, value.dump());
 
     require(edited && *edited == expected, "Resized adjacent strings must preserve untouched noncanonical prefixes and the packet header.");
-    require(packet_json({packet.identifier, *edited}) == value && packet.payload == bytes, "Unicode and NUL string edits must round-trip without changing the original packet.");
+    require(packet_json({packet.identifier, *edited}) == value && packet.payload == bytes,
+        "Unicode and NUL string edits must round-trip without changing the original packet.");
 }
 
 }

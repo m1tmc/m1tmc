@@ -4,14 +4,15 @@
 #include "protocol/PacketContext.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
-#include <cstddef>
-#include <array>
 #include <nlohmann/json.hpp>
+
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <optional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>

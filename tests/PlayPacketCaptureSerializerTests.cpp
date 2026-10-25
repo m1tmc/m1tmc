@@ -1,18 +1,18 @@
 #include "TestSupport.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
 #include <stdexcept>
 #include <string>
-#include <vector>
 #include <utility>
+#include <vector>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -25,10 +25,10 @@ using m1tmc::ProtocolState;
 using m1tmc::serialize_play_packet_event_json;
 using nlohmann::json;
 using std::byte;
-using std::size_t;
 using std::move;
-using std::vector;
+using std::size_t;
 using std::string;
+using std::vector;
 
 constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
@@ -47,7 +47,8 @@ void test_pass_capture_and_context() {
         "Capture must preserve interpretation context.");
     require(record["original"]["id"] == 0x7FFF && record["original"]["name"].is_null(), "Unknown packet must retain its ID without a fabricated name.");
     require(record["original"]["payload_hex"] == "007f80ff" && record["original"]["payload_size"] == 4, "All binary bytes must be preserved in hexadecimal.");
-    require(record["original"]["decoded"].is_null() && record["result"] == json{{"ref", "original"}}, "Opaque Pass must reference the original representation.");
+    require(
+        record["original"]["decoded"].is_null() && record["result"] == json{{"ref", "original"}}, "Opaque Pass must reference the original representation.");
     require(record["transform"]["action"] == "pass" && record["transform"]["rules"].empty(), "Pass must have no transformation provenance.");
 }
 
@@ -95,8 +96,10 @@ void test_compact_and_metadata_records() {
     auto event = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{5}}}, SERVERBOUND);
     const json metadata = json::parse(serialize_play_packet_event_json(event, CapturePayloadMode::Metadata));
 
-    require(metadata["payload_mode"] == "metadata" && metadata["original"]["payload_size"] == 2, "Metadata capture must retain packet size and declare its mode.");
-    require(!metadata["original"].contains("payload_hex") && !metadata["original"].contains("decoded"), "Metadata capture must omit raw payloads and typed values.");
+    require(
+        metadata["payload_mode"] == "metadata" && metadata["original"]["payload_size"] == 2, "Metadata capture must retain packet size and declare its mode.");
+    require(!metadata["original"].contains("payload_hex") && !metadata["original"].contains("decoded"),
+        "Metadata capture must omit raw payloads and typed values.");
 
     auto large = source.make_event(MinecraftPacket{0x7FFF, vector<byte>(256 * 1024, byte{0xAB})}, CLIENTBOUND);
     const auto full = serialize_play_packet_event_json(large);
@@ -127,14 +130,16 @@ int main() {
     const json record = json::parse(serialize_play_packet_event_json(injected));
 
     require(record["event"] == "play_packet_injected" && record["replay_of"] == 42 && record["draft_id"] == 7 && record["original"]["payload_hex"] == "0300" &&
-                record["result"]["ref"] == "original",
+            record["result"]["ref"] == "original",
         "Injected packets must be distinguishable from received traffic.");
 
     const auto written = source.make_delivery_event(injected.sequence, CLIENTBOUND, injected.original.identifier, true, "");
     const json written_record = json::parse(serialize_play_packet_event_json(written));
 
-    require(written.sequence > injected.sequence && written.session_id == injected.session_id, "Delivery must have its own event sequence in the same session.");
-    require(written_record["event"] == "play_packet_delivery" && written_record["delivery_status"] == "written" && written_record["send_sequence"] == injected.sequence,
+    require(
+        written.sequence > injected.sequence && written.session_id == injected.session_id, "Delivery must have its own event sequence in the same session.");
+    require(written_record["event"] == "play_packet_delivery" && written_record["delivery_status"] == "written" &&
+            written_record["send_sequence"] == injected.sequence,
         "Successful writes must correlate with the original queued event.");
     require(!written_record.contains("original") && !written_record.contains("result") && written_record["error"].is_null(),
         "Delivery metadata must not duplicate packet payloads or claim another packet was sent.");
@@ -149,29 +154,33 @@ int main() {
 
     require(held_record["event"] == "play_packet_interception" && held_record["held_sequence"] == 42 && held_record["action"] == "held",
         "Interception must correlate a separate decision event with the held packet.");
-    require(held_record["buffered_frames"] == 1 && held_record["buffered_bytes"] == 4 && held_record["packet_id"] == 52 && held_record["direction"] == "client_to_server",
+    require(held_record["buffered_frames"] == 1 && held_record["buffered_bytes"] == 4 && held_record["packet_id"] == 52 &&
+            held_record["direction"] == "client_to_server",
         "Interception capture must describe its selector and queue.");
     require(!held_record.contains("original") && !held_record.contains("result") && !held_record.contains("delivery_status"),
         "A hold decision must not claim packet delivery or duplicate payloads.");
 
     const auto released = source.make_interception_event(SERVERBOUND, 52, 42, "timeout_forward", 3, 24);
 
-    require(released.sequence > held.sequence && released.session_id == held.session_id, "Interception decisions must retain session identity and distinct event sequences.");
+    require(released.sequence > held.sequence && released.session_id == held.session_id,
+        "Interception decisions must retain session identity and distinct event sequences.");
 
     auto edited_forward = source.make_interception_event(SERVERBOUND, 52, 42, "forward_edited", 2, 10);
     edited_forward.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
     const json edited_full = json::parse(serialize_play_packet_event_json(edited_forward));
     const json edited_metadata = json::parse(serialize_play_packet_event_json(edited_forward, CapturePayloadMode::Metadata));
 
-    require(edited_full["action"] == "forward_edited" && edited_full["replacement"]["payload_hex"] == "0008", "Capture must preserve the explicitly forwarded edited payload.");
-    require(edited_metadata["replacement"]["payload_size"] == 2 && !edited_metadata["replacement"].contains("payload_hex"), "Metadata capture must still omit edited bytes.");
+    require(edited_full["action"] == "forward_edited" && edited_full["replacement"]["payload_hex"] == "0008",
+        "Capture must preserve the explicitly forwarded edited payload.");
+    require(edited_metadata["replacement"]["payload_size"] == 2 && !edited_metadata["replacement"].contains("payload_hex"),
+        "Metadata capture must still omit edited bytes.");
     require(!edited_full.contains("delivery_status"), "Forwarding decisions must not claim delivery or Minecraft acceptance.");
 
     const auto release_written = source.make_delivery_event(edited_forward.sequence, SERVERBOUND, 52, true, "", 42);
     const json release_record = json::parse(serialize_play_packet_event_json(release_written));
 
     require(release_record["event"] == "play_packet_interception_delivery" && release_record["release_sequence"] == edited_forward.sequence &&
-                release_record["held_sequence"] == 42 && release_record["delivery_status"] == "written",
+            release_record["held_sequence"] == 42 && release_record["delivery_status"] == "written",
         "Interception receipt must correlate the write with both the release and held packet.");
     require(!release_record.contains("send_sequence") && !release_record.contains("original") && !release_record.contains("replacement"),
         "Release receipt must not masquerade as an injection or duplicate payloads.");

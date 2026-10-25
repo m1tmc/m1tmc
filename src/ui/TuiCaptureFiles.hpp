@@ -1,8 +1,8 @@
 #pragma once
 
 #include "capture/CaptureInspection.hpp"
-#include "ui/TuiTextInput.hpp"
 #include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <future>
 #include <memory>

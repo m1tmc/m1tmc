@@ -1,16 +1,16 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/TuiInterception.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "control/PacketInterception.hpp"
 #include "control/PacketHex.hpp"
+#include "control/PacketInterception.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "ui/TuiInterception.hpp"
 
 #include <map>
 #include <stdexcept>
 #include <string_view>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -93,16 +93,17 @@ struct Fixture {
             return result ? "Armed" : result.error();
         }
         if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
-            const auto result = command.action == InterceptionAction::Edit        ? queue.edit(command.sequence, command.payload)
-                                : command.action == InterceptionAction::EditField ? queue.edit_field(command.sequence, command.expression)
-                                                                                  : queue.reset(command.sequence);
+            const auto result = command.action == InterceptionAction::Edit ? queue.edit(command.sequence, command.payload)
+                : command.action == InterceptionAction::EditField          ? queue.edit_field(command.sequence, command.expression)
+                                                                           : queue.reset(command.sequence);
             return result ? "Edit saved locally" : result.error();
         }
         if (command.action == InterceptionAction::Disable) {
             output = queue.disable();
             return "Disabled";
         }
-        const auto released = command.action == InterceptionAction::Forward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
+        const auto released =
+            command.action == InterceptionAction::Forward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
         if (!released) {
             return released.error();
         }
@@ -111,10 +112,7 @@ struct Fixture {
     }
 
     InterceptionWorkspaceAccess access() {
-        return {[this](auto number) { return snapshot(number); },
-            [this](auto number, const auto& request) {
-                return command(number, request);
-            }};
+        return {[this](auto number) { return snapshot(number); }, [this](auto number, const auto& request) { return command(number, request); }};
     }
 
     void hold(uint64_t sequence) {
@@ -135,7 +133,8 @@ void test_arm_and_inspect() {
 
     view.key('a');
 
-    require(view.input_active() && contains(render_test_page(view.render(24, 120), 120, 24), "c2s 0x34 30000"), "Selected packet must prefill a reviewable rule.");
+    require(
+        view.input_active() && contains(render_test_page(view.render(24, 120), 120, 24), "c2s 0x34 30000"), "Selected packet must prefill a reviewable rule.");
 
     view.key(27);
 
@@ -152,7 +151,8 @@ void test_arm_and_inspect() {
     view.refresh(2);
     const auto screen = render_test_page(view.render(24, 120), 120, 24);
 
-    require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId: 7"), "Panel must show the held outgoing packet and decoded fields.");
+    require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId: 7"),
+        "Panel must show the held outgoing packet and decoded fields.");
     require(contains(screen, "1/4096 frames") && contains(screen, "30000 ms"), "Panel must expose real limits and deadline.");
 
     auto inspected = view.inspection_packet();
@@ -178,7 +178,8 @@ void test_confirmations() {
         view.key(key);
 
         require(view.input_active() && fixture.commands.empty(), "Release must require explicit confirmation.");
-        require(contains(render_test_page(view.render(24, 160), 160, 24), "packet sequence 42"), "Confirmation must identify the reviewed packet without exposing an internal session number.");
+        require(contains(render_test_page(view.render(24, 160), 160, 24), "packet sequence 42"),
+            "Confirmation must identify the reviewed packet without exposing an internal session number.");
 
         view.key(27);
 
@@ -302,7 +303,8 @@ void test_held_editing() {
 
     view.key('c');
 
-    require(contains(render_test_page(view.render(40, 120), 120, 40), "Original held packet:") && contains(render_test_page(view.render(40, 120), 120, 40), "Working copy:"),
+    require(contains(render_test_page(view.render(40, 120), 120, 40), "Original held packet:") &&
+            contains(render_test_page(view.render(40, 120), 120, 40), "Working copy:"),
         "Compare must show original and edited values.");
 
     view.key('r');

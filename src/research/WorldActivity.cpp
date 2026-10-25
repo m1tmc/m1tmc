@@ -1,6 +1,7 @@
 #include "research/WorldActivity.hpp"
-#include "research/WorldTarget.hpp"
+
 #include "protocol/play/PlayPacketName.hpp"
+#include "research/WorldTarget.hpp"
 
 #include <algorithm>
 
@@ -18,19 +19,19 @@ uint64_t WorldActivityEntry::source_sequence() const {
 }
 
 bool WorldActivityEntry::is_source_packet(const PlayPacketEvent& packet) const {
-    return !session.empty() && source_sequence() && protocol_generation && origin == PlayPacketOrigin::Received
-        && packet.session_id == session && packet.protocol_generation == protocol_generation && packet.sequence == source_sequence()
-        && packet.original.context.protocol_version == protocol && packet.original.context.state == ProtocolState::Play
-        && packet.original.context.direction == direction && packet.original.identifier == packet_id && packet.origin == origin
-        && !packet.injected && !packet.delivery && !packet.interception && !packet.replay_of && !packet.draft_id;
+    return !session.empty() && source_sequence() && protocol_generation && origin == PlayPacketOrigin::Received && packet.session_id == session &&
+        packet.protocol_generation == protocol_generation && packet.sequence == source_sequence() && packet.original.context.protocol_version == protocol &&
+        packet.original.context.state == ProtocolState::Play && packet.original.context.direction == direction && packet.original.identifier == packet_id &&
+        packet.origin == origin && !packet.injected && !packet.delivery && !packet.interception && !packet.replay_of && !packet.draft_id;
 }
 
-WorldActivity::WorldActivity(WorldActivityLimits configured) : limits(configured) {}
+WorldActivity::WorldActivity(WorldActivityLimits configured) : limits(configured) {
+}
 
 std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
     lock_guard lock(mutex);
-    if (!binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation
-        || binding.protocol < 769 || binding.protocol > 772 || binding.dimension.empty() || !binding.world_sequence || !limits.sessions || !limits.discrete) {
+    if (!binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation || binding.protocol < 769 ||
+        binding.protocol > 772 || binding.dimension.empty() || !binding.world_sequence || !limits.sessions || !limits.discrete) {
         return std::unexpected("Picking requires a current observed world on protocol 769–772 and a fresh request");
     }
     pick = {move(binding), WorldPickPhase::Waiting, {}, "Waiting for a block interaction, dig start or entity interaction in Minecraft"};
@@ -62,9 +63,10 @@ WorldPickSnapshot WorldActivity::pick_snapshot() const {
 }
 
 void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
-    if (pick.phase == WorldPickPhase::Observed && pick.target && pick.target->entity && entry.session == pick.target->session
-        && entry.entity == pick.target->entity && entry.lifetime == pick.target->lifetime
-        && (entry.kind == "remove" || entry.kind == "superseded" || entry.kind == "world_reset" || entry.kind == "tracking_gap" || entry.kind == "tracking_evicted")) {
+    if (pick.phase == WorldPickPhase::Observed && pick.target && pick.target->entity && entry.session == pick.target->session &&
+        entry.entity == pick.target->entity && entry.lifetime == pick.target->lifetime &&
+        (entry.kind == "remove" || entry.kind == "superseded" || entry.kind == "world_reset" || entry.kind == "tracking_gap" ||
+            entry.kind == "tracking_evicted")) {
         pick.phase = WorldPickPhase::Cancelled;
         pick.target.reset();
         pick.message = "Pick cancelled: the observed entity lifetime ended or lost tracking continuity";
@@ -73,13 +75,13 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
     if (pick.phase != WorldPickPhase::Waiting || entry.session != pick.binding.session) {
         return;
     }
-    if (entry.protocol_generation != pick.binding.protocol_generation || entry.protocol != pick.binding.protocol
-        || entry.world_sequence != pick.binding.world_sequence || entry.dimension != pick.binding.dimension) {
+    if (entry.protocol_generation != pick.binding.protocol_generation || entry.protocol != pick.binding.protocol ||
+        entry.world_sequence != pick.binding.world_sequence || entry.dimension != pick.binding.dimension) {
         cancel_pick_locked("Pick cancelled: connection protocol or world changed");
         return;
     }
-    if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer
-        || (entry.kind != "interaction_attempt" && entry.kind != "dig_start" && entry.kind != "entity_interaction")) {
+    if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer ||
+        (entry.kind != "interaction_attempt" && entry.kind != "dig_start" && entry.kind != "entity_interaction")) {
         return;
     }
     if (pick.binding.region) {
@@ -111,7 +113,8 @@ std::expected<void, string> WorldActivity::capture_corner(WorldPickCorner corner
         const auto elapsed = corner.interaction->elapsed_us - previous;
         last_region_attempt = std::max(previous, corner.interaction->elapsed_us);
         if (elapsed < 250000) {
-            pick.message = "Select second corner: same-block attempts less than 250 ms apart are ignored. Pause briefly or use Look target for an identical corner.";
+            pick.message =
+                "Select second corner: same-block attempts less than 250 ms apart are ignored. Pause briefly or use Look target for an identical corner.";
             return std::unexpected(pick.message);
         }
     }
@@ -121,11 +124,13 @@ std::expected<void, string> WorldActivity::capture_corner(WorldPickCorner corner
     pick.corners[index] = move(corner);
     pick.binding.after_sequence = std::max(pick.binding.after_sequence, after_sequence);
     pick.phase = index == 0 ? WorldPickPhase::Waiting : WorldPickPhase::Observed;
-    pick.message = index == 0 ? "Select second corner: interact with a block, start digging or use Look target" : "Both block corners captured; client attempts and ray geometry do not confirm server acceptance";
+    pick.message = index == 0 ? "Select second corner: interact with a block, start digging or use Look target"
+                              : "Both block corners captured; client attempts and ray geometry do not confirm server acceptance";
     return {};
 }
 
-std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, uint64_t after_sequence) {
+std::expected<void, string> WorldActivity::capture_look_corner(
+    uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, uint64_t after_sequence) {
     lock_guard lock(mutex);
     if (!request || request != pick.binding.request || !pick.binding.region || pick.phase != WorldPickPhase::Waiting) {
         return std::unexpected("Region capture is no longer waiting on this request");
@@ -136,8 +141,8 @@ std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request,
     }
     const auto& source = result.source;
     const auto& binding = pick.binding;
-    if (!source || source->session != binding.session || source->protocol != binding.protocol || source->protocol_generation != binding.protocol_generation
-        || source->dimension_sequence != binding.world_sequence || source->world_name != binding.dimension || source->loss_epoch != binding.loss_epoch) {
+    if (!source || source->session != binding.session || source->protocol != binding.protocol || source->protocol_generation != binding.protocol_generation ||
+        source->dimension_sequence != binding.world_sequence || source->world_name != binding.dimension || source->loss_epoch != binding.loss_epoch) {
         pick.message = "Look target belongs to a different connection or world; captured corners retained";
         return std::unexpected(pick.message);
     }
@@ -162,9 +167,8 @@ void WorldActivity::append(WorldActivityEntry entry) {
         return;
     }
     if (!states.contains(entry.session) && states.size() >= limits.sessions) {
-        const auto oldest = std::min_element(states.begin(), states.end(), [](const auto& left, const auto& right) {
-            return left.second.touched < right.second.touched;
-        });
+        const auto oldest =
+            std::min_element(states.begin(), states.end(), [](const auto& left, const auto& right) { return left.second.touched < right.second.touched; });
         states.erase(oldest);
         ++evicted_sessions;
     }
@@ -183,9 +187,9 @@ void WorldActivity::append(WorldActivityEntry entry) {
     const bool movement = entry.movement();
     if (movement && !state.entries.empty()) {
         auto& previous = state.entries.back();
-        if (previous.movement() && previous.entity == entry.entity && previous.lifetime == entry.lifetime && previous.world == entry.world
-            && previous.direction == entry.direction && previous.packet_id == entry.packet_id && previous.world_sequence == entry.world_sequence
-            && entry.elapsed_us >= previous.last_elapsed_us && entry.elapsed_us - previous.elapsed_us < 1000000) {
+        if (previous.movement() && previous.entity == entry.entity && previous.lifetime == entry.lifetime && previous.world == entry.world &&
+            previous.direction == entry.direction && previous.packet_id == entry.packet_id && previous.world_sequence == entry.world_sequence &&
+            entry.elapsed_us >= previous.last_elapsed_us && entry.elapsed_us - previous.elapsed_us < 1000000) {
             previous.last_sequence = entry.sequence;
             previous.last_elapsed_us = entry.elapsed_us;
             previous.last_timestamp_unix_us = entry.timestamp_unix_us;
@@ -212,9 +216,8 @@ void WorldActivity::append(WorldActivityEntry entry) {
     }
     const auto count = movement ? state.movements : state.entries.size() - state.movements;
     if (count >= (movement ? limits.movement : limits.discrete)) {
-        const auto oldest = std::find_if(state.entries.begin(), state.entries.end(), [movement](const auto& retained) {
-            return retained.movement() == movement;
-        });
+        const auto oldest =
+            std::find_if(state.entries.begin(), state.entries.end(), [movement](const auto& retained) { return retained.movement() == movement; });
         state.entries.erase(oldest);
         state.movements -= movement;
         ++state.counters.evicted;
@@ -231,15 +234,14 @@ void WorldActivity::append(WorldActivityEntry entry) {
 void WorldActivity::record(const PlayPacketEvent& event) {
     {
         lock_guard lock(mutex);
-        if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session_id == pick.binding.session
-            && (event.dropped_events_before || event.protocol_generation != pick.binding.protocol_generation
-                || event.original.context.state != ProtocolState::Play
-                || (event.entities && event.entities->world_sequence != pick.binding.world_sequence))) {
+        if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session_id == pick.binding.session &&
+            (event.dropped_events_before || event.protocol_generation != pick.binding.protocol_generation ||
+                event.original.context.state != ProtocolState::Play || (event.entities && event.entities->world_sequence != pick.binding.world_sequence))) {
             cancel_pick_locked("Pick cancelled: observation continuity, protocol or world changed");
         }
     }
-    if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id
-        || event.session_id.empty() || !event.protocol_generation || !event.entities || event.original.context.state != ProtocolState::Play) {
+    if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id ||
+        event.session_id.empty() || !event.protocol_generation || !event.entities || event.original.context.state != ProtocolState::Play) {
         return;
     }
     lock_guard lock(mutex);
@@ -273,9 +275,9 @@ void WorldActivity::record(const PlayPacketEvent& event) {
 void WorldActivity::record(const WorldBlockObservation& event) {
     {
         lock_guard lock(mutex);
-        if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session == pick.binding.session
-            && (event.protocol_generation != pick.binding.protocol_generation || event.dimension_sequence != pick.binding.world_sequence
-                || event.dimension != pick.binding.dimension || event.loss_epoch != pick.binding.loss_epoch)) {
+        if ((pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed) && event.session == pick.binding.session &&
+            (event.protocol_generation != pick.binding.protocol_generation || event.dimension_sequence != pick.binding.world_sequence ||
+                event.dimension != pick.binding.dimension || event.loss_epoch != pick.binding.loss_epoch)) {
             cancel_pick_locked("Pick cancelled: observed world or tracking continuity changed");
         }
     }
@@ -322,8 +324,8 @@ shared_ptr<const WorldActivitySnapshot> WorldActivity::snapshot(const string& se
         return {};
     }
     const auto& state = found->second;
-    if (!state.published || state.published->revision != state.counters.revision || state.published->dispatcher_drops != drops
-        || state.published->dispatcher_failures != failures || state.published->evicted_sessions != evicted_sessions) {
+    if (!state.published || state.published->revision != state.counters.revision || state.published->dispatcher_drops != drops ||
+        state.published->dispatcher_failures != failures || state.published->evicted_sessions != evicted_sessions) {
         auto result = make_shared<WorldActivitySnapshot>(state.counters);
         result->dispatcher_drops = drops;
         result->dispatcher_failures = failures;

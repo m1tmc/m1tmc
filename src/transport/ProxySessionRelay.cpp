@@ -4,8 +4,8 @@
 #include <boost/asio/error.hpp>
 #include <boost/asio/write.hpp>
 
-#include <iostream>
 #include <chrono>
+#include <iostream>
 #include <syncstream>
 #include <utility>
 
@@ -17,7 +17,6 @@ using boost::asio::error::eof;
 using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::byte;
-using std::chrono::steady_clock;
 using std::cout;
 using std::make_shared;
 using std::move;
@@ -29,6 +28,7 @@ using std::size_t;
 using std::span;
 using std::vector;
 using std::weak_ptr;
+using std::chrono::steady_clock;
 
 void ProxySession::read_from_client() {
     if (connection_closed || connection_closing) {
@@ -36,9 +36,8 @@ void ProxySession::read_from_client() {
     }
     const shared_ptr<ProxySession> session = shared_from_this();
 
-    client_socket.async_read_some(buffer(client_receive_buffer), [session](const error_code& error, size_t count) {
-        session->handle_client_read(error, count);
-    });
+    client_socket.async_read_some(
+        buffer(client_receive_buffer), [session](const error_code& error, size_t count) { session->handle_client_read(error, count); });
 }
 
 void ProxySession::read_from_server() {
@@ -47,9 +46,8 @@ void ProxySession::read_from_server() {
     }
     const shared_ptr<ProxySession> session = shared_from_this();
 
-    server_socket.async_read_some(buffer(server_receive_buffer), [session](const error_code& error, size_t count) {
-        session->handle_server_read(error, count);
-    });
+    server_socket.async_read_some(
+        buffer(server_receive_buffer), [session](const error_code& error, size_t count) { session->handle_server_read(error, count); });
 }
 
 void ProxySession::handle_client_read(const error_code& error, size_t received_byte_count) {
@@ -219,15 +217,11 @@ void ProxySession::handle_client_write(const error_code& error, size_t transferr
 }
 
 void ProxySession::forward_to_client(vector<byte> data) {
-    queue_write(PacketDirection::ServerToClient, move(data), [this](const error_code& error, size_t count) {
-        handle_client_write(error, count);
-    });
+    queue_write(PacketDirection::ServerToClient, move(data), [this](const error_code& error, size_t count) { handle_client_write(error, count); });
 }
 
 void ProxySession::forward_to_server(vector<byte> data) {
-    queue_write(PacketDirection::ClientToServer, move(data), [this](const error_code& error, size_t count) {
-        handle_server_write(error, count);
-    });
+    queue_write(PacketDirection::ClientToServer, move(data), [this](const error_code& error, size_t count) { handle_server_write(error, count); });
 }
 
 bool ProxySession::queue_write(PacketDirection direction, vector<byte> data, PacketWriteCompletion completion) {
@@ -266,9 +260,8 @@ void ProxySession::start_write(PacketDirection direction) {
         osyncstream(cout) << "Socket write timed out; closing session.\n";
         session->close_connection();
     });
-    async_write(socket, buffer(write->data), [session, direction, write](const error_code& error, size_t count) {
-        session->handle_write_completion(direction, write, error, count);
-    });
+    async_write(socket, buffer(write->data),
+        [session, direction, write](const error_code& error, size_t count) { session->handle_write_completion(direction, write, error, count); });
 }
 
 void ProxySession::handle_write_completion(PacketDirection direction, const shared_ptr<PendingPacketWrite>& write, const error_code& error, size_t count) {

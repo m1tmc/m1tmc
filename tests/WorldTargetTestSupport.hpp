@@ -82,8 +82,10 @@ inline void load_corridor(pick::Service& service) {
 
 inline void change_block(pick::Service& service, WorldBlockPosition point, int state) {
     std::vector<std::byte> data;
-    world::fixed(data, (static_cast<std::uint64_t>(point[0]) & 0x3ffffff) << 38
-        | (static_cast<std::uint64_t>(point[2]) & 0x3ffffff) << 12 | (static_cast<std::uint64_t>(point[1]) & 4095), 8);
+    world::fixed(data,
+        (static_cast<std::uint64_t>(point[0]) & 0x3ffffff) << 38 | (static_cast<std::uint64_t>(point[2]) & 0x3ffffff) << 12 |
+            (static_cast<std::uint64_t>(point[1]) & 4095),
+        8);
     world::integer(data, state);
     service.send(world::event(service.protocol, "block_change", 0, std::move(data)));
     service.wait_world(service.session->snapshot(2).observation_sequence);

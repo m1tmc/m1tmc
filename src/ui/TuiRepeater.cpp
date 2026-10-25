@@ -1,10 +1,12 @@
 #include "ui/TuiRepeater.hpp"
-#include "ui/TuiLayout.hpp"
-#include "control/PacketInspection.hpp"
-#include "control/PacketHex.hpp"
+
 #include "codec/Hex.hpp"
-#include "protocol/PacketFieldEditor.hpp"
+#include "control/PacketHex.hpp"
+#include "control/PacketInspection.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "ui/TuiLayout.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -47,7 +49,8 @@ expected<vector<byte>, string> parse_draft_hex(string_view text) {
     return decode_hex(text, MAXIMUM_HEX_INPUT_CHARACTERS / 2, true);
 }
 
-TuiRepeater::TuiRepeater(DraftWorkspaceAccess access) : access(move(access)) {}
+TuiRepeater::TuiRepeater(DraftWorkspaceAccess access) : access(move(access)) {
+}
 
 const PacketDraft* TuiRepeater::selected_draft() const {
     if (!selected) {
@@ -152,7 +155,8 @@ void TuiRepeater::create(const PacketHistoryEntry& entry) {
 
 void TuiRepeater::move_selection(int offset) {
     if (input_mode == InputMode::FieldSelection) {
-        selected_field = static_cast<size_t>(clamp(static_cast<long long>(selected_field) + offset, 0LL, fields.fields.empty() ? 0LL : static_cast<long long>(fields.fields.size() - 1)));
+        selected_field = static_cast<size_t>(
+            clamp(static_cast<long long>(selected_field) + offset, 0LL, fields.fields.empty() ? 0LL : static_cast<long long>(fields.fields.size() - 1)));
         return;
     }
     if (workspace.drafts.empty() || input_active()) {
@@ -276,9 +280,10 @@ void TuiRepeater::edit_key(unsigned char value) {
         }
         if (input_mode == InputMode::FieldEdit) {
             const auto* draft = selected_draft();
-            if (!draft || !field_source || draft->id != field_source->id || draft->packet.identifier != field_source->packet.identifier
-                || draft->packet.payload != field_source->packet.payload || draft->context.protocol_version != field_source->context.protocol_version
-                || draft->context.state != field_source->context.state || draft->context.direction != field_source->context.direction || selected_field >= fields.fields.size()) {
+            if (!draft || !field_source || draft->id != field_source->id || draft->packet.identifier != field_source->packet.identifier ||
+                draft->packet.payload != field_source->packet.payload || draft->context.protocol_version != field_source->context.protocol_version ||
+                draft->context.state != field_source->context.state || draft->context.direction != field_source->context.direction ||
+                selected_field >= fields.fields.size()) {
                 message = "Draft changed while choosing a field. Cancel and reopen Edit field.";
                 return;
             }
@@ -388,7 +393,8 @@ void TuiRepeater::key(unsigned char value) {
         case 'E':
             fields = make_packet_field_map(draft->packet, draft->context);
             if (fields.status != StructuredDecodeStatus::Complete || fields.fields.empty()) {
-                message = fields.status == StructuredDecodeStatus::Malformed ? "Payload is incomplete or invalid. Create a valid catalog template or use a complete captured packet."
+                message = fields.status == StructuredDecodeStatus::Malformed
+                    ? "Payload is incomplete or invalid. Create a valid catalog template or use a complete captured packet."
                     : "No complete structured layout is available. Supported raw edits remain in e Edit hex.";
                 break;
             }
@@ -430,8 +436,10 @@ string TuiRepeater::describe_draft(const PacketDraft& draft) const {
     } else {
         detail << " | source packet #" << draft.source_sequence << '\n';
     }
-    detail << "Destination: " << (context.direction == PacketDirection::ClientToServer ? "server" : "client") << " (" << direction << ") | Protocol " << context.protocol_version << '\n';
-    detail << "Payload: " << draft.packet.payload.size() << " bytes | " << (draft.packet.payload == draft.original_payload ? "matches the original" : "locally edited") << '\n';
+    detail << "Destination: " << (context.direction == PacketDirection::ClientToServer ? "server" : "client") << " (" << direction << ") | Protocol "
+           << context.protocol_version << '\n';
+    detail << "Payload: " << draft.packet.payload.size() << " bytes | "
+           << (draft.packet.payload == draft.original_payload ? "matches the original" : "locally edited") << '\n';
     if (comparing) {
         const MinecraftPacket original{draft.packet.identifier, draft.original_payload};
         detail << "Original:\n" << describe_packet(original, context);
@@ -484,7 +492,8 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
             direction = "c2s";
         }
         const string state = item.packet.payload == item.original_payload ? (item.source_sequence == 0 ? "template" : "original") : "edited";
-        page.primary.lines.push_back(to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
+        page.primary.lines.push_back(
+            to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
         tui_highlight_packet(page.primary, index, packet_name(item.packet, item.context));
         if (selected == item.id) {
             page.primary.selected = index;
@@ -504,11 +513,13 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     } else {
         page.primary.lines = {"No drafts in this session."};
         page.primary.selectable = false;
-        page.secondary.lines = {"Create an editable packet snapshot:", "1. Open F1 Packets and select a packet.", "2. Choose n New draft.", "3. Edit here; s then Enter sends once.", "Drafts stay in memory and expire with their session."};
+        page.secondary.lines = {"Create an editable packet snapshot:", "1. Open F1 Packets and select a packet.", "2. Choose n New draft.",
+            "3. Edit here; s then Enter sends once.", "Drafts stay in memory and expire with their session."};
     }
     page.message = message;
     page.shortcuts = {"Edits stay local | Arrows select | { } details | Esc back"};
-    page.actions = {{"E Fields", 'E'}, {"e Hex", 'e'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'}, {"s Send once", 's'}, {"r Reset", 'r'}, {"x Delete", 'x'}, {"M Mutations", 'M'}};
+    page.actions = {{"E Fields", 'E'}, {"e Hex", 'e'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c'},
+        {"s Send once", 's'}, {"r Reset", 'r'}, {"x Delete", 'x'}, {"M Mutations", 'M'}};
     for (auto& action : page.actions) {
         action.enabled = draft != nullptr;
     }

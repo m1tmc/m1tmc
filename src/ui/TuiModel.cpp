@@ -1,4 +1,5 @@
 #include "ui/TuiModel.hpp"
+
 #include "control/PacketInspection.hpp"
 
 #include <algorithm>
@@ -549,12 +550,17 @@ vector<string> TuiModel::connection_status() const {
     vector<string> lines;
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
-        lines.push_back(current->connection_label() + (current->ready ? " | Sending: ready" : current->inspecting ? " | Sending: unavailable" : " | Relay mode"));
+        lines.push_back(current->connection_label() +
+            (current->ready               ? " | Sending: ready"
+                    : current->inspecting ? " | Sending: unavailable"
+                                          : " | Relay mode"));
         if (sessions.size() > 1) {
-            lines.push_back("Connection " + to_string(static_cast<size_t>(current - sessions.data()) + 1) + " of " + to_string(sessions.size()) + " | Tab chooses another connection");
+            lines.push_back("Connection " + to_string(static_cast<size_t>(current - sessions.data()) + 1) + " of " + to_string(sessions.size()) +
+                " | Tab chooses another connection");
         }
     } else {
-        lines.push_back(sessions.empty() ? "No active connection. Join Minecraft through the proxy." : "Choose a connection with Tab before using packet actions.");
+        lines.push_back(
+            sessions.empty() ? "No active connection. Join Minecraft through the proxy." : "Choose a connection with Tab before using packet actions.");
     }
     return lines;
 }
@@ -565,13 +571,15 @@ vector<string> TuiModel::status_lines() const {
     lines.insert(lines.end(), connection.begin(), connection.end());
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
-        lines.push_back("Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode"));
+        lines.push_back(
+            "Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode"));
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
         lines.push_back("Bytes to server: " + to_string(current->client_bytes) + " | bytes to client: " + to_string(current->server_bytes));
     }
     lines.insert(lines.end(), {"", "Packet retention and display"});
     if (packet_list_visible()) {
-        lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) + " evicted, " + to_string(history.skipped) + " skipped.");
+        lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) +
+            " evicted, " + to_string(history.skipped) + " skipped.");
     } else {
         lines.push_back("History counters: open Live or watched traffic to load a packet snapshot.");
     }
@@ -605,29 +613,37 @@ vector<string> TuiModel::packet_details() const {
     if (history.entries.empty()) {
         const auto* current = session ? find_session(*session) : nullptr;
         if (!current) {
-            return sessions.empty() ? vector<string>{"No connection selected.", "Join Minecraft through the proxy to see traffic."} : vector<string>{"Choose a connection with Tab.", "Packet actions use only the chosen connection."};
+            return sessions.empty() ? vector<string>{"No connection selected.", "Join Minecraft through the proxy to see traffic."}
+                                    : vector<string>{"Choose a connection with Tab.", "Packet actions use only the chosen connection."};
         }
         if (bookmarks_only) {
-            return {"No pinned packets match this view.", "b pins a selected packet; B returns to all packets.", "Pins survive history eviction, but expire with their session.", "Ctrl+F reviews filters; a clears them."};
+            return {"No pinned packets match this view.", "b pins a selected packet; B returns to all packets.",
+                "Pins survive history eviction, but expire with their session.", "Ctrl+F reviews filters; a clears them."};
         }
         if (!current->inspecting) {
             return {"This session is relaying traffic without packet inspection.", "Enable inspection in the proxy settings to browse Play packets."};
         }
         if (current->state != ProtocolState::Play) {
-            return {"Waiting for Play packets.", "Current phase: " + state_name(current->state) + ".", "Packet history appears after login and configuration finish."};
+            return {"Waiting for Play packets.", "Current phase: " + state_name(current->state) + ".",
+                "Packet history appears after login and configuration finish."};
         }
         if (watch_traffic) {
-            return {"No retained packets match this watched type.", "Wait for matching traffic, or press Esc to choose another type.", "Watching does not recover evicted or skipped packets. Space resumes a paused view."};
+            return {"No retained packets match this watched type.", "Wait for matching traffic, or press Esc to choose another type.",
+                "Watching does not recover evicted or skipped packets. Space resumes a paused view."};
         }
         if (!filter_summary().empty()) {
-            return {"No packets match these display filters.", "Ctrl+F reviews the filters; a clears all filters.", "Filtering this view does not change traffic or file capture."};
+            return {"No packets match these display filters.", "Ctrl+F reviews the filters; a clears all filters.",
+                "Filtering this view does not change traffic or file capture."};
         }
-        return {paused ? "The view is paused with no retained packets." : "No Play packets retained yet.", "Space resumes the view; traffic continues while the view is paused.", "F8 shows history retention and file capture status."};
+        return {paused ? "The view is paused with no retained packets." : "No Play packets retained yet.",
+            "Space resumes the view; traffic continues while the view is paused.", "F8 shows history retention and file capture status."};
     }
     const auto& entry = history.entries[selected];
     vector<string> detail;
-    detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
-    detail.push_back(to_string(entry.packet.payload.size()) + " bytes | " + (entry.injected ? "Injected packet" : "Received traffic") + " | to " + (entry.context.direction == PacketDirection::ClientToServer ? "server" : "client"));
+    detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " +
+        identifier_text(entry.packet.identifier));
+    detail.push_back(to_string(entry.packet.payload.size()) + " bytes | " + (entry.injected ? "Injected packet" : "Received traffic") + " | to " +
+        (entry.context.direction == PacketDirection::ClientToServer ? "server" : "client"));
     const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), 4096);
     detail.insert(detail.end(), fields.begin(), fields.end());
     return detail;
@@ -701,7 +717,8 @@ string TuiModel::type_description(const PacketHistoryExclusion& type) const {
 }
 
 vector<TuiAction> TuiModel::packet_sections() const {
-    return {{"1 Live", '1', true, packet_view == TuiPacketView::Live}, {"2 Hidden", '2', true, packet_view == TuiPacketView::Hidden}, {"3 Watchlist", '3', true, packet_view == TuiPacketView::Watchlist}, {"4 Catalog", '4', true, packet_view == TuiPacketView::Catalog}};
+    return {{"1 Live", '1', true, packet_view == TuiPacketView::Live}, {"2 Hidden", '2', true, packet_view == TuiPacketView::Hidden},
+        {"3 Watchlist", '3', true, packet_view == TuiPacketView::Watchlist}, {"4 Catalog", '4', true, packet_view == TuiPacketView::Catalog}};
 }
 
 TuiPage TuiModel::render_packet_types(size_t rows) const {
@@ -723,7 +740,8 @@ TuiPage TuiModel::render_packet_types(size_t rows) const {
         page.primary.lines.push_back(string(index == selected_type ? "> " : "  ") + type_description(types[index]));
         const auto current = session ? find_session(*session) : nullptr;
         if (types[index].direction && current && current->protocol) {
-            tui_highlight_packet(page.primary, index, packet_name({types[index].identifier, {}}, {*current->protocol, ProtocolState::Play, *types[index].direction}));
+            tui_highlight_packet(
+                page.primary, index, packet_name({types[index].identifier, {}}, {*current->protocol, ProtocolState::Play, *types[index].direction}));
         }
     }
     if (types.empty()) {
@@ -734,16 +752,22 @@ TuiPage TuiModel::render_packet_types(size_t rows) const {
     if (selected_type < types.size()) {
         detail = type_description(types[selected_type]) + "\n\n";
     }
-    detail += hidden ? "These types are excluded from Live only. This is a rule list, not a stream of hidden packets.\n\nr restores the selected type; c restores all. Other Live filters still apply.\nHidden types remain available in Watchlist and pinned packets."
+    detail += hidden
+        ? "These types are excluded from Live only. This is a rule list, not a stream of hidden packets.\n\nr restores the selected type; c restores all. Other Live filters still apply.\nHidden types remain available in Watchlist and pinned packets."
         : "Select a type and press Enter to follow its retained traffic. Hidden types and Live filters do not restrict watched traffic.\n\nFrom Live, w adds the selected packet type. W edits the type list directly.\nr removes the selected type; c clears the watchlist.\nWatching uses the existing bounded history, not a separate capture buffer.";
-    detail += "\n\nx edits hidden types; W edits watched types. IDs can be qualified as c2s:0x34 or s2c:0x26; bare IDs match both directions.\n\nRules use Play packet IDs for the selected session's protocol. Names are unknown without a known protocol.\nNo forwarding, interception or file capture settings are changed.";
+    detail +=
+        "\n\nx edits hidden types; W edits watched types. IDs can be qualified as c2s:0x34 or s2c:0x26; bare IDs match both directions.\n\nRules use Play packet IDs for the selected session's protocol. Names are unknown without a known protocol.\nNo forwarding, interception or file capture settings are changed.";
     page.secondary.lines = wrap_terminal_lines(detail, 4096);
     page.secondary.offset = detail_offset;
     page.stacked = true;
     page.message = message;
     page.shortcuts = {"c2s: client to server | s2c: server to client | Tab changes connection"};
-    page.actions = hidden ? vector<TuiAction>{{"r Show selected", 'r', !types.empty()}, {"c Show all", 'c', !types.empty()}, {"x Edit hidden", 'x'}}
-        : vector<TuiAction>{{"Enter Open traffic", '\r', !types.empty()}, {"r Remove type", 'r', !types.empty()}, {"c Clear watchlist", 'c', !types.empty()}, {"W Edit watchlist", 'W'}};
+    if (hidden) {
+        page.actions = {{"r Show selected", 'r', !types.empty()}, {"c Show all", 'c', !types.empty()}, {"x Edit hidden", 'x'}};
+    } else {
+        page.actions = {{"Enter Open traffic", '\r', !types.empty()}, {"r Remove type", 'r', !types.empty()}, {"c Clear watchlist", 'c', !types.empty()},
+            {"W Edit watchlist", 'W'}};
+    }
     page.primary_rows = min({std::max(size_t{1}, types.size()), size_t{6}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }
@@ -755,7 +779,9 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     TuiPage page;
     page.resizable = true;
     page.sections = packet_sections();
-    page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots" : paused ? "Packets | View paused; traffic continues" : "Packets | Following live traffic";
+    page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots"
+        : paused                ? "Packets | View paused; traffic continues"
+                                : "Packets | Following live traffic";
     if (!session) {
         page.title = sessions.empty() ? "Packets | Waiting for a connection" : "Packets | Choose a connection";
     }
@@ -770,7 +796,8 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     } else if (!summary.empty()) {
         page.status.push_back("Filters: " + summary);
     }
-    page.primary.title = string(bookmarks_only ? "Pinned packets" : "Latest packets") + " | " + to_string(history.entries.size()) + " shown / " + to_string(history.retained) + " retained";
+    page.primary.title = string(bookmarks_only ? "Pinned packets" : "Latest packets") + " | " + to_string(history.entries.size()) + " shown / " +
+        to_string(history.retained) + " retained";
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
@@ -797,7 +824,8 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.secondary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {bookmarks_only ? "Pins expire on disconnect | Arrows select | { } details" : "Arrows select | { } scroll details | Esc back"};
-    page.actions = {{paused ? "Space Follow live" : "Space Pause", ' '}, {"n New draft", 'n'}, {"u Bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS}, {"b Pin", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned", 'B'}};
+    page.actions = {{paused ? "Space Follow live" : "Space Pause", ' '}, {"n New draft", 'n'}, {"u Bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS},
+        {"b Pin", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned", 'B'}};
     if (bookmarks_only) {
         page.actions.erase(page.actions.begin());
     }
@@ -824,7 +852,8 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     }
     if (filters_visible) {
         page.shortcuts.front() = "Filters combine; only this list changes. Traffic and file capture continue.";
-        page.actions = {{"/ Name", '/'}, {"f Packet ID", 'f'}, {"d Direction", 'd'}, {"o Source", 'o'}, {"z Size range", 'z'}, {"x Hidden types", 'x'}, {"h Hide selected type", 'h', !history.entries.empty()}, {"a Clear filters", 'a'}, {"Ctrl+F Done", TERMINAL_KEY_FILTERS}};
+        page.actions = {{"/ Name", '/'}, {"f Packet ID", 'f'}, {"d Direction", 'd'}, {"o Source", 'o'}, {"z Size range", 'z'}, {"x Hidden types", 'x'},
+            {"h Hide selected type", 'h', !history.entries.empty()}, {"a Clear filters", 'a'}, {"Ctrl+F Done", TERMINAL_KEY_FILTERS}};
     }
     const size_t panel_rows = tui_panel_rows(page, rows);
     page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size()), size_t{8}, std::max(size_t{1}, panel_rows / 2)});

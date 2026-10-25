@@ -1,13 +1,14 @@
 #pragma once
 
-#include "ui/TuiModel.hpp"
-#include "ui/TuiRepeater.hpp"
-#include "ui/TuiInterception.hpp"
-#include "ui/TuiScripts.hpp"
+#include "control/ProxyConnection.hpp"
 #include "ui/TuiEntities.hpp"
 #include "ui/TuiFingerprint.hpp"
+#include "ui/TuiInterception.hpp"
+#include "ui/TuiModel.hpp"
 #include "ui/TuiMutations.hpp"
-#include "control/ProxyConnection.hpp"
+#include "ui/TuiRepeater.hpp"
+#include "ui/TuiScripts.hpp"
+
 #include <boost/asio/io_context.hpp>
 
 #include <memory>

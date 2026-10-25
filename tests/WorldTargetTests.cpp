@@ -4,6 +4,8 @@
 
 namespace {
 
+using m1tmc::target_observed_world;
+using m1tmc::WorldBlockPosition;
 using m1tmc::test::require;
 using m1tmc::test::pick::Service;
 using m1tmc::test::target::air_world;
@@ -12,13 +14,10 @@ using m1tmc::test::target::input;
 using m1tmc::test::target::movement;
 using m1tmc::test::target::pose;
 using m1tmc::test::target::ray;
-using m1tmc::target_observed_world;
-using m1tmc::WorldBlockPosition;
 
 void check_direction() {
     for (const auto& [angles, expected] : std::vector<std::pair<std::array<double, 2>, std::array<double, 3>>>{
-        {{0, 0}, {0, 0, 1}}, {{90, 0}, {-1, 0, 0}}, {{-90, 0}, {1, 0, 0}}, {{180, 0}, {0, 0, -1}},
-        {{0, -90}, {0, 1, 0}}, {{0, 90}, {0, -1, 0}}}) {
+             {{0, 0}, {0, 0, 1}}, {{90, 0}, {-1, 0, 0}}, {{-90, 0}, {1, 0, 0}}, {{180, 0}, {0, 0, -1}}, {{0, -90}, {0, 1, 0}}, {{0, 90}, {0, -1, 0}}}) {
         const auto actual = m1tmc::player_look_direction(angles[0], angles[1]);
         for (int axis = 0; axis < 3; ++axis) {
             require(std::abs(actual[axis] - expected[axis]) < 1e-10, "Minecraft yaw/pitch must map to the correct signed viewing direction.");
@@ -32,28 +31,35 @@ void check_voxels() {
         block(*source, {distance, 1, 0});
         const auto result = target_observed_world(ray(source), std::min(8192, distance + 16));
         if (!result.selectable || result.intersections.empty()) {
-            std::fprintf(stderr, "Distance %d: %s; cells %zu; origin %g,%g,%g\n", distance, result.message.c_str(), result.cells, result.origin[0], result.origin[1], result.origin[2]);
+            std::fprintf(stderr, "Distance %d: %s; cells %zu; origin %g,%g,%g\n", distance, result.message.c_str(), result.cells, result.origin[0],
+                result.origin[1], result.origin[2]);
         }
-        require(result.selectable && result.intersections.front().block == WorldBlockPosition{distance, 1, 0}
-            && std::abs(result.intersections.front().distance - (distance - 0.5)) < 1e-9 && !result.first_unknown,
-            "DDA must find distant blocks across decoded chunk boundaries without interaction-reach limits.");
+        require(result.selectable && !result.intersections.empty(), "A ray through received terrain must produce a selectable distant intersection.");
+        const auto& hit = result.intersections.front();
+        require(hit.block == WorldBlockPosition{distance, 1, 0}, "DDA must preserve the exact distant block coordinates across chunk boundaries.");
+        require(std::abs(hit.distance - (distance - 0.5)) < 1e-9, "DDA distance must be measured from the observed eye origin to the block surface.");
+        require(!result.first_unknown, "A fully received ray must not report missing terrain.");
         require(result.cells <= static_cast<std::size_t>(distance + 2), "Axial ray work must scale with crossed voxels, not world volume.");
     }
     auto negative = air_world(-20, -1, -1);
     block(*negative, {-302, 1, -1});
     const auto result = target_observed_world(ray(negative, {-0.5, 0, -0.5}, 90));
-    require(result.selectable && result.intersections.front().block == WorldBlockPosition{-302, 1, -1}, "Negative coordinates and chunk boundaries must use floor division.");
+    require(result.selectable && result.intersections.front().block == WorldBlockPosition{-302, 1, -1},
+        "Negative coordinates and chunk boundaries must use floor division.");
     block(*negative, {-17, 1, -1});
     require(target_observed_world(ray(negative, {-0.5, 0, -0.5}, 90)).intersections.front().block == WorldBlockPosition{-17, 1, -1},
         "The nearest non-air voxel must stop the ray.");
     auto large = air_world(1874990, 1875000, -1874990);
     block(*large, {29999900, 1, -29999840});
-    require(target_observed_world(ray(large, {29999850.5, 0, -29999839.5})).selectable, "Large world coordinates must retain double-precision voxel positions.");
+    require(
+        target_observed_world(ray(large, {29999850.5, 0, -29999839.5})).selectable, "Large world coordinates must retain double-precision voxel positions.");
     auto vertical = air_world(0, 0);
     block(*vertical, {0, 8, 0});
     block(*vertical, {0, -8, 0});
-    require(target_observed_world(ray(vertical, {0.5, 0, 0.5}, 0, -90)).intersections.front().block == WorldBlockPosition{0, 8, 0}, "Upward rays must cross vertical voxels.");
-    require(target_observed_world(ray(vertical, {0.5, 0, 0.5}, 0, 90)).intersections.front().block == WorldBlockPosition{0, -8, 0}, "Downward rays must cross vertical voxels.");
+    require(target_observed_world(ray(vertical, {0.5, 0, 0.5}, 0, -90)).intersections.front().block == WorldBlockPosition{0, 8, 0},
+        "Upward rays must cross vertical voxels.");
+    require(target_observed_world(ray(vertical, {0.5, 0, 0.5}, 0, 90)).intersections.front().block == WorldBlockPosition{0, -8, 0},
+        "Downward rays must cross vertical voxels.");
     require(target_observed_world(ray(vertical, {0, 0, 0}, 90, -90)).intersections.front().block == WorldBlockPosition{0, 8, 0},
         "Floating-point residues at cardinal angles must not shift a vertical ray into the neighboring negative voxel.");
 }
@@ -67,8 +73,9 @@ void check_coverage_and_entities() {
         source->chunks = std::move(chunks);
     }
     const auto incomplete = target_observed_world(ray(source), 512);
-    require(!incomplete.selectable && incomplete.first_unknown && !incomplete.intersections.empty()
-        && incomplete.intersections.front().block == WorldBlockPosition{301, 1, 0}, "Missing chunks must remain uncertainty even when a farther known candidate exists.");
+    require(!incomplete.selectable && incomplete.first_unknown && !incomplete.intersections.empty() &&
+            incomplete.intersections.front().block == WorldBlockPosition{301, 1, 0},
+        "Missing chunks must remain uncertainty even when a farther known candidate exists.");
     auto known_air = target_observed_world(ray(air_world(0, 2)), 31);
     require(!known_air.selectable && !known_air.first_unknown && known_air.intersections.empty(), "Known air must be distinguished from missing terrain.");
     auto input = ray(air_world(0, 3));
@@ -80,8 +87,9 @@ void check_coverage_and_entities() {
     player.position->x = 10;
     input.observed.entities = {player};
     auto front = target_observed_world(input, 32);
-    require(front.selectable && front.intersections.size() == 2 && front.intersections.front().entity->lifetime == 2
-        && front.intersections.front().geometry.find("Approximate") != std::string::npos, "Entities in front of terrain must use explicit approximate boxes and exact lifetime identity.");
+    require(front.selectable && front.intersections.size() == 2 && front.intersections.front().entity->lifetime == 2 &&
+            front.intersections.front().geometry.find("Approximate") != std::string::npos,
+        "Entities in front of terrain must use explicit approximate boxes and exact lifetime identity.");
     player.position->x = 30;
     input.observed.entities = {player};
     require(target_observed_world(input, 32).intersections.front().block.has_value(), "Entities behind known non-air terrain must not be selected.");
@@ -110,14 +118,16 @@ void check_native(int protocol) {
     const auto expected = m1tmc::test::target::look_down(service);
     const auto observed = input(service);
     const auto result = target_observed_world(observed);
-    require(result.selectable && result.intersections.front().block == expected && result.source->session == service.session->snapshot(2).identity
-        && result.orientation.angles.packet_name == "position_look" && result.orientation.angles.packet_id == m1tmc::test::play_packet_identifier(protocol, m1tmc::PacketDirection::ClientToServer, "position_look"),
+    require(result.selectable && result.intersections.front().block == expected && result.source->session == service.session->snapshot(2).identity &&
+            result.orientation.angles.packet_name == "position_look" &&
+            result.orientation.angles.packet_id == m1tmc::test::play_packet_identifier(protocol, m1tmc::PacketDirection::ClientToServer, "position_look"),
         "Actual framed packet decoding must retain the viewpoint provenance and select a block from the native terrain tracker.");
     require(result.eye_evidence.find("unobserved") != std::string::npos, "An unknown player pose must explicitly approximate the eye origin.");
     const int id = observed.observed.player->id;
     service.send(pose(protocol, id, 5));
     const auto crouch = target_observed_world(input(service));
-    require(crouch.eye_height == 1.27 && crouch.eye_evidence.find("Observed crouching") != std::string::npos, "Typed pose metadata must change the estimated crouching eye origin.");
+    require(crouch.eye_height == 1.27 && crouch.eye_evidence.find("Observed crouching") != std::string::npos,
+        "Typed pose metadata must change the estimated crouching eye origin.");
     service.send(pose(protocol, id, 3));
     require(target_observed_world(input(service)).eye_height == 0.4, "Observed swimming pose must not use standing eye height.");
     service.send(m1tmc::test::target::client(protocol, "player_input", {std::byte{32}}));
@@ -155,16 +165,16 @@ void check_native(int protocol) {
     }
     service.send(movement(protocol, "look", {}, 90, -20));
     const auto rotated = input(service);
-    require(rotated.observed.orientation.yaw == 90 && rotated.observed.orientation.pitch == -20
-        && !m1tmc::world_target_unavailable(result, rotated).empty(), "Look-only rotation must update typed angles and invalidate a pending older ray.");
+    require(rotated.observed.orientation.yaw == 90 && rotated.observed.orientation.pitch == -20 && !m1tmc::world_target_unavailable(result, rotated).empty(),
+        "Look-only rotation must update typed angles and invalidate a pending older ray.");
     service.send(movement(protocol, "flying"));
     require(input(service).observed.orientation.yaw == 90, "Movement heartbeat must preserve unchanged known orientation.");
     const auto stale = target_observed_world(input(service), 1024, {}, std::chrono::steady_clock::now() + std::chrono::seconds(6));
     require(!stale.selectable && stale.message.find("stale") != std::string::npos, "Stale movement continuity must withhold targeting.");
     service.send(m1tmc::test::target::correction(protocol, 24));
     auto correction = input(service);
-    require(correction.observed.orientation.yaw == 120 && correction.observed.orientation.pitch == -5
-        && !target_observed_world(correction).selectable, "Server correction must apply relative angle flags and require fresh confirmed client evidence.");
+    require(correction.observed.orientation.yaw == 120 && correction.observed.orientation.pitch == -5 && !target_observed_world(correction).selectable,
+        "Server correction must apply relative angle flags and require fresh confirmed client evidence.");
     service.send(movement(protocol, "position_look"));
     require(!target_observed_world(input(service)).selectable, "A pre-confirmation client packet must not clear the correction barrier.");
     service.send(m1tmc::test::target::client(protocol, "teleport_confirm", {std::byte{7}}));
@@ -180,8 +190,9 @@ void check_native(int protocol) {
     service.finish();
 }
 
-
 void check_native_distance(int protocol) {
+    require(
+        m1tmc::builtin_block_states() != nullptr, "Block-change fixtures must prepare the shared catalog before testing asynchronous observation delivery.");
     Service service;
     service.prepare(protocol);
     m1tmc::test::target::load_corridor(service);
@@ -235,7 +246,8 @@ void check_performance() {
     std::uint64_t maximum = 0;
     for (int run = 0; run < 10; ++run) {
         const auto result = target_observed_world(input, 8192);
-        require(result.selectable && result.cells < 8194 && result.entities_tested == 4095, "Large retained worlds must use a bounded ray and one on-demand bounded entity pass.");
+        require(result.selectable && result.cells < 8194 && result.entities_tested == 4095,
+            "Large retained worlds must use a bounded ray and one on-demand bounded entity pass.");
         maximum = std::max(maximum, result.microseconds);
     }
     std::printf("Ray performance: 4096 chunks, 4095 entities, 8000-block ray; maximum %llu us (10 Debug runs)\n", static_cast<unsigned long long>(maximum));

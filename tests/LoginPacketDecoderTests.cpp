@@ -1,7 +1,6 @@
 #include "TestSupport.hpp"
-#include "protocol/login/LoginPacketDecoder.hpp"
-
 #include "codec/VarInt.hpp"
+#include "protocol/login/LoginPacketDecoder.hpp"
 
 #include <cstddef>
 #include <stdexcept>
@@ -13,12 +12,12 @@ namespace {
 constexpr m1tmc::PacketContext C2S{772, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer};
 constexpr m1tmc::PacketContext S2C{772, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ServerToClient};
 
-using m1tmc::test::require;
 using m1tmc::decode_encryption_request_packet;
 using m1tmc::decode_encryption_response_packet;
 using m1tmc::decode_login_start_packet;
 using m1tmc::decode_set_compression_packet;
 using m1tmc::encode_varint;
+using m1tmc::test::require;
 using std::byte;
 using std::string;
 using std::vector;
@@ -121,7 +120,8 @@ void test_set_compression_preserves_negative_threshold() {
 void test_context_and_acknowledgement() {
     const std::vector<std::byte> acknowledged{std::byte{3}};
 
-    require(m1tmc::decode_login_acknowledged_packet(acknowledged, C2S).has_value(), "A client acknowledgement must validate its version, direction and empty payload.");
+    require(m1tmc::decode_login_acknowledged_packet(acknowledged, C2S).has_value(),
+        "A client acknowledgement must validate its version, direction and empty payload.");
     require(m1tmc::decode_login_acknowledged_packet(std::vector<std::byte>{std::byte{0x83}, std::byte{0}}, C2S).has_value(),
         "An otherwise valid VarInt identifier must not assume a single-byte encoding.");
 
@@ -131,8 +131,9 @@ void test_context_and_acknowledgement() {
     for (auto context : {C2S, S2C}) {
         context.protocol_version = m1tmc::test::UNREGISTERED_PROTOCOL;
 
-        require(!m1tmc::decode_login_start_packet({}, context) && !m1tmc::decode_encryption_request_packet({}, context) && !m1tmc::decode_encryption_response_packet({}, context) &&
-                    !m1tmc::decode_set_compression_packet({}, context) && !m1tmc::decode_login_acknowledged_packet(acknowledged, context),
+        require(!m1tmc::decode_login_start_packet({}, context) && !m1tmc::decode_encryption_request_packet({}, context) &&
+                !m1tmc::decode_encryption_response_packet({}, context) && !m1tmc::decode_set_compression_packet({}, context) &&
+                !m1tmc::decode_login_acknowledged_packet(acknowledged, context),
             "Unknown protocols must not borrow the bundled Login layout.");
 
         context.protocol_version = 772;
@@ -157,14 +158,16 @@ void test_login_families() {
         trailing.push_back(byte{0});
 
         require(!decode_login_start_packet(trailing, context), "A username-only layout must reject trailing data.");
-        require(!m1tmc::decode_login_acknowledged_packet(vector<byte>{byte{3}}, context), "Pre-Configuration protocols must not accept a Login acknowledgement.");
+        require(
+            !m1tmc::decode_login_acknowledged_packet(vector<byte>{byte{3}}, context), "Pre-Configuration protocols must not accept a Login acknowledgement.");
     }
     auto signature = username;
     signature.push_back(byte{0});
 
     require(decode_login_start_packet(signature, {759, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer}).has_value(),
         "Protocol 759 has optional signature data without a UUID field.");
-    require(!decode_login_start_packet(username, {759, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer}), "The signature presence byte must not be skipped.");
+    require(!decode_login_start_packet(username, {759, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer}),
+        "The signature presence byte must not be skipped.");
 
     auto optional_uuid = username;
     optional_uuid.push_back(byte{0});
@@ -195,7 +198,8 @@ void test_login_families() {
     for (int version : {764, 765, 766, 772, 775}) {
         const m1tmc::PacketContext context{version, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer};
 
-        require(decode_login_start_packet(required_uuid, context)->player_uuid.has_value(), "Configuration-era Login Start packets must preserve the required UUID.");
+        require(decode_login_start_packet(required_uuid, context)->player_uuid.has_value(),
+            "Configuration-era Login Start packets must preserve the required UUID.");
         require(!decode_login_start_packet(optional_uuid, context), "Optional UUID bytes must not be interpreted as a required UUID layout.");
     }
 }
@@ -206,8 +210,9 @@ void test_encryption_families() {
 
     require(decode_encryption_request_packet(short_request, {5, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ServerToClient})->should_authenticate,
         "Legacy encryption arrays use short lengths and implicit authentication.");
-    require(decode_encryption_response_packet(short_response, {5, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer})->encrypted_shared_secret ==
-                vector<byte>{byte{44}},
+    require(
+        decode_encryption_response_packet(short_response, {5, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ClientToServer})->encrypted_shared_secret ==
+            vector<byte>{byte{44}},
         "Legacy encrypted secrets must retain their exact bytes.");
     require(!decode_encryption_request_packet(short_request, {47, m1tmc::ProtocolState::Login, m1tmc::PacketDirection::ServerToClient}),
         "Short-length arrays must not be borrowed by a VarInt layout.");

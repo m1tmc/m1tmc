@@ -4,18 +4,9 @@
 
 namespace m1tmc {
 
-enum class PacketDirection {
-    ClientToServer,
-    ServerToClient
-};
+enum class PacketDirection { ClientToServer, ServerToClient };
 
-enum class ProtocolState {
-    Handshake,
-    Status,
-    Login,
-    Configuration,
-    Play
-};
+enum class ProtocolState { Handshake, Status, Login, Configuration, Play };
 
 struct PacketContext {
     std::int32_t protocol_version;

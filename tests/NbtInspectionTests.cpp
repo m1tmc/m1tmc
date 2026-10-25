@@ -1,22 +1,22 @@
 #include "TestSupport.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <bit>
 #include <stdexcept>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::append_big_endian;
 using m1tmc::test::append_nbt_tag;
 using m1tmc::test::append_nbt_text;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+using m1tmc::decode_packet_structure;
 using m1tmc::PacketField;
 using m1tmc::StructuredDecodeStatus;
-using m1tmc::decode_packet_structure;
 using std::byte;
 using std::size_t;
 using std::string;
@@ -97,7 +97,8 @@ void test_tags_and_ranges() {
     const auto saved = bytes;
     auto decoded = decode(bytes);
 
-    require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == bytes.size() && bytes == saved, "All NBT tag types must decode without modifying input.");
+    require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == bytes.size() && bytes == saved,
+        "All NBT tag types must decode without modifying input.");
 
     ranges(decoded.fields, bytes.size());
     const auto& root = child(decoded.fields.at(0), "value");
@@ -151,18 +152,15 @@ void test_strings_and_limits() {
     require(description.contains("\\u0000") && description.contains("\\ud83d\\ude00") && description.find('\x1b') == string::npos,
         "Unicode and terminal controls must be escaped safely.");
 
-    const vector<vector<byte>> malformed_packets{{byte{13}},
-        {byte{8}, byte{0}, byte{1}, byte{0x80}},
-        {byte{8}, byte{0}, byte{2}, byte{0xc2}, byte{0x20}},
-        {byte{8}, byte{0}, byte{4}, byte{0xf0}, byte{0x9f}, byte{0x98}, byte{0x80}},
-        {byte{7}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}},
-        {byte{9}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}},
-        {byte{9}, byte{13}, byte{0}, byte{0}, byte{0}, byte{0}}};
+    const vector<vector<byte>> malformed_packets{{byte{13}}, {byte{8}, byte{0}, byte{1}, byte{0x80}}, {byte{8}, byte{0}, byte{2}, byte{0xc2}, byte{0x20}},
+        {byte{8}, byte{0}, byte{4}, byte{0xf0}, byte{0x9f}, byte{0x98}, byte{0x80}}, {byte{7}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}},
+        {byte{9}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}}, {byte{9}, byte{13}, byte{0}, byte{0}, byte{0}, byte{0}}};
     for (const auto& value : malformed_packets) {
         require(decode(value).status == StructuredDecodeStatus::Malformed, "Invalid NBT tags, lengths and strings must fail explicitly.");
     }
 
-    require(decode({byte{9}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}}).status == StructuredDecodeStatus::Complete, "Empty End-typed lists must consume their headers.");
+    require(decode({byte{9}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}}).status == StructuredDecodeStatus::Complete,
+        "Empty End-typed lists must consume their headers.");
 
     vector<byte> large{byte{11}};
     append_big_endian(large, 129, 4);

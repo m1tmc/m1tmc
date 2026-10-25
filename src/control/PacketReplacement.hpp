@@ -1,16 +1,17 @@
 #pragma once
 
-#include "control/PacketInjection.hpp"
 #include "control/ExecutionPermission.hpp"
-#include "protocol/PacketFieldEditor.hpp"
+#include "control/PacketInjection.hpp"
 #include "events/PlayPacketEvent.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+
 #include <nlohmann/json.hpp>
 
-#include <chrono>
 #include <atomic>
-#include <memory>
+#include <chrono>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <utility>
 
 namespace m1tmc {
@@ -70,8 +71,10 @@ struct PacketReplacementResult {
 class PacketReplacement {
 public:
     using Clock = std::chrono::steady_clock;
-    std::expected<void, std::string> arm(const PacketReplacementRequest& request, const PacketContext& context, std::uint64_t timeout_ms, Clock::time_point now, ExecutionPermission permission = {});
-    PacketReplacementResult offer(const MinecraftPacket& outgoing, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, std::optional<std::int32_t> compression, Clock::time_point now, const PlayPacketEvent* event = nullptr);
+    std::expected<void, std::string> arm(const PacketReplacementRequest& request, const PacketContext& context, std::uint64_t timeout_ms, Clock::time_point now,
+        ExecutionPermission permission = {});
+    PacketReplacementResult offer(const MinecraftPacket& outgoing, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame,
+        std::optional<std::int32_t> compression, Clock::time_point now, const PlayPacketEvent* event = nullptr);
     bool active() const;
     Clock::time_point deadline() const;
     void cancel();

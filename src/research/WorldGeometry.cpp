@@ -4,9 +4,10 @@
 
 namespace m1tmc {
 
-std::shared_ptr<const WorldMesh> build_world_mesh(const WorldChunk& chunk, const WorldMeshNeighbors& neighbors,
-    const ChunkPacketLayout& layout, std::size_t maximum_faces, std::stop_token stop) {
-    if (chunk.status != WorldChunkStatus::Decoded || chunk.height <= 0 || chunk.blocks.size() != static_cast<std::size_t>(chunk.height) * 256 || stop.stop_requested()) {
+std::shared_ptr<const WorldMesh> build_world_mesh(
+    const WorldChunk& chunk, const WorldMeshNeighbors& neighbors, const ChunkPacketLayout& layout, std::size_t maximum_faces, std::stop_token stop) {
+    if (chunk.status != WorldChunkStatus::Decoded || chunk.height <= 0 || chunk.blocks.size() != static_cast<std::size_t>(chunk.height) * 256 ||
+        stop.stop_requested()) {
         return nullptr;
     }
     auto mesh = std::make_shared<WorldMesh>();

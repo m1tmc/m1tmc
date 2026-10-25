@@ -1,11 +1,9 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
-#include "ui/TuiLayout.hpp"
-
 #include "control/PacketDraftStore.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
+#include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 namespace m1tmc {
 

@@ -1,20 +1,21 @@
 #include "TestSupport.hpp"
-#include "control/PacketInjection.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "transport/PacketWriteQueue.hpp"
-#include <boost/asio/error.hpp>
-#include "codec/MinecraftFrameDecoder.hpp"
 #include "codec/MinecraftCompression.hpp"
+#include "codec/MinecraftFrameDecoder.hpp"
+#include "control/PacketInjection.hpp"
 #include "crypto/Crypto.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "transport/PacketWriteQueue.hpp"
+
+#include <boost/asio/error.hpp>
 
 #include <array>
 #include <stdexcept>
 #include <string>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -47,7 +48,8 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 void test_selectors() {
     const auto selector = m1tmc::parse_packet_selector("c2s", "0x34");
 
-    require(selector && selector->direction == PacketDirection::ClientToServer && selector->identifier == 52, "Selectors must preserve direction and hexadecimal packet ID.");
+    require(selector && selector->direction == PacketDirection::ClientToServer && selector->identifier == 52,
+        "Selectors must preserve direction and hexadecimal packet ID.");
     require(m1tmc::parse_packet_selector("s2c", "10")->identifier == 10, "Packet IDs must also accept decimal notation.");
     require(m1tmc::parse_packet_selector("s2c", "0X7fffffff")->identifier == 2147483647, "Packet IDs must retain the full nonnegative 32-bit range.");
 
@@ -85,14 +87,18 @@ void test_encoding() {
             }
             const auto decoded = decode_minecraft_packet(body);
 
-            require(decoded && decoded->identifier == packet.identifier && decoded->payload == packet.payload, "Injection must preserve the requested ID and payload.");
+            require(decoded && decoded->identifier == packet.identifier && decoded->payload == packet.payload,
+                "Injection must preserve the requested ID and payload.");
             require(!decoder.next_frame()->has_value(), "Injection must produce exactly one frame.");
         }
     }
 
-    require(encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{8}}}, SERVERBOUND, nullopt).has_value(), "Valid held slot should encode.");
-    require(!encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}}, SERVERBOUND, nullopt), "Invalid held slot must be rejected.");
-    require(!encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{4}, byte{0}}}, CLIENTBOUND, nullopt), "Invalid difficulty must be rejected.");
+    require(encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{8}}}, SERVERBOUND, nullopt).has_value(),
+        "Valid held slot should encode.");
+    require(!encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}}, SERVERBOUND, nullopt),
+        "Invalid held slot must be rejected.");
+    require(
+        !encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{4}, byte{0}}}, CLIENTBOUND, nullopt), "Invalid difficulty must be rejected.");
     require(!encode_injected_packet(difficulty, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ServerToClient}, nullopt),
         "Unsupported versions must be rejected.");
     require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Login, PacketDirection::ServerToClient}, nullopt),

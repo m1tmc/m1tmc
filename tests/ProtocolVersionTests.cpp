@@ -1,15 +1,15 @@
 #include "TestSupport.hpp"
+#include "control/ExperimentScript.hpp"
 #include "control/PacketInjection.hpp"
 #include "control/PacketMutation.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/CustomPayloadSchemas.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "protocol/PacketValidation.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
-#include "protocol/PacketValidation.hpp"
-#include "protocol/PacketFieldEditor.hpp"
-#include "control/ExperimentScript.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "research/CommandEvidence.hpp"
@@ -17,6 +17,7 @@
 #include "transport/ProxyPolicy.hpp"
 
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <iostream>
 #include <limits>
@@ -24,25 +25,15 @@
 
 namespace {
 
-using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
-using m1tmc::ConfigurationPacketDecodeError;
-using m1tmc::CommandEvidenceStatus;
-using m1tmc::FingerprintCollector;
-using m1tmc::MinecraftPacket;
-using m1tmc::PacketContext;
-using m1tmc::PacketDirection;
-using m1tmc::PacketMutationSource;
-using m1tmc::PlayPacketEventSource;
-using m1tmc::ProtocolState;
-using m1tmc::ProxyMode;
-using m1tmc::StructuredDecodeStatus;
 using m1tmc::audit_play_schema;
+using m1tmc::CommandEvidenceStatus;
+using m1tmc::ConfigurationPacketDecodeError;
 using m1tmc::decode_command_evidence;
 using m1tmc::decode_finish_configuration_packet;
 using m1tmc::decode_packet_structure;
 using m1tmc::encode_injected_packet;
 using m1tmc::find_custom_payload_schema;
+using m1tmc::FingerprintCollector;
 using m1tmc::generate_packet_mutations;
 using m1tmc::get_configuration_custom_payload_identifier;
 using m1tmc::get_finish_configuration_identifier;
@@ -52,11 +43,21 @@ using m1tmc::get_play_packet_schema;
 using m1tmc::get_protocol_definition;
 using m1tmc::is_play_packet;
 using m1tmc::is_supported_interception_protocol;
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::MinecraftPacket;
+using m1tmc::PacketContext;
+using m1tmc::PacketDirection;
+using m1tmc::PacketMutationSource;
 using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::PlayPacketEventSource;
+using m1tmc::ProtocolState;
+using m1tmc::ProxyMode;
 using m1tmc::run_protocol_coverage;
+using m1tmc::StructuredDecodeStatus;
 using m1tmc::supported_protocols;
 using m1tmc::supports_play_context;
 using m1tmc::supports_protocol_for_mode;
+using m1tmc::test::require;
 using nlohmann::json;
 using std::byte;
 using std::cout;
@@ -73,8 +74,10 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 void test_registered_version() {
     const auto versions = supported_protocols();
 
-    require(versions.size() == 47 && versions.front().version == 5 && versions.back().version == 775, "M20.2 must retain the pinned stable protocol catalog and its boundaries.");
-    require(m1tmc::default_protocol_version() == std::max_element(versions.begin(), versions.end(), [](const auto& first, const auto& second) { return first.version < second.version; })->version,
+    require(versions.size() == 47 && versions.front().version == 5 && versions.back().version == 775,
+        "M20.2 must retain the pinned stable protocol catalog and its boundaries.");
+    require(m1tmc::default_protocol_version() ==
+            std::max_element(versions.begin(), versions.end(), [](const auto& first, const auto& second) { return first.version < second.version; })->version,
         "Offline authoring must choose its default from registered versions rather than a fixed historical release.");
 
     const auto selected = get_protocol_definition(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8);
@@ -92,27 +95,30 @@ void test_registered_version() {
 void test_all_packet_names() {
     for (const auto context : {CLIENTBOUND, SERVERBOUND}) {
         const auto names = get_play_packet_names(context);
-        const auto original = context.direction == PacketDirection::ServerToClient ? std::span<const string_view>(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES)
-                                                                                   : std::span<const string_view>(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES);
+        const auto original = context.direction == PacketDirection::ServerToClient
+            ? std::span<const string_view>(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES)
+            : std::span<const string_view>(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES);
         require(names.size() == original.size(), "Version selection must preserve both complete directional tables.");
 
         for (size_t index = 0; index < names.size(); ++index) {
             const auto identifier = static_cast<int32_t>(index);
 
-            require(names[index] == original[index] && get_play_packet_name(identifier, context) == original[index] && is_play_packet(identifier, original[index], context),
+            require(names[index] == original[index] && get_play_packet_name(identifier, context) == original[index] &&
+                    is_play_packet(identifier, original[index], context),
                 "Every protocol-772 name and identifier must retain its original directional identity.");
         }
 
-        require(!get_play_packet_name(-1, context) && !get_play_packet_name(static_cast<int32_t>(names.size()), context) && !is_play_packet(-1, "keep_alive", context),
+        require(!get_play_packet_name(-1, context) && !get_play_packet_name(static_cast<int32_t>(names.size()), context) &&
+                !is_play_packet(-1, "keep_alive", context),
             "Unknown and negative packet identities must never resolve to another table entry.");
     }
 
     require(get_play_packet_name(0x1F, CLIENTBOUND) != get_play_packet_name(0x1F, SERVERBOUND), "A colliding identifier must remain scoped to direction.");
     require(get_play_packet_name(0x2B, CLIENTBOUND) == "login" && get_play_packet_name(0x2E, CLIENTBOUND) == "rel_entity_move" &&
-                get_play_packet_name(0x5C, CLIENTBOUND) == "entity_metadata" && get_play_packet_name(0x85, CLIENTBOUND) == "show_dialog",
+            get_play_packet_name(0x5C, CLIENTBOUND) == "entity_metadata" && get_play_packet_name(0x85, CLIENTBOUND) == "show_dialog",
         "Known clientbound IDs and the table's final entry must retain independent reference values.");
     require(get_play_packet_name(0x1B, SERVERBOUND) == "keep_alive" && get_play_packet_name(0x1F, SERVERBOUND) == "look" &&
-                get_play_packet_name(0x41, SERVERBOUND) == "custom_click_action",
+            get_play_packet_name(0x41, SERVERBOUND) == "custom_click_action",
         "Known serverbound IDs and the table's final entry must retain independent reference values.");
 }
 
@@ -122,18 +128,20 @@ void test_unsupported_versions() {
         auto context = SERVERBOUND;
         context.protocol_version = version;
 
-        require(!get_protocol_definition(version) && !is_supported_interception_protocol(version) && !get_play_packet_schema(version) && audit_play_schema(version).empty() &&
-                    get_play_packet_names(context).empty(),
+        require(!get_protocol_definition(version) && !is_supported_interception_protocol(version) && !get_play_packet_schema(version) &&
+                audit_play_schema(version).empty() && get_play_packet_names(context).empty(),
             "Unknown versions must not reuse protocol-772 metadata or schemas.");
-        require(!get_play_packet_name(packet.identifier, context) && !is_play_packet(packet.identifier, "held_item_slot", context) && !supports_play_context(context),
+        require(!get_play_packet_name(packet.identifier, context) && !is_play_packet(packet.identifier, "held_item_slot", context) &&
+                !supports_play_context(context),
             "Packet lookup must reject unknown contexts even when the ID collides with protocol 772.");
         require(m1tmc::validate_play_packet(packet, context).has_value(), "Unsupported packets must remain opaque during observation.");
         require(decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown && !find_custom_payload_schema(context, "minecraft:brand"),
             "Schema and channel inspection must not infer an unsupported layout.");
-        require(!encode_injected_packet(packet, context, {}) && !generate_packet_mutations({1, 81, context, packet}, *parse_packet_mutation_recipe("bytes 1 0")),
+        require(
+            !encode_injected_packet(packet, context, {}) && !generate_packet_mutations({1, 81, context, packet}, *parse_packet_mutation_recipe("bytes 1 0")),
             "Injection and mutation previews must retain their supported-protocol guard.");
         require(supports_protocol_for_mode(ProxyMode::Relay, version) && !supports_protocol_for_mode(ProxyMode::AgentIntercept, version) &&
-                    !supports_protocol_for_mode(ProxyMode::OfflineIntercept, version),
+                !supports_protocol_for_mode(ProxyMode::OfflineIntercept, version),
             "Unknown versions must remain eligible for raw relay and ineligible for interception.");
 
         PlayPacketEventSource events;
@@ -151,18 +159,20 @@ void test_unsupported_versions() {
 
 void test_invalid_contexts() {
     const MinecraftPacket packet{m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{0}}};
-    for (const auto state : {ProtocolState::Handshake, ProtocolState::Status, ProtocolState::Login, ProtocolState::Configuration, static_cast<ProtocolState>(99)}) {
+    for (const auto state :
+        {ProtocolState::Handshake, ProtocolState::Status, ProtocolState::Login, ProtocolState::Configuration, static_cast<ProtocolState>(99)}) {
         auto context = SERVERBOUND;
         context.state = state;
 
-        require(!supports_play_context(context) && get_play_packet_names(context).empty() && decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown,
+        require(!supports_play_context(context) && get_play_packet_names(context).empty() &&
+                decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown,
             "A supported protocol number must not cause Play lookup in another state.");
     }
     auto context = SERVERBOUND;
     context.direction = static_cast<PacketDirection>(99);
 
     require(!supports_play_context(context) && get_play_packet_names(context).empty() && !get_play_packet_name(packet.identifier, context) &&
-                decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown,
+            decode_packet_structure(packet, context).status == StructuredDecodeStatus::Unknown,
         "An invalid direction must not fall back to a directional table.");
     require(decode_command_evidence({m1tmc::test::v772::CLIENTBOUND_DECLARE_COMMANDS_PACKET_IDENTIFIER, {}}, context).status == CommandEvidenceStatus::Limited,
         "Research decoding must retain the full packet context.");
@@ -181,7 +191,7 @@ void test_configuration_selection() {
         const auto result = decode_finish_configuration_packet(vector<byte>{byte{3}}, context);
 
         require(!get_finish_configuration_identifier(context) && !get_configuration_custom_payload_identifier(context) && !result &&
-                    result.error() == ConfigurationPacketDecodeError::UnsupportedPacketContext,
+                result.error() == ConfigurationPacketDecodeError::UnsupportedPacketContext,
             "Configuration lookup must never borrow a known ID for an unsupported version.");
     }
 }
@@ -191,20 +201,21 @@ void test_coverage_cli() {
     ostringstream errors;
 
     require(run_protocol_coverage(vector<string_view>{"--list-protocols"}, output, errors) == 0 && errors.str().empty() &&
-                output.str().contains("772 | Minecraft 1.21.7 to 1.21.8"),
+            output.str().contains("772 | Minecraft 1.21.7 to 1.21.8"),
         "The CLI must identify the actual registered versions.");
 
     output.str("");
 
     require(run_protocol_coverage(vector<string_view>{"--protocol", "772", "--direction", "c2s", "--name", "held_item_slot"}, output, errors) == 0 &&
-                output.str().contains("c2s 0x34 held_item_slot"),
+            output.str().contains("c2s 0x34 held_item_slot"),
         "Explicit selection must audit the chosen schema and preserve its IDs.");
 
     for (string_view value : {"999999", "-1", "772x", "999999999999999999999", ""}) {
         output.str("");
         errors.str("");
 
-        require(run_protocol_coverage(vector<string_view>{"--protocol", value}, output, errors) == 1 && output.str().empty() && errors.str().contains("No bundled Play schema"),
+        require(run_protocol_coverage(vector<string_view>{"--protocol", value}, output, errors) == 1 && output.str().empty() &&
+                errors.str().contains("No bundled Play schema"),
             "Unsupported or invalid CLI selection must fail without printing another version's audit.");
     }
 }
@@ -212,7 +223,8 @@ void test_coverage_cli() {
 void test_bulk_catalog_and_workbench() {
     int32_t previous = 0;
     for (const auto& definition : supported_protocols()) {
-        require(definition.version > previous && get_protocol_definition(definition.version) == &definition, "Protocols must be unique, ordered and stable in the registry.");
+        require(definition.version > previous && get_protocol_definition(definition.version) == &definition,
+            "Protocols must be unique, ordered and stable in the registry.");
 
         previous = definition.version;
         for (auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
@@ -222,7 +234,8 @@ void test_bulk_catalog_and_workbench() {
                 if (names[index].empty()) {
                     require(!get_play_packet_name(static_cast<int32_t>(index), context), "Sparse table gaps must remain unknown packet IDs.");
                 } else {
-                    require(get_play_packet_name(static_cast<int32_t>(index), context) == names[index], "Every name must resolve within its own version and direction.");
+                    require(get_play_packet_name(static_cast<int32_t>(index), context) == names[index],
+                        "Every name must resolve within its own version and direction.");
                 }
             }
         }
@@ -238,21 +251,25 @@ void test_bulk_catalog_and_workbench() {
 
         require(edited && *edited == vector<byte>{byte{0}, byte{4}} && encode_injected_packet({identifier, *edited}, context, {}).has_value(),
             "Field editing and injection must use the selected version's ID and bounds.");
-        require(!encode_injected_packet({identifier, {byte{0}, byte{9}}}, context, {}), "Shared semantic bounds must reject invalid values across all bundled versions.");
+        require(!encode_injected_packet({identifier, {byte{0}, byte{9}}}, context, {}),
+            "Shared semantic bounds must reject invalid values across all bundled versions.");
 
         const auto source = "protocol " + std::to_string(definition.version) + "\nsend c2s " + std::to_string(identifier) + " 0004\n";
         const auto script = m1tmc::parse_experiment_script(source);
 
         require(script && script->protocol_version == definition.version, "Scripts must bind explicitly to every registered version.");
-        require(get_play_packet_schema(definition.version) == get_play_packet_schema(definition.schema_version), "Declared schema aliases must share immutable parsed storage.");
+        require(get_play_packet_schema(definition.version) == get_play_packet_schema(definition.schema_version),
+            "Declared schema aliases must share immutable parsed storage.");
     }
 
-    require(m1tmc::test::play_packet_identifier(47, PacketDirection::ClientToServer, "held_item_slot") == 9, "Protocol 47 must retain its independently known slot ID.");
-    require(m1tmc::test::play_packet_identifier(340, PacketDirection::ClientToServer, "held_item_slot") == 0x1A, "Protocol 340 must not borrow protocol 772's IDs.");
+    require(m1tmc::test::play_packet_identifier(47, PacketDirection::ClientToServer, "held_item_slot") == 9,
+        "Protocol 47 must retain its independently known slot ID.");
+    require(m1tmc::test::play_packet_identifier(340, PacketDirection::ClientToServer, "held_item_slot") == 0x1A,
+        "Protocol 340 must not borrow protocol 772's IDs.");
     require(get_protocol_definition(5)->login.set_compression == std::nullopt && get_protocol_definition(5)->login_layout.short_byte_arrays,
         "Protocol 5 must preserve its legacy length and compression capabilities.");
     require(!get_protocol_definition(763)->finish_configuration && get_protocol_definition(764)->finish_configuration == 2 &&
-                get_protocol_definition(766)->finish_configuration == 3,
+            get_protocol_definition(766)->finish_configuration == 3,
         "Configuration support and IDs must come from each protocol definition.");
 }
 
@@ -269,7 +286,8 @@ void test_named_nbt_and_channels() {
 
         payload.pop_back();
 
-        require(decode_packet_structure({identifier, payload}, context).status == StructuredDecodeStatus::Malformed, "A truncated named NBT root must not appear complete.");
+        require(decode_packet_structure({identifier, payload}, context).status == StructuredDecodeStatus::Malformed,
+            "A truncated named NBT root must not appear complete.");
     }
     for (int32_t version : {5, 47, 340, 393, 772, 775}) {
         const PacketContext context{version, ProtocolState::Play, PacketDirection::ServerToClient};
@@ -297,7 +315,8 @@ void test_named_nbt_and_channels() {
             auto malformed = payload;
             malformed[m1tmc::test::encode_minecraft_string(definition->brand_channel).size() + 1] = byte{0};
 
-            require(decode_packet_structure({identifier, malformed}, context).status == StructuredDecodeStatus::Malformed, "A mismatched legacy channel length must be rejected.");
+            require(decode_packet_structure({identifier, malformed}, context).status == StructuredDecodeStatus::Malformed,
+                "A mismatched legacy channel length must be rejected.");
         }
     }
 }

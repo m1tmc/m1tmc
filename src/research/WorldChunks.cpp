@@ -18,7 +18,8 @@ WorldChunks::WorldChunks(Storage chunks) {
     storage = std::make_shared<const Storage>(std::move(chunks));
 }
 
-WorldChunks::WorldChunks(std::initializer_list<std::shared_ptr<const WorldChunk>> chunks) : WorldChunks(Storage(chunks)) {}
+WorldChunks::WorldChunks(std::initializer_list<std::shared_ptr<const WorldChunk>> chunks) : WorldChunks(Storage(chunks)) {
+}
 
 const WorldChunks::Storage& WorldChunks::values() const {
     static const Storage empty;
@@ -27,9 +28,8 @@ const WorldChunks::Storage& WorldChunks::values() const {
 
 const WorldChunk* WorldChunks::find(std::int32_t x, std::int32_t z) const {
     const auto point = std::pair{x, z};
-    const auto found = std::lower_bound(begin(), end(), point, [](const auto& chunk, const auto& coordinate) {
-        return std::pair{chunk->x, chunk->z} < coordinate;
-    });
+    const auto found =
+        std::lower_bound(begin(), end(), point, [](const auto& chunk, const auto& coordinate) { return std::pair{chunk->x, chunk->z} < coordinate; });
     return found != end() && (*found)->x == x && (*found)->z == z ? found->get() : nullptr;
 }
 

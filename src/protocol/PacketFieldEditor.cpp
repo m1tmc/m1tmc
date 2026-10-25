@@ -1,8 +1,10 @@
 #include "protocol/PacketFieldEditor.hpp"
 
 #include "codec/VarInt.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <bit>
 #include <charconv>
@@ -10,8 +12,6 @@
 #include <limits>
 #include <set>
 #include <utility>
-
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -21,8 +21,8 @@ using std::byte;
 using std::errc;
 using std::expected;
 using std::from_chars;
-using std::int32_t;
 using std::int16_t;
+using std::int32_t;
 using std::isfinite;
 using std::numeric_limits;
 using std::size_t;
@@ -42,7 +42,8 @@ constexpr size_t MAXIMUM_NBT_STRING_BYTES = 65535;
 constexpr size_t UUID_TEXT_CHARACTERS = 36;
 constexpr size_t LEGACY_PAYLOAD_LENGTH_BYTES = sizeof(int16_t);
 
-expected<void, string> refresh_custom_payload_length(const MinecraftPacket& packet, const PacketContext& context, const vector<PacketField>& fields, vector<byte>& payload) {
+expected<void, string> refresh_custom_payload_length(
+    const MinecraftPacket& packet, const PacketContext& context, const vector<PacketField>& fields, vector<byte>& payload) {
     const auto definition = get_protocol_definition(context.protocol_version);
     if (!definition || !definition->short_custom_payload || !is_play_packet(packet.identifier, "custom_payload", context)) {
         return {};
@@ -276,8 +277,7 @@ size_t integer_field_bits(const PacketFieldEncoding& encoding) {
 }
 
 expected<vector<byte>, string> encode_packed_value(const PacketFieldEncoding& encoding, uint64_t value, const vector<byte>& payload) {
-    if (encoding.length > 8 || encoding.bits > 64 || encoding.shift > 64 - encoding.bits ||
-        encoding.shift + encoding.bits > encoding.length * 8) {
+    if (encoding.length > 8 || encoding.bits > 64 || encoding.shift > 64 - encoding.bits || encoding.shift + encoding.bits > encoding.length * 8) {
         return unexpected("Unsupported packed field encoding.");
     }
     uint64_t original = 0;
@@ -366,14 +366,15 @@ string packet_field_value_type(const PacketFieldEncoding& encoding) {
     if (kind == "string" || kind == "nbt_string" || kind == "UUID") {
         return "string";
     }
-    if (kind == "i8" || kind == "i16" || kind == "i32" || kind == "i64" || kind == "u8" || kind == "u16" || kind == "u32" || kind == "u64"
-        || kind == "f32" || kind == "f64" || kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u" || kind == "registry_id") {
+    if (kind == "i8" || kind == "i16" || kind == "i32" || kind == "i64" || kind == "u8" || kind == "u16" || kind == "u32" || kind == "u64" || kind == "f32" ||
+        kind == "f64" || kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u" || kind == "registry_id") {
         return "number";
     }
     return {};
 }
 
-expected<vector<byte>, string> edit_packet_fields(const MinecraftPacket& packet, const PacketContext& context, const vector<PacketFieldAssignment>& assignments, size_t payload_limit) {
+expected<vector<byte>, string> edit_packet_fields(
+    const MinecraftPacket& packet, const PacketContext& context, const vector<PacketFieldAssignment>& assignments, size_t payload_limit) {
     if (assignments.empty() || assignments.size() > MAXIMUM_PACKET_FIELD_ASSIGNMENTS) {
         return unexpected("Structured editing requires 1..16 assignments.");
     }
@@ -388,7 +389,8 @@ expected<vector<byte>, string> edit_packet_fields(const MinecraftPacket& packet,
     vector<const PacketFieldEncoding*> encodings;
     vector<string> expressions;
     for (const auto& assignment : assignments) {
-        if (assignment.field.empty() || assignment.field.size() > 256 || assignment.field.find_first_of("= \t\r\n") != string::npos || !assigned.insert(assignment.field).second) {
+        if (assignment.field.empty() || assignment.field.size() > 256 || assignment.field.find_first_of("= \t\r\n") != string::npos ||
+            !assigned.insert(assignment.field).second) {
             return unexpected("Structured assignments require distinct supported field paths.");
         }
         const PacketField* field = nullptr;
@@ -400,16 +402,16 @@ expected<vector<byte>, string> edit_packet_fields(const MinecraftPacket& packet,
         const auto& encoding = *field->encoding;
         const auto type = packet_field_value_type(encoding);
         const auto& value = assignment.value;
-        if ((type == "number" && !value.is_number()) || (type == "boolean" && !value.is_boolean())
-            || (type == "string" && !value.is_string()) || type.empty()) {
+        if ((type == "number" && !value.is_number()) || (type == "boolean" && !value.is_boolean()) || (type == "string" && !value.is_string()) ||
+            type.empty()) {
             return unexpected("Assignment value type differs from the field encoder: " + assignment.field);
         }
         for (const auto* previous : encodings) {
             if (encoding.offset < previous->offset + previous->length && previous->offset < encoding.offset + encoding.length) {
                 bool disjoint_bits = false;
-                if (encoding.offset == previous->offset && encoding.length == previous->length && encoding.bits && previous->bits
-                    && encoding.bits < 64 && previous->bits < 64 && encoding.shift < 64 && previous->shift < 64
-                    && encoding.bits <= 64 - encoding.shift && previous->bits <= 64 - previous->shift) {
+                if (encoding.offset == previous->offset && encoding.length == previous->length && encoding.bits && previous->bits && encoding.bits < 64 &&
+                    previous->bits < 64 && encoding.shift < 64 && previous->shift < 64 && encoding.bits <= 64 - encoding.shift &&
+                    previous->bits <= 64 - previous->shift) {
                     const uint64_t mask = ((uint64_t{1} << encoding.bits) - 1) << encoding.shift;
                     const uint64_t previous_mask = ((uint64_t{1} << previous->bits) - 1) << previous->shift;
                     disjoint_bits = (mask & previous_mask) == 0;

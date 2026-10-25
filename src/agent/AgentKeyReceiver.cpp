@@ -6,15 +6,13 @@
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/system/system_error.hpp>
-
 #include <openssl/crypto.h>
-
-#include <sys/stat.h>
 
 #include <array>
 #include <cerrno>
 #include <limits>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <system_error>
 #include <unordered_set>
 #include <utility>
@@ -25,19 +23,13 @@ using boost::asio::async_read;
 using boost::asio::async_write;
 using boost::asio::buffer;
 using boost::asio::io_context;
-using boost::asio::local::stream_protocol;
 using boost::asio::steady_timer;
+using boost::asio::local::stream_protocol;
 using boost::system::error_code;
 using boost::system::system_error;
 using std::array;
 using std::byte;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::enable_shared_from_this;
-using std::filesystem::path;
-using std::filesystem::perm_options;
-using std::filesystem::permissions;
-using std::filesystem::perms;
 using std::invalid_argument;
 using std::make_shared;
 using std::move;
@@ -46,6 +38,12 @@ using std::runtime_error;
 using std::shared_ptr;
 using std::size_t;
 using std::unordered_set;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::filesystem::path;
+using std::filesystem::perm_options;
+using std::filesystem::permissions;
+using std::filesystem::perms;
 
 namespace {
 
@@ -59,9 +57,7 @@ void cancel_deadline(steady_timer& deadline) {
 struct AgentConnection {
     explicit AgentConnection(const stream_protocol::acceptor::executor_type& executor) : socket(executor), deadline(executor) {}
 
-    ~AgentConnection() {
-        OPENSSL_cleanse(message.data(), message.size());
-    }
+    ~AgentConnection() { OPENSSL_cleanse(message.data(), message.size()); }
 
     stream_protocol::socket socket;
     steady_timer deadline;
@@ -74,12 +70,10 @@ struct AgentConnection {
 
 struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     State(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
-        : socket_path(move(socket_path)), acceptor(input_output_context), key_handler(move(key_handler)),
-          registration_timeout(registration_timeout), maximum_connections(maximum_connections) {}
+        : socket_path(move(socket_path)), acceptor(input_output_context), key_handler(move(key_handler)), registration_timeout(registration_timeout),
+          maximum_connections(maximum_connections) {}
 
-    ~State() {
-        stop();
-    }
+    ~State() { stop(); }
 
     void validate_configuration() const {
         if (!key_handler || registration_timeout <= milliseconds::zero() || maximum_connections == 0) {
@@ -129,8 +123,8 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
         key_handler = {};
         if (socket_bound) {
             struct stat current_socket{};
-            if (::lstat(socket_path.c_str(), &current_socket) == 0 && S_ISSOCK(current_socket.st_mode)
-                && current_socket.st_dev == bound_socket.st_dev && current_socket.st_ino == bound_socket.st_ino) {
+            if (::lstat(socket_path.c_str(), &current_socket) == 0 && S_ISSOCK(current_socket.st_mode) && current_socket.st_dev == bound_socket.st_dev &&
+                current_socket.st_ino == bound_socket.st_ino) {
                 std::error_code filesystem_error;
                 std::filesystem::remove(socket_path, filesystem_error);
             }
@@ -178,9 +172,8 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
 
     void write_acknowledgement(const shared_ptr<AgentConnection>& connection, bool accepted) {
         connection->acknowledgement[0] = accepted ? byte{1} : byte{0};
-        async_write(connection->socket, buffer(connection->acknowledgement), [self = shared_from_this(), connection](const error_code&, size_t) {
-            self->finish_connection(connection);
-        });
+        async_write(connection->socket, buffer(connection->acknowledgement),
+            [self = shared_from_this(), connection](const error_code&, size_t) { self->finish_connection(connection); });
     }
 
     void receive_message(const shared_ptr<AgentConnection>& connection, const error_code& error, size_t bytes_read) {
@@ -218,9 +211,8 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
 
     void read_message(const shared_ptr<AgentConnection>& connection) {
         start_deadline(connection);
-        async_read(connection->socket, buffer(connection->message), [self = shared_from_this(), connection](const error_code& error, size_t bytes_read) {
-            self->receive_message(connection, error, bytes_read);
-        });
+        async_read(connection->socket, buffer(connection->message),
+            [self = shared_from_this(), connection](const error_code& error, size_t bytes_read) { self->receive_message(connection, error, bytes_read); });
     }
 
     path socket_path;
@@ -236,7 +228,8 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     bool accepting = false;
 };
 
-AgentKeyReceiver::AgentKeyReceiver(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
+AgentKeyReceiver::AgentKeyReceiver(
+    io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
     : state(make_shared<State>(input_output_context, move(socket_path), move(key_handler), registration_timeout, maximum_connections)) {
     state->open();
 }

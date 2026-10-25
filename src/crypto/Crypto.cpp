@@ -31,7 +31,8 @@ struct AesCfb8Cipher::Implementation {
     CipherContextPointer cipher_context;
 };
 
-AesCfb8Cipher::AesCfb8Cipher(unique_ptr<Implementation> implementation) : implementation(move(implementation)) {}
+AesCfb8Cipher::AesCfb8Cipher(unique_ptr<Implementation> implementation) : implementation(move(implementation)) {
+}
 
 AesCfb8Cipher::AesCfb8Cipher(AesCfb8Cipher&&) noexcept = default;
 AesCfb8Cipher& AesCfb8Cipher::operator=(AesCfb8Cipher&&) noexcept = default;
@@ -88,7 +89,6 @@ expected<vector<byte>, CryptoError> AesCfb8Cipher::process(span<const byte> inpu
     output_data.resize(static_cast<size_t>(output_byte_count));
     return output_data;
 }
-
 
 expected<Sha256Digest, CryptoError> sha256_digest(span<const byte> bytes) {
     Sha256Digest digest{};

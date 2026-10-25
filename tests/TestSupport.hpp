@@ -1,16 +1,17 @@
 #pragma once
 
 #include "codec/VarInt.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <source_location>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <span>
 #include <vector>
 
 namespace m1tmc::test {
@@ -36,9 +37,9 @@ inline int32_t play_packet_identifier(int32_t protocol_version, PacketDirection 
     throw runtime_error("Fixture packet name is absent from the selected protocol.");
 }
 
-inline void require(bool condition, string_view message) {
+inline void require(bool condition, string_view message, std::source_location location = std::source_location::current()) {
     if (!condition) {
-        throw runtime_error(string(message));
+        throw runtime_error(string(location.file_name()) + ":" + std::to_string(location.line()) + ": " + string(message));
     }
 }
 

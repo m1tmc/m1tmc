@@ -18,13 +18,7 @@ inline constexpr std::uint64_t MINIMUM_INTERCEPTION_TIMEOUT_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_INTERCEPTION_TIMEOUT_MS = 30000;
 inline constexpr std::uint64_t DEFAULT_INTERCEPTION_TIMEOUT_MS = 5000;
 
-enum class InterceptionStep {
-    Pass,
-    Held,
-    Buffered,
-    TimeoutForward,
-    OverflowForward
-};
+enum class InterceptionStep { Pass, Held, Buffered, TimeoutForward, OverflowForward };
 
 struct InterceptionResult {
     InterceptionStep step;
@@ -36,7 +30,8 @@ public:
     using Clock = std::chrono::steady_clock;
     explicit PacketInterception(std::size_t maximum_frames = 4096, std::size_t maximum_bytes = 1024 * 1024);
     std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::chrono::milliseconds timeout);
-    InterceptionResult offer(const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, Clock::time_point now);
+    InterceptionResult offer(
+        const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, Clock::time_point now);
     std::expected<std::vector<std::byte>, std::string> release(std::uint64_t sequence, bool drop);
     std::expected<void, std::string> edit(std::uint64_t sequence, const std::vector<std::byte>& payload);
     std::expected<void, std::string> edit_field(std::uint64_t sequence, std::string_view expression);

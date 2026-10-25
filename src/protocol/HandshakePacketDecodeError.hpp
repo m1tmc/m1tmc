@@ -2,11 +2,6 @@
 
 namespace m1tmc {
 
-enum class HandshakePacketDecodeError {
-    UnexpectedPacketIdentifier,
-    InvalidPacketData,
-    InvalidIntent,
-    TrailingPacketData
-};
+enum class HandshakePacketDecodeError { UnexpectedPacketIdentifier, InvalidPacketData, InvalidIntent, TrailingPacketData };
 
 }

@@ -2,9 +2,9 @@
 #include "capture/CaptureComparison.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "control/FingerprintFiles.hpp"
+#include "control/PacketCampaignWorkspace.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
-#include "control/PacketCampaignWorkspace.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "ui/CaptureBrowser.hpp"
 
@@ -20,29 +20,29 @@
 
 namespace {
 
-using m1tmc::ProxyApplication;
-using m1tmc::ProxySettings;
 using m1tmc::default_proxy_settings;
 using m1tmc::default_proxy_settings_path;
-using m1tmc::load_proxy_settings;
-using m1tmc::describe_packet_mutation_case;
-using m1tmc::describe_packet_mutations;
 using m1tmc::describe_packet_campaign;
 using m1tmc::describe_packet_campaign_comparison;
+using m1tmc::describe_packet_mutation_case;
+using m1tmc::describe_packet_mutations;
+using m1tmc::load_experiment_script;
 using m1tmc::load_packet_campaign_evidence;
 using m1tmc::load_packet_campaign_settings;
-using m1tmc::serialize_packet_campaign_settings;
-using m1tmc::load_experiment_script;
 using m1tmc::load_packet_mutations;
+using m1tmc::load_proxy_settings;
 using m1tmc::parse_capture_inspection_options;
 using m1tmc::parse_proxy_options;
 using m1tmc::proxy_usage;
+using m1tmc::ProxyApplication;
+using m1tmc::ProxySettings;
 using m1tmc::run_capture_browser;
 using m1tmc::run_capture_comparison;
 using m1tmc::run_capture_inspection;
 using m1tmc::run_fingerprint_comparison;
 using m1tmc::run_fingerprint_inspection;
 using m1tmc::run_protocol_coverage;
+using m1tmc::serialize_packet_campaign_settings;
 using std::cerr;
 using std::cout;
 using std::errc;
@@ -53,8 +53,8 @@ using std::nullopt;
 using std::optional;
 using std::size_t;
 using std::span;
-using std::string_view;
 using std::string;
+using std::string_view;
 using std::uint64_t;
 using std::vector;
 
@@ -97,8 +97,8 @@ int check_script(span<const string_view> arguments) {
         cerr << script.error() << '\n';
         return 1;
     }
-    cout << "Script syntax valid: protocol " << script->protocol_version << ", " << script->steps.size() << " steps, " << script->sends << " send/replacement steps, "
-         << script->duration_ms << " ms maximum waits/timeouts including send spacing. "
+    cout << "Script syntax valid: protocol " << script->protocol_version << ", " << script->steps.size() << " steps, " << script->sends
+         << " send/replacement steps, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. "
          << "Runtime values are checked when executed. Nothing sent.\n";
     return 0;
 }
@@ -113,14 +113,14 @@ int inspect_capture(span<const string_view> arguments) {
 
 int campaign_files(string_view command, span<const string_view> arguments) {
     const string_view usage = command == "compare-campaigns" ? "Usage: m1tmc compare-campaigns <before.json> <after.json>\n"
-        : command == "inspect-campaign-settings" ? "Usage: m1tmc inspect-campaign-settings <settings.json>\n"
-        : "Usage: m1tmc inspect-campaign <evidence.json> [case-index]\n";
+        : command == "inspect-campaign-settings"             ? "Usage: m1tmc inspect-campaign-settings <settings.json>\n"
+                                                             : "Usage: m1tmc inspect-campaign <evidence.json> [case-index]\n";
     if (arguments.size() == 1 && arguments[0] == "--help") {
         cout << usage << "Saved files are read-only. Observations do not prove causation or Minecraft acceptance.\n";
         return 0;
     }
-    if (arguments.empty() || arguments.size() > 2 || (command == "compare-campaigns" && arguments.size() != 2)
-        || (command == "inspect-campaign-settings" && arguments.size() != 1)) {
+    if (arguments.empty() || arguments.size() > 2 || (command == "compare-campaigns" && arguments.size() != 2) ||
+        (command == "inspect-campaign-settings" && arguments.size() != 1)) {
         cerr << usage;
         return 1;
     }

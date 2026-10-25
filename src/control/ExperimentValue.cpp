@@ -1,9 +1,10 @@
 #include "control/ExperimentValue.hpp"
-#include "research/EntityTracker.hpp"
-#include "control/ExperimentScript.hpp"
+
 #include "capture/CaptureReader.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
+#include "control/ExperimentScript.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -195,8 +196,7 @@ private:
     size_t nodes = 0;
 };
 
-void locate_field(const std::vector<PacketField>& fields, string_view path, const string& prefix,
-    const PacketField*& result, bool& ambiguous) {
+void locate_field(const std::vector<PacketField>& fields, string_view path, const string& prefix, const PacketField*& result, bool& ambiguous) {
     for (const auto& field : fields) {
         const string current = packet_field_path(prefix, field.name);
         if (current == path) {
@@ -214,8 +214,7 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
     if (encoding.kind == "f32") {
         width = 4;
     }
-    if (encoding.length != width || encoding.offset > packet.payload.size()
-        || width > packet.payload.size() - encoding.offset) {
+    if (encoding.length != width || encoding.offset > packet.payload.size() || width > packet.payload.size() - encoding.offset) {
         return unexpected("Invalid numeric field range.");
     }
     std::uint64_t bits = 0;
@@ -290,9 +289,8 @@ string experiment_input_type(const nlohmann::json& value) {
     if (value.is_object()) {
         return "object";
     }
-    if (value.is_array() && value.size() <= MAXIMUM_CAPTURE_PAYLOAD_BYTES && std::all_of(value.begin(), value.end(), [](const auto& byte) {
-        return byte.is_number_integer() && byte >= 0 && byte <= 255;
-    })) {
+    if (value.is_array() && value.size() <= MAXIMUM_CAPTURE_PAYLOAD_BYTES &&
+        std::all_of(value.begin(), value.end(), [](const auto& byte) { return byte.is_number_integer() && byte >= 0 && byte <= 255; })) {
         return "bytes";
     }
     if (value.is_array() && value.size() <= MAXIMUM_COLLECTION_ENTRIES) {
@@ -362,7 +360,9 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
     const MinecraftPacket packet{original.identifier, original.payload};
     const auto decoded = decode_packet_structure(packet, original.context);
     const string status = event.decode_error || decoded.status == StructuredDecodeStatus::Malformed ? "malformed"
-        : decoded.status == StructuredDecodeStatus::Complete ? "complete" : decoded.status == StructuredDecodeStatus::Partial ? "partial" : "unknown";
+        : decoded.status == StructuredDecodeStatus::Complete                                        ? "complete"
+        : decoded.status == StructuredDecodeStatus::Partial                                         ? "partial"
+                                                                                                    : "unknown";
     string state = "unknown";
     switch (original.context.state) {
         case ProtocolState::Handshake:
@@ -387,7 +387,10 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
         {"protocolGeneration", event.protocol_generation ? json(std::to_string(*event.protocol_generation)) : json(nullptr)},
         {"timestampUnixUs", std::to_string(event.timestamp_unix_us)}, {"elapsedUs", std::to_string(event.elapsed_us)},
         {"droppedEventsBefore", std::to_string(event.dropped_events_before)},
-        {"origin", event.origin == PlayPacketOrigin::Received ? "received" : event.origin == PlayPacketOrigin::Injected ? "injected" : "synthetic"},
+        {"origin",
+            event.origin == PlayPacketOrigin::Received       ? "received"
+                : event.origin == PlayPacketOrigin::Injected ? "injected"
+                                                             : "synthetic"},
         {"payloadSize", original.payload.size()}, {"payload", json::array()}, {"decodeStatus", status}, {"decodeMessage", decoded.message},
         {"fields", json::object()}, {"unavailableFields", json::object()}};
     auto& payload = result["payload"].get_ref<json::array_t&>();
@@ -425,10 +428,10 @@ expected<nlohmann::json, string> experiment_packet_value(const CaptureRecord& re
     }
     if (!record.original->payload) {
         return unexpected(record.context.state == ProtocolState::Login ? "Login payload unavailable: sensitive bytes were excluded from this capture."
-            : "Original payload unavailable in this capture; missing bytes cannot be replayed.");
+                                                                       : "Original payload unavailable in this capture; missing bytes cannot be replayed.");
     }
-    if (record.original->payload->size() > MAXIMUM_CAPTURE_PAYLOAD_BYTES || record.original->payload_size != record.original->payload->size()
-        || record.session.empty() || record.sequence == 0) {
+    if (record.original->payload->size() > MAXIMUM_CAPTURE_PAYLOAD_BYTES || record.original->payload_size != record.original->payload->size() ||
+        record.session.empty() || record.sequence == 0) {
         return unexpected("Recorded packet has an invalid identity or exceeds its 64 KiB payload limit.");
     }
     PlayPacketEvent event;
@@ -448,10 +451,8 @@ expected<nlohmann::json, string> experiment_packet_value(const CaptureRecord& re
     }
     result->erase("origin");
     result->erase("protocolGeneration");
-    const std::pair<const char*, const char*> metadata[]{
-        {"timestamp_unix_us", "timestampUnixUs"}, {"elapsed_us", "elapsedUs"},
-        {"dropped_events_before", "droppedEventsBefore"}, {"protocol_generation", "protocolGeneration"}
-    };
+    const std::pair<const char*, const char*> metadata[]{{"timestamp_unix_us", "timestampUnixUs"}, {"elapsed_us", "elapsedUs"},
+        {"dropped_events_before", "droppedEventsBefore"}, {"protocol_generation", "protocolGeneration"}};
     for (const auto& [saved, input] : metadata) {
         const auto value = record.fields.find(saved);
         if (value != record.fields.end() && value->is_number_integer() && (value->is_number_unsigned() || value->get<std::int64_t>() >= 0)) {
@@ -490,12 +491,11 @@ bool experiment_input_requires_live_state(const nlohmann::json& expression) {
 }
 
 bool experiment_entity_reference(const nlohmann::json& value) {
-    if (!value.is_object() || value.size() != 7 || value.value("kind", nlohmann::json{}) != "entity_reference"
-        || !value.contains("entityId") || !value["entityId"].is_number_integer()
-        || value["entityId"] < std::numeric_limits<std::int32_t>::min() || value["entityId"] > std::numeric_limits<std::int32_t>::max()
-        || !value.contains("localPlayer") || !value["localPlayer"].is_boolean()
-        || !value.contains("session") || !value["session"].is_string() || value["session"].get_ref<const string&>().empty()
-        || value["session"].get_ref<const string&>().size() > 512) {
+    if (!value.is_object() || value.size() != 7 || value.value("kind", nlohmann::json{}) != "entity_reference" || !value.contains("entityId") ||
+        !value["entityId"].is_number_integer() || value["entityId"] < std::numeric_limits<std::int32_t>::min() ||
+        value["entityId"] > std::numeric_limits<std::int32_t>::max() || !value.contains("localPlayer") || !value["localPlayer"].is_boolean() ||
+        !value.contains("session") || !value["session"].is_string() || value["session"].get_ref<const string&>().empty() ||
+        value["session"].get_ref<const string&>().size() > 512) {
         return false;
     }
     for (const auto* key : {"world", "lifetime", "protocolGeneration"}) {
@@ -505,7 +505,8 @@ bool experiment_entity_reference(const nlohmann::json& value) {
         const auto& text = value[key].get_ref<const string&>();
         std::uint64_t number = 0;
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
-        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || std::to_string(number) != text || (string_view(key) == "lifetime" && !number)) {
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || std::to_string(number) != text ||
+            (string_view(key) == "lifetime" && !number)) {
             return false;
         }
     }
@@ -519,7 +520,8 @@ expected<nlohmann::json, string> experiment_entity_value(const EntityRecord& ent
     }
     json result{{"entityId", entity.id}, {"lifetime", std::to_string(entity.generation)}, {"world", std::to_string(entity.world)},
         {"localPlayer", entity.local_player}, {"protocolVersion", entity.protocol}, {"sequence", std::to_string(entity.last_sequence)},
-        {"source", "latest tracked observation"}, {"observations", json::object()}, {"observationsAreSummaries", true}, {"omittedObservations", entity.omitted_observations}};
+        {"source", "latest tracked observation"}, {"observations", json::object()}, {"observationsAreSummaries", true},
+        {"omittedObservations", entity.omitted_observations}};
     if (entity.uuid) {
         result["uuid"] = *entity.uuid;
     }
@@ -535,7 +537,13 @@ expected<nlohmann::json, string> experiment_entity_value(const EntityRecord& ent
     const auto& position = entity.position;
     const bool available = position && entity.position_issue.empty() && std::isfinite(position->x) && std::isfinite(position->y) && std::isfinite(position->z);
     result["positionAvailable"] = available;
-    result["positionIssue"] = available ? "" : entity.position_issue.empty() ? "Position has not been observed." : entity.position_issue;
+    if (available) {
+        result["positionIssue"] = "";
+    } else if (entity.position_issue.empty()) {
+        result["positionIssue"] = "Position has not been observed.";
+    } else {
+        result["positionIssue"] = entity.position_issue;
+    }
     if (available) {
         result["position"] = {position->x, position->y, position->z};
         result["positionObservation"] = {{"sequence", std::to_string(position->sequence)}, {"anchorSequence", std::to_string(position->anchor_sequence)},
@@ -595,7 +603,8 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only,
+    const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader) {
     using nlohmann::json;
     size_t nodes = 0;
     const auto packet_input = [&](const json& value) -> expected<const json*, string> {
@@ -668,7 +677,8 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             return **packet;
         }
-        if (value.size() == 3 && value.contains("get") && value["get"].is_string() && value.contains("input") && value.contains("type") && value["type"].is_string()) {
+        if (value.size() == 3 && value.contains("get") && value["get"].is_string() && value.contains("input") && value.contains("type") &&
+            value["type"].is_string()) {
             const auto field_path = value["get"].get<string>();
             const auto type = value["type"].get<string>();
             const auto placeholder = experiment_input_placeholder(type);
@@ -709,8 +719,8 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 return unexpected("Value path is missing or invalid: " + field_path);
             }
         }
-        if (value.size() == 3 && value.contains("iteration") && value["iteration"].is_string() && value.contains("output") && value["output"].is_string()
-            && value.contains("type") && value["type"].is_string()) {
+        if (value.size() == 3 && value.contains("iteration") && value["iteration"].is_string() && value.contains("output") && value["output"].is_string() &&
+            value.contains("type") && value["type"].is_string()) {
             const auto name = value["iteration"].get<string>();
             const auto port = value["output"].get<string>();
             const auto type = value["type"].get<string>();
@@ -718,9 +728,9 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             if (!experiment_name(name) || found == inputs.end() || (port != "item" && port != "index")) {
                 return unexpected("Iteration values are available only inside their For each body.");
             }
-            if (!found->second.is_object() || !found->second.contains("type") || !found->second.contains(port)
-                || (port == "item" && found->second.at("type") != type) || (port == "index" && type != "number")
-                || !experiment_input_matches(found->second.at(port), type)) {
+            if (!found->second.is_object() || !found->second.contains("type") || !found->second.contains(port) ||
+                (port == "item" && found->second.at("type") != type) || (port == "index" && type != "number") ||
+                !experiment_input_matches(found->second.at(port), type)) {
                 return unexpected("Iteration output differs from its selected port type.");
             }
             return found->second.at(port);
@@ -731,14 +741,14 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             if (!experiment_name(name) || found == inputs.end()) {
                 return unexpected("Run variable has not been initialized: " + name);
             }
-            if (!found->second.is_object() || !found->second.contains("type") || !found->second.contains("value")
-                || found->second.at("type") != value["type"] || !experiment_input_matches(found->second.at("value"), value["type"].get<string>())) {
+            if (!found->second.is_object() || !found->second.contains("type") || !found->second.contains("value") ||
+                found->second.at("type") != value["type"] || !experiment_input_matches(found->second.at("value"), value["type"].get<string>())) {
                 return unexpected("Run variable type differs from its declared type: " + name);
             }
             return found->second.at("value");
         }
-        if (value.size() == 4 && value.contains("collection") && value["collection"].is_string() && value.contains("type") && value["type"].is_string()
-            && value.contains("valueType") && value["valueType"].is_string() && value.contains("inputs") && value["inputs"].is_array()) {
+        if (value.size() == 4 && value.contains("collection") && value["collection"].is_string() && value.contains("type") && value["type"].is_string() &&
+            value.contains("valueType") && value["valueType"].is_string() && value.contains("inputs") && value["inputs"].is_array()) {
             const auto operation = value["collection"].get<string>();
             const auto type = value["type"].get<string>();
             const auto value_type = value["valueType"].get<string>();
@@ -747,7 +757,11 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 return unexpected(output_type.error());
             }
             const auto& arguments = value["inputs"];
-            const size_t count = operation == "empty" ? 0 : operation == "length" ? 1 : operation == "replace" ? 4 : (operation == "put" || operation == "slice") ? 3 : 2;
+            const size_t count = operation == "empty"          ? 0
+                : operation == "length"                        ? 1
+                : operation == "replace"                       ? 4
+                : (operation == "put" || operation == "slice") ? 3
+                                                               : 2;
             if (arguments.size() != count) {
                 return unexpected("Incorrect collection input count.");
             }
@@ -767,14 +781,13 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             if (operation == "slice" || operation == "replace") {
                 for (size_t index = 1; index <= 2; ++index) {
-                    if (!values[index].is_number() || values[index].get<double>() < 0
-                        || values[index].get<double>() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES
-                        || std::floor(values[index].get<double>()) != values[index].get<double>()) {
+                    if (!values[index].is_number() || values[index].get<double>() < 0 || values[index].get<double>() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
+                        std::floor(values[index].get<double>()) != values[index].get<double>()) {
                         return unexpected("Byte offset and length require integers within 0..4096.");
                     }
                 }
-                if (values[0].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES || (operation == "replace"
-                    && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
+                if (values[0].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
+                    (operation == "replace" && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
                     return unexpected("Byte operations require Bytes inputs within 4096 bytes.");
                 }
                 if (validate_only) {
@@ -804,8 +817,8 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                     if (!values[1].is_string() || values[1].get_ref<const string&>().size() > 4096) {
                         return unexpected("Object keys require a string of at most 4096 bytes.");
                     }
-                } else if (!values[1].is_number() || values[1].get<double>() < 0 || std::floor(values[1].get<double>()) != values[1].get<double>()
-                    || values[1].get<double>() > 65535) {
+                } else if (!values[1].is_number() || values[1].get<double>() < 0 || std::floor(values[1].get<double>()) != values[1].get<double>() ||
+                    values[1].get<double>() > 65535) {
                     return unexpected("List indices require nonnegative integers within 0..65535.");
                 }
             }
@@ -924,7 +937,8 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         if (!right) {
             return unexpected(right.error());
         }
-        if ((type == "number" && !right->is_number()) || (type == "boolean" && !right->is_boolean()) || (type == "string" && !right->is_string()) || (type == "bytes" && !experiment_input_matches(*right, "bytes"))) {
+        if ((type == "number" && !right->is_number()) || (type == "boolean" && !right->is_boolean()) || (type == "string" && !right->is_string()) ||
+            (type == "bytes" && !experiment_input_matches(*right, "bytes"))) {
             return unexpected("Operation inputs must have the same type.");
         }
         if (operation == "equal") {
@@ -961,27 +975,36 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
             return json(a + b);
         }
-        const double a = left->get<double>();
-        const double b = right->get<double>();
+        const double left_number = left->get<double>();
+        const double right_number = right->get<double>();
         if (operation == "less") {
-            return json(a < b);
+            return json(left_number < right_number);
         }
         if (operation == "less_equal") {
-            return json(a <= b);
+            return json(left_number <= right_number);
         }
         if (operation == "greater") {
-            return json(a > b);
+            return json(left_number > right_number);
         }
         if (operation == "greater_equal") {
-            return json(a >= b);
+            return json(left_number >= right_number);
         }
         if (validate_only) {
             return json(0.0);
         }
-        if (operation == "divide" && b == 0) {
+        if (operation == "divide" && right_number == 0) {
             return unexpected("Division by zero.");
         }
-        const double result = operation == "add" ? a + b : operation == "subtract" ? a - b : operation == "multiply" ? a * b : a / b;
+        double result = 0;
+        if (operation == "add") {
+            result = left_number + right_number;
+        } else if (operation == "subtract") {
+            result = left_number - right_number;
+        } else if (operation == "multiply") {
+            result = left_number * right_number;
+        } else {
+            result = left_number / right_number;
+        }
         const auto checked = bounded_value(result);
         if (!checked) {
             return unexpected(checked.error());
@@ -1040,8 +1063,7 @@ string format_experiment_value(double value) {
     if (result.ec == std::errc{}) {
         return string(buffer, result.ptr);
     }
-    const auto fallback = std::to_chars(buffer, buffer + sizeof(buffer), value,
-        std::chars_format::general, std::numeric_limits<double>::max_digits10);
+    const auto fallback = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general, std::numeric_limits<double>::max_digits10);
     return string(buffer, fallback.ptr);
 }
 

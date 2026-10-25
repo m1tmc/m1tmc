@@ -1,18 +1,17 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-#include "ui/TuiPreferences.hpp"
-
 #include "ui/TerminalLog.hpp"
-#include "ui/TuiModel.hpp"
-#include "ui/TuiRepeater.hpp"
-#include "ui/TuiPacketCatalog.hpp"
-#include "ui/TuiInterception.hpp"
-#include "ui/TuiScripts.hpp"
+#include "ui/TuiCampaigns.hpp"
 #include "ui/TuiEntities.hpp"
 #include "ui/TuiFingerprint.hpp"
+#include "ui/TuiInterception.hpp"
+#include "ui/TuiModel.hpp"
 #include "ui/TuiMutations.hpp"
-#include "ui/TuiCampaigns.hpp"
+#include "ui/TuiPacketCatalog.hpp"
+#include "ui/TuiPreferences.hpp"
+#include "ui/TuiRepeater.hpp"
+#include "ui/TuiScripts.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <chrono>
 
@@ -22,7 +21,8 @@ class TuiWorkspace {
 public:
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
     using StatusReader = std::function<std::vector<std::string>()>;
-    TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs);
+    TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
+        InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs);
     TuiWorkspace(const TuiWorkspace&) = delete;
     TuiWorkspace& operator=(const TuiWorkspace&) = delete;
     void set_entities(EntityWorkspaceAccess access);
@@ -42,17 +42,7 @@ public:
 
 private:
     TuiTextInput text_input;
-    enum class Page {
-        Packets,
-        Repeater,
-        Intercept,
-        Scripts,
-        Entities,
-        Server,
-        Logs,
-        Status,
-        Campaigns
-    };
+    enum class Page { Packets, Repeater, Intercept, Scripts, Entities, Server, Logs, Status, Campaigns };
     struct FileClick {
         std::chrono::steady_clock::time_point time;
         std::string filename;

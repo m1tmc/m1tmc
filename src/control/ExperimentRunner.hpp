@@ -2,14 +2,15 @@
 
 #include "control/ExperimentScript.hpp"
 #include "control/ExperimentValue.hpp"
-#include <atomic>
 #include "control/PacketReplacement.hpp"
-#include "events/PlayPacketEvent.hpp"
 #include "control/SessionSnapshot.hpp"
+#include "events/PlayPacketEvent.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/WorldTracker.hpp"
 
 #include <boost/asio/io_context.hpp>
+
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -122,20 +123,24 @@ struct ExperimentSnapshot {
 class ExperimentRunner {
 public:
     using Send = std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const MinecraftPacket&, PacketDirection)>;
-    using Replace = std::function<std::expected<void, std::string>(std::uint64_t, const PacketReplacementRequest&, PacketDirection, std::uint64_t, ReplacementCompletion, ExecutionPermission)>;
+    using Replace = std::function<std::expected<void, std::string>(
+        std::uint64_t, const PacketReplacementRequest&, PacketDirection, std::uint64_t, ReplacementCompletion, ExecutionPermission)>;
     using CancelReplacement = std::function<void(std::uint64_t)>;
     using Session = std::function<std::optional<SessionSnapshot>(std::uint64_t)>;
     using Entity = std::function<std::optional<EntityRecord>(std::uint64_t, std::int32_t)>;
     using World = std::function<std::shared_ptr<const WorldSnapshot>(std::uint64_t)>;
-    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {}, Entity entity = {}, World world = {});
+    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {},
+        Session session = {}, Entity entity = {}, World world = {});
     ~ExperimentRunner();
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;
     std::string stop();
     std::string status() const;
     ExperimentSnapshot snapshot() const;
-    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {});
-    std::expected<void, std::string> run_recorded(std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values = false);
+    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr,
+        ExecutionPermission permission = {});
+    std::expected<void, std::string> run_recorded(
+        std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values = false);
     static std::expected<void, std::string> validate_recorded(const ExperimentScript& script);
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
     std::function<void(std::uint64_t)> closed_observer();

@@ -1,4 +1,5 @@
 #include "capture/CaptureComparison.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 
@@ -30,13 +31,12 @@ namespace {
 constexpr size_t MAXIMUM_FIELD_DISPLAY_CHARACTERS = 256;
 constexpr size_t MAXIMUM_DISPLAYED_FIELD_CHANGES = 32;
 
-constexpr string_view HELP =
-    "Usage: m1tmc compare-packets <left-capture> <left-line> <right-capture> <right-line> "
-    "[--left-payload <original|result|replacement>] [--right-payload <original|result|replacement>]\n"
-    "Lines are positive physical JSONL line numbers shown by inspect-capture and L in the TUI.\n"
-    "Default variant: original. Only the two selected records are validated. Files are read-only.\n"
-    "Byte comparison needs full payloads. Named-field comparison also needs identical context/ID and complete decodes.\n"
-    "Exit 0 means the comparison ran (differences or missing bytes are not errors); exit 1 means a selection/read error.\n";
+constexpr string_view HELP = "Usage: m1tmc compare-packets <left-capture> <left-line> <right-capture> <right-line> "
+                             "[--left-payload <original|result|replacement>] [--right-payload <original|result|replacement>]\n"
+                             "Lines are positive physical JSONL line numbers shown by inspect-capture and L in the TUI.\n"
+                             "Default variant: original. Only the two selected records are validated. Files are read-only.\n"
+                             "Byte comparison needs full payloads. Named-field comparison also needs identical context/ID and complete decodes.\n"
+                             "Exit 0 means the comparison ran (differences or missing bytes are not errors); exit 1 means a selection/read error.\n";
 
 string display(string_view value) {
     string bounded(value.substr(0, MAXIMUM_FIELD_DISPLAY_CHARACTERS));
@@ -60,23 +60,19 @@ const char* decode_status(StructuredDecodeStatus status) {
 }
 
 void identify(ostringstream& output, string_view label, const CapturedPacketSnapshot& snapshot) {
-    output << label << ": " << display(snapshot.source) << " line=" << snapshot.line
-        << " session=" << display(snapshot.session) << " sequence=" << snapshot.sequence
-        << " variant=" << capture_payload_name(snapshot.variant) << '\n';
-    output << "  protocol=" << snapshot.context.protocol_version << ' '
-        << (snapshot.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c")
-        << " id=0x" << std::hex << snapshot.packet.identifier << std::dec
-        << " name=" << packet_name({snapshot.packet.identifier, {}}, snapshot.context)
-        << " payload_bytes=" << snapshot.packet.payload_size << (snapshot.packet.payload ? " full" : " metadata-only")
-        << " timestamp_unix_us=" << snapshot.timestamp << '\n';
+    output << label << ": " << display(snapshot.source) << " line=" << snapshot.line << " session=" << display(snapshot.session)
+           << " sequence=" << snapshot.sequence << " variant=" << capture_payload_name(snapshot.variant) << '\n';
+    output << "  protocol=" << snapshot.context.protocol_version << ' ' << (snapshot.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c")
+           << " id=0x" << std::hex << snapshot.packet.identifier << std::dec << " name=" << packet_name({snapshot.packet.identifier, {}}, snapshot.context)
+           << " payload_bytes=" << snapshot.packet.payload_size << (snapshot.packet.payload ? " full" : " metadata-only")
+           << " timestamp_unix_us=" << snapshot.timestamp << '\n';
 }
 
 bool collect_leaf_fields(const vector<PacketField>& fields, const string& prefix, map<string, const PacketField*>& leaves) {
     for (const auto& field : fields) {
         const string path = packet_field_path(prefix, field.name);
-        const bool data = field.type == "pstring" || field.type.ends_with(" / pstring")
-            || field.type == "buffer" || field.type.ends_with(" / buffer")
-            || (field.encoding && field.encoding->kind == "string");
+        const bool data = field.type == "pstring" || field.type.ends_with(" / pstring") || field.type == "buffer" || field.type.ends_with(" / buffer") ||
+            (field.encoding && field.encoding->kind == "string");
         if (field.children.empty() || data) {
             if (!leaves.emplace(path, &field).second) {
                 return false;
@@ -101,8 +97,8 @@ bool same_encoding(const PacketField& left, const PacketField& right, span<const
     if (left.encoding && right.encoding && (left.encoding->bits || right.encoding->bits)) {
         return true;
     }
-    if (left.length != right.length || left.offset > left_bytes.size() || left.length > left_bytes.size() - left.offset
-        || right.offset > right_bytes.size() || right.length > right_bytes.size() - right.offset) {
+    if (left.length != right.length || left.offset > left_bytes.size() || left.length > left_bytes.size() - left.offset || right.offset > right_bytes.size() ||
+        right.length > right_bytes.size() - right.offset) {
         return false;
     }
     return std::equal(left_bytes.begin() + left.offset, left_bytes.begin() + left.offset + left.length, right_bytes.begin() + right.offset);
@@ -117,16 +113,15 @@ void print_field(ostringstream& output, const PacketField* field) {
 }
 
 void compare_fields(ostringstream& output, const CapturedPacketSnapshot& left, const CapturedPacketSnapshot& right) {
-    if (left.context.protocol_version != right.context.protocol_version || left.context.state != right.context.state
-        || left.context.direction != right.context.direction || left.packet.identifier != right.packet.identifier) {
+    if (left.context.protocol_version != right.context.protocol_version || left.context.state != right.context.state ||
+        left.context.direction != right.context.direction || left.packet.identifier != right.packet.identifier) {
         output << "Named-field comparison skipped: packet context or ID differs. Byte offsets alone do not identify equivalent fields.\n";
         return;
     }
     const auto left_decode = decode_packet_structure({left.packet.identifier, *left.packet.payload}, left.context);
     const auto right_decode = decode_packet_structure({right.packet.identifier, *right.packet.payload}, right.context);
     if (left_decode.status != StructuredDecodeStatus::Complete || right_decode.status != StructuredDecodeStatus::Complete) {
-        output << "Named-field comparison unavailable: left=" << decode_status(left_decode.status)
-            << ", right=" << decode_status(right_decode.status) << ".\n";
+        output << "Named-field comparison unavailable: left=" << decode_status(left_decode.status) << ", right=" << decode_status(right_decode.status) << ".\n";
         if (!left_decode.message.empty()) {
             output << "Left decode: " << display(left_decode.message) << '\n';
         }

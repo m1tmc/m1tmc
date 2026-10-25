@@ -1,6 +1,7 @@
 #include "capture/CaptureAnalysis.hpp"
-#include "control/PacketInspection.hpp"
+
 #include "codec/Hex.hpp"
+#include "control/PacketInspection.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -255,17 +256,15 @@ void CaptureAnalysis::add(const CaptureObservation& record) {
 }
 
 vector<string> CaptureAnalysis::lines(uint64_t offset, uint64_t limit) const {
-    vector<string> output{
-        "Statistics for matching records; packet groups use ORIGINAL IDs and payload sizes.",
-        "Packets: received=" + to_string(total.received) + " injected=" + to_string(total.injected)
-            + " original_payload_bytes=" + to_string(total.bytes) + " metadata_only=" + to_string(total.metadata),
+    vector<string> output{"Statistics for matching records; packet groups use ORIGINAL IDs and payload sizes.",
+        "Packets: received=" + to_string(total.received) + " injected=" + to_string(total.injected) + " original_payload_bytes=" + to_string(total.bytes) +
+            " metadata_only=" + to_string(total.metadata),
         "Outcomes: modify=" + to_string(total.modified) + " drop=" + to_string(total.dropped) + " processing_errors=" + to_string(total.errors),
-        "Lifecycle: interception=" + to_string(events[interception_event])
-            + " injection_receipts=" + to_string(events[delivery_event]) + " release_receipts=" + to_string(events[interception_delivery_event]),
+        "Lifecycle: interception=" + to_string(events[interception_event]) + " injection_receipts=" + to_string(events[delivery_event]) +
+            " release_receipts=" + to_string(events[interception_delivery_event]),
         "Write receipts: written=" + to_string(written) + " failed=" + to_string(failed) + " (socket outcomes, not Minecraft acceptance).",
         "Result/replacement bytes and lifecycle events are not counted again as packets or payload bytes.",
-        "Groups sorted by observed packet count; captured bytes exclude framing/compression/encryption."
-    };
+        "Groups sorted by observed packet count; captured bytes exclude framing/compression/encryption."};
     vector<std::pair<Key, CapturePacketTotals>> ordered(groups.begin(), groups.end());
     std::sort(ordered.begin(), ordered.end(), [](const auto& left, const auto& right) {
         const uint64_t left_count = left.second.received + left.second.injected;
@@ -288,11 +287,10 @@ vector<string> CaptureAnalysis::lines(uint64_t offset, uint64_t limit) const {
         const auto& [key, counts] = ordered[index];
         const auto& [protocol, direction, identifier] = key;
         std::ostringstream line;
-        line << "v" << protocol << ' ' << (direction == PacketDirection::ClientToServer ? "c2s" : "s2c")
-            << " 0x" << std::hex << identifier << std::dec << ' '
-            << packet_name({identifier, {}}, {protocol, ProtocolState::Play, direction});
-        line << " recv=" << counts.received << " injected=" << counts.injected << " bytes=" << counts.bytes
-            << " metadata=" << counts.metadata << " modify=" << counts.modified << " drop=" << counts.dropped << " errors=" << counts.errors;
+        line << "v" << protocol << ' ' << (direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << " 0x" << std::hex << identifier << std::dec << ' '
+             << packet_name({identifier, {}}, {protocol, ProtocolState::Play, direction});
+        line << " recv=" << counts.received << " injected=" << counts.injected << " bytes=" << counts.bytes << " metadata=" << counts.metadata
+             << " modify=" << counts.modified << " drop=" << counts.dropped << " errors=" << counts.errors;
         output.push_back(line.str());
         ++shown;
     }

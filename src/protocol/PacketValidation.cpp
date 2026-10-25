@@ -1,4 +1,5 @@
 #include "protocol/PacketValidation.hpp"
+
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
@@ -24,8 +25,8 @@ expected<void, PacketValidationError> validate_play_packet(const MinecraftPacket
 
     const auto decoded = decode_packet_structure(packet, context);
     if (decoded.status != StructuredDecodeStatus::Complete) {
-        const auto error = decoded.message == "Trailing bytes after the decoded layout"
-            ? PacketValidationError::TrailingPacketData : PacketValidationError::InvalidPacketData;
+        const auto error =
+            decoded.message == "Trailing bytes after the decoded layout" ? PacketValidationError::TrailingPacketData : PacketValidationError::InvalidPacketData;
         return unexpected(error);
     }
     for (const auto& [name, bounds] : rules.at(*name).items()) {

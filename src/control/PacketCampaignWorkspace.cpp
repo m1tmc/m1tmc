@@ -1,9 +1,11 @@
 #include "control/PacketCampaignWorkspace.hpp"
+
 #include "control/PacketHex.hpp"
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -17,7 +19,6 @@ namespace m1tmc {
 using nlohmann::json;
 using std::array;
 using std::expected;
-using std::filesystem::path;
 using std::ifstream;
 using std::int32_t;
 using std::int64_t;
@@ -35,6 +36,7 @@ using std::string_view;
 using std::to_string;
 using std::uint64_t;
 using std::unexpected;
+using std::filesystem::path;
 
 namespace {
 
@@ -80,7 +82,8 @@ json bounded_json(string_view text, size_t maximum) {
     size_t nodes = 0;
     map<int, set<string>> keys;
     const auto limit = [&nodes, &keys](int depth, json::parse_event_t event, json& value) {
-        check(depth >= 0 && static_cast<size_t>(depth) <= MAXIMUM_CAMPAIGN_JSON_DEPTH && ++nodes <= MAXIMUM_CAMPAIGN_JSON_NODES, "JSON exceeds its depth or node limit.");
+        check(depth >= 0 && static_cast<size_t>(depth) <= MAXIMUM_CAMPAIGN_JSON_DEPTH && ++nodes <= MAXIMUM_CAMPAIGN_JSON_NODES,
+            "JSON exceeds its depth or node limit.");
         if (event == json::parse_event_t::object_start) {
             keys[depth + 1].clear();
         } else if (event == json::parse_event_t::key) {
@@ -120,7 +123,8 @@ MinecraftPacket read_packet(const json& identifier, const json& payload, size_t 
 
 PacketCampaignStatus read_status(const json& value) {
     const auto name = text_value(value, 16);
-    for (auto status : {PacketCampaignStatus::Running, PacketCampaignStatus::Stopping, PacketCampaignStatus::Completed, PacketCampaignStatus::Stopped, PacketCampaignStatus::Failed}) {
+    for (auto status : {PacketCampaignStatus::Running, PacketCampaignStatus::Stopping, PacketCampaignStatus::Completed, PacketCampaignStatus::Stopped,
+             PacketCampaignStatus::Failed}) {
         if (name == packet_campaign_status_name(status)) {
             return status;
         }
@@ -130,7 +134,8 @@ PacketCampaignStatus read_status(const json& value) {
 
 PacketCampaignCaseStatus read_case_status(const json& value) {
     const auto name = text_value(value, 16);
-    for (auto status : {PacketCampaignCaseStatus::Pending, PacketCampaignCaseStatus::Queued, PacketCampaignCaseStatus::Written, PacketCampaignCaseStatus::Skipped, PacketCampaignCaseStatus::Failed, PacketCampaignCaseStatus::Cancelled, PacketCampaignCaseStatus::Unconfirmed}) {
+    for (auto status : {PacketCampaignCaseStatus::Pending, PacketCampaignCaseStatus::Queued, PacketCampaignCaseStatus::Written,
+             PacketCampaignCaseStatus::Skipped, PacketCampaignCaseStatus::Failed, PacketCampaignCaseStatus::Cancelled, PacketCampaignCaseStatus::Unconfirmed}) {
         if (name == packet_campaign_case_status_name(status)) {
             return status;
         }
@@ -141,7 +146,8 @@ PacketCampaignCaseStatus read_case_status(const json& value) {
 PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOptions& options) {
     PacketCampaignResponses responses;
     bool window_found = false;
-    for (auto status : {PacketCampaignWindowStatus::NotStarted, PacketCampaignWindowStatus::Disabled, PacketCampaignWindowStatus::Open, PacketCampaignWindowStatus::Completed, PacketCampaignWindowStatus::Interrupted}) {
+    for (auto status : {PacketCampaignWindowStatus::NotStarted, PacketCampaignWindowStatus::Disabled, PacketCampaignWindowStatus::Open,
+             PacketCampaignWindowStatus::Completed, PacketCampaignWindowStatus::Interrupted}) {
         if (saved.at("window") == packet_campaign_window_name(status)) {
             responses.status = status;
             window_found = true;
@@ -174,7 +180,8 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
         response.payload_truncated = boolean_value(packet.at("payload_truncated"));
         response.validation_failed = boolean_value(packet.at("typed_decode_failed"));
         bool kind_found = false;
-        for (auto kind : {PacketCampaignResponseKind::Other, PacketCampaignResponseKind::PlayerCorrection, PacketCampaignResponseKind::InventoryUpdate, PacketCampaignResponseKind::Disconnect}) {
+        for (auto kind : {PacketCampaignResponseKind::Other, PacketCampaignResponseKind::PlayerCorrection, PacketCampaignResponseKind::InventoryUpdate,
+                 PacketCampaignResponseKind::Disconnect}) {
             if (packet.at("kind") == packet_campaign_response_name(kind)) {
                 response.kind = kind;
                 kind_found = true;
@@ -188,8 +195,9 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
         check(responses.retained_bytes <= MAXIMUM_CAMPAIGN_RESPONSE_BYTES, "Response bytes exceed their retention limit.");
         responses.packets.push_back(move(response));
     }
-    check(responses.player_corrections >= retained_corrections && responses.inventory_updates >= retained_inventory
-        && responses.disconnect_packets >= retained_disconnects, "Observation totals omit retained packet kinds.");
+    check(responses.player_corrections >= retained_corrections && responses.inventory_updates >= retained_inventory &&
+            responses.disconnect_packets >= retained_disconnects,
+        "Observation totals omit retained packet kinds.");
     return responses;
 }
 
@@ -218,8 +226,8 @@ expected<string, string> read_file(const path& file, size_t maximum) {
 }
 
 string options_text(const PacketCampaignOptions& options) {
-    return to_string(options.first_case) + ".." + to_string(options.last_case) + " | delay " + to_string(options.delay_ms)
-        + " ms | response " + to_string(options.response_ms) + " ms | write timeout " + to_string(options.write_timeout_ms) + " ms";
+    return to_string(options.first_case) + ".." + to_string(options.last_case) + " | delay " + to_string(options.delay_ms) + " ms | response " +
+        to_string(options.response_ms) + " ms | write timeout " + to_string(options.write_timeout_ms) + " ms";
 }
 
 const PacketCampaignCase* find_case(const PacketCampaignSnapshot& campaign, size_t index) {
@@ -241,8 +249,9 @@ expected<string, string> serialize_packet_campaign_settings(const PacketCampaign
     }
     const auto& timing = settings.options;
     json saved{{"schema_version", 1}, {"kind", "m1tmc_campaign_settings"}, {"recipe", packet_mutation_recipe_text(*recipe)},
-        {"options", {{"first_case", timing.first_case}, {"last_case", timing.last_case}, {"delay_ms", timing.delay_ms},
-            {"write_timeout_ms", timing.write_timeout_ms}, {"response_ms", timing.response_ms}}}};
+        {"options",
+            {{"first_case", timing.first_case}, {"last_case", timing.last_case}, {"delay_ms", timing.delay_ms}, {"write_timeout_ms", timing.write_timeout_ms},
+                {"response_ms", timing.response_ms}}}};
     const string text = saved.dump(2) + '\n';
     if (text.size() > MAXIMUM_CAMPAIGN_SETTINGS_BYTES) {
         return unexpected("Campaign settings exceed 64 KiB.");
@@ -296,8 +305,9 @@ expected<PacketCampaignSnapshot, string> parse_packet_campaign_evidence(string_v
     try {
         const auto saved = bounded_json(text, MAXIMUM_CAMPAIGN_EVIDENCE_BYTES);
         check(unsigned_number(saved.at("schema_version"), 1) == 1 && saved.at("kind") == "m1tmc_campaign_evidence", "Unsupported campaign evidence format.");
-        check(saved.at("observation_point") == "original_server_packets_after_confirmed_socket_write"
-            && saved.at("causal_attribution") == false && saved.at("minecraft_acceptance_confirmed") == false, "Unsupported evidence attribution claims.");
+        check(saved.at("observation_point") == "original_server_packets_after_confirmed_socket_write" && saved.at("causal_attribution") == false &&
+                saved.at("minecraft_acceptance_confirmed") == false,
+            "Unsupported evidence attribution claims.");
         PacketCampaignSnapshot campaign;
         campaign.run_id = unsigned_number(saved.at("run_id"));
         campaign.session = unsigned_number(saved.at("session"));
@@ -331,14 +341,19 @@ expected<PacketCampaignSnapshot, string> parse_packet_campaign_evidence(string_v
             item.error = text_value(value.at("error"), MAXIMUM_CAMPAIGN_MESSAGE_CHARACTERS);
             item.responses = read_responses(value.at("responses"), campaign.options);
             const auto window = item.responses.status;
-            const bool observing = window == PacketCampaignWindowStatus::Open || window == PacketCampaignWindowStatus::Completed || window == PacketCampaignWindowStatus::Interrupted;
-            check(!observing || (item.status == PacketCampaignCaseStatus::Written && campaign.options.response_ms > 0), "Response windows require a confirmed write and positive duration.");
+            const bool observing = window == PacketCampaignWindowStatus::Open || window == PacketCampaignWindowStatus::Completed ||
+                window == PacketCampaignWindowStatus::Interrupted;
+            check(!observing || (item.status == PacketCampaignCaseStatus::Written && campaign.options.response_ms > 0),
+                "Response windows require a confirmed write and positive duration.");
             check(window != PacketCampaignWindowStatus::Disabled || campaign.options.response_ms == 0, "Disabled window disagrees with its timing settings.");
-            check(observing || (item.responses.observed_packets == 0 && item.responses.elapsed_us == 0 && !item.responses.session_closed), "An unopened window cannot contain observations.");
-            check(item.responses.packets.size() == std::min<uint64_t>(item.responses.observed_packets, MAXIMUM_CAMPAIGN_RESPONSES), "Retained packet count disagrees with the retention policy.");
+            check(observing || (item.responses.observed_packets == 0 && item.responses.elapsed_us == 0 && !item.responses.session_closed),
+                "An unopened window cannot contain observations.");
+            check(item.responses.packets.size() == std::min<uint64_t>(item.responses.observed_packets, MAXIMUM_CAMPAIGN_RESPONSES),
+                "Retained packet count disagrees with the retention policy.");
             check(!item.responses.session_closed || campaign.session_closed, "Window closure requires a recorded session closure.");
             for (const auto& response : item.responses.packets) {
-                check(item.status == PacketCampaignCaseStatus::Written && item.send_sequence && response.sequence > *item.send_sequence, "Responses require a preceding confirmed write.");
+                check(item.status == PacketCampaignCaseStatus::Written && item.send_sequence && response.sequence > *item.send_sequence,
+                    "Responses require a preceding confirmed write.");
             }
             campaign.cases.push_back(move(item));
         }
@@ -357,10 +372,10 @@ expected<PacketCampaignSnapshot, string> load_packet_campaign_evidence(const pat
 }
 
 string describe_packet_campaign(const PacketCampaignSnapshot& campaign, optional<size_t> case_index) {
-    string text = "Saved campaign " + to_string(campaign.run_id) + " | " + string(packet_campaign_status_name(campaign.status)) + " at save time\n"
-        + "Session " + to_string(campaign.session) + " | capture " + (campaign.capture_session_id.empty() ? "unknown" : campaign.capture_session_id)
-        + " | batch " + campaign.batch_id + " | source #" + to_string(campaign.source_sequence) + "\n" + options_text(campaign.options) + "\n"
-        + "Read-only evidence. Timing does not prove causation or Minecraft acceptance.\n";
+    string text = "Saved campaign " + to_string(campaign.run_id) + " | " + string(packet_campaign_status_name(campaign.status)) + " at save time\n" +
+        "Session " + to_string(campaign.session) + " | capture " + (campaign.capture_session_id.empty() ? "unknown" : campaign.capture_session_id) +
+        " | batch " + campaign.batch_id + " | source #" + to_string(campaign.source_sequence) + "\n" + options_text(campaign.options) + "\n" +
+        "Read-only evidence. Timing does not prove causation or Minecraft acceptance.\n";
     if (campaign.session_closed) {
         text += "Session closure recorded.\n";
     }
@@ -368,9 +383,9 @@ string describe_packet_campaign(const PacketCampaignSnapshot& campaign, optional
         if (case_index && *case_index != item.index) {
             continue;
         }
-        text += "\nCase " + to_string(item.index) + " | " + string(packet_campaign_case_status_name(item.status)) + "\n"
-            + (item.send_sequence ? "Send sequence #" + to_string(*item.send_sequence) + "\n" : "")
-            + (item.error.empty() ? "" : item.error + "\n") + describe_campaign_responses(item.responses);
+        text += "\nCase " + to_string(item.index) + " | " + string(packet_campaign_case_status_name(item.status)) + "\n" +
+            (item.send_sequence ? "Send sequence #" + to_string(*item.send_sequence) + "\n" : "") + (item.error.empty() ? "" : item.error + "\n") +
+            describe_campaign_responses(item.responses);
         if (case_index && item.packet) {
             text += "Candidate:\n" + describe_packet(*item.packet, campaign.context);
         }
@@ -379,18 +394,22 @@ string describe_packet_campaign(const PacketCampaignSnapshot& campaign, optional
 }
 
 string describe_packet_campaign_comparison(const PacketCampaignSnapshot& before, const PacketCampaignSnapshot& after) {
-    const bool same_context = before.context.protocol_version == after.context.protocol_version && before.context.state == after.context.state && before.context.direction == after.context.direction;
-    const bool same_timing = before.options.delay_ms == after.options.delay_ms && before.options.response_ms == after.options.response_ms && before.options.write_timeout_ms == after.options.write_timeout_ms;
-    string text = "Campaign comparison | before " + to_string(before.run_id) + " | after " + to_string(after.run_id) + "\n"
-        "Cases are aligned by index; candidate bytes and context are checked separately.\n"
-        + string(same_context ? "Protocol context matches.\n" : "Protocol context differs; candidates are not equivalent.\n")
-        + string(same_timing ? "Timing settings match.\n" : "Timing settings differ; observation counts cover different windows or pacing.\n")
-        + "Before: " + options_text(before.options) + "\nAfter: " + options_text(after.options) + "\n"
-        + "Before source: session " + to_string(before.session) + " | capture " + (before.capture_session_id.empty() ? "unknown" : before.capture_session_id) + " | source #" + to_string(before.source_sequence) + "\n"
-        + "After source: session " + to_string(after.session) + " | capture " + (after.capture_session_id.empty() ? "unknown" : after.capture_session_id) + " | source #" + to_string(after.source_sequence) + "\n"
-        + "Run status: " + string(packet_campaign_status_name(before.status)) + " -> " + string(packet_campaign_status_name(after.status)) + "\n"
-        + "Session closed: " + string(before.session_closed ? "yes" : "no") + " -> " + string(after.session_closed ? "yes" : "no") + "\n"
-        + "Each file keeps its own session, source and sequence numbers. A quiet window does not establish acceptance.\n";
+    const bool same_context = before.context.protocol_version == after.context.protocol_version && before.context.state == after.context.state &&
+        before.context.direction == after.context.direction;
+    const bool same_timing = before.options.delay_ms == after.options.delay_ms && before.options.response_ms == after.options.response_ms &&
+        before.options.write_timeout_ms == after.options.write_timeout_ms;
+    string text = "Campaign comparison | before " + to_string(before.run_id) + " | after " + to_string(after.run_id) +
+        "\n"
+        "Cases are aligned by index; candidate bytes and context are checked separately.\n" +
+        string(same_context ? "Protocol context matches.\n" : "Protocol context differs; candidates are not equivalent.\n") +
+        string(same_timing ? "Timing settings match.\n" : "Timing settings differ; observation counts cover different windows or pacing.\n") +
+        "Before: " + options_text(before.options) + "\nAfter: " + options_text(after.options) + "\n" + "Before source: session " + to_string(before.session) +
+        " | capture " + (before.capture_session_id.empty() ? "unknown" : before.capture_session_id) + " | source #" + to_string(before.source_sequence) + "\n" +
+        "After source: session " + to_string(after.session) + " | capture " + (after.capture_session_id.empty() ? "unknown" : after.capture_session_id) +
+        " | source #" + to_string(after.source_sequence) + "\n" + "Run status: " + string(packet_campaign_status_name(before.status)) + " -> " +
+        string(packet_campaign_status_name(after.status)) + "\n" + "Session closed: " + string(before.session_closed ? "yes" : "no") + " -> " +
+        string(after.session_closed ? "yes" : "no") + "\n" +
+        "Each file keeps its own session, source and sequence numbers. A quiet window does not establish acceptance.\n";
     if (before.batch_id != after.batch_id) {
         text += "Batch identities differ; compare candidate bytes for each case.\n";
     }
@@ -405,9 +424,11 @@ string describe_packet_campaign_comparison(const PacketCampaignSnapshot& before,
             text += left ? "Only present before.\n" : "Only present after.\n";
             continue;
         }
-        const bool same_candidate = same_context && left->packet && right->packet && left->packet->identifier == right->packet->identifier && left->packet->payload == right->packet->payload;
+        const bool same_candidate = same_context && left->packet && right->packet && left->packet->identifier == right->packet->identifier &&
+            left->packet->payload == right->packet->payload;
         text += same_candidate ? "Candidate bytes and context match.\n" : "Candidate differs or is unavailable; these are not equivalent inputs.\n";
-        text += "Write status: " + string(packet_campaign_case_status_name(left->status)) + " -> " + string(packet_campaign_case_status_name(right->status)) + "\n";
+        text +=
+            "Write status: " + string(packet_campaign_case_status_name(left->status)) + " -> " + string(packet_campaign_case_status_name(right->status)) + "\n";
         if (!left->error.empty() || !right->error.empty()) {
             text += "Before write message: " + left->error + "\nAfter write message: " + right->error + "\n";
         }
@@ -422,10 +443,11 @@ string describe_packet_campaign_comparison(const PacketCampaignSnapshot& before,
             }
             const auto& left_packet = left_packets[position];
             const auto& right_packet = right_packets[position];
-            const bool same_packet = left_packet.packet.identifier == right_packet.packet.identifier && left_packet.context.protocol_version == right_packet.context.protocol_version
-                && left_packet.packet.payload == right_packet.packet.payload;
+            const bool same_packet = left_packet.packet.identifier == right_packet.packet.identifier &&
+                left_packet.context.protocol_version == right_packet.context.protocol_version && left_packet.packet.payload == right_packet.packet.payload;
             if (left_packet.payload_truncated || right_packet.payload_truncated) {
-                text += same_packet ? "Retained prefixes match; complete payload comparison unavailable.\n" : "Retained prefixes differ; complete payload comparison unavailable.\n";
+                text += same_packet ? "Retained prefixes match; complete payload comparison unavailable.\n"
+                                    : "Retained prefixes differ; complete payload comparison unavailable.\n";
             } else {
                 text += same_packet ? "Complete retained packets match.\n" : "Complete retained packets differ.\n";
             }

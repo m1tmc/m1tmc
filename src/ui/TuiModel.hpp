@@ -1,9 +1,8 @@
 #pragma once
 
-#include "ui/TuiLayout.hpp"
-
 #include "control/PacketHistory.hpp"
 #include "control/SessionSnapshot.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <functional>
 #include <map>
@@ -83,6 +82,5 @@ private:
     std::size_t selected_type = 0;
     bool watch_traffic = false;
 };
-
 
 }

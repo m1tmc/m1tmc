@@ -1,8 +1,7 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
 #include "ui/TuiLayout.hpp"
+#include "ui/TuiTextInput.hpp"
 
 #include <cstdint>
 #include <filesystem>

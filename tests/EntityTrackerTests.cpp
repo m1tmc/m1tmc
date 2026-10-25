@@ -1,10 +1,10 @@
 #include "TestSupport.hpp"
-#include "research/EntityTracker.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/PacketFieldEditor.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "research/EntityTracker.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -13,8 +13,8 @@
 #include <limits>
 #include <stdexcept>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -161,12 +161,12 @@ PlayPacketEvent teleport(uint64_t sequence, int32_t id, double x, double y, doub
 void test_spatial_evidence() {
     EntityTracker tracker({.history = 0});
     auto batch = tracker.record_spatial(spawn(1, 42, 1));
-    require(batch && batch->changes.size() == 1 && batch->changes.front().position
-        && batch->changes.front().position->x == 12.5, "Spatial evidence must reuse the decoded spawn even when history is disabled.");
+    require(batch && batch->changes.size() == 1 && batch->changes.front().position && batch->changes.front().position->x == 12.5,
+        "Spatial evidence must reuse the decoded spawn even when history is disabled.");
     const auto lifetime = batch->changes.front().lifetime;
     batch = tracker.record_spatial(movement(2, 42));
-    require(batch && batch->changes.size() == 1 && batch->changes.front().lifetime == lifetime
-        && batch->changes.front().position->x == 13.5, "Relative spatial evidence must contain the actual accumulated coordinate.");
+    require(batch && batch->changes.size() == 1 && batch->changes.front().lifetime == lifetime && batch->changes.front().position->x == 13.5,
+        "Relative spatial evidence must contain the actual accumulated coordinate.");
     auto broken = movement(3, 42);
     broken.original.payload.resize(2);
     batch = tracker.record_spatial(broken);
@@ -182,11 +182,14 @@ void test_spatial_evidence() {
 }
 
 void test_types_and_positions() {
-    require(m1tmc::get_entity_type_name(772, 145) == "zombie" && m1tmc::get_entity_type_name(772, 52) == "fox", "Protocol 772 must resolve zombie and fox registry IDs.");
+    require(m1tmc::get_entity_type_name(772, 145) == "zombie" && m1tmc::get_entity_type_name(772, 52) == "fox",
+        "Protocol 772 must resolve zombie and fox registry IDs.");
     require(m1tmc::get_entity_type_name(773, 145) != "zombie" && m1tmc::get_entity_type_name(393, 87) == "zombie",
         "Entity IDs must use their own protocol registry rather than the reference version.");
-    require(m1tmc::get_entity_type_name(47, 50) == "Creeper" && m1tmc::get_entity_type_name(47, 50, true) == "PrimedTnt", "Legacy mob and object ID spaces must remain separate.");
-    require(!m1tmc::get_entity_type_name(772, 100000) && !m1tmc::get_entity_type_name(772, -1) && !m1tmc::get_entity_type_name(m1tmc::test::UNREGISTERED_PROTOCOL, 145),
+    require(m1tmc::get_entity_type_name(47, 50) == "Creeper" && m1tmc::get_entity_type_name(47, 50, true) == "PrimedTnt",
+        "Legacy mob and object ID spaces must remain separate.");
+    require(!m1tmc::get_entity_type_name(772, 100000) && !m1tmc::get_entity_type_name(772, -1) &&
+            !m1tmc::get_entity_type_name(m1tmc::test::UNREGISTERED_PROTOCOL, 145),
         "Unknown registry IDs and protocols must never borrow another type name.");
 
     for (const auto& definition : m1tmc::supported_protocols()) {
@@ -209,8 +212,8 @@ void test_types_and_positions() {
     tracker.record(movement(2, 42));
     entity = current(tracker, 42);
 
-    require(entity.position->x == 13.5 && entity.position->y == 64 && entity.position->z == -10.25 - 1.0 / 4096 && entity.position->relative && entity.position->sequence == 2 &&
-                entity.position->anchor_sequence == 1,
+    require(entity.position->x == 13.5 && entity.position->y == 64 && entity.position->z == -10.25 - 1.0 / 4096 && entity.position->relative &&
+            entity.position->sequence == 2 && entity.position->anchor_sequence == 1,
         "Modern relative deltas must use signed 1/4096 units and retain their absolute baseline.");
 
     tracker.record(teleport(3, 42, -2.00001, 5, 6));
@@ -226,7 +229,8 @@ void test_types_and_positions() {
 
     tracker.record(teleport(6, 42, 1, 2, 3, 0, true));
 
-    require(current(tracker, 42).position->x == 1 && current(tracker, 42).position->anchor_sequence == 6, "Position sync must establish a fresh absolute baseline.");
+    require(current(tracker, 42).position->x == 1 && current(tracker, 42).position->anchor_sequence == 6,
+        "Position sync must establish a fresh absolute baseline.");
     require(tracker.snapshot("ZoMbIe").matches == 1 && tracker.snapshot("type:zombie").matches == 1 && tracker.snapshot("name:zombie").matches == 0,
         "Type filters must be case-insensitive and remain distinct from profile-name filters.");
 
@@ -259,11 +263,13 @@ void test_position_validation_and_recovery() {
 
     tracker.record(teleport(4, 42, -1, -2, -3, 0, true));
 
-    require(current(tracker, 42).position_issue.empty() && current(tracker, 42).position->sequence == 4, "An absolute update must restore a trustworthy baseline after a gap.");
+    require(current(tracker, 42).position_issue.empty() && current(tracker, 42).position->sequence == 4,
+        "An absolute update must restore a trustworthy baseline after a gap.");
 
     tracker.record(teleport(5, 42, std::numeric_limits<double>::quiet_NaN(), 1, 2));
 
-    require(current(tracker, 42).position->sequence == 4 && !current(tracker, 42).position_issue.empty(), "Non-finite coordinates must never enter position snapshots.");
+    require(current(tracker, 42).position->sequence == 4 && !current(tracker, 42).position_issue.empty(),
+        "Non-finite coordinates must never enter position snapshots.");
 
     auto injected = teleport(6, 42, 100, 100, 100);
     injected.injected = true;
@@ -274,7 +280,8 @@ void test_position_validation_and_recovery() {
     EntityTracker missing;
     missing.record(teleport(1, 99, 1, 2, 3, 1));
 
-    require(!current(missing, 99).position && !current(missing, 99).position_issue.empty(), "A mixed relative teleport without a baseline must remain unknown.");
+    require(
+        !current(missing, 99).position && !current(missing, 99).position_issue.empty(), "A mixed relative teleport without a baseline must remain unknown.");
 
     for (const int32_t protocol : {5, 47, 107, 340, 404, 758}) {
         EntityTracker legacy;
@@ -316,8 +323,8 @@ void test_modern_spawn_identification() {
         EntityTracker tracker;
         const int32_t types[]{protocol == 773 ? 147 : 150, protocol == 773 ? 53 : 54, protocol == 773 ? 151 : 155};
         const string names[]{"zombie", "fox", "player"};
-        const vector<byte> velocities[]{{byte{0}}, {byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}},
-            {byte{245}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{1}}};
+        const vector<byte> velocities[]{
+            {byte{0}}, {byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}}, {byte{245}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{1}}};
         for (unsigned index = 0; index < 3; ++index) {
             vector<byte> payload{byte{42}};
             const auto identity = uuid(index + 1);
@@ -331,10 +338,12 @@ void test_modern_spawn_identification() {
             auto observed = packet(index * 2 + 1, "spawn_entity", payload, PacketDirection::ServerToClient, protocol);
             tracker.record(observed);
             const auto entity = current(tracker, 42);
-            require(entity.type_name == names[index] && entity.type_id == types[index] && entity.state == EntityState::Spawned
-                && entity.uuid && entity.uuid->ends_with(std::to_string(index + 1)) && entity.position && entity.position->x == 12.5 && entity.position->y == 64 && entity.position->z == -10.25,
+            require(entity.type_name == names[index] && entity.type_id == types[index] && entity.state == EntityState::Spawned && entity.uuid &&
+                    entity.uuid->ends_with(std::to_string(index + 1)) && entity.position && entity.position->x == 12.5 && entity.position->y == 64 &&
+                    entity.position->z == -10.25,
                 "Complete packed-velocity spawns must establish version-correct identity, UUID and absolute position.");
-            require(entity.generation == index + 1 && entity.observations.empty(), "Reusing a numeric ID must start an independent lifetime without stale observations.");
+            require(entity.generation == index + 1 && entity.observations.empty(),
+                "Reusing a numeric ID must start an independent lifetime without stale observations.");
             ++observed.sequence;
             observed.original.payload.pop_back();
             tracker.record(observed);
@@ -342,7 +351,8 @@ void test_modern_spawn_identification() {
                 "A truncated spawn must not publish a fabricated new lifetime or leave its previous position trustworthy.");
         }
         tracker.record(teleport(20, 42, 1, 2, 3, 0, true, protocol));
-        require(current(tracker, 42).position_issue.empty() && current(tracker, 42).position->x == 1, "A subsequent absolute sync must restore the existing lifetime's position evidence.");
+        require(current(tracker, 42).position_issue.empty() && current(tracker, 42).position->x == 1,
+            "A subsequent absolute sync must restore the existing lifetime's position evidence.");
         tracker.record(packet(21, "entity_destroy", {byte{1}, byte{42}}, PacketDirection::ServerToClient, protocol));
         require(tracker.snapshot().entries.empty() && tracker.snapshot({}, true).entries.size() == 3,
             "Despawn must close the current lifetime while keeping bounded earlier lifetime evidence inspectable.");
@@ -379,7 +389,8 @@ void test_identity_and_reuse() {
 
     tracker.record(remove(4, 42));
 
-    require(tracker.snapshot().matches == 0 && tracker.history(42).lifetimes.front().state == EntityState::Removed, "Despawn must close the lifetime while retaining history.");
+    require(tracker.snapshot().matches == 0 && tracker.history(42).lifetimes.front().state == EntityState::Removed,
+        "Despawn must close the lifetime while retaining history.");
 
     tracker.record(movement(5, 42));
     const auto reference = current(tracker, 42);
@@ -405,8 +416,10 @@ void test_identity_and_reuse() {
     const auto bob = current(tracker, 42);
     tracker.record(spawn(8, 42, 3));
 
-    require(current(tracker, 42).generation != bob.generation && !current(tracker, 42).name, "A repeated spawn must begin a separate generation even without a destroy packet.");
-    require(tracker.history(42, bob.generation).lifetimes.front().state == EntityState::Superseded, "An overlapping spawn must explicitly supersede the prior lifetime.");
+    require(current(tracker, 42).generation != bob.generation && !current(tracker, 42).name,
+        "A repeated spawn must begin a separate generation even without a destroy packet.");
+    require(tracker.history(42, bob.generation).lifetimes.front().state == EntityState::Superseded,
+        "An overlapping spawn must explicitly supersede the prior lifetime.");
 
     const auto before_profile = tracker.history(42, bob.generation).entries;
     const auto early = std::ranges::find_if(before_profile, [](const auto& entry) { return entry.sequence == 6; });
@@ -423,7 +436,8 @@ void test_profiles_and_references() {
     payload.insert(payload.end(), identifier.begin(), identifier.end());
     tracker.record(packet(3, "player_remove", payload));
 
-    require(current(tracker, 0).state == EntityState::Spawned && current(tracker, 0).name == "Alice", "Profile removal must not be treated as entity destruction.");
+    require(
+        current(tracker, 0).state == EntityState::Spawned && current(tracker, 0).name == "Alice", "Profile removal must not be treated as entity destruction.");
     require(tracker.history(0).entries.front().action == "profile_removed", "Profile removal must remain visible as separate evidence.");
 
     payload.clear();
@@ -454,7 +468,8 @@ void test_profiles_and_references() {
 
     tracker.record(profiles(7, {{1, "First"}, {4, string(65, 'A')}}));
 
-    require(current(tracker, 0).name == "Alice" && tracker.snapshot().stats.skipped_packets == 1, "Invalid profile batches must not partially rename entities.");
+    require(
+        current(tracker, 0).name == "Alice" && tracker.snapshot().stats.skipped_packets == 1, "Invalid profile batches must not partially rename entities.");
 
     auto combined = profiles(8, {{1, "NewName"}});
     combined.original.payload.front() = byte{0x11};
@@ -517,7 +532,8 @@ void test_world_and_local_identity() {
     tracker.record(packet(1, "login", login));
     const auto local = current(tracker, 17);
 
-    require(local.local_player && local.name == "Local" && local.name_source == "client_login", "Local identity must come from the observed Login Start and Play login ID.");
+    require(local.local_player && local.name == "Local" && local.name_source == "client_login",
+        "Local identity must come from the observed Login Start and Play login ID.");
 
     auto crowded = tracker;
     for (int32_t id = 100; id < 160; ++id) {
@@ -543,7 +559,8 @@ void test_world_and_local_identity() {
         "Respawn must start a new world lifetime while preserving observed UUID-profile associations.");
     require(tracker.snapshot("id:invalid", true).local_player->generation == next_local.generation,
         "Even a malformed filter or historical query must expose only the current world local-player baseline.");
-    require(tracker.snapshot().matches == 1 && tracker.history(42).lifetimes.front().state == EntityState::WorldReset, "World reset must close remote entity mappings.");
+    require(tracker.snapshot().matches == 1 && tracker.history(42).lifetimes.front().state == EntityState::WorldReset,
+        "World reset must close remote entity mappings.");
 
     const auto previous_remote = tracker.history(42).lifetimes.front().generation;
     tracker.record(remove(5, 42));
@@ -553,7 +570,8 @@ void test_world_and_local_identity() {
 
     tracker.record(movement(6, 42));
 
-    require(!current(tracker, 42).uuid && current(tracker, 42).state == EntityState::ReferenceOnly, "References after a world boundary must not inherit old identities.");
+    require(!current(tracker, 42).uuid && current(tracker, 42).state == EntityState::ReferenceOnly,
+        "References after a world boundary must not inherit old identities.");
 
     EntityTracker other_session;
     other_session.record(spawn(1, 17, 5));
@@ -569,7 +587,8 @@ void test_world_and_local_identity() {
     client_position.push_back(byte{1});
     tracker.record(packet(7, "position", client_position, PacketDirection::ClientToServer));
 
-    require(current(tracker, 17).position && current(tracker, 17).position->x == 10 && current(tracker, 17).position->direction == PacketDirection::ClientToServer,
+    require(
+        current(tracker, 17).position && current(tracker, 17).position->x == 10 && current(tracker, 17).position->direction == PacketDirection::ClientToServer,
         "Local movement must retain its client-reported provenance without assigning it to a remote entity.");
 
     vector<byte> server_position{byte{1}};
@@ -580,7 +599,8 @@ void test_world_and_local_identity() {
     fixed(server_position, 1, 4);
     tracker.record(packet(8, "position", server_position));
 
-    require(current(tracker, 17).position->x == 11 && current(tracker, 17).position->y == 70 && current(tracker, 17).position->direction == PacketDirection::ServerToClient,
+    require(current(tracker, 17).position->x == 11 && current(tracker, 17).position->y == 70 &&
+            current(tracker, 17).position->direction == PacketDirection::ServerToClient,
         "Server corrections must honor relative axes and preserve their distinct provenance.");
 
     vector<byte> vitals;
@@ -678,7 +698,8 @@ void test_versioned_profiles_and_spawns() {
             tracker.record(named_spawn(1, protocol, 1));
             const auto entity = current(tracker, 42);
 
-            require(entity.name == "Alice" && entity.name_source == "named_entity_spawn" && entity.uuid == "00000000-0000-0000-0000-0000000001ab" && !entity.type_id,
+            require(entity.name == "Alice" && entity.name_source == "named_entity_spawn" && entity.uuid == "00000000-0000-0000-0000-0000000001ab" &&
+                    !entity.type_id,
                 "Legacy inline player names and string UUIDs must retain their original spawn provenance.");
 
             continue;
@@ -772,14 +793,16 @@ void test_versioned_profiles_and_spawns() {
         painting.insert(painting.end(), protocol == 5 ? 16 : 9, byte{0});
         const auto painting_context = m1tmc::PacketContext{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
         const auto painting_id = m1tmc::test::play_packet_identifier(protocol, painting_context.direction, "spawn_entity_painting");
-        const auto positioned = m1tmc::edit_packet_fields({painting_id, painting}, painting_context, {{"location.x", -3}, {"location.y", 64}, {"location.z", 7}});
+        const auto positioned =
+            m1tmc::edit_packet_fields({painting_id, painting}, painting_context, {{"location.x", -3}, {"location.y", 64}, {"location.z", 7}});
         require(positioned.has_value(), "The existing painting layout must expose its validated block-coordinate encoders.");
         painting = *positioned;
         tracker.record(packet(2, "spawn_entity_painting", painting, PacketDirection::ServerToClient, protocol));
 
         require(current(tracker, 9).state == EntityState::Spawned && current(tracker, 9).uuid.has_value() == (protocol > 47),
             "Painting spawns must retain the UUID and location envelope their protocol actually sends.");
-        require(current(tracker, 9).position && current(tracker, 9).position->x == -3 && current(tracker, 9).position->y == 64 && current(tracker, 9).position->z == 7,
+        require(current(tracker, 9).position && current(tracker, 9).position->x == -3 && current(tracker, 9).position->y == 64 &&
+                current(tracker, 9).position->z == 7,
             "Painting locations must retain signed block coordinates rather than applying movement fixed-point scaling.");
 
         if (protocol <= 47) {
@@ -804,7 +827,8 @@ void test_relationships_and_snapshot_limits() {
     tracker.record(packet(1, "set_passengers", passengers));
 
     require(tracker.snapshot().matches == 2, "Repeated relationship IDs must refer to two distinct entities.");
-    require(tracker.history(42).matching_events == 1 && tracker.history(7).matching_events == 1, "One packet must contribute only one event per referenced entity.");
+    require(tracker.history(42).matching_events == 1 && tracker.history(7).matching_events == 1,
+        "One packet must contribute only one event per referenced entity.");
 
     EntityTracker without_history(EntityTrackerLimits{4, 0, 0, 1024});
     without_history.record(spawn(1, 42, 1));
@@ -829,7 +853,8 @@ void test_relationships_and_snapshot_limits() {
     for (int32_t id = 0; id < 1100; ++id) {
         spatial.record(spawn(1, id, static_cast<unsigned int>(id)));
     }
-    require(spatial.snapshot({}, false, 100000).entries.size() == 1024, "Spatial snapshot requests must stay bounded even when callers request excessive capacity.");
+    require(spatial.snapshot({}, false, 100000).entries.size() == 1024,
+        "Spatial snapshot requests must stay bounded even when callers request excessive capacity.");
     require(many.snapshot("id:invalid").entries.empty(), "An invalid explicit entity ID must produce no matches.");
     require(many.snapshot("name:").matches == 0, "An empty name query must select only named entities.");
 
@@ -838,7 +863,8 @@ void test_relationships_and_snapshot_limits() {
     }
     const auto history = many.history(42);
 
-    require(history.matching_lifetimes == 62 && history.lifetimes.size() == 20, "History must report all retained lifetimes while limiting its lifetime snapshot.");
+    require(
+        history.matching_lifetimes == 62 && history.lifetimes.size() == 20, "History must report all retained lifetimes while limiting its lifetime snapshot.");
     require(history.matching_events > 40 && history.entries.size() == 40, "History must disclose the full event count and return the newest forty events.");
 }
 
@@ -874,7 +900,8 @@ void test_observed_skin_properties() {
 
     tracker.record(profile(5, {"new-property"}));
 
-    require(!current(tracker, 42).skin->stale && current(tracker, 42).skin->value == "new-property", "A complete profile update must replace prior texture evidence.");
+    require(!current(tracker, 42).skin->stale && current(tracker, 42).skin->value == "new-property",
+        "A complete profile update must replace prior texture evidence.");
 
     tracker.record(profile(6, {}));
 
@@ -882,7 +909,8 @@ void test_observed_skin_properties() {
 
     tracker.record(profile(7, {string(m1tmc::MAXIMUM_ENTITY_TEXTURE_BYTES + 1, 'A')}));
 
-    require(current(tracker, 42).skin->value.empty() && !current(tracker, 42).skin->issue.empty(), "Oversized properties must expose an issue without retaining the oversized value or an older skin.");
+    require(current(tracker, 42).skin->value.empty() && !current(tracker, 42).skin->issue.empty(),
+        "Oversized properties must expose an issue without retaining the oversized value or an older skin.");
 
     tracker.record(profile(8, {"first", "second"}));
 
@@ -892,7 +920,8 @@ void test_observed_skin_properties() {
     tracker.record(profile(9, {"final"}));
     tracker.record(spawn(10, 42, 6));
 
-    require(!current(tracker, 42).skin && tracker.history(42).lifetimes.back().skin->value == "final", "A reused entity ID must retain the old lifetime separately without transferring its skin.");
+    require(!current(tracker, 42).skin && tracker.history(42).lifetimes.back().skin->value == "final",
+        "A reused entity ID must retain the old lifetime separately without transferring its skin.");
 }
 
 void test_bounds() {
@@ -908,7 +937,7 @@ void test_bounds() {
     const auto snapshot = tracker.snapshot();
 
     require(snapshot.stats.entities == 2 && snapshot.stats.profiles == 2 && snapshot.stats.history == 3 && snapshot.stats.evicted_entities == 1 &&
-                snapshot.stats.evicted_profiles == 1 && snapshot.stats.evicted_history == 1,
+            snapshot.stats.evicted_profiles == 1 && snapshot.stats.evicted_history == 1,
         "Identity, profile and history budgets must all remain bounded and report eviction.");
     require(tracker.snapshot("bOb").entries.front().name == "Bob", "Name filtering must ignore ASCII case.");
     require(tracker.snapshot("uuid:000000000003").matches == 1, "Explicit UUID filtering must resolve observed profiles.");

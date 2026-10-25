@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
-#include "scripting/JavaScriptRuntime.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "scripting/JavaScriptRuntime.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -58,19 +58,20 @@ void test_language_and_real_event_dispatch() {
         m1tmc.onPacket(packet => { packet.payload[1] = 99; packet.name = 'local edit'; });
         m1tmc.onPacket(packet => check(packet.payload[1] === 5 && packet.name === 'held_item_slot', 'callback isolation'));
         check(typeof process === 'undefined' && typeof require === 'undefined' && typeof os === 'undefined', 'no external runtime or OS modules');
-    )JS", "packet-demo.js")));
+    )JS",
+        "packet-demo.js")));
     require(!finish(runtime.load("m1tmc.log('replacement')")), "Replacing a loaded runtime must require an explicit new instance.");
     const auto sink = runtime.packet_sink();
-    m1tmc::PlayPacketEventDispatcher dispatcher([sink](const auto& event) {
-        require(sink(event), "The existing dispatcher must enqueue a real C++ packet event.");
-    });
+    m1tmc::PlayPacketEventDispatcher dispatcher(
+        [sink](const auto& event) { require(sink(event), "The existing dispatcher must enqueue a real C++ packet event."); });
     require(dispatcher.publish(packet(source)) && dispatcher.publish(packet(source)), "Synthetic Community events must enter the existing dispatcher.");
     dispatcher.close();
     require(dispatcher.sink_failures() == 0, "Dispatching packet events must not fail.");
     succeeded(finish(runtime.synchronize()));
     const auto messages = runtime.take_messages();
-    require(messages.size() == 4 && !messages[0].error && messages[0].text == "{\"count\":1,\"bytes\":[0,5]}"
-        && messages[2].text == "{\"count\":2,\"bytes\":[0,5]}" && messages[3].text == "microtask", "Functions, closures, objects, arrays, typed bytes and microtasks must produce observable results.");
+    require(messages.size() == 4 && !messages[0].error && messages[0].text == "{\"count\":1,\"bytes\":[0,5]}" &&
+            messages[2].text == "{\"count\":2,\"bytes\":[0,5]}" && messages[3].text == "microtask",
+        "Functions, closures, objects, arrays, typed bytes and microtasks must produce observable results.");
     require(runtime.snapshot().processed_packets == 2, "Successful event turns must be counted honestly.");
     runtime.close();
     require(runtime.snapshot().stopped && !sink(packet(source)), "Closing must join the worker and reject further events.");
@@ -104,7 +105,8 @@ void test_borrowed_name_and_payload_lifetime() {
     require(runtime.publish(packet(source)), "A later event must permit inspection of retained JavaScript data.");
     succeeded(finish(runtime.synchronize()));
     const auto messages = runtime.take_messages();
-    require(messages.size() == 1 && messages.front().text == "retained", "Retained data must outlive C++ buffers and temporary string_views, without uint64 precision loss.");
+    require(messages.size() == 1 && messages.front().text == "retained",
+        "Retained data must outlive C++ buffers and temporary string_views, without uint64 precision loss.");
 }
 
 void test_event_provenance() {
@@ -137,12 +139,14 @@ void test_event_provenance() {
     require(runtime.publish(source.make_received_event({52, {}}, context)), "Malformed packets must retain their existing validation error.");
     succeeded(finish(runtime.synchronize()));
     const auto messages = runtime.take_messages();
-    require(messages.size() == 5 && messages[0].text == "received" && messages[1].text == "injected" && messages[2].text == "delivery"
-        && messages[3].text == "interception" && messages[4].text == "malformed", "JavaScript must distinguish all existing event provenance without changing it.");
+    require(messages.size() == 5 && messages[0].text == "received" && messages[1].text == "injected" && messages[2].text == "delivery" &&
+            messages[3].text == "interception" && messages[4].text == "malformed",
+        "JavaScript must distinguish all existing event provenance without changing it.");
 }
 
 void test_exceptions_and_promises() {
-    for (const auto& source : {string("function ("), string("throw new Error('load failure')"), string("throw null"), string("Promise.reject(new Error('unhandled'))")}) {
+    for (const auto& source :
+        {string("function ("), string("throw new Error('load failure')"), string("throw null"), string("Promise.reject(new Error('unhandled'))")}) {
         JavaScriptRuntime runtime;
         succeeded(runtime.start());
         const auto result = finish(runtime.load(source, "failure.js"));
@@ -151,21 +155,23 @@ void test_exceptions_and_promises() {
     }
     JavaScriptRuntime runtime;
     succeeded(runtime.start());
-    succeeded(finish(runtime.load("Promise.reject(new Error('handled')).catch(() => m1tmc.log('caught')); m1tmc.onPacket(() => { throw new Error('callback failure'); });", "callback.js")));
+    succeeded(finish(
+        runtime.load("Promise.reject(new Error('handled')).catch(() => m1tmc.log('caught')); m1tmc.onPacket(() => { throw new Error('callback failure'); });",
+            "callback.js")));
     PlayPacketEventSource source;
     require(runtime.publish(packet(source)), "Callback failure must be exercised using an actual Community event.");
     require(!finish(runtime.synchronize()), "A failed callback must stop queued work instead of crashing the host.");
     runtime.close();
     const auto messages = runtime.take_messages();
-    require(messages.size() == 2 && messages[0].text == "caught" && messages[1].error
-        && messages[1].text.contains("callback failure") && messages[1].text.contains("callback.js"), "Error messages must include available JavaScript stack and filename information.");
+    require(messages.size() == 2 && messages[0].text == "caught" && messages[1].error && messages[1].text.contains("callback failure") &&
+            messages[1].text.contains("callback.js"),
+        "Error messages must include available JavaScript stack and filename information.");
 }
 
 void test_execution_budgets() {
-    for (const auto& script : {string("while (true) {}"), string("function recurse() { recurse(); } recurse();"),
-             string("const allocation = new ArrayBuffer(64 * 1024 * 1024);"),
-             string("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);"),
-             string("function again() { Promise.resolve().then(again); } again();")}) {
+    for (const auto& script :
+        {string("while (true) {}"), string("function recurse() { recurse(); } recurse();"), string("const allocation = new ArrayBuffer(64 * 1024 * 1024);"),
+            string("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);"), string("function again() { Promise.resolve().then(again); } again();")}) {
         JavaScriptLimits limits;
         limits.memory_bytes = 8 * 1024 * 1024;
         limits.turn_time = std::chrono::milliseconds(20);
@@ -184,7 +190,8 @@ void test_execution_budgets() {
     constrained.memory_bytes = 1024 * 1024;
     JavaScriptRuntime delivery(constrained);
     succeeded(delivery.start());
-    succeeded(finish(delivery.load("m1tmc.onPacket(() => {}); const buffers = []; try { while (true) buffers.push(new ArrayBuffer(8192)); } catch {} buffers.pop();")));
+    succeeded(finish(
+        delivery.load("m1tmc.onPacket(() => {}); const buffers = []; try { while (true) buffers.push(new ArrayBuffer(8192)); } catch {} buffers.pop();")));
     PlayPacketEventSource source;
     auto oversized = source.make_event({0x7fff, std::vector<byte>(65536)}, {772, ProtocolState::Play, PacketDirection::ClientToServer});
     require(delivery.publish(oversized), "Host event transfer must be distinct from a JavaScript allocation failure.");
@@ -214,9 +221,7 @@ void test_queue_and_cancellation() {
     auto barrier = runtime.synchronize();
     std::promise<bool> accepted;
     auto delivered = accepted.get_future();
-    m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto& event) {
-        accepted.set_value(runtime.packet_sink()(event));
-    });
+    m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto& event) { accepted.set_value(runtime.packet_sink()(event)); });
     require(dispatcher.publish(packet(source)), "Output dispatch must remain responsive while the script queue is full.");
     dispatcher.close();
     require(!delivered.get(), "A full script queue must reject dispatcher events without an unbounded backlog.");
@@ -250,9 +255,11 @@ void test_input_output_limits_and_teardown() {
     succeeded(bounded.start());
     succeeded(finish(bounded.load("m1tmc.onPacket(() => {});")));
     const auto large = source.make_event({0x7fff, std::vector<byte>(8192)}, {772, ProtocolState::Play, PacketDirection::ClientToServer});
-    require(!bounded.publish(large) && bounded.publish(packet(source)), "The queue byte limit must include event overhead and preserve room for valid smaller events.");
+    require(!bounded.publish(large) && bounded.publish(packet(source)),
+        "The queue byte limit must include event overhead and preserve room for valid smaller events.");
     succeeded(finish(bounded.synchronize()));
-    require(bounded.snapshot().processed_packets == 1 && bounded.snapshot().dropped_packets == 1, "Byte overflow must be observable without corrupting later event delivery.");
+    require(bounded.snapshot().processed_packets == 1 && bounded.snapshot().dropped_packets == 1,
+        "Byte overflow must be observable without corrupting later event delivery.");
     JavaScriptLimits callback_limit;
     callback_limit.callbacks = 1;
     JavaScriptRuntime callbacks(callback_limit);

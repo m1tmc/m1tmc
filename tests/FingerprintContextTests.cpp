@@ -1,10 +1,10 @@
 #include "TestSupport.hpp"
-#include "research/FingerprintContext.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "research/FingerprintComparison.hpp"
-#include "control/FingerprintInspection.hpp"
 #include "codec/VarInt.hpp"
+#include "control/FingerprintInspection.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "research/FingerprintComparison.hpp"
+#include "research/FingerprintContext.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -13,31 +13,31 @@
 #include <stdexcept>
 #include <utility>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
+using m1tmc::analyze_fingerprint;
+using m1tmc::compare_fingerprint_archives;
+using m1tmc::completion_context;
 using m1tmc::CompletionTarget;
+using m1tmc::decode_fingerprint_archive;
+using m1tmc::describe_fingerprint_packet;
+using m1tmc::encode_fingerprint_archive;
+using m1tmc::encode_varint;
 using m1tmc::FingerprintChangeKind;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintConfidence;
 using m1tmc::FingerprintLimits;
 using m1tmc::FingerprintReport;
 using m1tmc::FingerprintSource;
+using m1tmc::make_fingerprint_archive;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
 using m1tmc::PlayPacketEvent;
 using m1tmc::PlayPacketInterception;
 using m1tmc::ProtocolState;
-using m1tmc::analyze_fingerprint;
-using m1tmc::completion_context;
-using m1tmc::compare_fingerprint_archives;
-using m1tmc::decode_fingerprint_archive;
-using m1tmc::describe_fingerprint_packet;
-using m1tmc::encode_fingerprint_archive;
-using m1tmc::encode_varint;
-using m1tmc::make_fingerprint_archive;
 using m1tmc::test::v772::CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
 using m1tmc::test::v772::CLIENTBOUND_OPEN_WINDOW_PACKET_IDENTIFIER;
 using m1tmc::test::v772::CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER;
@@ -95,10 +95,7 @@ MinecraftPacket response(string_view value, int32_t transaction = 7, int32_t sta
 
 FingerprintSource source(const MinecraftPacket& packet, uint64_t sequence, uint64_t session = 1, int64_t timestamp = 0) {
     const auto direction = packet.identifier == SERVERBOUND_TAB_COMPLETE_PACKET_IDENTIFIER ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
-    return {session,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction},
-        packet.identifier,
-        sequence,
+    return {session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, direction}, packet.identifier, sequence,
         timestamp ? timestamp : static_cast<int64_t>(sequence * 1000)};
 }
 
@@ -127,7 +124,8 @@ void test_pairing_and_classification() {
 
     const auto row = snapshot.entries[0];
 
-    require(row.request->sample.payload == query.payload && row.sample.payload == answer.payload && row.request->source.play_sequence == 1 && row.first.play_sequence == 2,
+    require(row.request->sample.payload == query.payload && row.sample.payload == answer.payload && row.request->source.play_sequence == 1 &&
+            row.first.play_sequence == 2,
         "Request and server response must retain distinct sequence and direction provenance.");
 
     const auto context = completion_context(row);
@@ -137,7 +135,7 @@ void test_pairing_and_classification() {
     auto report = analyze_fingerprint(snapshot);
 
     require(find(report, "command.completion.root", "vulcan") && find(report, "anticheat.candidate", "Vulcan") &&
-                find(report, "anticheat.candidate", "Vulcan")->confidence == FingerprintConfidence::Low,
+            find(report, "anticheat.candidate", "Vulcan")->confidence == FingerprintConfidence::Low,
         "A root suggestion may support only a low-confidence catalog candidate.");
 
     record(collector, request("/vu", 8), 3);
@@ -145,15 +143,17 @@ void test_pairing_and_classification() {
     snapshot = collector.snapshot();
 
     require(snapshot.entries.size() == 1 && snapshot.entries[0].observations == 2 && snapshot.entries[0].request->source.play_sequence == 1 &&
-                snapshot.entries[0].last.play_sequence == 4,
+            snapshot.entries[0].last.play_sequence == 4,
         "Equivalent input and ranges must deduplicate while retaining the first matched pair.");
-    require(find(analyze_fingerprint(snapshot), "anticheat.candidate", "Vulcan")->confidence == FingerprintConfidence::Low, "Repeated replies must not raise confidence.");
+    require(find(analyze_fingerprint(snapshot), "anticheat.candidate", "Vulcan")->confidence == FingerprintConfidence::Low,
+        "Repeated replies must not raise confidence.");
 
     record(collector, request("/msg vu", 9), 5);
     record(collector, response("vulcan", 9, 5, 2), 6);
     report = analyze_fingerprint(collector.snapshot());
 
-    require(collector.snapshot().entries.size() == 2 && find(report, "command.completion.argument", "vulcan"), "Identical text in an argument must keep a separate input context.");
+    require(collector.snapshot().entries.size() == 2 && find(report, "command.completion.argument", "vulcan"),
+        "Identical text in an argument must keep a separate input context.");
 
     const auto candidate = find(report, "anticheat.candidate", "Vulcan");
 
@@ -164,14 +164,16 @@ void test_pairing_and_classification() {
     record(namespaced, response("luckperms", 7, 11, 2), 2);
     report = analyze_fingerprint(namespaced.snapshot());
 
-    require(find(report, "command.completion.root", "luckperms:luckperms") && find(report, "plugin.candidate", "LuckPerms")->confidence == FingerprintConfidence::Low,
+    require(find(report, "command.completion.root", "luckperms:luckperms") &&
+            find(report, "plugin.candidate", "LuckPerms")->confidence == FingerprintConfidence::Low,
         "Partial replacement ranges must reconstruct the root before namespace matching.");
 
     FingerprintCollector typed;
     record(typed, request("/vulcan player "), 1);
     record(typed, response("Alice", 7, 15, 0), 2);
 
-    require(!find(analyze_fingerprint(typed.snapshot()), "anticheat.candidate", "Vulcan"), "A plugin name typed by the client must never become server identity evidence.");
+    require(!find(analyze_fingerprint(typed.snapshot()), "anticheat.candidate", "Vulcan"),
+        "A plugin name typed by the client must never become server identity evidence.");
 
     FingerprintCollector client_namespace;
     record(client_namespace, request("/vulcan:te"), 1);
@@ -195,7 +197,7 @@ void test_sessions_order_and_ambiguity() {
     record(collector, response("vulcan", 10), 2, 1);
 
     require(completion_context(collector.snapshot(1).entries[0])->target == CompletionTarget::Root &&
-                completion_context(collector.snapshot(2).entries[0])->target == CompletionTarget::Argument,
+            completion_context(collector.snapshot(2).entries[0])->target == CompletionTarget::Argument,
         "Equal transaction IDs must stay isolated by session.");
 
     FingerprintCollector reordered;
@@ -204,7 +206,8 @@ void test_sessions_order_and_ambiguity() {
     record(reordered, response("luckperms", 2), 3);
     record(reordered, response("vulcan", 1), 4);
 
-    require(reordered.snapshot().entries.size() == 2 && std::ranges::all_of(reordered.snapshot().entries, [](const auto& row) { return row.request.has_value(); }),
+    require(
+        reordered.snapshot().entries.size() == 2 && std::ranges::all_of(reordered.snapshot().entries, [](const auto& row) { return row.request.has_value(); }),
         "Replies arriving out of order must match by transaction rather than the latest input.");
 
     FingerprintCollector duplicate;
@@ -220,7 +223,8 @@ void test_sessions_order_and_ambiguity() {
         record(stale, request("/vu"), 1, 1, times.first);
         record(stale, response("vulcan"), 2, 1, times.second);
 
-        require(!stale.snapshot().entries[0].request && stale.snapshot().stats.responses_unmatched == 1, "Expired or backward-time replies must retain unknown context.");
+        require(!stale.snapshot().entries[0].request && stale.snapshot().stats.responses_unmatched == 1,
+            "Expired or backward-time replies must retain unknown context.");
     }
     FingerprintCollector limits(FingerprintLimits{.pending_requests = 1});
     record(limits, request("/vu", 1), 1);
@@ -314,7 +318,8 @@ void test_utf16_and_original_events() {
     record(bounded, query, 1);
     record(bounded, answer, 2);
 
-    require(bounded.snapshot().entries.empty() && bounded.snapshot().stats.skipped_packets == 1, "A paired sample must fit as a whole within the shared evidence byte budget.");
+    require(bounded.snapshot().entries.empty() && bounded.snapshot().stats.skipped_packets == 1,
+        "A paired sample must fit as a whole within the shared evidence byte budget.");
 
     FingerprintCollector oversized;
     record(oversized, query, 1);
@@ -351,14 +356,8 @@ MinecraftPacket message(string_view value, bool menu = false) {
 }
 
 void test_invalid_utf8_requests() {
-    const vector<string> invalid_inputs{string("\x80", 1),
-        string("\xc0\xaf", 2),
-        string("\xc2", 1),
-        string("\xe0\x80\xaf", 3),
-        string("\xed\xa0\x80", 3),
-        string("\xf0\x80\x80\xaf", 4),
-        string("\xf4\x90\x80\x80", 4),
-        string("\xf5\x80\x80\x80", 4)};
+    const vector<string> invalid_inputs{string("\x80", 1), string("\xc0\xaf", 2), string("\xc2", 1), string("\xe0\x80\xaf", 3), string("\xed\xa0\x80", 3),
+        string("\xf0\x80\x80\xaf", 4), string("\xf4\x90\x80\x80", 4), string("\xf5\x80\x80\x80", 4)};
     for (const string& input : invalid_inputs) {
         FingerprintCollector collector;
         record(collector, request("/vu"), 1);
@@ -370,7 +369,8 @@ void test_invalid_utf8_requests() {
         record(collector, response("vulcan"), 3);
         const auto snapshot = collector.snapshot();
 
-        require(snapshot.stats.skipped_packets == 1 && snapshot.entries.size() == 1, "Invalid input must be reported while the original server reply remains observable.");
+        require(snapshot.stats.skipped_packets == 1 && snapshot.entries.size() == 1,
+            "Invalid input must be reported while the original server reply remains observable.");
         require(!snapshot.entries.front().request, "Invalid client input must clear pending attribution to an earlier request.");
     }
 }
@@ -421,7 +421,8 @@ void test_gameplay_and_priority() {
     auto forged = collector.snapshot();
     forged.entries.back().value = "Vulcan";
 
-    require(analyze_fingerprint(forged).omitted_evidence == 1 && !make_fingerprint_archive(forged), "Gameplay claims must be rederived from their original text component.");
+    require(analyze_fingerprint(forged).omitted_evidence == 1 && !make_fingerprint_archive(forged),
+        "Gameplay claims must be rederived from their original text component.");
 
     MinecraftPacket translated{CLIENTBOUND_SYSTEM_CHAT_PACKET_IDENTIFIER, {byte{10}, byte{8}}};
     append_nbt_string(translated.payload, "translate");
@@ -442,7 +443,8 @@ void test_gameplay_and_priority() {
     broken.payload.pop_back();
     record(limited, broken, 2);
 
-    require(limited.snapshot().entries.empty() && limited.snapshot().stats.malformed_packets == 1, "Truncated gameplay layouts must retain no unsupported evidence.");
+    require(limited.snapshot().entries.empty() && limited.snapshot().stats.malformed_packets == 1,
+        "Truncated gameplay layouts must retain no unsupported evidence.");
 }
 
 void test_archive_validation_and_comparison() {
@@ -538,7 +540,7 @@ void test_versioned_completions() {
         require(input && input->input == "/vu" && input->transaction.has_value() == (protocol >= 393),
             "Requests must follow the selected wire layout without fabricating legacy transaction IDs.");
         require(commands.status == m1tmc::CommandEvidenceStatus::Complete && commands.suggestions == vector<string>{"vulcan"} &&
-                    commands.transaction_id.has_value() == (protocol >= 393),
+                commands.transaction_id.has_value() == (protocol >= 393),
             "Both string arrays and structured completion matches must decode through their own schemas.");
 
         FingerprintCollector collector;
@@ -546,7 +548,8 @@ void test_versioned_completions() {
         collector.record(answer.payload, {1, server, answer.identifier, 2, 2000});
         const auto snapshot = collector.snapshot();
 
-        require(snapshot.entries.size() == 1 && snapshot.entries.front().first.context.protocol_version == protocol && snapshot.entries.front().sample.payload == answer.payload,
+        require(snapshot.entries.size() == 1 && snapshot.entries.front().first.context.protocol_version == protocol &&
+                snapshot.entries.front().sample.payload == answer.payload,
             "Completion observations must retain the selected version and exact server bytes.");
 
         const auto& row = snapshot.entries.front();
@@ -569,7 +572,8 @@ void test_versioned_completions() {
 
         const auto details = describe_fingerprint_packet(row);
 
-        require(protocol >= 393 || details.contains("Legacy completion: no transaction ID"), "Legacy inspection must disclose the metadata the server did not send.");
+        require(protocol >= 393 || details.contains("Legacy completion: no transaction ID"),
+            "Legacy inspection must disclose the metadata the server did not send.");
 
         for (size_t size = 0; size < answer.payload.size(); ++size) {
             auto truncated = answer;

@@ -20,12 +20,7 @@ using std::unexpected;
 namespace {
 
 constexpr std::array<string_view, 5> event_names{
-    "play_packet_processed",
-    "play_packet_injected",
-    "play_packet_interception",
-    "play_packet_delivery",
-    "play_packet_interception_delivery"
-};
+    "play_packet_processed", "play_packet_injected", "play_packet_interception", "play_packet_delivery", "play_packet_interception_delivery"};
 
 CaptureIndexEntry make_index_entry(const CaptureRecord& record, const CaptureRecordLocation& location, size_t session) {
     CaptureIndexEntry entry;
@@ -71,8 +66,7 @@ CaptureIndexEntry make_index_entry(const CaptureRecord& record, const CaptureRec
 
 expected<CaptureRecord, string> load_indexed_record(std::istream& input, const CaptureIndexEntry& entry) {
     const auto& location = entry.location;
-    if (location.length > CAPTURE_LINE_LIMIT + 1
-        || location.offset > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max())) {
+    if (location.length > CAPTURE_LINE_LIMIT + 1 || location.offset > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max())) {
         return unexpected("Record offset or length is invalid");
     }
     input.clear();
@@ -90,8 +84,8 @@ expected<CaptureRecord, string> load_indexed_record(std::istream& input, const C
 
 }
 
-CaptureIndex::CaptureIndex(std::filesystem::path path, size_t maximum_records)
-    : path(move(path)), maximum_records(maximum_records) {}
+CaptureIndex::CaptureIndex(std::filesystem::path path, size_t maximum_records) : path(move(path)), maximum_records(maximum_records) {
+}
 
 string_view CaptureIndex::event_name(unsigned int event) {
     if (event < event_names.size()) {
@@ -129,22 +123,26 @@ expected<void, string> CaptureIndex::open(std::stop_token cancellation) {
     }
 
     std::map<string, size_t> sessions;
-    read_stats = scan_capture(input, [&](const CaptureRecord& record, const CaptureRecordLocation& location) {
-        const bool new_session = !sessions.contains(record.session);
-        if (records.size() >= maximum_records || (new_session && sessions.size() >= MAXIMUM_CAPTURE_SESSIONS)) {
-            limit_reached = true;
-            return;
-        }
-        const auto [session, inserted] = sessions.emplace(record.session, session_ids.size());
-        if (inserted) {
-            session_ids.push_back(record.session);
-        }
-        records.push_back(make_index_entry(record, location, session->second));
-    }, [this](uint64_t line, string_view problem) {
-        if (diagnostics.size() < MAXIMUM_CAPTURE_DIAGNOSTICS) {
-            diagnostics.push_back("Line " + to_string(line) + ": " + string(problem));
-        }
-    }, cancellation);
+    read_stats = scan_capture(
+        input,
+        [&](const CaptureRecord& record, const CaptureRecordLocation& location) {
+            const bool new_session = !sessions.contains(record.session);
+            if (records.size() >= maximum_records || (new_session && sessions.size() >= MAXIMUM_CAPTURE_SESSIONS)) {
+                limit_reached = true;
+                return;
+            }
+            const auto [session, inserted] = sessions.emplace(record.session, session_ids.size());
+            if (inserted) {
+                session_ids.push_back(record.session);
+            }
+            records.push_back(make_index_entry(record, location, session->second));
+        },
+        [this](uint64_t line, string_view problem) {
+            if (diagnostics.size() < MAXIMUM_CAPTURE_DIAGNOSTICS) {
+                diagnostics.push_back("Line " + to_string(line) + ": " + string(problem));
+            }
+        },
+        cancellation);
     if (read_stats.cancelled) {
         return unexpected("Capture indexing cancelled.");
     }
@@ -164,7 +162,8 @@ expected<CaptureRecord, string> CaptureIndex::load(size_t index) {
     return load_indexed_record(input, records[index]);
 }
 
-CaptureIndexReader::CaptureIndexReader(const std::filesystem::path& path) : input(path, std::ios::binary) {}
+CaptureIndexReader::CaptureIndexReader(const std::filesystem::path& path) : input(path, std::ios::binary) {
+}
 
 expected<CaptureRecord, string> CaptureIndexReader::load(const CaptureIndexEntry& entry) {
     return load_indexed_record(input, entry);

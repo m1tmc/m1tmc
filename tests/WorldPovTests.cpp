@@ -4,11 +4,11 @@
 
 namespace {
 
+using m1tmc::observed_entity_viewpoint;
+using m1tmc::observed_player_viewpoint;
 using m1tmc::test::require;
 using m1tmc::test::pick::Service;
 using m1tmc::test::pov::entity;
-using m1tmc::observed_entity_viewpoint;
-using m1tmc::observed_player_viewpoint;
 
 void check_local(int protocol) {
     Service service;
@@ -29,13 +29,16 @@ void check_local(int protocol) {
         service.send(m1tmc::test::target::pose(protocol, id, pose));
         source = m1tmc::test::target::input(service);
         const auto frame = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation);
-        require(frame.available && frame.eye_height == height, "Observed standing, crouching and swimming poses must share the existing raycaster eye estimate.");
+        require(
+            frame.available && frame.eye_height == height, "Observed standing, crouching and swimming poses must share the existing raycaster eye estimate.");
     }
-    const auto stale = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation, std::chrono::steady_clock::now() + std::chrono::seconds(6));
+    const auto stale =
+        observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation, std::chrono::steady_clock::now() + std::chrono::seconds(6));
     require(!stale.available && stale.issue.find("stale") != std::string::npos, "An aged local viewpoint must not be presented as live.");
     service.send(m1tmc::test::target::correction(protocol));
     source = m1tmc::test::target::input(service);
-    require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available, "Unconfirmed server corrections must invalidate the old POV orientation.");
+    require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
+        "Unconfirmed server corrections must invalidate the old POV orientation.");
     service.send(m1tmc::test::target::client(protocol, "teleport_confirm", {std::byte{7}}));
     service.send(m1tmc::test::target::movement(protocol, "position_look", {29999900.25, 80, -29999900.25}, 0, 0));
     source = m1tmc::test::target::input(service);
@@ -44,7 +47,8 @@ void check_local(int protocol) {
         "Fresh confirmed corrections must retain double precision and a presentation discontinuity marker.");
     service.change_dimension("minecraft:the_nether");
     source = m1tmc::test::target::input(service);
-    require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available, "Dimension boundaries must discard the previous local camera state.");
+    require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
+        "Dimension boundaries must discard the previous local camera state.");
 }
 
 void check_remote(int protocol) {
@@ -53,14 +57,14 @@ void check_remote(int protocol) {
     service.send(m1tmc::test::pov::spawn(protocol, 43, "player", {-47.5, 64, 80.5}, 64, -32));
     auto record = entity(service);
     auto frame = observed_entity_viewpoint(record);
-    require(frame.available && frame.yaw == 90 && frame.pitch == -45 && frame.eye_height == 1.62 && !record.rotation.head_yaw
-        && frame.description.find("body-orientation") != std::string::npos,
+    require(frame.available && frame.yaw == 90 && frame.pitch == -45 && frame.eye_height == 1.62 && !record.rotation.head_yaw &&
+            frame.description.find("body-orientation") != std::string::npos,
         "Spawn yaw/pitch must be decoded as quantized body evidence; the ambiguously named spawn head field must not fabricate head yaw.");
     service.send(m1tmc::test::pov::rotate(protocol, 43, -64, 0, true));
     record = entity(service);
     frame = observed_entity_viewpoint(record);
-    require(frame.available && frame.yaw == -90 && frame.pitch == -45 && frame.body_yaw == 90 && frame.head_yaw == -90
-        && frame.angle_evidence.packet_name == "entity_head_rotation" && frame.pitch_evidence.packet_name == "spawn_entity",
+    require(frame.available && frame.yaw == -90 && frame.pitch == -45 && frame.body_yaw == 90 && frame.head_yaw == -90 &&
+            frame.angle_evidence.packet_name == "entity_head_rotation" && frame.pitch_evidence.packet_name == "spawn_entity",
         "Dedicated head yaw must remain independent from packet body yaw and pitch, with separate provenance.");
     service.send(m1tmc::test::pov::move(protocol, 43, 4096, 32, 16));
     frame = observed_entity_viewpoint(entity(service));
@@ -71,8 +75,8 @@ void check_remote(int protocol) {
     service.send(m1tmc::test::pov::teleport(protocol, 43, {1000.25, 80, -1000.25}, 10, 5, 24));
     record = entity(service);
     frame = observed_entity_viewpoint(record);
-    require(frame.available && frame.yaw == 55 && frame.pitch == 27.5 && frame.discontinuity && record.rotation.head_stale
-        && frame.description.find("body-orientation") != std::string::npos,
+    require(frame.available && frame.yaw == 55 && frame.pitch == 27.5 && frame.discontinuity && record.rotation.head_stale &&
+            frame.description.find("body-orientation") != std::string::npos,
         "Remote teleport relative-angle flags must use body baselines, mark a discontinuity and withhold stale head orientation.");
     auto malformed = m1tmc::test::pov::rotate(protocol, 43, 0);
     malformed.original.payload.pop_back();
@@ -93,8 +97,9 @@ void check_remote(int protocol) {
     service.send(m1tmc::test::pov::spawn(protocol, 43, "zombie"));
     const auto replacement = entity(service);
     frame = observed_entity_viewpoint(replacement);
-    require(replacement.generation != lifetime && frame.available && frame.eye_height == 0 && !replacement.rotation.head_yaw
-        && frame.eye_evidence.find("base position") != std::string::npos, "ID reuse must get a new rotation lifetime; non-player views must explicitly use the observed base when eye geometry is unavailable.");
+    require(replacement.generation != lifetime && frame.available && frame.eye_height == 0 && !replacement.rotation.head_yaw &&
+            frame.eye_evidence.find("base position") != std::string::npos,
+        "ID reuse must get a new rotation lifetime; non-player views must explicitly use the observed base when eye geometry is unavailable.");
     const auto held = observed_entity_viewpoint(replacement, std::chrono::steady_clock::now() + std::chrono::seconds(6));
     require(held.available && held.description.find("held / stale") != std::string::npos && held.origin == frame.origin,
         "Held remote packet state must retain its position and explicitly disclaim current freshness rather than extrapolate.");

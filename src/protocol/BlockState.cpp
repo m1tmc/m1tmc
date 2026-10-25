@@ -1,11 +1,13 @@
 #include "BlockState.hpp"
-#include "ProtocolVersion.hpp"
+
 #include "BlockStateData.hpp"
+#include "ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
+#include <zlib.h>
+
 #include <algorithm>
 #include <stdexcept>
-#include <zlib.h>
 
 namespace m1tmc {
 
@@ -51,15 +53,15 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
                     return std::unexpected("A block state has invalid properties.");
                 }
                 BlockStateIdentity identity{state[0].get<std::string>(), {}};
-                if (!identity.name.starts_with("minecraft:") || identity.name.size() <= 10 || identity.name.size() > 128
-                    || identity.name.substr(10).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
+                if (!identity.name.starts_with("minecraft:") || identity.name.size() <= 10 || identity.name.size() > 128 ||
+                    identity.name.substr(10).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
                     return std::unexpected("A block state has an invalid Minecraft name.");
                 }
                 for (const auto& [name, value] : state[1].items()) {
                     const auto property = value.get<std::string>();
-                    if (name.empty() || name.size() > 64 || property.empty() || property.size() > 64
-                        || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos
-                        || property.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) {
+                    if (name.empty() || name.size() > 64 || property.empty() || property.size() > 64 ||
+                        name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
+                        property.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) {
                         return std::unexpected("A block state has an invalid property name or value.");
                     }
                     identity.properties.emplace(name, property);
@@ -84,8 +86,9 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
             }
             const auto protocol = static_cast<std::int32_t>(protocol_value);
             const auto* definition = get_protocol_definition(protocol);
-            if (!definition || std::find(definition->minecraft_releases.begin(), definition->minecraft_releases.end(), release) == definition->minecraft_releases.end()
-                || !result.releases.emplace(std::pair{protocol, release}, tables[table]).second) {
+            if (!definition ||
+                std::find(definition->minecraft_releases.begin(), definition->minecraft_releases.end(), release) == definition->minecraft_releases.end() ||
+                !result.releases.emplace(std::pair{protocol, release}, tables[table]).second) {
                 return std::unexpected("The metadata contains an unsupported or duplicate Minecraft release.");
             }
             if (definition->chunks && tables[table]->size() != static_cast<std::size_t>(definition->chunks->maximum_state) + 1) {

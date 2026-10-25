@@ -1,20 +1,22 @@
 #include "control/ExperimentRunner.hpp"
-#include "protocol/ProtocolVersion.hpp"
+
+#include "capture/CaptureReader.hpp"
 #include "control/ExperimentFlow.hpp"
 #include "control/ExperimentValue.hpp"
-#include "capture/CaptureReader.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #ifdef M1TMC_HAS_JAVASCRIPT
 #include "scripting/JavaScriptRuntime.hpp"
 #endif
 
 #include <boost/asio/steady_timer.hpp>
 #include <boost/system/system_error.hpp>
-#include <chrono>
-#include <map>
-#include <cmath>
+
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <map>
 
 namespace m1tmc {
 
@@ -43,7 +45,13 @@ string trace_text(std::string_view text, size_t maximum) {
 nlohmann::json trace_preview(const nlohmann::json& value, size_t& remaining, unsigned depth, bool& truncated) {
     if (!remaining || depth > 3) {
         truncated = true;
-        return value.is_array() ? nlohmann::json::array() : value.is_object() ? nlohmann::json::object() : nlohmann::json{};
+        if (value.is_array()) {
+            return nlohmann::json::array();
+        }
+        if (value.is_object()) {
+            return nlohmann::json::object();
+        }
+        return nlohmann::json{};
     }
     --remaining;
     if (value.is_string()) {
@@ -79,8 +87,8 @@ bool ExperimentEventInvocation::eligible_session(const SessionSnapshot& session)
     if (spatial) {
         return session.can_process_spatial_event(spatial->protocol_generation) && session.identity == spatial->session_identity;
     }
-    return packet.protocol_generation && session.can_process_packet_handler(packet.original.context.state, *packet.protocol_generation)
-        && session.identity == packet.session_id;
+    return packet.protocol_generation && session.can_process_packet_handler(packet.original.context.state, *packet.protocol_generation) &&
+        session.identity == packet.session_id;
 }
 
 struct ExperimentRunner::State : std::enable_shared_from_this<State> {
@@ -91,12 +99,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         PacketDirection direction;
     };
 
-    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world)
-        : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)), read_session(move(session)), read_entity(move(entity)), read_world(move(world)) {}
+    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity,
+        World world)
+        : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)), read_session(move(session)),
+          read_entity(move(entity)), read_world(move(world)) {}
 
-    bool active() const {
-        return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
-    }
+    bool active() const { return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement; }
 
     ExperimentTraceEntry preview_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
         ExperimentTraceEntry entry;
@@ -114,7 +122,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             entry.value_size = value.get_ref<const string&>().size();
         }
         if (type == "object" && value.contains("payloadSize") && value.contains("protocolVersion") && value.contains("id")) {
-            for (const auto* key : {"id", "name", "direction", "state", "protocolVersion", "sessionId", "sequence", "protocolGeneration", "payloadSize", "origin"}) {
+            for (const auto* key :
+                {"id", "name", "direction", "state", "protocolVersion", "sessionId", "sequence", "protocolGeneration", "payloadSize", "origin"}) {
                 if (value.contains(key)) {
                     size_t budget = 2;
                     entry.value[key] = trace_preview(value.at(key), budget, 0, entry.truncated);
@@ -163,7 +172,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         } else if (expression.is_array()) {
             type = "list";
         } else if (value) {
-            type = value->is_number() ? "number" : value->is_array() ? "bytes" : string(value->type_name());
+            if (value->is_number()) {
+                type = "number";
+            } else if (value->is_array()) {
+                type = "bytes";
+            } else {
+                type = value->type_name();
+            }
         }
         if (value) {
             record_value("expression", *value, type, path);
@@ -173,26 +188,32 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression) const {
-        return evaluate_experiment_input(expression, variables, false, inputs, input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
-            if (!binding || ((spatial_binding || block_binding) ? !binding->can_observe_entities()
-                : binding->state != ProtocolState::Play || !binding->ready || !binding->encrypted || !binding->inspecting) || !current_session() || !read_entity) {
-                return unexpected("Live entity state requires a current Play connection and entity tracking.");
-            }
-            if (reference["session"] != binding->identity || reference["protocolGeneration"] != to_string(binding->protocol_generation)) {
-                return unexpected("Entity reference belongs to another connection or protocol generation. Choose its original connection or select a current entity in World.");
-            }
-            const auto entity = read_entity(session, reference["entityId"].get<std::int32_t>());
-            if (!entity || reference["entityId"] != entity->id || reference["lifetime"] != to_string(entity->generation) || reference["world"] != to_string(entity->world)
-                || entity->protocol != binding->protocol || (reference["localPlayer"] == true && !entity->local_player)) {
-                return unexpected("Entity reference is unavailable or its world/lifetime changed. Select a current entity in World.");
-            }
-            auto value = experiment_entity_value(*entity);
-            if (value) {
-                (*value)["session"] = binding->identity;
-                (*value)["protocolGeneration"] = to_string(binding->protocol_generation);
-            }
-            return value;
-        });
+        return evaluate_experiment_input(
+            expression, variables, false, inputs, input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
+                if (!binding ||
+                    ((spatial_binding || block_binding)
+                            ? !binding->can_observe_entities()
+                            : binding->state != ProtocolState::Play || !binding->ready || !binding->encrypted || !binding->inspecting) ||
+                    !current_session() || !read_entity) {
+                    return unexpected("Live entity state requires a current Play connection and entity tracking.");
+                }
+                if (reference["session"] != binding->identity || reference["protocolGeneration"] != to_string(binding->protocol_generation)) {
+                    return unexpected(
+                        "Entity reference belongs to another connection or protocol generation. Choose its original connection or select a current entity in World.");
+                }
+                const auto entity = read_entity(session, reference["entityId"].get<std::int32_t>());
+                if (!entity || reference["entityId"] != entity->id || reference["lifetime"] != to_string(entity->generation) ||
+                    reference["world"] != to_string(entity->world) || entity->protocol != binding->protocol ||
+                    (reference["localPlayer"] == true && !entity->local_player)) {
+                    return unexpected("Entity reference is unavailable or its world/lifetime changed. Select a current entity in World.");
+                }
+                auto value = experiment_entity_value(*entity);
+                if (value) {
+                    (*value)["session"] = binding->identity;
+                    (*value)["protocolGeneration"] = to_string(binding->protocol_generation);
+                }
+                return value;
+            });
     }
 
     bool current_session() const {
@@ -200,9 +221,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return true;
         }
         const auto current = read_session(session);
-        const bool ready = current && ((spatial_binding || block_binding) ? current->can_process_spatial_event(binding->protocol_generation)
-            : event_state ? current->can_process_packet_handler(binding->state, binding->protocol_generation)
-            : current->ready && current->encrypted && current->state == ProtocolState::Play);
+        const bool ready = current &&
+            ((spatial_binding || block_binding) ? current->can_process_spatial_event(binding->protocol_generation)
+                    : event_state               ? current->can_process_packet_handler(binding->state, binding->protocol_generation)
+                                                : current->ready && current->encrypted && current->state == ProtocolState::Play);
         if (block_binding) {
             const auto world = read_world ? read_world(session) : nullptr;
             if (!world || !current_world_block_observation(*world, block_binding->observation, block_binding->change)) {
@@ -211,14 +233,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         if (spatial_binding) {
             const auto entity = read_entity ? read_entity(session, spatial_binding->entity.id) : std::nullopt;
-            if (!entity || entity->generation != spatial_binding->entity.lifetime || entity->world != spatial_binding->world
-                || (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly) || !entity->position_issue.empty()) {
+            if (!entity || entity->generation != spatial_binding->entity.lifetime || entity->world != spatial_binding->world ||
+                (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly) || !entity->position_issue.empty()) {
                 return false;
             }
         }
-        return ready && current->protocol == binding->protocol
-            && current->number == binding->number && current->identity == binding->identity
-            && (event_state || current->protocol_generation == binding->protocol_generation);
+        return ready && current->protocol == binding->protocol && current->number == binding->number && current->identity == binding->identity &&
+            (event_state || current->protocol_generation == binding->protocol_generation);
     }
 
     bool emit(string line) {
@@ -312,8 +333,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 }
             }
         }
-        if (phase != Phase::AwaitingPacket || number != session || event.injected || event.delivery
-            || event.interception || event.decode_error) {
+        if (phase != Phase::AwaitingPacket || number != session || event.injected || event.delivery || event.interception || event.decode_error) {
             return;
         }
         if (std::chrono::steady_clock::now() >= deadline) {
@@ -323,12 +343,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         const auto& step = script.steps[next_step - 1];
         const auto& original = event.original;
-        if (!step.name.empty() && (event.origin != PlayPacketOrigin::Received || !binding || event.session_id != binding->identity
-            || event.protocol_generation != binding->protocol_generation)) {
+        if (!step.name.empty() &&
+            (event.origin != PlayPacketOrigin::Received || !binding || event.session_id != binding->identity ||
+                event.protocol_generation != binding->protocol_generation)) {
             return;
         }
-        if (original.context.protocol_version != script.protocol_version || original.context.state != ProtocolState::Play
-            || original.context.direction != step.direction || original.identifier != step.packet.identifier) {
+        if (original.context.protocol_version != script.protocol_version || original.context.state != ProtocolState::Play ||
+            original.context.direction != step.direction || original.identifier != step.packet.identifier) {
             return;
         }
         if (!step.condition.empty()) {
@@ -411,7 +432,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         phase = Phase::Running;
         cancel_timer();
         status = "running";
-        if (emit("Script line " + to_string(step.line) + ": forwarding decision staged for packet " + to_string(*result) + ". Socket write and Minecraft acceptance are not confirmed.")) {
+        if (emit("Script line " + to_string(step.line) + ": forwarding decision staged for packet " + to_string(*result) +
+                ". Socket write and Minecraft acceptance are not confirmed.")) {
             schedule(SCRIPT_SEND_SPACING_MS);
         }
     }
@@ -451,12 +473,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         const uint64_t armed_generation = generation;
         const size_t armed_step = next_step;
         const auto replace_packet = replace;
-        const auto armed = replace_packet(session, request, direction, step.wait_ms,
+        const auto armed = replace_packet(
+            session, request, direction, step.wait_ms,
             [weak = weak_from_this(), armed_generation, armed_step](expected<uint64_t, string> result) {
                 if (const auto self = weak.lock()) {
                     self->replacement_finished(move(result), armed_generation, armed_step);
                 }
-            }, permission);
+            },
+            permission);
         if (generation != armed_generation || next_step != armed_step || phase == Phase::Stopped || phase == Phase::Failed) {
             return;
         }
@@ -563,7 +587,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         templates[step.name] = {*matched_packet, matched_context.direction};
-        if (emit("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(matched_sequence) + ", " + to_string(matched_packet->payload.size()) + " payload bytes. Nothing sent.")) {
+        if (emit("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(matched_sequence) + ", " +
+                to_string(matched_packet->payload.size()) + " payload bytes. Nothing sent.")) {
             schedule(0);
         }
     }
@@ -600,7 +625,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             current_line = line;
             const auto& [type, expression] = observation;
             const auto value = evaluate_input(expression);
-            const auto error = !value ? value.error() : !experiment_input_matches(*value, type) ? string("Connected value has an incompatible type.") : string{};
+            const auto error = !value                     ? value.error()
+                : !experiment_input_matches(*value, type) ? string("Connected value has an incompatible type.")
+                                                          : string{};
             const nlohmann::json unavailable;
             const auto& preview = value && error.empty() ? *value : unavailable;
             (*values)[line] = std::make_shared<const ExperimentTraceEntry>(preview_value("show_any", preview, type, {}, error));
@@ -786,7 +813,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         ++queued;
         deliveries.emplace(*result, std::nullopt);
-        if (emit("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.")) {
+        if (emit("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) +
+                ". Minecraft acceptance is not confirmed.")) {
             schedule(SCRIPT_SEND_SPACING_MS);
         }
     }
@@ -871,7 +899,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             pending_packet_name.reset();
         }
 #ifdef M1TMC_HAS_JAVASCRIPT
-        if (!pending_javascript.valid() && next_step < script.steps.size() && script.steps[next_step].action == ExperimentAction::JavaScript && javascript_used) {
+        if (!pending_javascript.valid() && next_step < script.steps.size() && script.steps[next_step].action == ExperimentAction::JavaScript &&
+            javascript_used) {
             if (!javascript->snapshot().stopped) {
                 schedule(5);
                 return;
@@ -947,9 +976,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             phase = Phase::Completed;
             cancel_javascript();
             status = "completed";
-            emit(recorded ? "Offline packet calculation completed; no network actions."
-                : !session ? "Local calculation completed; no network actions."
-                : "Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) + " forwarding decisions staged. Minecraft acceptance is not confirmed.");
+            emit(recorded      ? "Offline packet calculation completed; no network actions."
+                    : !session ? "Local calculation completed; no network actions."
+                               : "Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) +
+                        " forwarding decisions staged. Minecraft acceptance is not confirmed.");
             return;
         }
         source_step = next_step + 1;
@@ -1025,7 +1055,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         result_values.reset();
         shown_values.reset();
         trace = record_values ? std::make_shared<ExperimentTrace>() : nullptr;
-        input_observer = trace ? ExperimentInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); }) : ExperimentInputObserver{};
+        input_observer = trace
+            ? ExperimentInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); })
+            : ExperimentInputObserver{};
         clear_inputs();
         event_state = std::move(retained);
         if (event_state) {
@@ -1143,8 +1175,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #endif
 };
 
-ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world)
-    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session), move(entity), move(world))) {}
+ExperimentRunner::ExperimentRunner(
+    io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world)
+    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session), move(entity), move(world))) {
+}
 
 ExperimentRunner::~ExperimentRunner() {
     state->stop();
@@ -1173,7 +1207,8 @@ std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
     };
 }
 
-string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
+string ExperimentRunner::run(
+    uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
     if (permission && !permission->load()) {
         return "Execution was cancelled before acceptance.";
     }
@@ -1201,11 +1236,15 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     if (!session && experiment_requires_session(*script)) {
         return "This workflow reads live state or uses packet operations. Choose a compatible Minecraft connection.";
     }
-    const bool calls = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
+    const bool calls =
+        std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
-    const bool inputs = !script->observations.empty() || std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty()); });
-    if (event && (script->region.has_value() != (event->spatial.has_value() || event->block.has_value())
-        || (event->spatial && event->block) || (script->region && script->region->block_event() != event->block.has_value()))) {
+    const bool inputs = !script->observations.empty() || std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) {
+        return step.input.has_value() || (step.action == ExperimentAction::Await && !step.name.empty());
+    });
+    if (event &&
+        (script->region.has_value() != (event->spatial.has_value() || event->block.has_value()) || (event->spatial && event->block) ||
+            (script->region && script->region->block_event() != event->block.has_value()))) {
         return "The event input does not match this workflow trigger.";
     }
     if ((!script->event_input.empty()) != (event != nullptr)) {
@@ -1213,8 +1252,8 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     }
     if (session && (calls || inputs || event)) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
-        if (!binding || binding->number != session || binding->protocol != protocol_version
-            || (event ? !event->eligible_session(*binding) : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
+        if (!binding || binding->number != session || binding->protocol != protocol_version ||
+            (event ? !event->eligible_session(*binding) : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
             if (event && event->state) {
                 event->state->invalidate();
             }
@@ -1237,16 +1276,18 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             const auto& region = *script->region;
             const auto& position = observed.action ? observed.action->position : change.position;
             const bool kind_matches = region.block_changes ? !observed.action : observed.action && observed.action->kind == region.block_action;
-            if (!kind_matches || !world || !current_world_block_observation(*world, observed, change) || observed.session != binding->identity
-                || observed.protocol_generation != binding->protocol_generation || observed.protocol != protocol_version
-                || observed.dimension != region.dimension || !region.contains({static_cast<double>(position[0]), static_cast<double>(position[1]), static_cast<double>(position[2])})) {
+            if (!kind_matches || !world || !current_world_block_observation(*world, observed, change) || observed.session != binding->identity ||
+                observed.protocol_generation != binding->protocol_generation || observed.protocol != protocol_version ||
+                observed.dimension != region.dimension ||
+                !region.contains({static_cast<double>(position[0]), static_cast<double>(position[1]), static_cast<double>(position[2])})) {
                 event->state->invalidate();
                 return "Block event is stale or does not match the observed target and event type.";
             }
             packet = {{"position", position}, {"dimension", observed.dimension}, {"region", experiment_region_value(region)},
-                {"sequence", to_string(observed.sequence)}, {"elapsedUs", to_string(observed.elapsed_us)}, {"timestampUnixUs", to_string(observed.timestamp_unix_us)},
-                {"session", observed.session}, {"protocolVersion", observed.protocol}, {"protocolGeneration", to_string(observed.protocol_generation)},
-                {"world", to_string(observed.world)}, {"observation", {{"packetId", observed.packet_id}, {"packet", observed.packet_name}, {"state", "play"}}}};
+                {"sequence", to_string(observed.sequence)}, {"elapsedUs", to_string(observed.elapsed_us)},
+                {"timestampUnixUs", to_string(observed.timestamp_unix_us)}, {"session", observed.session}, {"protocolVersion", observed.protocol},
+                {"protocolGeneration", to_string(observed.protocol_generation)}, {"world", to_string(observed.world)},
+                {"observation", {{"packetId", observed.packet_id}, {"packet", observed.packet_name}, {"state", "play"}}}};
             if (observed.action) {
                 const auto& action = *observed.action;
                 packet["event"] = "block_" + action.kind;
@@ -1279,28 +1320,30 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         } else if (event->spatial) {
             const auto& observed = *event->spatial;
             const auto entity = state->read_entity ? state->read_entity(session, observed.entity.id) : std::nullopt;
-            if (observed.region != *script->region || observed.session_identity != binding->identity
-                || observed.protocol_generation != binding->protocol_generation || !observed.sequence || !observed.entity.position
-                || !entity || entity->world != observed.world || entity->generation != observed.entity.lifetime
-                || entity->protocol != protocol_version || entity->local_player != observed.entity.local_player
-                || (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly) || !entity->position_issue.empty()
-                || (observed.region.local_player && !entity->local_player)
-                || std::any_of(observed.previous.begin(), observed.previous.end(), [](double coordinate) { return !std::isfinite(coordinate); })
-                || observed.entity.position->sequence != observed.sequence
-                || observed.region.contains(observed.previous) == observed.region.entering
-                || observed.region.contains({observed.entity.position->x, observed.entity.position->y, observed.entity.position->z}) != observed.region.entering) {
+            if (observed.region != *script->region || observed.session_identity != binding->identity ||
+                observed.protocol_generation != binding->protocol_generation || !observed.sequence || !observed.entity.position || !entity ||
+                entity->world != observed.world || entity->generation != observed.entity.lifetime || entity->protocol != protocol_version ||
+                entity->local_player != observed.entity.local_player ||
+                (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly) || !entity->position_issue.empty() ||
+                (observed.region.local_player && !entity->local_player) ||
+                std::any_of(observed.previous.begin(), observed.previous.end(), [](double coordinate) { return !std::isfinite(coordinate); }) ||
+                observed.entity.position->sequence != observed.sequence || observed.region.contains(observed.previous) == observed.region.entering ||
+                observed.region.contains({observed.entity.position->x, observed.entity.position->y, observed.entity.position->z}) != observed.region.entering) {
                 event->state->invalidate();
                 return "Region event is stale or lacks a confirmed observed transition.";
             }
             const auto& position = *observed.entity.position;
             packet = {{"event", observed.region.entering ? "enter" : "leave"}, {"region", experiment_region_value(observed.region)},
                 {"position", {position.x, position.y, position.z}}, {"previousPosition", observed.previous},
-                {"entity", {{"kind", "entity_reference"}, {"entityId", entity->id}, {"localPlayer", entity->local_player},
-                    {"session", observed.session_identity}, {"protocolGeneration", to_string(observed.protocol_generation)},
-                    {"world", to_string(observed.world)}, {"lifetime", to_string(observed.entity.lifetime)}}},
-                {"sequence", to_string(observed.sequence)}, {"elapsedUs", to_string(observed.elapsed_us)}, {"timestampUnixUs", to_string(observed.timestamp_unix_us)},
-                {"observation", {{"packet", position.packet_name}, {"direction", position.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"},
-                    {"anchorSequence", to_string(position.anchor_sequence)}, {"accumulated", position.relative}}},
+                {"entity",
+                    {{"kind", "entity_reference"}, {"entityId", entity->id}, {"localPlayer", entity->local_player}, {"session", observed.session_identity},
+                        {"protocolGeneration", to_string(observed.protocol_generation)}, {"world", to_string(observed.world)},
+                        {"lifetime", to_string(observed.entity.lifetime)}}},
+                {"sequence", to_string(observed.sequence)}, {"elapsedUs", to_string(observed.elapsed_us)},
+                {"timestampUnixUs", to_string(observed.timestamp_unix_us)},
+                {"observation",
+                    {{"packet", position.packet_name}, {"direction", position.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"},
+                        {"anchorSequence", to_string(position.anchor_sequence)}, {"accumulated", position.relative}}},
                 {"session", observed.session_identity}, {"protocolVersion", protocol_version}, {"world", to_string(observed.world)},
                 {"source", "observed entity position transition"}};
         } else {
@@ -1309,11 +1352,13 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
                 event->state->invalidate();
                 return "Packet event loss invalidated the retained session state.";
             }
-            if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty() || observed.origin != PlayPacketOrigin::Received || observed.injected || observed.delivery
-                || observed.interception || observed.decode_error || observed.replay_of || observed.draft_id || !observed.sequence || observed.dropped_events_before
-                || observed.session_id != binding->identity || observed.protocol_generation != binding->protocol_generation
-                || observed.original.context.protocol_version != protocol_version || observed.original.context.state != binding->state
-                || (observed.original.context.direction != PacketDirection::ClientToServer && observed.original.context.direction != PacketDirection::ServerToClient)) {
+            if (!event->state || !event->state->available() || !binding->inspecting || binding->identity.empty() ||
+                observed.origin != PlayPacketOrigin::Received || observed.injected || observed.delivery || observed.interception || observed.decode_error ||
+                observed.replay_of || observed.draft_id || !observed.sequence || observed.dropped_events_before || observed.session_id != binding->identity ||
+                observed.protocol_generation != binding->protocol_generation || observed.original.context.protocol_version != protocol_version ||
+                observed.original.context.state != binding->state ||
+                (observed.original.context.direction != PacketDirection::ClientToServer &&
+                    observed.original.context.direction != PacketDirection::ServerToClient)) {
                 return "Packet event input is stale, incomplete or not an eligible original observation.";
             }
         }
@@ -1329,8 +1374,10 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             }
             retained.spatial_world = world;
         }
-        if (retained.binding && (retained.binding->identity != binding->identity || retained.binding->number != session
-            || retained.binding->protocol_generation != binding->protocol_generation || retained.binding->state != binding->state || retained.binding->protocol != protocol_version || retained.source != source)) {
+        if (retained.binding &&
+            (retained.binding->identity != binding->identity || retained.binding->number != session ||
+                retained.binding->protocol_generation != binding->protocol_generation || retained.binding->state != binding->state ||
+                retained.binding->protocol != protocol_version || retained.source != source)) {
             retained.invalidate();
             return "Packet event state belongs to another session, generation or reviewed source.";
         }
@@ -1381,7 +1428,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     state->record_values = false;
     state->start(session, *script, event ? event->state : nullptr, std::move(packet));
     return session ? "Script started for session " + to_string(session) + ". Stop cancels future steps."
-        : "Script started locally. No Minecraft connection is used.";
+                   : "Script started locally. No Minecraft connection is used.";
 }
 
 expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScript& script) {
@@ -1397,16 +1444,18 @@ expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScrip
         if (step.input && experiment_input_requires_live_state(*step.input)) {
             return unexpected("Live entity state cannot be read during offline replay. Use a recorded snapshot instead.");
         }
-        if (step.action != ExperimentAction::Let && step.action != ExperimentAction::Store && step.action != ExperimentAction::If
-            && step.action != ExperimentAction::Else && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach
-            && step.action != ExperimentAction::While && step.action != ExperimentAction::EndWhile) {
-            return unexpected("Offline replay supports native values, state, conditions and loops only; unsupported action at line " + to_string(step.line) + ". Nothing executed.");
+        if (step.action != ExperimentAction::Let && step.action != ExperimentAction::Store && step.action != ExperimentAction::If &&
+            step.action != ExperimentAction::Else && step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach &&
+            step.action != ExperimentAction::While && step.action != ExperimentAction::EndWhile) {
+            return unexpected("Offline replay supports native values, state, conditions and loops only; unsupported action at line " + to_string(step.line) +
+                ". Nothing executed.");
         }
     }
     return {};
 }
 
-expected<void, string> ExperimentRunner::run_recorded(string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values) {
+expected<void, string> ExperimentRunner::run_recorded(
+    string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values) {
     if (state->active()) {
         return unexpected("A calculation is already running.");
     }
@@ -1495,9 +1544,9 @@ string ExperimentRunner::stop() {
 }
 
 string ExperimentRunner::status() const {
-    return "Script " + state->status + (state->session ? " | session=" + to_string(state->session) : string(" | local"))
-        + " | steps=" + to_string(state->next_step) + "/" + to_string(state->script.steps.size())
-        + " | queued=" + to_string(state->queued) + " | replaced=" + to_string(state->replaced);
+    return "Script " + state->status + (state->session ? " | session=" + to_string(state->session) : string(" | local")) +
+        " | steps=" + to_string(state->next_step) + "/" + to_string(state->script.steps.size()) + " | queued=" + to_string(state->queued) +
+        " | replaced=" + to_string(state->replaced);
 }
 
 ExperimentSnapshot ExperimentRunner::snapshot() const {
@@ -1517,7 +1566,8 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.trace = state->trace;
     result.shown_values = state->shown_values;
     result.message = state->status;
-    bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket || state->phase == ExperimentPhase::AwaitingReplacement || state->waiting_for_delay;
+    bool pending_operation =
+        state->phase == ExperimentPhase::AwaitingPacket || state->phase == ExperimentPhase::AwaitingReplacement || state->waiting_for_delay;
 #ifdef M1TMC_HAS_JAVASCRIPT
     pending_operation = pending_operation || state->pending_javascript.valid();
 #endif

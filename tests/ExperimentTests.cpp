@@ -1,36 +1,37 @@
 #include "TestSupport.hpp"
-#include "control/ExperimentRunner.hpp"
-#include "protocol/ProtocolVersion.hpp"
-#include "control/ExperimentValue.hpp"
 #include "control/ExperimentFlow.hpp"
+#include "control/ExperimentRunner.hpp"
+#include "control/ExperimentValue.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
-#include <algorithm>
-#include <boost/asio/post.hpp>
-#include <bit>
-#include <limits>
+#include "protocol/ProtocolVersion.hpp"
 
+#include <boost/asio/post.hpp>
+
+#include <algorithm>
+#include <bit>
 #include <chrono>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
 using m1tmc::ExperimentRunner;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketDirection;
+using m1tmc::parse_experiment_script;
 using m1tmc::ReplacementCompletion;
 using std::expected;
-using std::uint64_t;
-using m1tmc::parse_experiment_script;
 using std::string;
 using std::string_view;
+using std::uint64_t;
 
 struct ScriptFileFixture {
     string source;
@@ -51,7 +52,8 @@ struct ScriptFileFixture {
 void test_parser() {
     const auto parsed = parse_experiment_script("\n send c2s 0x34 0005\r\nwait 25\nsend s2c 0x0a 0300\n");
 
-    require(parsed && parsed->sends == 2 && parsed->duration_ms == 225 && parsed->steps[0].line == 2, "Scripts must preserve line numbers and account for send spacing.");
+    require(parsed && parsed->sends == 2 && parsed->duration_ms == 225 && parsed->steps[0].line == 2,
+        "Scripts must preserve line numbers and account for send spacing.");
 
     for (const auto& invalid : {
              "",
@@ -88,22 +90,29 @@ void test_parser() {
     const auto mixed = parse_experiment_script(call + "set-value missing slotId result\nsend c2s 0x34 0000");
     require(!mixed, "JavaScript variables must not bypass existing packet-template checks.");
     const auto numeric = parse_experiment_script(call + "packet slot c2s 0x34 0000\nset-value slot slotId result\nsend slot");
-    require(numeric && numeric->steps.front().action == m1tmc::ExperimentAction::JavaScript && numeric->steps.front().javascript->inputs.at("n") == "2"
-        && numeric->duration_ms == m1tmc::SCRIPT_JAVASCRIPT_TIMEOUT_MS + m1tmc::SCRIPT_SEND_SPACING_MS, "JavaScript calls must bind declared inputs and outputs and contribute their finite timeout budget without executing.");
+    require(numeric && numeric->steps.front().action == m1tmc::ExperimentAction::JavaScript && numeric->steps.front().javascript->inputs.at("n") == "2" &&
+            numeric->duration_ms == m1tmc::SCRIPT_JAVASCRIPT_TIMEOUT_MS + m1tmc::SCRIPT_SEND_SPACING_MS,
+        "JavaScript calls must bind declared inputs and outputs and contribute their finite timeout budget without executing.");
     require(!parse_experiment_script(call + call + "send c2s 0x34 0000"), "Duplicate call variables and expanded repeated calls must fail before execution.");
-    require(!parse_experiment_script("javascript result {\"function\":\"() => ({value: 1})\",\"inputs\":{\"n\":\"missing\"},\"output\":\"value\"}\nsend c2s 0x34 0000"), "Uninitialized JavaScript inputs must fail before execution.");
+    require(!parse_experiment_script(
+                "javascript result {\"function\":\"() => ({value: 1})\",\"inputs\":{\"n\":\"missing\"},\"output\":\"value\"}\nsend c2s 0x34 0000"),
+        "Uninitialized JavaScript inputs must fail before execution.");
 }
 
 void test_local_execution() {
     boost::asio::io_context context;
     unsigned network_accesses = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> {
-        ++network_accesses;
-        return 1;
-    }, {}, {}, {}, [&](auto) -> std::optional<m1tmc::SessionSnapshot> {
-        ++network_accesses;
-        return {};
-    });
+    ExperimentRunner runner(
+        context,
+        [&](auto, const auto&, auto) -> expected<uint64_t, string> {
+            ++network_accesses;
+            return 1;
+        },
+        {}, {}, {},
+        [&](auto) -> std::optional<m1tmc::SessionSnapshot> {
+            ++network_accesses;
+            return {};
+        });
     for (const auto protocol : {47, 769, m1tmc::default_protocol_version()}) {
         auto source = "protocol " + std::to_string(protocol) + "\nshow-any number {\"operation\":\"add\",\"inputs\":[20,22]}\n";
         require(!m1tmc::experiment_requires_session(*parse_experiment_script(source)) && runner.run(0, protocol, source).contains("started locally"),
@@ -112,14 +121,16 @@ void test_local_execution() {
         context.restart();
         context.run();
         const auto result = runner.snapshot();
-        require(result.phase == m1tmc::ExperimentPhase::Completed && result.session == 0 && result.shown_values->begin()->second->value == 42 && network_accesses == 0,
+        require(result.phase == m1tmc::ExperimentPhase::Completed && result.session == 0 && result.shown_values->begin()->second->value == 42 &&
+                network_accesses == 0,
             "Local execution must compute its immutable source without accessing network callbacks or fabricating a session.");
     }
     for (const auto& source : {"protocol 772\nsend c2s 0x7fff -\n", "protocol 772\nevent-packet packet\nshow-any number 1\n",
              "protocol 772\nawait c2s 0x7fff 10\nsend c2s 0x7fff -\n", "protocol 772\nif 1 == 0\nsend c2s 0x7fff -\nendif\n"}) {
         const auto parsed = parse_experiment_script(source);
         const auto run = runner.snapshot().run_id;
-        require(parsed && m1tmc::experiment_requires_session(*parsed) && runner.run(0, 772, source).contains("compatible Minecraft connection") && runner.snapshot().run_id == run,
+        require(parsed && m1tmc::experiment_requires_session(*parsed) && runner.run(0, 772, source).contains("compatible Minecraft connection") &&
+                runner.snapshot().run_id == run,
             "Every network operation, including an unvisited branch, must be rejected before local execution starts.");
     }
     const string cancellable = "protocol 772\nwait 1\nshow-any number 42\n";
@@ -143,7 +154,8 @@ void test_local_execution() {
     require(runner.snapshot().active(), "Closing an unrelated Minecraft connection must not stop local execution.");
     require(runner.stop() == "Local calculation stopped.", "Stop must identify the local run honestly.");
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && network_accesses == 0, "Cancelled local work must not produce late values or network actions.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && network_accesses == 0,
+        "Cancelled local work must not produce late values or network actions.");
 }
 
 void test_packet_event_state() {
@@ -154,26 +166,28 @@ void test_packet_event_state() {
     session.identity = events.identity();
     session.protocol_generation = 3;
     unsigned sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> {
-        return ++sends;
-    }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
     const string source = "protocol 772\nevent-packet packet\ninitialize-state count number 0\n"
-        "store count number {\"operation\":\"add\",\"inputs\":[{\"state\":\"count\",\"type\":\"number\"},1]}\n"
-        "store id number {\"get\":\"/id\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+                          "store count number {\"operation\":\"add\",\"inputs\":[{\"state\":\"count\",\"type\":\"number\"},1]}\n"
+                          "store id number {\"get\":\"/id\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
     require(parse_experiment_script(source).has_value(), "Observation-only handlers must validate without a send or a future Await.");
     runner.run(7, 772, source);
     require(runner.snapshot().run_id == 0, "Manual execution without an actual event must fail before acceptance.");
-    m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(), events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer})};
+    m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
+        events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer})};
     input.packet.protocol_generation = 3;
     for (unsigned count = 1; count <= 2; ++count) {
         const auto before = runner.snapshot().run_id;
         runner.run(7, 772, source, &input);
-        require(runner.snapshot().run_id == before + 1 && runner.snapshot().active(), "Each accepted invocation must receive an independent finite execution identity.");
+        require(runner.snapshot().run_id == before + 1 && runner.snapshot().active(),
+            "Each accepted invocation must receive an independent finite execution identity.");
         context.restart();
         context.run();
         const auto view = runner.snapshot();
-        require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values && view.session_values->at("state:count").at("value") == count
-            && view.session_values->at("state:id").at("value") == 52 && sends == 0, "Session state must commit native updates across event invocations while packet inputs remain ephemeral.");
+        require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values && view.session_values->at("state:count").at("value") == count &&
+                view.session_values->at("state:id").at("value") == 52 && sends == 0,
+            "Session state must commit native updates across event invocations while packet inputs remain ephemeral.");
     }
     auto injected = input;
     injected.packet = events.make_injected_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
@@ -185,7 +199,8 @@ void test_packet_event_state() {
     lost.state = std::make_shared<m1tmc::ExperimentEventState>();
     lost.packet.dropped_events_before = 1;
     runner.run(7, 772, source, &lost);
-    require(!lost.state->available() && runner.snapshot().run_id == before, "Reported input loss must invalidate the event-state lifetime before any invocation is accepted.");
+    require(!lost.state->available() && runner.snapshot().run_id == before,
+        "Reported input loss must invalidate the event-state lifetime before any invocation is accepted.");
     runner.closed_observer()(7);
     require(!input.state->available(), "Session closure must invalidate state even between completed invocations.");
     runner.run(7, 772, source, &input);
@@ -195,13 +210,15 @@ void test_packet_event_state() {
     runner.stop();
     context.restart();
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && !input.state->available(), "Stop must cancel accepted pending steps and invalidate their session-state scope.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && !input.state->available(),
+        "Stop must cancel accepted pending steps and invalidate their session-state scope.");
     input.state = std::make_shared<m1tmc::ExperimentEventState>();
     runner.run(7, 772, source, &input);
     ++session.protocol_generation;
     context.restart();
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "A generation change must fail before committing event state.");
+    require(
+        runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "A generation change must fail before committing event state.");
     session.protocol_generation = 3;
     input.state = std::make_shared<m1tmc::ExperimentEventState>();
     runner.run(7, 772, source, &input);
@@ -216,17 +233,20 @@ void test_packet_event_state() {
     require(runner.snapshot().active(), "State changes must remain uncommitted until the completion boundary.");
     input.state->invalidate();
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().session_values == committed
-        && committed->at("state:count").at("value") == 1, "Disarm immediately before completion must preserve the last immutable commit and reject later steps and state commits.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().session_values == committed &&
+            committed->at("state:count").at("value") == 1,
+        "Disarm immediately before completion must preserve the last immutable commit and reject later steps and state commits.");
     input.state = std::make_shared<m1tmc::ExperimentEventState>();
     runner.run(7, 772, source, &input);
     context.restart();
     context.run();
     const auto cached_run = runner.snapshot().run_id;
     runner.run(7, 772, source + "store extra number 1\n", &input);
-    require(runner.snapshot().run_id == cached_run && !input.state->available(), "A cached event program must never permit a different reviewed source to reuse retained state.");
+    require(runner.snapshot().run_id == cached_run && !input.state->available(),
+        "A cached event program must never permit a different reviewed source to reuse retained state.");
     for (const auto* forbidden : {"send c2s 52 0000", "await c2s 52 1000", "packet original c2s 52 0000"}) {
-        require(!parse_experiment_script(source + forbidden), "Packet handlers must reject all unsupported transmission and Await operations during whole-script preflight.");
+        require(!parse_experiment_script(source + forbidden),
+            "Packet handlers must reject all unsupported transmission and Await operations during whole-script preflight.");
     }
 }
 
@@ -239,13 +259,15 @@ void test_handshake_packet_handlers() {
         session.identity = events.identity();
         session.protocol_generation = 1;
         unsigned sends = 0;
-        ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
-        const auto packet = *m1tmc::decode_minecraft_packet(*m1tmc::encode_handshake_packet({772, "example", 25565, variant == 1 ? m1tmc::HandshakeIntent::Login : m1tmc::HandshakeIntent::Status}));
+        ExperimentRunner runner(
+            context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+        const auto packet = *m1tmc::decode_minecraft_packet(
+            *m1tmc::encode_handshake_packet({772, "example", 25565, variant == 1 ? m1tmc::HandshakeIntent::Login : m1tmc::HandshakeIntent::Status}));
         m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
             events.make_received_event(packet, {772, ProtocolState::Handshake, PacketDirection::ClientToServer})};
         input.packet.protocol_generation = 0;
         const string source = "protocol 772\nevent-packet packet\n"
-            "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
+                              "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
         runner.run(7, 772, source, &input);
         require(runner.snapshot().run_id == 1, "An owned Handshake packet must be accepted after the same live session advances once to Status or Login.");
         switch (variant) {
@@ -271,8 +293,7 @@ void test_handshake_packet_handlers() {
         context.run();
         const auto view = runner.snapshot();
         if (variant <= 1) {
-            require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values
-                && view.session_values->at("state:state").at("value") == "handshake",
+            require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values && view.session_values->at("state:state").at("value") == "handshake",
                 "Native values must retain the observed Handshake state rather than substituting its successor state.");
         } else {
             require(!view.session_values && !input.state->available() && !view.active(),
@@ -295,7 +316,8 @@ void test_owned_login_packet_handlers() {
         m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
             events.make_received_event({127, {std::byte{9}}}, {protocol, ProtocolState::Login, PacketDirection::ServerToClient})};
         input.packet.protocol_generation = 1;
-        const string source = "protocol " + std::to_string(protocol) + "\nevent-packet packet\n"
+        const string source = "protocol " + std::to_string(protocol) +
+            "\nevent-packet packet\n"
             "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
         runner.run(7, protocol, source, &input);
         require(runner.snapshot().run_id == 1, "Owned Login packets must be accepted in the immediate live Configuration or legacy Play successor.");
@@ -310,8 +332,7 @@ void test_owned_login_packet_handlers() {
         }
         context.run();
         if (variant < 2) {
-            require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed
-                && runner.snapshot().session_values->at("state:state").at("value") == "login",
+            require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && runner.snapshot().session_values->at("state:state").at("value") == "login",
                 "Deferred native processing must retain the Login packet's original state.");
         } else {
             require(!runner.snapshot().active() && !runner.snapshot().session_values && !input.state->available(),
@@ -327,13 +348,14 @@ void test_configuration_packet_handlers() {
     session.identity = events.identity();
     session.protocol_generation = 3;
     unsigned sends = 0;
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, {}, {}, {}, [&](auto) { return std::optional{session}; });
     const string source = "protocol 772\nevent-packet packet\n"
-        "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n"
-        "store first number {\"get\":\"/payload/0\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+                          "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n"
+                          "store first number {\"get\":\"/payload/0\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
     for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
-        m1tmc::ExperimentEventInvocation input{std::make_shared<m1tmc::ExperimentEventState>(),
-            events.make_received_event({32767, {std::byte{9}}}, {772, session.state, direction})};
+        m1tmc::ExperimentEventInvocation input{
+            std::make_shared<m1tmc::ExperimentEventState>(), events.make_received_event({32767, {std::byte{9}}}, {772, session.state, direction})};
         input.packet.protocol_generation = 3;
         const auto before = runner.snapshot().run_id;
         runner.run(7, 772, source, &input);
@@ -341,15 +363,17 @@ void test_configuration_packet_handlers() {
         context.restart();
         context.run();
         const auto view = runner.snapshot();
-        require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values->at("state:state").at("value") == "configuration"
-            && view.session_values->at("state:first").at("value") == 9 && sends == 0, "Non-Play event handlers must execute real native metadata/raw access without forwarding operations.");
+        require(view.phase == m1tmc::ExperimentPhase::Completed && view.session_values->at("state:state").at("value") == "configuration" &&
+                view.session_values->at("state:first").at("value") == 9 && sends == 0,
+            "Non-Play event handlers must execute real native metadata/raw access without forwarding operations.");
         input.state = std::make_shared<m1tmc::ExperimentEventState>();
         runner.run(7, 772, source, &input);
         session.state = m1tmc::ProtocolState::Play;
         ++session.protocol_generation;
         context.restart();
         context.run();
-        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "A state transition must prevent stale Configuration state commits.");
+        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(),
+            "A state transition must prevent stale Configuration state commits.");
         session.state = m1tmc::ProtocolState::Configuration;
         session.protocol_generation = 3;
         const auto accepted = runner.snapshot().run_id;
@@ -364,8 +388,8 @@ void test_configuration_packet_handlers() {
         runner.run(7, 772, source, &input);
         context.restart();
         context.run();
-        require(runner.snapshot().run_id == accepted + 1 && runner.snapshot().phase == m1tmc::ExperimentPhase::Completed
-            && runner.snapshot().session_values->at("state:state").at("value") == "login",
+        require(runner.snapshot().run_id == accepted + 1 && runner.snapshot().phase == m1tmc::ExperimentPhase::Completed &&
+                runner.snapshot().session_values->at("state:state").at("value") == "login",
             "Unknown Login layouts must now support observation-only native metadata and raw access.");
         session.state = m1tmc::ProtocolState::Configuration;
         input.packet.original.context.state = session.state;
@@ -374,7 +398,8 @@ void test_configuration_packet_handlers() {
         runner.closed_observer()(7);
         context.restart();
         context.run();
-        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(), "Disconnect must cancel Configuration work and invalidate retained state.");
+        require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && !input.state->available(),
+            "Disconnect must cancel Configuration work and invalidate retained state.");
         input.state = std::make_shared<m1tmc::ExperimentEventState>();
         runner.run(7, 772, source, &input);
         runner.stop();
@@ -386,12 +411,13 @@ void test_configuration_packet_handlers() {
 }
 
 void test_native_inputs() {
-    using nlohmann::json;
     using m1tmc::evaluate_experiment_input;
+    using nlohmann::json;
     const auto operation = [](const string& name, const json& a, const json& b) {
         return json{{"operation", name}, {"inputs", json::array({a, b})}};
     };
-    require(evaluate_experiment_input(operation("multiply", operation("add", 2, 3), 4), {}).value() == 20, "Native arithmetic must preserve actual numeric values.");
+    require(evaluate_experiment_input(operation("multiply", operation("add", 2, 3), 4), {}).value() == 20,
+        "Native arithmetic must preserve actual numeric values.");
     require(evaluate_experiment_input(operation("equal", "ready", "ready"), {}).value() == true, "Native string comparison must not coerce values.");
     require(evaluate_experiment_input(operation("and", true, false), {}).value() == false, "Native boolean operations must preserve boolean types.");
     require(!evaluate_experiment_input(operation("equal", 1, true), {}), "Comparison must reject mismatched types.");
@@ -403,57 +429,79 @@ void test_native_inputs() {
         return json{{"collection", operation}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", arguments}};
     };
     const auto slice = range("slice", json::array({bytes, 1, 2}));
-    require(evaluate_experiment_input(slice, {}).value() == json::array({128, 255}), "Byte slices must use exact zero-based offset and length without string conversions.");
+    require(evaluate_experiment_input(slice, {}).value() == json::array({128, 255}),
+        "Byte slices must use exact zero-based offset and length without string conversions.");
     const auto joined = operation("concat", slice, suffix);
-    require(evaluate_experiment_input(joined, {}).value() == json::array({128, 255, 4, 0}), "Byte concatenation must preserve binary values including zero and high bits.");
+    require(evaluate_experiment_input(joined, {}).value() == json::array({128, 255, 4, 0}),
+        "Byte concatenation must preserve binary values including zero and high bits.");
     const auto replaced = range("replace", json::array({bytes, 1, 2, suffix}));
-    require(evaluate_experiment_input(replaced, {}).value() == json::array({0, 4, 0, 3}), "Range replacement must preserve bytes before and after the selected range.");
+    require(evaluate_experiment_input(replaced, {}).value() == json::array({0, 4, 0, 3}),
+        "Range replacement must preserve bytes before and after the selected range.");
     const json empty{{"bytes", json::array()}};
-    require(evaluate_experiment_input(range("replace", json::array({bytes, 4, 0, suffix})), {}).value() == json::array({0, 128, 255, 3, 4, 0}), "An empty end range must support insertion.");
-    require(evaluate_experiment_input(range("replace", json::array({bytes, 0, 4, empty})), {}).value().empty(), "Replacing the complete range with empty Bytes must delete it.");
+    require(evaluate_experiment_input(range("replace", json::array({bytes, 4, 0, suffix})), {}).value() == json::array({0, 128, 255, 3, 4, 0}),
+        "An empty end range must support insertion.");
+    require(evaluate_experiment_input(range("replace", json::array({bytes, 0, 4, empty})), {}).value().empty(),
+        "Replacing the complete range with empty Bytes must delete it.");
     require(evaluate_experiment_input(range("slice", json::array({bytes, 4, 0})), {}).value().empty(), "An empty slice at the end must be valid.");
     for (const auto& arguments : {json::array({bytes, -1, 1}), json::array({bytes, 0.5, 1}), json::array({bytes, 3, 2}), json::array({bytes, 5, 0})}) {
-        require(!evaluate_experiment_input(range("slice", arguments), {}), "Invalid offsets, fractional indices and overrunning byte ranges must fail explicitly.");
+        require(
+            !evaluate_experiment_input(range("slice", arguments), {}), "Invalid offsets, fractional indices and overrunning byte ranges must fail explicitly.");
     }
-    require(!evaluate_experiment_input(json{{"bytes", json::array({256})}}, {}) && !evaluate_experiment_input(json{{"bytes", json::array({1.5})}}, {}), "Byte literals must reject out-of-range and floating-point elements.");
+    require(!evaluate_experiment_input(json{{"bytes", json::array({256})}}, {}) && !evaluate_experiment_input(json{{"bytes", json::array({1.5})}}, {}),
+        "Byte literals must reject out-of-range and floating-point elements.");
     const json full{{"bytes", json(std::vector<unsigned>(m1tmc::MAXIMUM_NATIVE_BYTE_VALUE_BYTES, 255))}};
-    require(evaluate_experiment_input(full, {}).has_value() && !evaluate_experiment_input(operation("concat", full, suffix), {}), "The exact 4 KiB byte boundary must be usable without permitting oversized intermediates.");
+    require(evaluate_experiment_input(full, {}).has_value() && !evaluate_experiment_input(operation("concat", full, suffix), {}),
+        "The exact 4 KiB byte boundary must be usable without permitting oversized intermediates.");
     require(!evaluate_experiment_input(range("replace", json::array({full, 0, 0, suffix})), {}), "Range insertion must enforce the same byte result budget.");
     require(!evaluate_experiment_input(range("replace", json::array({bytes, 0, 1, "x"})), {}), "Byte replacement must reject text instead of coercing it.");
     const auto convert = [](const string& name, const json& value) {
         return json{{"operation", name}, {"inputs", json::array({value})}};
     };
-    require(evaluate_experiment_input(convert("to_number", "-12.5e1"), {}).value() == -125, "Explicit numeric conversion must support complete signed decimal and exponent notation.");
+    require(evaluate_experiment_input(convert("to_number", "-12.5e1"), {}).value() == -125,
+        "Explicit numeric conversion must support complete signed decimal and exponent notation.");
     require(evaluate_experiment_input(convert("to_string", -12.5), {}).value() == "-12.5", "Number conversion must produce a readable decimal string.");
     require(evaluate_experiment_input(convert("to_string", true), {}).value() == "true", "Boolean string conversion must preserve its meaning.");
     require(evaluate_experiment_input(convert("to_boolean", "false"), {}).value() == false, "The string false must not become a truthy boolean.");
-    require(evaluate_experiment_input(convert("to_boolean", convert("to_string", true)), {}).value() == true, "Primitive conversions must compose without implicit coercion.");
+    require(evaluate_experiment_input(convert("to_boolean", convert("to_string", true)), {}).value() == true,
+        "Primitive conversions must compose without implicit coercion.");
     for (const auto& text : {"", " 5", "5 ", "5x", "0x10", "+5", "NaN", "inf", "1e999", "9007199254740992"}) {
-        require(!evaluate_experiment_input(convert("to_number", text), {}), "Incomplete, non-decimal, nonfinite and out-of-budget numeric conversions must fail.");
+        require(
+            !evaluate_experiment_input(convert("to_number", text), {}), "Incomplete, non-decimal, nonfinite and out-of-budget numeric conversions must fail.");
     }
-    require(!evaluate_experiment_input(convert("to_boolean", "True"), {}) && !evaluate_experiment_input(convert("to_boolean", "1"), {}), "Boolean conversions must require exact lowercase true or false.");
-    require(!evaluate_experiment_input(convert("to_number", true), {}) && !evaluate_experiment_input(convert("to_string", json::array()), {}), "Unsupported conversions must not silently stringify structured data or coerce booleans to numbers.");
+    require(!evaluate_experiment_input(convert("to_boolean", "True"), {}) && !evaluate_experiment_input(convert("to_boolean", "1"), {}),
+        "Boolean conversions must require exact lowercase true or false.");
+    require(!evaluate_experiment_input(convert("to_number", true), {}) && !evaluate_experiment_input(convert("to_string", json::array()), {}),
+        "Unsupported conversions must not silently stringify structured data or coerce booleans to numbers.");
     require(!evaluate_experiment_input(operation("to_number", "5", "6"), {}), "Unary conversion arity must be enforced.");
-    require(evaluate_experiment_input(convert("to_number", "not observed yet"), {}, true).value() == 0, "Preflight must validate conversion types without parsing placeholder values.");
-    require(evaluate_experiment_input(operation("concat", "slot: ", convert("to_string", 5)), {}).value() == "slot: 5", "Concatenation must compose native values without JavaScript.");
+    require(evaluate_experiment_input(convert("to_number", "not observed yet"), {}, true).value() == 0,
+        "Preflight must validate conversion types without parsing placeholder values.");
+    require(evaluate_experiment_input(operation("concat", "slot: ", convert("to_string", 5)), {}).value() == "slot: 5",
+        "Concatenation must compose native values without JavaScript.");
     require(evaluate_experiment_input(operation("contains", "Minecraft café", "café"), {}).value() == true, "Substring matching must preserve UTF-8 bytes.");
-    require(evaluate_experiment_input(operation("contains", "slot", "Slot"), {}).value() == false && evaluate_experiment_input(operation("contains", "slot", ""), {}).value() == true, "Contains must be case-sensitive and accept an empty search string.");
-    require(evaluate_experiment_input(operation("concat", string(4095, 'x'), "y"), {}).value().get<string>().size() == 4096, "Concatenation must accept the exact string-size boundary.");
+    require(evaluate_experiment_input(operation("contains", "slot", "Slot"), {}).value() == false &&
+            evaluate_experiment_input(operation("contains", "slot", ""), {}).value() == true,
+        "Contains must be case-sensitive and accept an empty search string.");
+    require(evaluate_experiment_input(operation("concat", string(4095, 'x'), "y"), {}).value().get<string>().size() == 4096,
+        "Concatenation must accept the exact string-size boundary.");
     require(!evaluate_experiment_input(operation("concat", string(4096, 'x'), "y"), {}), "Concatenation must fail rather than truncate oversized strings.");
     require(!evaluate_experiment_input(operation("contains", "5", 5), {}), "String operations must reject incompatible inputs.");
     require(!evaluate_experiment_input(json{{"variable", "missing"}}, {}), "Missing dynamic values must not become zero.");
     const auto literal = json::array({1, true, "hello", -2.5});
-    require(evaluate_experiment_input(literal, {}).value() == literal && evaluate_experiment_input(literal, {}, true).value() == literal, "Scalar-list literals must preserve order, exact types and values in execution and preflight.");
+    require(evaluate_experiment_input(literal, {}).value() == literal && evaluate_experiment_input(literal, {}, true).value() == literal,
+        "Scalar-list literals must preserve order, exact types and values in execution and preflight.");
     require(evaluate_experiment_input(json::array(), {}).value().empty(), "Empty list literals must be valid values.");
     auto bounded = json::array();
     for (std::size_t index = 0; index < m1tmc::MAXIMUM_COLLECTION_ENTRIES; ++index) {
         bounded.push_back(index);
     }
-    require(evaluate_experiment_input(bounded, {}).has_value(), "A flat literal must obey the collection bound without exhausting the expression-operation budget.");
+    require(evaluate_experiment_input(bounded, {}).has_value(),
+        "A flat literal must obey the collection bound without exhausting the expression-operation budget.");
     bounded.push_back(0);
     require(!evaluate_experiment_input(bounded, {}), "Oversized literals must retain the existing collection limit.");
-    for (const auto& invalid : {json::array({nullptr}), json::array({json::object()}), json::array({json::array({1})}), json::array({operation("add", 1, 2)}), json::array({string(4097, 'x')}), json::array({9007199254740992.0})}) {
-        require(!evaluate_experiment_input(invalid, {}), "List literals must reject unsupported nested values, expression objects and invalid scalars without evaluating them.");
+    for (const auto& invalid : {json::array({nullptr}), json::array({json::object()}), json::array({json::array({1})}), json::array({operation("add", 1, 2)}),
+             json::array({string(4097, 'x')}), json::array({9007199254740992.0})}) {
+        require(!evaluate_experiment_input(invalid, {}),
+            "List literals must reject unsupported nested values, expression objects and invalid scalars without evaluating them.");
     }
     json deep = 1;
     for (unsigned depth = 0; depth < 18; ++depth) {
@@ -462,28 +510,33 @@ void test_native_inputs() {
     require(!evaluate_experiment_input(deep, {}), "Native expression nesting must be bounded.");
     require(!parse_experiment_script("if-input 1\nsend c2s 52 0000\nendif"), "Conditions must require booleans.");
     require(!parse_experiment_script("if-input true\nsend c2s 52 0000"), "Native conditionals must retain matching-block validation.");
-    require(!parse_experiment_script("packet slot c2s 52 0000\nset-input slot slotId true\nsend slot"), "Packet numeric input types must be checked before execution.");
+    require(!parse_experiment_script("packet slot c2s 52 0000\nset-input slot slotId true\nsend slot"),
+        "Packet numeric input types must be checked before execution.");
     const auto division = operation("divide", 1, 0).dump();
     const auto source = "packet slot c2s 52 0000\nset-input slot slotId " + division + "\nsend slot";
     require(parse_experiment_script(source).has_value(), "Validation must not evaluate runtime arithmetic.");
     boost::asio::io_context context;
     unsigned sends = 0;
     m1tmc::SessionSnapshot session{1, m1tmc::ProtocolState::Play, 772, true, true};
-    ExperimentRunner runner(context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context, [&](auto, const auto&, auto) -> expected<uint64_t, string> { return ++sends; }, [](string) {}, {}, {},
+        [&](auto) { return std::optional{session}; });
     runner.run(1, 772, source);
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0, "Native runtime errors must stop before subsequent sends.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Division by zero") != string::npos && sends == 0,
+        "Native runtime errors must stop before subsequent sends.");
     const auto bad_conversion = "packet slot c2s 52 0000\nset-input slot slotId " + convert("to_number", "not a number").dump() + "\nsend slot";
     require(parse_experiment_script(bad_conversion).has_value(), "Runtime conversion failure must not make a structurally valid script uneditable.");
     context.restart();
     runner.run(1, 772, bad_conversion);
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Number conversion") != string::npos && sends == 0, "Failed conversion must identify the error and prevent subsequent actions.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("Number conversion") != string::npos && sends == 0,
+        "Failed conversion must identify the error and prevent subsequent actions.");
 }
 
 void test_conditional_iteration() {
-    using nlohmann::json;
     using m1tmc::ExperimentPhase;
+    using nlohmann::json;
     const json count{{"state", "count"}, {"type", "number"}};
     const json total{{"state", "total"}, {"type", "number"}};
     const auto operation = [](const string& name, const json& a, const json& b) {
@@ -499,40 +552,47 @@ void test_conditional_iteration() {
     session.identity = "conditional-loop-session";
     session.protocol_generation = 3;
     std::vector<MinecraftPacket> sent;
-    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
-        sent.push_back(packet);
-        return sent.size();
-    }, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context,
+        [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+            sent.push_back(packet);
+            return sent.size();
+        },
+        {}, {}, {}, [&](auto) { return std::optional{session}; });
     const auto execute = [&](const string& source) {
         context.restart();
         require(runner.run(7, 772, source).starts_with("Script started"), "Conditional loop fixtures must validate before execution.");
         context.run();
     };
     execute(prefix + loop + check + send);
-    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.back().payload[1] == std::byte{5}, "While must reevaluate current typed state and support more than sixteen iterations before exiting to a condition.");
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.back().payload[1] == std::byte{5},
+        "While must reevaluate current typed state and support more than sixteen iterations before exiting to a condition.");
     execute(prefix + "while-input 32 false\nstore count number " + operation("divide", 1, 0).dump() + "\nendwhile\n" + send);
-    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.back().payload[1] == std::byte{0}, "An initially false condition must skip the entire body, including operations that would fail.");
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.back().payload[1] == std::byte{0},
+        "An initially false condition must skip the entire body, including operations that would fail.");
     const json item{{"iteration", "items"}, {"output", "item"}, {"type", "number"}};
-    const string nested = "store total number 0\nforeach items number 2 [1,2]\nstore count number 0\nwhile-input 3 " + operation("less", count, 2).dump()
-        + "\nif-input " + operation("greater", item, 1).dump() + "\nstore total number " + operation("add", total, 1).dump()
-        + "\nendif\n" + increment + "endwhile\nendfor\nset-input slot slotId " + total.dump() + "\n";
+    const string nested = "store total number 0\nforeach items number 2 [1,2]\nstore count number 0\nwhile-input 3 " + operation("less", count, 2).dump() +
+        "\nif-input " + operation("greater", item, 1).dump() + "\nstore total number " + operation("add", total, 1).dump() + "\nendif\n" + increment +
+        "endwhile\nendfor\nset-input slot slotId " + total.dump() + "\n";
     execute(prefix + nested + send);
-    require(sent.back().payload[1] == std::byte{2}, "While inside For each must preserve the outer item, reevaluate inner state, and support nested If blocks.");
-    execute(prefix + "store total number 0\nwhile-input 3 " + operation("less", count, 2).dump()
-        + "\nforeach items number 2 [1,2]\nstore total number " + operation("add", total, item).dump()
-        + "\nendfor\n" + increment + "endwhile\nset-input slot slotId " + total.dump() + "\n" + send);
+    require(
+        sent.back().payload[1] == std::byte{2}, "While inside For each must preserve the outer item, reevaluate inner state, and support nested If blocks.");
+    execute(prefix + "store total number 0\nwhile-input 3 " + operation("less", count, 2).dump() + "\nforeach items number 2 [1,2]\nstore total number " +
+        operation("add", total, item).dump() + "\nendfor\n" + increment + "endwhile\nset-input slot slotId " + total.dump() + "\n" + send);
     require(sent.back().payload[1] == std::byte{6}, "For each inside While must release its item scope and preserve the outer iteration counter.");
-    execute(prefix + "repeat 2\nwhile-input 3 " + operation("less", count, 2).dump() + "\n" + increment
-        + "endwhile\nendrepeat\nset-input slot slotId " + count.dump() + "\n" + send);
+    execute(prefix + "repeat 2\nwhile-input 3 " + operation("less", count, 2).dump() + "\n" + increment + "endwhile\nendrepeat\nset-input slot slotId " +
+        count.dump() + "\n" + send);
     require(sent.back().payload[1] == std::byte{2}, "Repeat expansion must preserve While boundaries and reevaluate updated state in each copied loop.");
     const auto before = sent.size();
     execute(prefix + "while-input 2 true\n" + increment + "endwhile\n" + send);
-    require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3
-        && runner.snapshot().message.contains("iteration ceiling"), "A true condition at the ceiling must fail at the While node and prevent later sends.");
+    require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3 &&
+            runner.snapshot().message.contains("iteration ceiling"),
+        "A true condition at the ceiling must fail at the While node and prevent later sends.");
     const auto broken = operation("less", operation("divide", 1, operation("subtract", count, 1)), 10);
     execute(prefix + "while-input 3 " + broken.dump() + "\n" + increment + "endwhile\n" + send);
-    require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3
-        && runner.snapshot().message.contains("Division by zero"), "Errors in a reevaluated condition must retain the header's source location and prevent later work.");
+    require(runner.snapshot().phase == ExperimentPhase::Failed && sent.size() == before && runner.snapshot().source_line == 3 &&
+            runner.snapshot().message.contains("Division by zero"),
+        "Errors in a reevaluated condition must retain the header's source location and prevent later work.");
     const string large_loop = "while-input 1024 " + operation("less", count, 1024).dump() + "\n" + increment + "endwhile\n";
     require(!parse_experiment_script(prefix + large_loop + send), "Larger loops must require an explicit budget instead of changing existing defaults.");
     execute("budget 4096\n" + prefix + large_loop + send);
@@ -551,7 +611,8 @@ void test_conditional_iteration() {
             ++session.protocol_generation;
         }
         context.run();
-        require(!runner.snapshot().active_source_line && !runner.snapshot().failure_source_line, "Stop and session invalidation must not blame a workflow operation.");
+        require(!runner.snapshot().active_source_line && !runner.snapshot().failure_source_line,
+            "Stop and session invalidation must not blame a workflow operation.");
         require(sent.size() == after_large && runner.snapshot().phase == (scenario == 0 ? ExperimentPhase::Stopped : ExperimentPhase::Failed),
             "Posted Stop and generation replacement must remain responsive between loop steps and prevent later sends.");
     }
@@ -562,7 +623,8 @@ void test_conditional_iteration() {
     require(parse_experiment_script(boundary + send).has_value() && !parse_experiment_script(boundary + "store count number 0\n" + send),
         "While accounting must include every condition check and backedge at the exact shared 256-step boundary.");
     execute(boundary + send);
-    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.size() == after_large + 1, "A valid 256-step run must not hit a smaller arbitrary iteration limit.");
+    require(runner.snapshot().phase == ExperimentPhase::Completed && sent.size() == after_large + 1,
+        "A valid 256-step run must not hit a smaller arbitrary iteration limit.");
     const auto exact = "budget 257\n" + boundary + "store count number 0\n" + send;
     require(parse_experiment_script(exact)->execution_budget == 257, "The explicit budget must be distinct from the 256 stored-statement limit.");
     execute(exact);
@@ -570,16 +632,20 @@ void test_conditional_iteration() {
     for (const auto* value : {"0", "16385", "-1", "1.5", "2 extra"}) {
         require(!parse_experiment_script(string("budget ") + value + "\nsend c2s 52 0000"), "Invalid execution budgets must fail before a run starts.");
     }
-    require(!parse_experiment_script("budget 300\nbudget 400\nsend c2s 52 0000") && !parse_experiment_script("send c2s 52 0000\nbudget 300"), "Budgets must be declared exactly once before executable commands.");
-    require(parse_experiment_script("budget 16384\nsend c2s 52 0000")->execution_budget == m1tmc::MAXIMUM_SCRIPT_EXECUTION_BUDGET, "The maximum explicit budget must validate without allocating or executing that many steps.");
-    require(!parse_experiment_script("budget 16384\n" + prefix + "foreach items number 1024 [1]\nsend slot\nendfor"), "Larger execution budgets must not relax the independent 64-send ceiling.");
-    require(!parse_experiment_script("budget 16384\n" + prefix + "while-input 64 true\nwait 10000\nendwhile\n" + send), "Larger execution budgets must retain the 60-second scheduled-time ceiling.");
-    for (const auto& invalid : {"while-input 0 true\nwait 1\nendwhile\n", "while-input 257 true\nwait 1\nendwhile\n",
-             "while-input 2 1\nwait 1\nendwhile\n", "while-input 2 true\nif-input true\nendwhile\nendif\n",
-             "while-input 64 true\nwhile-input 64 false\nwait 1\nendwhile\nendwhile\n",
-             "while-input 6 true\nwait 10000\nendwhile\n", "while-input 65 true\nsend slot\nendwhile\n",
-             "while-input 2 true\nstore local number 1\nendwhile\n", "while-input 2 true\nawait-packet local c2s 52 100\nendwhile\n"}) {
-        require(!parse_experiment_script(prefix + invalid + send), "Invalid conditions, scopes, block nesting, step/send/duration budgets and unsupported declarations must fail preflight.");
+    require(!parse_experiment_script("budget 300\nbudget 400\nsend c2s 52 0000") && !parse_experiment_script("send c2s 52 0000\nbudget 300"),
+        "Budgets must be declared exactly once before executable commands.");
+    require(parse_experiment_script("budget 16384\nsend c2s 52 0000")->execution_budget == m1tmc::MAXIMUM_SCRIPT_EXECUTION_BUDGET,
+        "The maximum explicit budget must validate without allocating or executing that many steps.");
+    require(!parse_experiment_script("budget 16384\n" + prefix + "foreach items number 1024 [1]\nsend slot\nendfor"),
+        "Larger execution budgets must not relax the independent 64-send ceiling.");
+    require(!parse_experiment_script("budget 16384\n" + prefix + "while-input 64 true\nwait 10000\nendwhile\n" + send),
+        "Larger execution budgets must retain the 60-second scheduled-time ceiling.");
+    for (const auto& invalid : {"while-input 0 true\nwait 1\nendwhile\n", "while-input 257 true\nwait 1\nendwhile\n", "while-input 2 1\nwait 1\nendwhile\n",
+             "while-input 2 true\nif-input true\nendwhile\nendif\n", "while-input 64 true\nwhile-input 64 false\nwait 1\nendwhile\nendwhile\n",
+             "while-input 6 true\nwait 10000\nendwhile\n", "while-input 65 true\nsend slot\nendwhile\n", "while-input 2 true\nstore local number 1\nendwhile\n",
+             "while-input 2 true\nawait-packet local c2s 52 100\nendwhile\n"}) {
+        require(!parse_experiment_script(prefix + invalid + send),
+            "Invalid conditions, scopes, block nesting, step/send/duration budgets and unsupported declarations must fail preflight.");
     }
 }
 
@@ -588,7 +654,8 @@ void test_collection_iteration() {
     const auto list = [](std::initializer_list<json> values) {
         json result{{"collection", "empty"}, {"type", "list"}, {"valueType", "number"}, {"inputs", json::array()}};
         for (const auto& value : values) {
-            result = json{{"collection", "append"}, {"type", "list"}, {"valueType", m1tmc::experiment_input_type(value)}, {"inputs", json::array({result, value})}};
+            result =
+                json{{"collection", "append"}, {"type", "list"}, {"valueType", m1tmc::experiment_input_type(value)}, {"inputs", json::array({result, value})}};
         }
         return result;
     };
@@ -607,18 +674,24 @@ void test_collection_iteration() {
     const auto program = prefix + "foreach items number 3 " + list({3, 2, 1}).dump() + "\n" + body + suffix;
     const auto compiled = parse_experiment_script(program);
     require(compiled && compiled->steps.size() < 12 && compiled->sends == 1, "For each must keep one native body and preserve bounded send accounting.");
-    require(!parse_experiment_script(prefix + "foreach items number 2 " + list({1}).dump() + "\nif-input true\nendfor\nendif\n" + suffix), "Loop and conditional boundaries must nest correctly.");
-    require(!parse_experiment_script(prefix + "foreach items number 1025 " + list({1}).dump() + "\nwait 1\nendfor\n" + suffix), "Per-loop item bounds must remain finite and validated.");
-    require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nawait-packet local c2s 52 100\nendfor\n" + suffix), "Unsupported packet-input declarations inside a loop must fail preflight rather than leak stale captures across iterations.");
+    require(!parse_experiment_script(prefix + "foreach items number 2 " + list({1}).dump() + "\nif-input true\nendfor\nendif\n" + suffix),
+        "Loop and conditional boundaries must nest correctly.");
+    require(!parse_experiment_script(prefix + "foreach items number 1025 " + list({1}).dump() + "\nwait 1\nendfor\n" + suffix),
+        "Per-loop item bounds must remain finite and validated.");
+    require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nawait-packet local c2s 52 100\nendfor\n" + suffix),
+        "Unsupported packet-input declarations inside a loop must fail preflight rather than leak stale captures across iterations.");
     require(!parse_experiment_script(program + "\nstore escaped number " + item.dump()), "Iteration values must not escape their lexical body.");
-    require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nstore local number 1\nendfor\n" + suffix), "Possibly empty loops cannot initialize persistent variables.");
-    require(!parse_experiment_script(prefix + "foreach items number 16 " + list({1}).dump() + "\nwait 4000\nendfor\n" + suffix), "Loop bounds must include every possible wait in the existing duration budget.");
+    require(!parse_experiment_script(prefix + "foreach items number 1 " + list({1}).dump() + "\nstore local number 1\nendfor\n" + suffix),
+        "Possibly empty loops cannot initialize persistent variables.");
+    require(!parse_experiment_script(prefix + "foreach items number 16 " + list({1}).dump() + "\nwait 4000\nendfor\n" + suffix),
+        "Loop bounds must include every possible wait in the existing duration budget.");
     string too_many_sends = "foreach items number 16 " + list({1}).dump() + "\n";
     for (unsigned count = 0; count < 5; ++count) {
         too_many_sends += "send c2s 52 0000\n";
     }
     require(!parse_experiment_script(too_many_sends + "endfor"), "Loop bounds must preserve the 64-send limit before any traffic is queued.");
-    const auto nested_limit = prefix + "foreach outer number 16 " + list({1}).dump() + "\nforeach inner number 16 " + list({1}).dump() + "\nwait 1\nendfor\nendfor\n" + suffix;
+    const auto nested_limit =
+        prefix + "foreach outer number 16 " + list({1}).dump() + "\nforeach inner number 16 " + list({1}).dump() + "\nwait 1\nendfor\nendfor\n" + suffix;
     require(!parse_experiment_script(nested_limit), "Nested loop bounds must share the 256-step budget.");
     boost::asio::io_context context;
     m1tmc::PlayPacketEventSource events;
@@ -626,49 +699,58 @@ void test_collection_iteration() {
     session.identity = events.identity();
     session.protocol_generation = 3;
     std::vector<MinecraftPacket> sent;
-    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
-        sent.push_back(packet);
-        return sent.size();
-    }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context,
+        [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+            sent.push_back(packet);
+            return sent.size();
+        },
+        [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
     const auto execute = [&](const string& source) {
         context.restart();
         require(runner.run(7, 772, source).starts_with("Script started"), "The native iteration test must pass preflight.");
         context.run();
     };
     execute(program);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.back().payload[1] == std::byte{5}, "Every iteration must reevaluate its condition and accumulate the current item into run state.");
-    const auto update = std::find_if(compiled->steps.begin(), compiled->steps.end(), [](const auto& step) { return step.action == m1tmc::ExperimentAction::Store && step.name == "sum" && step.line > 2; });
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.back().payload[1] == std::byte{5},
+        "Every iteration must reevaluate its condition and accumulate the current item into run state.");
+    const auto update = std::find_if(compiled->steps.begin(), compiled->steps.end(),
+        [](const auto& step) { return step.action == m1tmc::ExperimentAction::Store && step.name == "sum" && step.line > 2; });
     require(update != compiled->steps.end(), "The iteration fixture must contain its conditional state update.");
-    require(runner.snapshot().step_states[update - compiled->steps.begin()] == m1tmc::ExperimentStepState::Entered, "A later skipped branch must not erase evidence that an earlier iteration entered the same operation.");
+    require(runner.snapshot().step_states[update - compiled->steps.begin()] == m1tmc::ExperimentStepState::Entered,
+        "A later skipped branch must not erase evidence that an earlier iteration entered the same operation.");
     execute(prefix + "foreach items number 3 " + list({}).dump() + "\nstore sum number " + operation("divide", 1, 0).dump() + "\nendfor\n" + suffix);
     require(sent.back().payload[1] == std::byte{0}, "Empty lists must skip the entire body without evaluating its operations.");
     const json data{{"state", "data"}, {"type", "list"}};
-    execute(prefix + "store data list " + list({1, 2, 3}).dump() + "\nforeach items number 3 " + data.dump()
-        + "\nstore data list " + list({}).dump() + "\nstore sum number " + operation("add", sum, index).dump() + "\nendfor\n" + suffix);
+    execute(prefix + "store data list " + list({1, 2, 3}).dump() + "\nforeach items number 3 " + data.dump() + "\nstore data list " + list({}).dump() +
+        "\nstore sum number " + operation("add", sum, index).dump() + "\nendfor\n" + suffix);
     require(sent.back().payload[1] == std::byte{3}, "List mutation must not retarget the active snapshot, and indices must be zero-based and reevaluated.");
-    execute(prefix + "foreach outer number 2 " + list({1, 2}).dump() + "\nforeach inner number 2 " + list({1, 2}).dump()
-        + "\nstore sum number " + operation("add", sum, operation("add", iteration("outer", "index"), iteration("inner", "index"))).dump()
-        + "\nendfor\nendfor\n" + suffix);
+    execute(prefix + "foreach outer number 2 " + list({1, 2}).dump() + "\nforeach inner number 2 " + list({1, 2}).dump() + "\nstore sum number " +
+        operation("add", sum, operation("add", iteration("outer", "index"), iteration("inner", "index"))).dump() + "\nendfor\nendfor\n" + suffix);
     require(sent.back().payload[1] == std::byte{4}, "Nested loops must retain independent snapshots and preserve outer iteration values.");
     const auto count = sent.size();
     execute(prefix + "foreach items number 2 " + list({1, 2, 3}).dump() + "\nstore sum number 8\nendfor\n" + suffix);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().message.find("item limit") != string::npos, "An oversized list must fail before executing any body operation or later send.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().message.find("item limit") != string::npos,
+        "An oversized list must fail before executing any body operation or later send.");
     execute(prefix + "foreach items number 3 " + list({1, true}).dump() + "\nstore sum number 8\nendfor\n" + suffix);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().message.find("incompatible") != string::npos, "All element types must be checked before the first iteration.");
-    execute(prefix + "foreach items number 3 " + list({1, 2, 3}).dump() + "\nstore sum number "
-        + operation("divide", item, operation("subtract", 2, item)).dump() + "\nendfor\n" + suffix);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count
-        && runner.snapshot().source_line == 4 && runner.snapshot().message.find("Division by zero") != string::npos,
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().message.find("incompatible") != string::npos,
+        "All element types must be checked before the first iteration.");
+    execute(prefix + "foreach items number 3 " + list({1, 2, 3}).dump() + "\nstore sum number " +
+        operation("divide", item, operation("subtract", 2, item)).dump() + "\nendfor\n" + suffix);
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == count && runner.snapshot().source_line == 4 &&
+            runner.snapshot().message.find("Division by zero") != string::npos,
         "An error in a later iteration must identify the body operation and prevent every later iteration and send.");
-    const auto awaiting = prefix + "foreach items number 3 " + list({1, 2, 3}).dump()
-        + "\nawait c2s 52 1000\nstore sum number " + operation("add", sum, index).dump() + "\nendfor\n" + suffix;
+    const auto awaiting = prefix + "foreach items number 3 " + list({1, 2, 3}).dump() + "\nawait c2s 52 1000\nstore sum number " +
+        operation("add", sum, index).dump() + "\nendfor\n" + suffix;
     for (unsigned scenario = 0; scenario < 3; ++scenario) {
         context.restart();
         runner.run(7, 772, awaiting);
         context.poll();
         for (unsigned index = 0; index < (scenario == 0 ? 3U : 1U); ++index) {
-            require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket && runner.snapshot().active_source_line == runner.snapshot().source_line, "Each iteration must await a distinct future observation without blocking the dispatcher.");
-            const auto event = events.make_received_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
+            require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket && runner.snapshot().active_source_line == runner.snapshot().source_line,
+                "Each iteration must await a distinct future observation without blocking the dispatcher.");
+            const auto event =
+                events.make_received_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
             runner.observer()(7, event);
             if (scenario == 1) {
                 runner.stop();
@@ -680,36 +762,43 @@ void test_collection_iteration() {
         }
         context.restart();
         context.run();
-        require(sent.size() == count + 1 && (scenario == 0 ? runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.back().payload[1] == std::byte{3}
-            : runner.snapshot().phase == (scenario == 1 ? m1tmc::ExperimentPhase::Stopped : m1tmc::ExperimentPhase::Failed)), "Loop continuations must preserve packet ordering, Stop and session-generation cancellation.");
+        require(sent.size() == count + 1 &&
+                (scenario == 0 ? runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.back().payload[1] == std::byte{3}
+                               : runner.snapshot().phase == (scenario == 1 ? m1tmc::ExperimentPhase::Stopped : m1tmc::ExperimentPhase::Failed)),
+            "Loop continuations must preserve packet ordering, Stop and session-generation cancellation.");
     }
     auto timed = awaiting;
     timed.replace(timed.find(" 1000\n"), 6, " 1\n");
     execute(timed);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::TimedOut && runner.snapshot().failure_source_line == runner.snapshot().source_line && !runner.snapshot().active_source_line && sent.size() == count + 1, "An Await timeout must clear the loop and prevent later iterations and sends.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::TimedOut && runner.snapshot().failure_source_line == runner.snapshot().source_line &&
+            !runner.snapshot().active_source_line && sent.size() == count + 1,
+        "An Await timeout must clear the loop and prevent later iterations and sends.");
     const json packet{{"packet", "large"}};
     const auto append_packet = [&](const json& input) {
         return json{{"collection", "append"}, {"type", "list"}, {"valueType", "object"}, {"inputs", json::array({input, packet})}};
     };
-    const auto retained = prefix + "await-packet large s2c 32767 1000\nstore data list " + append_packet(append_packet(list({}))).dump()
-        + "\nforeach records object 2 " + data.dump() + "\nwait 1\nendfor\n" + suffix;
+    const auto retained = prefix + "await-packet large s2c 32767 1000\nstore data list " + append_packet(append_packet(list({}))).dump() +
+        "\nforeach records object 2 " + data.dump() + "\nwait 1\nendfor\n" + suffix;
     context.restart();
     runner.run(7, 772, retained);
     context.poll();
-    auto event = events.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, {772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient});
+    auto event =
+        events.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, {772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient});
     event.protocol_generation = session.protocol_generation;
     runner.observer()(7, event);
     context.restart();
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("snapshot") != string::npos
-        && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == count + 1, "Loop snapshots must share the same retained-input budget as state and packet values.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("snapshot") != string::npos &&
+            runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == count + 1,
+        "Loop snapshots must share the same retained-input budget as state and packet values.");
     execute(program);
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == count + 2, "A later run must start without stale iteration frames or charged snapshot memory.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == count + 2,
+        "A later run must start without stale iteration frames or charged snapshot memory.");
 }
 
 void test_structured_state() {
-    using nlohmann::json;
     using m1tmc::evaluate_experiment_input;
+    using nlohmann::json;
     const auto collection = [](const string& operation, const string& type, const string& value_type, const json& arguments) {
         return json{{"collection", operation}, {"type", type}, {"valueType", value_type}, {"inputs", arguments}};
     };
@@ -717,15 +806,19 @@ void test_structured_state() {
     const auto empty_object = collection("empty", "object", "number", json::array());
     const auto list = collection("append", "list", "string", json::array({empty_list, "hello"}));
     const auto object = collection("put", "object", "list", json::array({empty_object, "items", list}));
-    require(evaluate_experiment_input(object, {}).value() == json{{"items", json::array({"hello"})}}, "Native collections must preserve nested values without JavaScript or coercion.");
+    require(evaluate_experiment_input(object, {}).value() == json{{"items", json::array({"hello"})}},
+        "Native collections must preserve nested values without JavaScript or coercion.");
     const auto lookup = collection("lookup", "object", "list", json::array({object, "items"}));
-    require(evaluate_experiment_input(collection("length", "list", "number", json::array({lookup})), {}).value() == 1, "Nested collection lookup and length must compose.");
+    require(evaluate_experiment_input(collection("length", "list", "number", json::array({lookup})), {}).value() == 1,
+        "Nested collection lookup and length must compose.");
     const auto updated = collection("put", "list", "boolean", json::array({list, 0, true}));
     require(evaluate_experiment_input(updated, {}).value() == json::array({true}), "List updates must retain element types.");
     require(evaluate_experiment_input(list, {}).value() == json::array({"hello"}), "Collection updates must not mutate their sources.");
-    require(!evaluate_experiment_input(collection("lookup", "object", "number", json::array({object, "missing"})), {}), "Missing object properties must fail rather than invent a value.");
+    require(!evaluate_experiment_input(collection("lookup", "object", "number", json::array({object, "missing"})), {}),
+        "Missing object properties must fail rather than invent a value.");
     require(!evaluate_experiment_input(collection("lookup", "object", "string", json::array({object, "items"})), {}), "Lookup result types must be checked.");
-    require(!evaluate_experiment_input(collection("put", "list", "number", json::array({list, 1, 3})), {}), "List updates must not silently fill missing indices.");
+    require(
+        !evaluate_experiment_input(collection("put", "list", "number", json::array({list, 1, 3})), {}), "List updates must not silently fill missing indices.");
     require(!evaluate_experiment_input(collection("lookup", "list", "string", json::array({list, -1})), {}), "Negative indices must fail explicitly.");
     require(!evaluate_experiment_input(collection("lookup", "list", "string", json::array({list, 0.5})), {}), "Fractional indices must fail explicitly.");
     const auto wrong = collection("append", "list", "number", json::array({list, true}));
@@ -734,65 +827,79 @@ void test_structured_state() {
     for (unsigned index = 0; index < 1024; ++index) {
         inputs["full"].push_back("item");
     }
-    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "full"}}, 1})), {}, false, inputs), "List growth must respect its finite entry limit.");
+    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "full"}}, 1})), {}, false, inputs),
+        "List growth must respect its finite entry limit.");
     inputs["large"] = json::array();
     for (unsigned index = 0; index < 256; ++index) {
         inputs["large"].push_back(string(4096, 'x'));
     }
-    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "large"}}, 1})), {}, false, inputs), "Collection results must respect the byte budget as well as their entry limit.");
+    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "large"}}, 1})), {}, false, inputs),
+        "Collection results must respect the byte budget as well as their entry limit.");
     string too_many;
     for (unsigned index = 0; index < 33; ++index) {
         too_many += "store value" + std::to_string(index) + " boolean false\n";
     }
     require(!parse_experiment_script(too_many + "send c2s 52 0000"), "Run variable declarations must respect the shared input-count limit.");
     const json state{{"state", "saved"}, {"type", "list"}};
-    require(!parse_experiment_script("store saved list " + state.dump() + "\nsend c2s 52 0000"), "A variable must be initialized before it can be read, including its own initializer.");
-    require(!parse_experiment_script("if-input true\nstore saved list " + empty_list.dump() + "\nendif\nsend c2s 52 0000"), "Conditional initialization must not create possibly missing run variables.");
-    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore saved bytes " + empty_list.dump() + "\nsend c2s 52 0000"), "Lists and byte arrays must retain distinct variable declarations even when both are empty.");
+    require(!parse_experiment_script("store saved list " + state.dump() + "\nsend c2s 52 0000"),
+        "A variable must be initialized before it can be read, including its own initializer.");
+    require(!parse_experiment_script("if-input true\nstore saved list " + empty_list.dump() + "\nendif\nsend c2s 52 0000"),
+        "Conditional initialization must not create possibly missing run variables.");
+    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore saved bytes " + empty_list.dump() + "\nsend c2s 52 0000"),
+        "Lists and byte arrays must retain distinct variable declarations even when both are empty.");
     const auto read_wrong = json{{"state", "saved"}, {"type", "bytes"}};
-    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore other bytes " + read_wrong.dump() + "\nsend c2s 52 0000"), "Get variable must use the initialized variable's exact declared type.");
+    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore other bytes " + read_wrong.dump() + "\nsend c2s 52 0000"),
+        "Get variable must use the initialized variable's exact declared type.");
     boost::asio::io_context context;
     m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
     std::vector<MinecraftPacket> sent;
-    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
-        sent.push_back(packet);
-        return sent.size();
-    }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context,
+        [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+            sent.push_back(packet);
+            return sent.size();
+        },
+        [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
     const auto append = collection("append", "list", "number", json::array({state, 6}));
     const auto read = collection("lookup", "list", "number", json::array({state, 0}));
-    const auto program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump()
-        + "\nset-input slot slotId " + read.dump() + "\nsend slot";
+    const auto program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump() + "\nset-input slot slotId " +
+        read.dump() + "\nsend slot";
     require(runner.run(7, 772, program).find("Script started") != string::npos, "Run-local state must pass the existing runner's preflight checks.");
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 1 && sent[0].payload[1] == std::byte{6}, "Set and Get must execute in order and feed actual packet actions.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 1 && sent[0].payload[1] == std::byte{6},
+        "Set and Get must execute in order and feed actual packet actions.");
     context.restart();
     const json record{{"state", "record"}, {"type", "object"}};
     const auto with_list = collection("put", "object", "list", json::array({record, "items", state}));
     const auto read_list = collection("lookup", "object", "list", json::array({record, "items"}));
     const auto first_item = collection("lookup", "list", "number", json::array({read_list, 0}));
-    const auto object_program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump()
-        + "\nstore record object " + empty_object.dump() + "\nstore record object " + with_list.dump()
-        + "\nstore ready boolean false\nif-input true\nstore ready boolean true\nendif\nstore label string \"ready\""
-        + "\nif-input {\"state\":\"ready\",\"type\":\"boolean\"}\nset-input slot slotId " + first_item.dump() + "\nsend slot\nendif";
+    const auto object_program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump() +
+        "\nstore record object " + empty_object.dump() + "\nstore record object " + with_list.dump() +
+        "\nstore ready boolean false\nif-input true\nstore ready boolean true\nendif\nstore label string \"ready\"" +
+        "\nif-input {\"state\":\"ready\",\"type\":\"boolean\"}\nset-input slot slotId " + first_item.dump() + "\nsend slot\nendif";
     runner.run(7, 772, object_program);
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 2 && sent.back().payload[1] == std::byte{6}, "Object properties, nested lists, string and boolean state, and conditional updates must execute through the same runner.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 2 && sent.back().payload[1] == std::byte{6},
+        "Object properties, nested lists, string and boolean state, and conditional updates must execute through the same runner.");
     context.restart();
     const auto missing = collection("lookup", "list", "number", json::array({state, 1}));
     runner.run(7, 772, "store saved list " + empty_list.dump() + "\nlet-input n " + missing.dump() + "\nsend c2s 52 0000");
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == 2, "A new run must not inherit the previous run's collection, and missing runtime values must prevent later sends.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == 2,
+        "A new run must not inherit the previous run's collection, and missing runtime values must prevent later sends.");
 }
 
 void test_packet_input_values() {
-    using nlohmann::json;
-    using m1tmc::experiment_packet_value;
     using m1tmc::evaluate_experiment_input;
+    using m1tmc::experiment_packet_value;
+    using nlohmann::json;
     const json recorded_position{{"position", {3.0, 68.0, 0.0}}, {"session", "9007199254740993"}, {"localPlayer", false}};
     const auto snapshot = evaluate_experiment_input({{"object", recorded_position}}, {});
-    require(snapshot && *snapshot == recorded_position, "Read-only object constants must preserve typed coordinates and exact identity strings without interpreting their contents as expressions.");
-    require(!evaluate_experiment_input({{"object", {{"nested", {{"variable", "counter"}}}}}}, {})
-        && !evaluate_experiment_input({{"object", {{"oversized", string(4097, 'x')}}}}, {}), "Object constants must reject nested expressions and values beyond the existing scalar limits.");
+    require(snapshot && *snapshot == recorded_position,
+        "Read-only object constants must preserve typed coordinates and exact identity strings without interpreting their contents as expressions.");
+    require(!evaluate_experiment_input({{"object", {{"nested", {{"variable", "counter"}}}}}}, {}) &&
+            !evaluate_experiment_input({{"object", {{"oversized", string(4097, 'x')}}}}, {}),
+        "Object constants must reject nested expressions and values beyond the existing scalar limits.");
     m1tmc::PlayPacketEventSource source;
     const m1tmc::PacketContext c2s{772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::PacketContext s2c{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
@@ -800,10 +907,11 @@ void test_packet_input_values() {
     event.protocol_generation = 3;
     event.sequence = 9007199254740993ULL;
     const auto value = experiment_packet_value(event);
-    require(value && value->at("id") == 52 && value->at("direction") == "c2s" && value->at("state") == "play"
-        && value->at("sessionId") == source.identity() && value->at("sequence") == "9007199254740993" && value->at("protocolGeneration") == "3",
+    require(value && value->at("id") == 52 && value->at("direction") == "c2s" && value->at("state") == "play" && value->at("sessionId") == source.identity() &&
+            value->at("sequence") == "9007199254740993" && value->at("protocolGeneration") == "3",
         "Owned packet values must preserve context and large identities without numeric precision loss.");
-    require(value->at("fields").at("slotId") == 5 && value->at("payload") == json::array({0, 5}), "Decoded values and zero-based raw payload bytes must reference the same original payload, excluding the packet ID.");
+    require(value->at("fields").at("slotId") == 5 && value->at("payload") == json::array({0, 5}),
+        "Decoded values and zero-based raw payload bytes must reference the same original payload, excluding the packet ID.");
     const m1tmc::ExperimentInputs inputs{{"first", *value}};
     const json read{{"get", "/fields/slotId"}, {"type", "number"}, {"input", {{"packet", "first"}}}};
     require(evaluate_experiment_input(read, {}, false, inputs).value() == 5, "Read value must extract a real typed packet field.");
@@ -826,7 +934,8 @@ void test_packet_input_values() {
     nested_read = json{{"get", "/fields"}, {"type", "object"}, {"input", std::move(nested_read)}};
     require(!evaluate_experiment_input(nested_read, {}, true, inputs), "Borrowing a packet input must not bypass the shared expression depth limit.");
     const json mixed{{"operation", "not_equal"}, {"inputs", json::array({json{{"packet", "first"}}, "text"})}};
-    require(!evaluate_experiment_input(mixed, {}, false, inputs), "Native comparisons must reject packet objects rather than treating unsupported types as strings.");
+    require(!evaluate_experiment_input(mixed, {}, false, inputs),
+        "Native comparisons must reject packet objects rather than treating unsupported types as strings.");
     auto missing = read;
     missing["get"] = "/fields/missing";
     require(!evaluate_experiment_input(missing, {}, false, inputs), "Missing fields must fail instead of becoming zero.");
@@ -851,20 +960,25 @@ void test_packet_input_values() {
     }
     position.push_back(std::byte{3});
     const auto nested = experiment_packet_value(source.make_received_event({0x1d, position}, c2s));
-    require(nested && nested->at("fields").at("y") == -64.5 && nested->at("fields").at("flags.onGround") == true, "Nested boolean fields and floating-point values must retain native types.");
+    require(nested && nested->at("fields").at("y") == -64.5 && nested->at("fields").at("flags.onGround") == true,
+        "Nested boolean fields and floating-point values must retain native types.");
     const auto unknown = experiment_packet_value(source.make_received_event({0x7fff, {std::byte{6}}}, s2c));
-    require(unknown && unknown->at("direction") == "s2c" && unknown->at("decodeStatus") == "unknown" && unknown->at("fields").empty()
-        && unknown->at("payload").at(0) == 6, "Unknown clientbound packets must retain raw bytes without inventing fields.");
+    require(unknown && unknown->at("direction") == "s2c" && unknown->at("decodeStatus") == "unknown" && unknown->at("fields").empty() &&
+            unknown->at("payload").at(0) == 6,
+        "Unknown clientbound packets must retain raw bytes without inventing fields.");
     const auto malformed = experiment_packet_value(source.make_received_event({52, {std::byte{0}}}, c2s));
-    require(malformed && malformed->at("decodeStatus") == "malformed" && malformed->at("fields").empty(), "Malformed structures must never expose plausible decoded values.");
+    require(malformed && malformed->at("decodeStatus") == "malformed" && malformed->at("fields").empty(),
+        "Malformed structures must never expose plausible decoded values.");
     const auto partial = experiment_packet_value(source.make_received_event({0x46, {std::byte{0x81}, std::byte{1}}}, s2c));
-    require(partial && partial->at("decodeStatus") == "partial" && partial->at("fields").empty(), "Incomplete structures must remain explicitly unavailable for field reads.");
+    require(partial && partial->at("decodeStatus") == "partial" && partial->at("fields").empty(),
+        "Incomplete structures must remain explicitly unavailable for field reads.");
     const m1tmc::PacketContext status{772, m1tmc::ProtocolState::Status, PacketDirection::ServerToClient};
     const auto response = experiment_packet_value(source.make_received_event({0, m1tmc::test::encode_minecraft_string("{\"online\":3}")}, status));
-    require(response && response->at("fields").at("response_json") == "{\"online\":3}", "Status response fields must contain the full exact string, not a parsed or truncated approximation.");
+    require(response && response->at("fields").at("response_json") == "{\"online\":3}",
+        "Status response fields must contain the full exact string, not a parsed or truncated approximation.");
     const auto large_response = experiment_packet_value(source.make_received_event({0, m1tmc::test::encode_minecraft_string(string(4097, 'x'))}, status));
-    require(large_response && large_response->at("decodeStatus") == "complete" && !large_response->at("fields").contains("response_json")
-        && large_response->at("unavailableFields").contains("response_json") && large_response->at("payload").size() > 4097,
+    require(large_response && large_response->at("decodeStatus") == "complete" && !large_response->at("fields").contains("response_json") &&
+            large_response->at("unavailableFields").contains("response_json") && large_response->at("payload").size() > 4097,
         "Valid strings beyond the value budget must retain raw access and an explicit unavailable reason.");
     std::vector<std::byte> large_ping;
     m1tmc::test::append_big_endian(large_ping, 9007199254740993ULL, 8);
@@ -876,8 +990,9 @@ void test_packet_input_values() {
     require(threshold && threshold->at("fields").at("threshold") == 8 && threshold->at("payload").at(0) == 8,
         "Login compression values and raw bytes must use the same original observation.");
     const auto invalid_threshold = experiment_packet_value(source.make_received_event({3, {std::byte{0x80}}}, login));
-    require(invalid_threshold && invalid_threshold->at("decodeStatus") == "malformed" && invalid_threshold->at("fields").empty()
-        && invalid_threshold->at("payload").at(0) == 128, "Malformed Login layouts must preserve raw bytes without exposing any fields.");
+    require(invalid_threshold && invalid_threshold->at("decodeStatus") == "malformed" && invalid_threshold->at("fields").empty() &&
+            invalid_threshold->at("payload").at(0) == 128,
+        "Malformed Login layouts must preserve raw bytes without exposing any fields.");
     const m1tmc::PacketContext configuration{772, m1tmc::ProtocolState::Configuration, PacketDirection::ServerToClient};
     auto custom_payload = m1tmc::test::encode_minecraft_string("minecraft:brand");
     const auto data_offset = custom_payload.size();
@@ -885,10 +1000,10 @@ void test_packet_input_values() {
     auto custom_event = source.make_received_event({*m1tmc::get_configuration_custom_payload_identifier(configuration), custom_payload}, configuration);
     custom_event.protocol_generation = 9;
     const auto custom = experiment_packet_value(custom_event);
-    require(custom && custom->at("decodeStatus") == "complete" && custom->at("fields").at("channel") == "minecraft:brand"
-        && custom->at("fields").at("data") == json::array({0, 255, 128, 7}) && custom->at("payload").at(data_offset + 1) == 255
-        && custom->at("state") == "configuration" && custom->at("direction") == "s2c" && custom->at("protocolVersion") == 772
-        && custom->at("protocolGeneration") == "9" && custom->at("sessionId") == source.identity(),
+    require(custom && custom->at("decodeStatus") == "complete" && custom->at("fields").at("channel") == "minecraft:brand" &&
+            custom->at("fields").at("data") == json::array({0, 255, 128, 7}) && custom->at("payload").at(data_offset + 1) == 255 &&
+            custom->at("state") == "configuration" && custom->at("direction") == "s2c" && custom->at("protocolVersion") == 772 &&
+            custom->at("protocolGeneration") == "9" && custom->at("sessionId") == source.identity(),
         "Configuration values must expose the exact opaque body, channel and original metadata without invoking Play plugin decoders.");
     custom_event.original.payload.assign(custom_payload.size(), std::byte{42});
     require(custom->at("fields").at("data").at(1) == 255 && custom->at("payload").at(data_offset + 1) == 255,
@@ -897,23 +1012,30 @@ void test_packet_input_values() {
     const auto empty_custom = experiment_packet_value(source.make_received_event({1, custom_payload}, configuration));
     require(empty_custom && empty_custom->at("fields").at("data") == json::array(), "Empty Configuration bodies must remain typed bytes.");
     const auto invalid_custom = experiment_packet_value(source.make_received_event({1, {std::byte{2}, std::byte{0xc0}, std::byte{0x80}}}, configuration));
-    require(invalid_custom && invalid_custom->at("decodeStatus") == "malformed" && invalid_custom->at("fields").empty()
-        && invalid_custom->at("payload") == json::array({2, 192, 128}), "Malformed Configuration input must preserve raw access without false-positive fields.");
+    require(invalid_custom && invalid_custom->at("decodeStatus") == "malformed" && invalid_custom->at("fields").empty() &&
+            invalid_custom->at("payload") == json::array({2, 192, 128}),
+        "Malformed Configuration input must preserve raw access without false-positive fields.");
     const auto read_source = read.dump();
-    require(!parse_experiment_script("let-input n " + read_source + "\nawait-packet first c2s 52 100\nsend c2s 52 0000"), "Reads before their named Await must fail preflight.");
-    require(!parse_experiment_script("if 1 == 1\nawait-packet first c2s 52 100\nendif\nsend c2s 52 0000"), "Unsupported conditional packet declarations must fail before any execution.");
+    require(!parse_experiment_script("let-input n " + read_source + "\nawait-packet first c2s 52 100\nsend c2s 52 0000"),
+        "Reads before their named Await must fail preflight.");
+    require(!parse_experiment_script("if 1 == 1\nawait-packet first c2s 52 100\nendif\nsend c2s 52 0000"),
+        "Unsupported conditional packet declarations must fail before any execution.");
     boost::asio::io_context context;
     m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
     session.identity = source.identity();
     session.protocol_generation = 3;
     std::vector<MinecraftPacket> sent;
-    ExperimentRunner runner(context, [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
-        sent.push_back(packet);
-        return sent.size();
-    }, [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
+    ExperimentRunner runner(
+        context,
+        [&](auto, const auto& packet, auto) -> expected<uint64_t, string> {
+            sent.push_back(packet);
+            return sent.size();
+        },
+        [](string) {}, {}, {}, [&](auto) { return std::optional{session}; });
     const json second{{"get", "/payload/0"}, {"type", "number"}, {"input", {{"packet", "later"}}}};
     const json sum{{"operation", "add"}, {"inputs", json::array({read, second})}};
-    const auto program = "packet output c2s 52 0000\nawait-packet first c2s 52 1000\nawait-packet later s2c 32767 1000\nset-input output slotId " + sum.dump() + "\nsend output";
+    const auto program =
+        "packet output c2s 52 0000\nawait-packet first c2s 52 1000\nawait-packet later s2c 32767 1000\nset-input output slotId " + sum.dump() + "\nsend output";
     runner.run(7, 772, program);
     context.poll();
     auto first = source.make_received_event({52, {std::byte{0}, std::byte{5}}}, c2s);
@@ -929,7 +1051,8 @@ void test_packet_input_values() {
     later.original.payload.clear();
     context.restart();
     context.run();
-    require(sent.size() == 1 && sent[0].payload == std::vector<std::byte>{std::byte{0}, std::byte{6}}, "Named packet values must remain immutable and independently accessible after a later Await.");
+    require(sent.size() == 1 && sent[0].payload == std::vector<std::byte>{std::byte{0}, std::byte{6}},
+        "Named packet values must remain immutable and independently accessible after a later Await.");
     string bounded;
     for (unsigned index = 0; index < 5; ++index) {
         bounded += "await-packet input" + std::to_string(index) + " s2c 32767 1000\n";
@@ -945,7 +1068,8 @@ void test_packet_input_values() {
         context.restart();
         context.poll();
     }
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 1, "Packet-value retention must fail explicitly at its shared budget without sending or queueing later work.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 1,
+        "Packet-value retention must fail explicitly at its shared budget without sending or queueing later work.");
     string replacement = "await-packet first s2c 32767 1000\n";
     for (unsigned index = 0; index < 8; ++index) {
         replacement += "store saved object {\"packet\":\"first\"}\n";
@@ -959,21 +1083,25 @@ void test_packet_input_values() {
     runner.observer()(7, retained);
     context.restart();
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 2, "Replacing the same run variable must release its previous retained budget instead of accumulating it.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && sent.size() == 2,
+        "Replacing the same run variable must release its previous retained budget instead of accumulating it.");
     context.restart();
-    runner.run(7, 772, "await-packet first s2c 32767 1000\nstore a object {\"packet\":\"first\"}\nstore b object {\"packet\":\"first\"}\nstore c object {\"packet\":\"first\"}\nsend c2s 52 0000");
+    runner.run(7, 772,
+        "await-packet first s2c 32767 1000\nstore a object {\"packet\":\"first\"}\nstore b object {\"packet\":\"first\"}\nstore c object {\"packet\":\"first\"}\nsend c2s 52 0000");
     context.poll();
     runner.observer()(7, retained);
     context.restart();
     context.run();
-    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 2, "Packet snapshots and state copies must share one bounded retention budget.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 2,
+        "Packet snapshots and state copies must share one bounded retention budget.");
 }
 
 void test_templates() {
     const auto script = parse_experiment_script("packet slot c2s 0x34 0000\nset slot slotId=5\nsend slot\nwait 1\nset slot slotId=0\nsend slot\n");
 
     require(script && script->steps.size() == 6 && script->sends == 2, "Template declarations and edits must retain their runtime order.");
-    require(script->steps[2].packet.payload[1] == std::byte{5} && script->steps[5].packet.payload[1] == std::byte{0}, "Each send must retain its own template snapshot.");
+    require(script->steps[2].packet.payload[1] == std::byte{5} && script->steps[5].packet.payload[1] == std::byte{0},
+        "Each send must retain its own template snapshot.");
     require(script->steps[2].line == 3 && script->steps[5].line == 6, "Compiled sends must retain source line numbers.");
 
     const auto text = parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"hello = world\"\nsend title");
@@ -1000,7 +1128,8 @@ void test_templates() {
         require(!parse_experiment_script(invalid), "Invalid template operations must reject the entire script.");
     }
 
-    require(!parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"" + string(5000, 'x') + "\"\nsend title"), "Edits must preserve the 4 KiB script packet limit.");
+    require(!parse_experiment_script("packet title c2s 0x2f 0161\nset title name=\"" + string(5000, 'x') + "\"\nsend title"),
+        "Edits must preserve the 4 KiB script packet limit.");
 
     string many;
     for (int index = 0; index < 33; ++index) {
@@ -1163,7 +1292,8 @@ void test_await_timeout_and_stop() {
     context.restart();
     std::function<void(std::uint64_t, const m1tmc::PlayPacketEvent&)> observer;
     {
-        ExperimentRunner temporary(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {});
+        ExperimentRunner temporary(
+            context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {});
         observer = temporary.observer();
         temporary.run(7, 772, fixture.source);
         context.poll();
@@ -1220,7 +1350,8 @@ void test_values() {
     }
     bytes.resize(25);
 
-    require(m1tmc::capture_experiment_value({0x1d, bytes}, event.original.context, "x") == 101.23456789012345, "Coordinate capture must preserve full floating-point precision.");
+    require(m1tmc::capture_experiment_value({0x1d, bytes}, event.original.context, "x") == 101.23456789012345,
+        "Coordinate capture must preserve full floating-point precision.");
 }
 
 void test_variable_scripts() {
@@ -1324,7 +1455,8 @@ void test_conditions_and_repeat_parser() {
 
     const auto expanded = parse_experiment_script("repeat 2\nsend c2s 0xc -\nendrepeat");
 
-    require(expanded && expanded->sends == 2 && expanded->steps[0].line == 2 && expanded->steps[1].line == 2, "Repeated statements must preserve source line numbers.");
+    require(expanded && expanded->sends == 2 && expanded->steps[0].line == 2 && expanded->steps[1].line == 2,
+        "Repeated statements must preserve source line numbers.");
 
     string nested;
     for (int index = 0; index < 8; ++index) {
@@ -1336,7 +1468,8 @@ void test_conditions_and_repeat_parser() {
 
     require(parse_experiment_script(nested + "send c2s 0xc -").has_value(), "Empty nested repeat blocks must expand without exponential work.");
     require(!parse_experiment_script("repeat 1\n" + nested + "endrepeat\nsend c2s 0xc -"), "Combined block nesting must be bounded.");
-    require(!parse_experiment_script("if 1 == 1\nawait c2s 52 1\nendif\ncapture n slotId\nsend c2s 0xc -"), "Capture after a conditional wait must be available on every path.");
+    require(!parse_experiment_script("if 1 == 1\nawait c2s 52 1\nendif\ncapture n slotId\nsend c2s 0xc -"),
+        "Capture after a conditional wait must be available on every path.");
     require(parse_experiment_script("if 1 == 1\nawait c2s 52 1\nelse\nawait c2s 52 1\nendif\ncapture n slotId\nsend c2s 0xc -").has_value(),
         "Waits in both branches must make capture available.");
 }
@@ -1377,7 +1510,8 @@ void test_branch_execution() {
 
     context.run();
 
-    require(sent == std::vector<unsigned>{5, 2, 7} && runner.status().contains("completed"), "Nested branches must select one path and repeat must reevaluate variables.");
+    require(sent == std::vector<unsigned>{5, 2, 7} && runner.status().contains("completed"),
+        "Nested branches must select one path and repeat must reevaluate variables.");
 
     fixture.write("if 1 / 0 == 2\nsend c2s 0x34 0000\nendif");
     context.restart();
@@ -1424,8 +1558,8 @@ void test_branch_await() {
 }
 
 void test_packet_replacement() {
-    using nlohmann::json;
     using m1tmc::PacketReplacement;
+    using nlohmann::json;
     const auto now = PacketReplacement::Clock::now();
     const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
@@ -1448,8 +1582,8 @@ void test_packet_replacement() {
 
     auto replaced = rule.offer(original, context, 3, frame, {}, now);
 
-    require(replaced.frame == std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{0}} && replaced.completion && **replaced.completion == 3 &&
-                !rule.active(),
+    require(replaced.frame == std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{0}} && replaced.completion &&
+            **replaced.completion == 3 && !rule.active(),
         "Replacement must substitute exactly one framed packet.");
     require(rule.offer(original, context, 4, frame, {}, now).frame == frame, "Later packets must remain unchanged.");
     require(rule.arm(replacement, context, 100, now).has_value(), "Replacement must rearm after completion or cancellation.");
@@ -1510,26 +1644,30 @@ void test_packet_replacement() {
         for (unsigned value = 0; value < 3; ++value) {
             event.original.payload = {std::byte{0}, static_cast<std::byte>(value)};
             const std::vector<std::byte> original_frame{std::byte{3}, std::byte{52}, std::byte{0}, static_cast<std::byte>(value)};
-            const auto passed = rule.offer({52, event.original.payload}, context, 20 + value, original_frame, {}, now + std::chrono::milliseconds(value * 40), &event);
-            require(passed.frame == original_frame && !passed.completion && !passed.replacement && passed.decision.empty() && rule.active()
-                && rule.deadline() == now + std::chrono::milliseconds(100),
+            const auto passed =
+                rule.offer({52, event.original.payload}, context, 20 + value, original_frame, {}, now + std::chrono::milliseconds(value * 40), &event);
+            require(passed.frame == original_frame && !passed.completion && !passed.replacement && passed.decision.empty() && rule.active() &&
+                    rule.deadline() == now + std::chrono::milliseconds(100),
                 "False predicates must forward unchanged without completing, consuming or extending a one-shot arm.");
         }
         event.original.payload = {std::byte{0}, std::byte{3}};
         const std::vector<std::byte> matched_frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{3}};
         const auto accepted = rule.offer({52, event.original.payload}, context, 23, matched_frame, {}, now + std::chrono::milliseconds(99), &event);
-        const auto expected_frame = decision == "drop" ? std::vector<std::byte>{} : decision == "modify"
-            ? std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{4}} : matched_frame;
+        const auto expected_frame = decision == "drop" ? std::vector<std::byte>{}
+            : decision == "modify"                     ? std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{4}}
+                                                       : matched_frame;
         require(accepted.frame == expected_frame && accepted.completion && **accepted.completion == 23 && !rule.active(),
             "The first qualifying Pass, Drop or Modify must consume exactly one arm.");
         const auto later = rule.offer({52, event.original.payload}, context, 24, matched_frame, {}, now + std::chrono::milliseconds(99), &event);
-        require(later.frame == matched_frame && !later.completion && !later.replacement, "A second qualifying packet must pass after the one-shot has been consumed.");
+        require(later.frame == matched_frame && !later.completion && !later.replacement,
+            "A second qualifying packet must pass after the one-shot has been consumed.");
         require(rule.arm(selected, context, 100, now).has_value(), "The deadline test must start with a fresh arm.");
         event.original.payload = {std::byte{0}, std::byte{2}};
         const std::vector<std::byte> false_frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{2}};
         for (const auto elapsed : {1, 50, 99}) {
             const auto ignored = rule.offer({52, event.original.payload}, context, 25, false_frame, {}, now + std::chrono::milliseconds(elapsed), &event);
-            require(ignored.frame == false_frame && !ignored.selected && !ignored.completion && rule.active(), "Repeated false predicates must leave the original deadline running.");
+            require(ignored.frame == false_frame && !ignored.selected && !ignored.completion && rule.active(),
+                "Repeated false predicates must leave the original deadline running.");
         }
         event.original.payload = {std::byte{0}, std::byte{3}};
         const auto expired = rule.offer({52, event.original.payload}, context, 26, matched_frame, {}, now + std::chrono::milliseconds(100), &event);
@@ -1549,12 +1687,14 @@ void test_packet_replacement() {
         for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
             const m1tmc::PacketContext bound{protocol, m1tmc::ProtocolState::Play, direction};
             for (const auto identifier : {32767, 32766}) {
-                const auto configuration = m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", predicate}, {"decision", "drop"}, {"continuous", true}});
+                const auto configuration =
+                    m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", predicate}, {"decision", "drop"}, {"continuous", true}});
                 require(configuration.has_value(), "Native packet reads and comparisons must validate without an observation.");
                 m1tmc::PacketReplacementRequest request{identifier, {}};
                 request.rule = *configuration;
                 const auto permission = std::make_shared<std::atomic<bool>>(true);
-                require(rule.arm(request, bound, 100, now, permission).has_value(), "Unknown packet IDs must support explicit Drop across registered versions and both directions.");
+                require(rule.arm(request, bound, 100, now, permission).has_value(),
+                    "Unknown packet IDs must support explicit Drop across registered versions and both directions.");
                 m1tmc::PlayPacketEvent event;
                 event.session_id = "test-session";
                 event.origin = m1tmc::PlayPacketOrigin::Received;
@@ -1564,7 +1704,8 @@ void test_packet_replacement() {
                 auto passed_event = event;
                 passed_event.original.payload[0] = std::byte{4};
                 const auto unchanged = rule.offer({identifier, passed_event.original.payload}, bound, 11, frame, {}, now, &passed_event);
-                require(unchanged.frame == frame && unchanged.decision == "script_passed" && rule.active(), "A false native predicate must pass the original without ending a continuous rule.");
+                require(unchanged.frame == frame && unchanged.decision == "script_passed" && rule.active(),
+                    "A false native predicate must pass the original without ending a continuous rule.");
                 for (unsigned iteration = 0; iteration < 3; ++iteration) {
                     const auto dropped = rule.offer(packet, bound, 12 + iteration, frame, {}, now + std::chrono::hours(1), &event);
                     require(dropped.frame.empty() && dropped.completion && *dropped.completion && dropped.decision == "script_dropped" && rule.active(),
@@ -1572,7 +1713,8 @@ void test_packet_replacement() {
                 }
                 permission->store(false);
                 const auto cancelled = rule.offer(packet, bound, 15, frame, {}, now, &event);
-                require(cancelled.frame == frame && cancelled.completion && !*cancelled.completion && !rule.active(), "Cancellation must win before the next decision commits.");
+                require(cancelled.frame == frame && cancelled.completion && !*cancelled.completion && !rule.active(),
+                    "Cancellation must win before the next decision commits.");
             }
         }
     }
@@ -1589,7 +1731,8 @@ void test_packet_replacement() {
     require(rule.arm(request, context, 100, now).has_value(), "A later arm must not inherit the previous decision.");
     event.original.payload.clear();
     const auto malformed = rule.offer({52, {}}, context, 17, frame, {}, now, &event);
-    require(malformed.frame == frame && malformed.completion && !*malformed.completion && !rule.active(), "Missing decoded fields must fail open and disarm, never fabricate a replacement.");
+    require(malformed.frame == frame && malformed.completion && !*malformed.completion && !rule.active(),
+        "Missing decoded fields must fail open and disarm, never fabricate a replacement.");
     require(rule.arm(request, context, 100, now).has_value(), "A valid expression must still enforce the arriving packet's typed field range.");
     event.original.payload = {std::byte{0}, std::byte{8}};
     const std::vector<std::byte> slot_eight{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{8}};
@@ -1601,7 +1744,8 @@ void test_packet_replacement() {
     event.original.identifier = 32767;
     event.original.payload.clear();
     const auto unsupported = rule.offer({32767, {}}, context, 18, frame, {}, now, &event);
-    require(unsupported.frame == frame && unsupported.completion && !*unsupported.completion && !rule.active(), "Unknown layouts must not acquire a field encoder.");
+    require(unsupported.frame == frame && unsupported.completion && !*unsupported.completion && !rule.active(),
+        "Unknown layouts must not acquire a field encoder.");
     for (const auto protocol : {766, 772}) {
         const m1tmc::PacketContext metadata_context{protocol, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
         const auto id = m1tmc::test::play_packet_identifier(protocol, metadata_context.direction, "entity_metadata");
@@ -1618,28 +1762,31 @@ void test_packet_replacement() {
         observed.original = {metadata_context, id, {}, metadata.payload};
         PacketReplacement transformation;
         const auto permission = std::make_shared<std::atomic<bool>>(true);
-        require(transformation.arm(request, metadata_context, 100, now, permission).has_value(), "Registry-aware native interception must use the existing immutable rule path.");
+        require(transformation.arm(request, metadata_context, 100, now, permission).has_value(),
+            "Registry-aware native interception must use the existing immutable rule path.");
         for (const auto compression : {std::optional<std::int32_t>{}, std::optional<std::int32_t>{1}}) {
             const auto wire = *m1tmc::encode_injected_packet(metadata, metadata_context, compression);
             const auto modified = transformation.offer(metadata, metadata_context, 50, wire, compression, now, &observed);
             auto expected = metadata;
             expected.payload[3] = std::byte{4};
-            require(modified.replacement && modified.replacement->payload == expected.payload
-                && modified.frame == *m1tmc::encode_injected_packet(expected, metadata_context, compression) && transformation.active(),
+            require(modified.replacement && modified.replacement->payload == expected.payload &&
+                    modified.frame == *m1tmc::encode_injected_packet(expected, metadata_context, compression) && transformation.active(),
                 "Incoming registry values must drive native edits and produce one correctly framed replacement with or without compression.");
             permission->store(false);
             require(transformation.offer(metadata, metadata_context, 51, wire, compression, now, &observed).frame == wire && !transformation.active(),
                 "Cancelling the same rule must preserve the next original packet.");
             permission->store(true);
-            require(transformation.arm(request, metadata_context, 100, now, permission).has_value(), "A later explicit arm must retain registry codec compatibility.");
+            require(transformation.arm(request, metadata_context, 100, now, permission).has_value(),
+                "A later explicit arm must retain registry codec compatibility.");
         }
     }
     const m1tmc::PacketContext clientbound{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
     const auto difficulty_id = m1tmc::test::play_packet_identifier(772, PacketDirection::ServerToClient, "difficulty");
     m1tmc::PacketReplacementRequest difficulty{difficulty_id, {std::byte{1}, std::byte{0}}};
-    difficulty.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false},
-        {"field", "difficulty"}, {"value", 2}});
-    require(rule.arm(difficulty, clientbound, 100, now).has_value(), "The generic transformer must accept a second known packet type and direction without packet-specific glue.");
+    difficulty.rule = *m1tmc::parse_packet_replacement_rule(
+        {{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"field", "difficulty"}, {"value", 2}});
+    require(rule.arm(difficulty, clientbound, 100, now).has_value(),
+        "The generic transformer must accept a second known packet type and direction without packet-specific glue.");
     event.original = {clientbound, difficulty_id, {}, difficulty.packet.payload};
     const auto difficulty_edit = rule.offer(difficulty.packet, clientbound, 19, frame, {}, now, &event);
     require(difficulty_edit.replacement && difficulty_edit.replacement->payload == std::vector<std::byte>{std::byte{2}, std::byte{0}},
@@ -1652,11 +1799,10 @@ void test_packet_replacement() {
         "One-shot Pass must preserve exact framing and consume only its own rule.");
     const json difficulty_value{{"get", "/fields/difficulty"}, {"type", "number"}, {"input", incoming}};
     const json locked{{"get", "/fields/difficultyLocked"}, {"type", "boolean"}, {"input", incoming}};
-    const json assignments = json::array({
-        {{"field", "difficultyLocked"}, {"value", {{"operation", "not"}, {"inputs", json::array({locked})}}}},
-        {{"field", "difficulty"}, {"value", {{"operation", "add"}, {"inputs", json::array({difficulty_value, 1})}}}}
-    });
-    difficulty.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true}, {"edits", assignments}});
+    const json assignments = json::array({{{"field", "difficultyLocked"}, {"value", {{"operation", "not"}, {"inputs", json::array({locked})}}}},
+        {{"field", "difficulty"}, {"value", {{"operation", "add"}, {"inputs", json::array({difficulty_value, 1})}}}}});
+    difficulty.rule = *m1tmc::parse_packet_replacement_rule(
+        {{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true}, {"edits", assignments}});
     require(rule.arm(difficulty, clientbound, 100, now).has_value(), "Multiple typed assignments must use the existing native interception rule.");
     event.original = {clientbound, difficulty_id, {}, difficulty.packet.payload};
     const auto difficulty_frame = *m1tmc::encode_injected_packet(difficulty.packet, clientbound, {});
@@ -1671,7 +1817,8 @@ void test_packet_replacement() {
     const auto rejected = rule.offer(difficulty.packet, clientbound, 32, difficulty_frame, {}, now, &event);
     require(rejected.frame == difficulty_frame && !rejected.replacement && rejected.completion && !*rejected.completion && !rule.active(),
         "An invalid second field must revoke the rule and forward the complete original, never the first partial edit.");
-    m1tmc::PacketReplacementRequest rename{m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "name_item"), {std::byte{1}, std::byte{'a'}}};
+    m1tmc::PacketReplacementRequest rename{
+        m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "name_item"), {std::byte{1}, std::byte{'a'}}};
     const json name{{"get", "/fields/name"}, {"type", "string"}, {"input", incoming}};
     rename.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false},
         {"edits", json::array({{{"field", "name"}, {"value", {{"operation", "concat"}, {"inputs", json::array({name, "\"\n"})}}}}})}});
@@ -1682,7 +1829,8 @@ void test_packet_replacement() {
         "A native string operation must edit the actual incoming string through the shared encoder and consume one-shot once.");
     auto duplicated = assignments;
     duplicated.push_back(assignments[0]);
-    require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"edits", duplicated}}),
+    require(!m1tmc::parse_packet_replacement_rule(
+                {{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"edits", duplicated}}),
         "Duplicate assignments must fail before a rule can arm.");
     const json payload_input{{"get", "/payload"}, {"type", "bytes"}, {"input", incoming}};
     const json first_payload_byte{{"collection", "slice"}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", json::array({payload_input, 0, 1})}};
@@ -1693,7 +1841,8 @@ void test_packet_replacement() {
             for (const auto identifier : {32767, 32766}) {
                 for (const bool continuous : {false, true}) {
                     m1tmc::PacketReplacementRequest raw{identifier, {}};
-                    const auto parsed = m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", continuous}, {"payload", raw_value}});
+                    const auto parsed = m1tmc::parse_packet_replacement_rule(
+                        {{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", continuous}, {"payload", raw_value}});
                     require(parsed.has_value(), "Raw rules must validate without a packet schema or live packet.");
                     raw.rule = *parsed;
                     const auto permission = std::make_shared<std::atomic<bool>>(true);
@@ -1705,27 +1854,33 @@ void test_packet_replacement() {
                     for (unsigned iteration = 0; iteration < 2; ++iteration) {
                         const auto result = rule.offer(actual, bound, 40 + iteration, original_frame, {}, now, &event);
                         const bool modifies = continuous || iteration == 0;
-                        require(result.frame == (modifies ? expected : original_frame) && result.replacement.has_value() == modifies
-                            && (!result.replacement || result.replacement->identifier == identifier), "Raw editing must preserve the packet ID and forward exactly one rebuilt frame, consuming only a one-shot.");
+                        require(result.frame == (modifies ? expected : original_frame) && result.replacement.has_value() == modifies &&
+                                (!result.replacement || result.replacement->identifier == identifier),
+                            "Raw editing must preserve the packet ID and forward exactly one rebuilt frame, consuming only a one-shot.");
                     }
                     if (continuous) {
                         permission->store(false);
                         const auto cancelled = rule.offer(actual, bound, 42, original_frame, {}, now, &event);
-                        require(cancelled.frame == original_frame && !rule.active(), "Cancellation must revoke raw decisions before the next forwarding commit.");
+                        require(
+                            cancelled.frame == original_frame && !rule.active(), "Cancellation must revoke raw decisions before the next forwarding commit.");
                     }
                     rule.cancel();
-                    raw.rule->payload = json{{"collection", "slice"}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", json::array({payload_input, 0, 3})}};
+                    raw.rule->payload =
+                        json{{"collection", "slice"}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", json::array({payload_input, 0, 3})}};
                     require(rule.arm(raw, bound, 100, now).has_value(), "Actual range bounds must be checked against the arriving packet.");
                     const auto invalid = rule.offer(actual, bound, 43, original_frame, {}, now, &event);
-                    require(invalid.frame == original_frame && !invalid.replacement && invalid.completion && !*invalid.completion && !rule.active(), "Out-of-bounds raw editing must fail open and revoke without partial replacement.");
+                    require(invalid.frame == original_frame && !invalid.replacement && invalid.completion && !*invalid.completion && !rule.active(),
+                        "Out-of-bounds raw editing must fail open and revoke without partial replacement.");
                 }
             }
         }
     }
-    auto ambiguous = json{{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"payload", raw_value}, {"edits", assignments}};
+    auto ambiguous =
+        json{{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"payload", raw_value}, {"edits", assignments}};
     require(!m1tmc::parse_packet_replacement_rule(ambiguous), "Raw payload and structured assignments must not be combined ambiguously.");
     request.packet = original;
-    request.rule = *m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true}, {"payload", json{{"bytes", json::array({255})}}}});
+    request.rule = *m1tmc::parse_packet_replacement_rule(
+        {{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", true}, {"payload", json{{"bytes", json::array({255})}}}});
     event.original = {context, original.identifier, {}, original.payload};
     require(rule.arm(request, context, 100, now).has_value(), "Known raw payloads retain existing envelope and packet validation.");
     const auto invalid_layout = rule.offer(original, context, 44, frame, {}, now, &event);
@@ -1746,11 +1901,11 @@ void test_packet_replacement() {
     event.original.payload = maximum.payload;
     const auto oversized_frame = *m1tmc::encode_injected_packet(maximum, context, {});
     const auto oversized_result = rule.offer(maximum, context, 46, oversized_frame, {}, now, &event);
-    require(oversized_result.frame == oversized_frame && !oversized_result.replacement && oversized_result.completion && !*oversized_result.completion && !rule.active(),
+    require(oversized_result.frame == oversized_frame && !oversized_result.replacement && oversized_result.completion && !*oversized_result.completion &&
+            !rule.active(),
         "An oversized incoming packet must fail open and revoke before building an interception value.");
     require(!m1tmc::parse_packet_replacement_rule({{"input", "incoming"}, {"condition", {{"variable", "x"}}}, {"decision", "drop"}, {"continuous", true}}),
         "Inline rules must reject state or external execution dependencies before arming.");
-
 }
 
 void test_replacement_runner() {
@@ -1762,10 +1917,9 @@ void test_replacement_runner() {
     unsigned arms = 0;
     ReplacementCompletion completion;
     ExperimentRunner runner(
-        context,
-        [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
-        [](string) {},
-        [&](uint64_t session, const m1tmc::PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done, m1tmc::ExecutionPermission) -> std::expected<void, string> {
+        context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {},
+        [&](uint64_t session, const m1tmc::PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion done,
+            m1tmc::ExecutionPermission) -> std::expected<void, string> {
             require(session == 7 && packet.packet.identifier == 52 && direction == PacketDirection::ClientToServer && timeout == 100,
                 "Replacement must bind the exact session, template and deadline.");
 
@@ -1847,7 +2001,6 @@ void test_replacement_runner() {
     context.poll();
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && arms == previous_arms,
         "Cancellation before the first scheduled step must prevent preparation and arming without becoming an execution failure.");
-
 }
 
 void test_inline_replacement_completion() {
@@ -1856,10 +2009,9 @@ void test_inline_replacement_completion() {
     unsigned replacements = 0;
     unsigned cancellations = 0;
     ExperimentRunner runner(
-        context,
-        [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
-        [](string) {},
-        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ExecutionPermission) -> expected<void, string> {
+        context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {},
+        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done,
+            m1tmc::ExecutionPermission) -> expected<void, string> {
             ++replacements;
             done(42);
             done(43);
@@ -1882,15 +2034,15 @@ void test_completion_from_previous_step() {
     unsigned sends = 0;
     std::vector<ReplacementCompletion> completions;
     ExperimentRunner runner(
-        context,
-        [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
-        [](string) {},
-        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ExecutionPermission) -> expected<void, string> {
+        context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {},
+        [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done,
+            m1tmc::ExecutionPermission) -> expected<void, string> {
             completions.push_back(std::move(done));
             return {};
         },
         [](uint64_t) {});
-    require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"), "Consecutive replacements must start.");
+    require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"),
+        "Consecutive replacements must start.");
 
     context.poll();
 
@@ -1900,7 +2052,8 @@ void test_completion_from_previous_step() {
     context.run_one();
     context.run_one();
 
-    require(completions.size() == 2 && runner.status().contains("waiting for replacement at line 3"), "The second replacement must arm after the first finishes.");
+    require(
+        completions.size() == 2 && runner.status().contains("waiting for replacement at line 3"), "The second replacement must arm after the first finishes.");
 
     completions[0](42);
 
@@ -1924,7 +2077,8 @@ void test_packet_capture_parser() {
         require(!parse_experiment_script(source), "Capture requires a definite match and an unconditionally declared template.");
     }
 
-    require(parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p slotId=0\nsend p").has_value(), "Captured layouts must be validated at runtime.");
+    require(
+        parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p slotId=0\nsend p").has_value(), "Captured layouts must be validated at runtime.");
     require(!parse_experiment_script("await c2s 52 100\ncapture-packet p\nset p broken\nsend p"), "Dynamic edits must still validate their syntax.");
 
     string source = "await c2s 52 100\n";
@@ -1941,22 +2095,8 @@ void test_packet_capture_snapshot() {
     string trace;
     auto event = slot_event();
     event.original.identifier = 17;
-    event.original.payload = {std::byte{1},
-        std::byte{1},
-        std::byte{0},
-        std::byte{16},
-        std::byte{0},
-        std::byte{0},
-        std::byte{1},
-        std::byte{0},
-        std::byte{16},
-        std::byte{0},
-        std::byte{1},
-        std::byte{0x90},
-        std::byte{7},
-        std::byte{2},
-        std::byte{0},
-        std::byte{0}};
+    event.original.payload = {std::byte{1}, std::byte{1}, std::byte{0}, std::byte{16}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0}, std::byte{16},
+        std::byte{0}, std::byte{1}, std::byte{0x90}, std::byte{7}, std::byte{2}, std::byte{0}, std::byte{0}};
     const auto payload = event.original.payload;
     ExperimentRunner runner(
         context,
@@ -1977,7 +2117,8 @@ void test_packet_capture_snapshot() {
 
     context.run();
 
-    require(sends == 1 && trace.contains("captured original packet 123, 16 payload bytes. Nothing sent."), "Capture trace must identify its independent snapshot.");
+    require(
+        sends == 1 && trace.contains("captured original packet 123, 16 payload bytes. Nothing sent."), "Capture trace must identify its independent snapshot.");
 }
 
 void test_packet_capture_multiple_matches() {
@@ -1987,17 +2128,18 @@ void test_packet_capture_multiple_matches() {
         context,
         [&](uint64_t, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
             if (sends == 0) {
-                require(packet.identifier == 52 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}} && direction == PacketDirection::ClientToServer,
+                require(packet.identifier == 52 && packet.payload == std::vector<std::byte>{std::byte{0}, std::byte{5}} &&
+                        direction == PacketDirection::ClientToServer,
                     "A later await must not overwrite an earlier template.");
             } else {
-                require(packet.identifier == 32767 && packet.payload.empty() && direction == PacketDirection::ServerToClient, "A second capture must use its own match context.");
+                require(packet.identifier == 32767 && packet.payload.empty() && direction == PacketDirection::ServerToClient,
+                    "A second capture must use its own match context.");
             }
             return ++sends;
         },
         [](string) {});
     require(runner
-                .run(7,
-                    772,
+                .run(7, 772,
                     "await c2s 52 1000\n"
                     "capture-packet first\n"
                     "await s2c 32767 1000\n"
@@ -2036,7 +2178,8 @@ void test_packet_capture_edit_and_limits() {
         ExperimentRunner runner(
             context,
             [&](uint64_t, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
-                require(packet.identifier == event.original.identifier && direction == event.original.context.direction, "Capture must replace template ID and direction.");
+                require(packet.identifier == event.original.identifier && direction == event.original.context.direction,
+                    "Capture must replace template ID and direction.");
 
                 auto expected = event.original.payload;
                 if (edited) {
@@ -2084,7 +2227,8 @@ void test_buffer_run() {
             return ++sends;
         },
         [](string) {});
-    require(runner.run(0, 772, "send c2s 0x34 0005").contains("compatible Minecraft connection"), "Packet-sending buffer runs must still require a connection.");
+    require(
+        runner.run(0, 772, "send c2s 0x34 0005").contains("compatible Minecraft connection"), "Packet-sending buffer runs must still require a connection.");
     require(runner.run(7, 772, "invalid").contains("Line 1"), "Buffer syntax errors must be rejected without sending.");
 
     string source = "send c2s 0x34 0005";
@@ -2107,11 +2251,8 @@ void test_protocol_binding() {
     require(legacy && explicit_version && legacy->protocol_version == 772 && explicit_version->protocol_version == 772,
         "Legacy and explicit scripts must retain a concrete validated protocol.");
 
-    for (const auto source : {"protocol 999999\nsend c2s 52 0000",
-             "protocol -1\nsend c2s 52 0000",
-             "protocol 772 extra\nsend c2s 52 0000",
-             "protocol 772\nprotocol 772\nsend c2s 52 0000",
-             "send c2s 52 0000\nprotocol 772"}) {
+    for (const auto source : {"protocol 999999\nsend c2s 52 0000", "protocol -1\nsend c2s 52 0000", "protocol 772 extra\nsend c2s 52 0000",
+             "protocol 772\nprotocol 772\nsend c2s 52 0000", "send c2s 52 0000\nprotocol 772"}) {
         require(!parse_experiment_script(source), "Unsupported, ambiguous, duplicate and late protocol declarations must fail before execution.");
     }
     boost::asio::io_context context;
@@ -2141,7 +2282,8 @@ void test_runner() {
     ExperimentRunner runner(
         context,
         [&](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
-            require(session == 7 && direction == PacketDirection::ClientToServer && packet.identifier == 52, "Every step must target the explicitly bound session and direction.");
+            require(session == 7 && direction == PacketDirection::ClientToServer && packet.identifier == 52,
+                "Every step must target the explicitly bound session and direction.");
 
             ++sends;
             return 100 + sends;
@@ -2249,20 +2391,21 @@ void test_restart_from_send_callback() {
 }
 
 void test_session_closure_cancels_pending_steps() {
-    for (const string source : {"wait 1000\nsend c2s 52 0000", "await s2c 10 1000\nsend c2s 52 0000", "packet slot c2s 52 0000\nreplace-next slot 1000\nsend slot"}) {
+    for (const string source :
+        {"wait 1000\nsend c2s 52 0000", "await s2c 10 1000\nsend c2s 52 0000", "packet slot c2s 52 0000\nreplace-next slot 1000\nsend slot"}) {
         boost::asio::io_context context;
         unsigned sends = 0;
         unsigned messages = 0;
         ReplacementCompletion completion;
         ExperimentRunner runner(
-            context,
-            [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
+            context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; },
             [&](string line) {
                 if (line.contains("session closed")) {
                     ++messages;
                 }
             },
-            [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done, m1tmc::ExecutionPermission) -> expected<void, string> {
+            [&](uint64_t, const m1tmc::PacketReplacementRequest&, PacketDirection, uint64_t, ReplacementCompletion done,
+                m1tmc::ExecutionPermission) -> expected<void, string> {
                 completion = std::move(done);
                 return {};
             },
@@ -2283,7 +2426,8 @@ void test_session_closure_cancels_pending_steps() {
         context.restart();
         context.run();
 
-        require(sends == 0 && messages == 1 && runner.status().contains("session closed"), "Closure must cancel every pending wait and ignore stale replacement completions once.");
+        require(sends == 0 && messages == 1 && runner.status().contains("session closed"),
+            "Closure must cancel every pending wait and ignore stale replacement completions once.");
     }
 }
 

@@ -1,13 +1,13 @@
 #pragma once
 
 #include "TestSupport.hpp"
-#include "transport/ProxyServer.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "crypto/Crypto.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "transport/ProxyServer.hpp"
 
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
@@ -28,12 +28,18 @@ namespace m1tmc::test::proxy {
 using boost::asio::async_read;
 using boost::asio::buffer;
 using boost::asio::io_context;
+using boost::asio::write;
 using boost::asio::ip::address_v4;
 using boost::asio::ip::tcp;
-using boost::asio::write;
 using boost::system::error_code;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::AgentKeyStore;
+using m1tmc::encode_compressed_packet;
+using m1tmc::encode_handshake_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::encode_minecraft_packet;
+using m1tmc::encode_varint;
+using m1tmc::fingerprint_agent_secret;
 using m1tmc::HandshakeIntent;
 using m1tmc::MinecraftPacket;
 using m1tmc::MinecraftSharedSecret;
@@ -43,16 +49,8 @@ using m1tmc::ProtocolState;
 using m1tmc::ProxyMode;
 using m1tmc::ProxyServer;
 using m1tmc::ProxyTimeouts;
-using m1tmc::encode_compressed_packet;
-using m1tmc::encode_handshake_packet;
-using m1tmc::encode_minecraft_frame;
-using m1tmc::encode_minecraft_packet;
-using m1tmc::encode_varint;
-using m1tmc::fingerprint_agent_secret;
 using m1tmc::test::require;
 using std::byte;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::equal;
 using std::function;
 using std::int32_t;
@@ -65,6 +63,8 @@ using std::size_t;
 using std::span;
 using std::uint64_t;
 using std::vector;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 
 inline constexpr MinecraftSharedSecret SECRET{byte{1}, byte{2}, byte{3}, byte{4}};
 inline constexpr int32_t COMPRESSION = 8;
@@ -111,14 +111,13 @@ struct Network {
     ProxyServer server;
 
     Network(ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, ProxyTimeouts timeouts)
-        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, move(events), keys, timeouts) {
+        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, move(events), keys,
+              timeouts) {
         server.enable_history();
         server.start();
     }
 
-    ~Network() {
-        server.stop();
-    }
+    ~Network() { server.stop(); }
 };
 
 struct Fixture {
@@ -184,13 +183,9 @@ struct Fixture {
         return data;
     }
 
-    void client_packet(span<const byte> data) {
-        write(client, buffer(encrypted(client_encryptor, data)));
-    }
+    void client_packet(span<const byte> data) { write(client, buffer(encrypted(client_encryptor, data))); }
 
-    void server_packet(span<const byte> data) {
-        write(peer, buffer(encrypted(peer_encryptor, data)));
-    }
+    void server_packet(span<const byte> data) { write(peer, buffer(encrypted(peer_encryptor, data))); }
 
     void expect_upstream(span<const byte> plaintext) {
         require(encrypted(peer_decryptor, receive(peer, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()),
@@ -226,7 +221,8 @@ struct Fixture {
         const auto login = framed({0, move(login_payload)});
         write(client, buffer(joined(span<const byte>(frame).subspan(1), login)));
 
-        require(receive(peer, expected.size() + login.size()) == joined(expected, login), "Fragmented handshake and trailing Login Start must be rewritten and forwarded once.");
+        require(receive(peer, expected.size() + login.size()) == joined(expected, login),
+            "Fragmented handshake and trailing Login Start must be rewritten and forwarded once.");
     }
 
     void begin_encryption() {
@@ -331,7 +327,7 @@ struct Fixture {
         const auto snapshot = std::ranges::find(snapshots, session_number, &m1tmc::SessionSnapshot::number);
 
         require(snapshot != snapshots.end() && snapshot->state == ProtocolState::Play && snapshot->ready && snapshot->compression_threshold == compression &&
-                    snapshot->protocol == protocol_version,
+                snapshot->protocol == protocol_version,
             "Encryption, compression and family-specific transitions must reach the selected Play session.");
     }
 };

@@ -1,7 +1,8 @@
 #include "ui/TuiDocumentEditor.hpp"
-#include "ui/TuiLayout.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/PacketJsonEditor.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <sstream>
 
@@ -107,7 +108,9 @@ void TuiDocumentEditor::cancel() {
 }
 
 bool TuiDocumentEditor::matches(const PacketDraft& draft) const {
-    return source.id == draft.id && source.packet.identifier == draft.packet.identifier && source.packet.payload == draft.packet.payload && source.context.protocol_version == draft.context.protocol_version && source.context.direction == draft.context.direction && source.context.state == draft.context.state;
+    return source.id == draft.id && source.packet.identifier == draft.packet.identifier && source.packet.payload == draft.packet.payload &&
+        source.context.protocol_version == draft.context.protocol_version && source.context.direction == draft.context.direction &&
+        source.context.state == draft.context.state;
 }
 
 void TuiDocumentEditor::insert(unsigned char value) {
@@ -253,13 +256,14 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
 
 void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
     const auto position = tui_editor_panel(page.primary, text, cursor, width, first_column, true);
-    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
+    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position.row + 1) +
+        ", column " + to_string(position.column + 1));
     if (first_column) {
         page.status.back() += " | view from column " + to_string(first_column + 1);
     }
 }
 
-TuiPage TuiDocumentEditor::render(size_t rows, size_t columns) const {
+TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
     TuiPage page;
     string kind = "Packet JSON";
     if (!whole_packet) {
@@ -276,12 +280,15 @@ TuiPage TuiDocumentEditor::render(size_t rows, size_t columns) const {
         title = path + " | " + kind;
     }
     page.title = "Document editor | draft " + to_string(source.id) + " | " + title;
-    page.status.push_back(packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " + to_string(source.packet.payload.size()) + " bytes");
+    page.status.push_back(packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") +
+        " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " +
+        to_string(source.packet.payload.size()) + " bytes");
     page.primary.title = "Document values";
     if (editing) {
         page.primary.title = kind + " | local edits";
         render_editor(page, columns);
-        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear", "Ctrl+S apply | Ctrl+R restore | Esc cancel | Shift+drag selects text"};
+        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
+            "Ctrl+S apply | Ctrl+R restore | Esc cancel | Shift+drag selects text"};
         page.actions = {{"Ctrl+S Apply", TERMINAL_KEY_SAVE}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (paths.empty()) {
         page.status.push_back("Packet JSON requires a fully decoded layout. NBT and text values open as complete documents.");
@@ -296,7 +303,6 @@ TuiPage TuiDocumentEditor::render(size_t rows, size_t columns) const {
         page.actions = {{"Enter Open", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
     }
     page.message = message;
-    static_cast<void>(rows);
     return page;
 }
 

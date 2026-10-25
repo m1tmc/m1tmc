@@ -2,9 +2,6 @@
 
 namespace m1tmc {
 
-enum class HandshakePacketEncodeError {
-    ServerAddressTooLong,
-    InvalidIntent
-};
+enum class HandshakePacketEncodeError { ServerAddressTooLong, InvalidIntent };
 
 }

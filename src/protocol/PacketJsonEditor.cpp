@@ -2,13 +2,13 @@
 
 #include "protocol/PacketFieldEditor.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <exception>
 #include <map>
 #include <set>
 #include <stdexcept>
-
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -170,16 +170,12 @@ json object_value(const vector<PacketField>& fields, const vector<byte>& payload
     return value;
 }
 
-void collect_object_changes(const vector<PacketField>& fields, const json& value, const vector<byte>& payload,
-    const string& path, vector<FieldChange>& changes, bool flags = false);
-void collect_field_changes(const PacketField& field, const json& value, const vector<byte>& payload,
-    const string& path, vector<FieldChange>& changes);
+void collect_object_changes(
+    const vector<PacketField>& fields, const json& value, const vector<byte>& payload, const string& path, vector<FieldChange>& changes, bool flags = false);
+void collect_field_changes(const PacketField& field, const json& value, const vector<byte>& payload, const string& path, vector<FieldChange>& changes);
 
-void collect_array_changes(const PacketField& field, const json& value, const vector<byte>& payload,
-    const string& path, vector<FieldChange>& changes) {
-    const size_t count = static_cast<size_t>(count_if(field.children.begin(), field.children.end(), [](const auto& child) {
-        return child.name != "length";
-    }));
+void collect_array_changes(const PacketField& field, const json& value, const vector<byte>& payload, const string& path, vector<FieldChange>& changes) {
+    const size_t count = static_cast<size_t>(count_if(field.children.begin(), field.children.end(), [](const auto& child) { return child.name != "length"; }));
     check(value.is_array() && value.size() == count, path + ": keep the existing array size.");
 
     size_t index = 0;
@@ -205,8 +201,7 @@ void check_scalar_type(const PacketFieldEncoding& encoding, const json& value, c
     }
 }
 
-void collect_field_changes(const PacketField& field, const json& value, const vector<byte>& payload,
-    const string& path, vector<FieldChange>& changes) {
+void collect_field_changes(const PacketField& field, const json& value, const vector<byte>& payload, const string& path, vector<FieldChange>& changes) {
     const string_view kind = field_kind(field);
     if (kind == "array") {
         collect_array_changes(field, value, payload, path, changes);
@@ -238,12 +233,10 @@ void collect_field_changes(const PacketField& field, const json& value, const ve
     changes.push_back({path, encoding, encoded});
 }
 
-void collect_object_changes(const vector<PacketField>& fields, const json& value, const vector<byte>& payload,
-    const string& path, vector<FieldChange>& changes, bool flags) {
+void collect_object_changes(
+    const vector<PacketField>& fields, const json& value, const vector<byte>& payload, const string& path, vector<FieldChange>& changes, bool flags) {
     const auto names = object_field_names(fields, flags);
-    const size_t count = static_cast<size_t>(count_if(names.begin(), names.end(), [](const auto& name) {
-        return !name.empty();
-    }));
+    const size_t count = static_cast<size_t>(count_if(names.begin(), names.end(), [](const auto& name) { return !name.empty(); }));
     const string label = path.empty() ? "Packet" : path;
     check(value.is_object() && value.size() == count, label + ": keep the existing field names.");
     for (size_t index = 0; index < fields.size(); ++index) {
@@ -279,9 +272,7 @@ json parse_packet_json(string_view text) {
 }
 
 void apply_field_changes(vector<byte>& payload, vector<FieldChange>& changes) {
-    stable_sort(changes.begin(), changes.end(), [](const auto& left, const auto& right) {
-        return left.encoding.offset > right.encoding.offset;
-    });
+    stable_sort(changes.begin(), changes.end(), [](const auto& left, const auto& right) { return left.encoding.offset > right.encoding.offset; });
     for (const auto& change : changes) {
         const auto& encoding = change.encoding;
         const auto bytes = encode_packet_field_value(encoding, change.value, payload);

@@ -1,5 +1,5 @@
-#include "TestSupport.hpp"
 #include "CaptureEntityTestSupport.hpp"
+#include "TestSupport.hpp"
 #include "capture/CaptureEntities.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 
@@ -22,16 +22,16 @@ using m1tmc::reconstruct_capture_entities;
 using m1tmc::serialize_play_packet_event_json;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
-using m1tmc::test::capture_entities::packet;
-using m1tmc::test::capture_entities::spawn;
 using m1tmc::test::capture_entities::health;
 using m1tmc::test::capture_entities::line;
+using m1tmc::test::capture_entities::packet;
+using m1tmc::test::capture_entities::spawn;
 using nlohmann::json;
 using std::byte;
-using std::filesystem::path;
 using std::string;
 using std::uint64_t;
 using std::vector;
+using std::filesystem::path;
 
 struct Directory {
     path file;
@@ -40,11 +40,8 @@ struct Directory {
         require(mkdtemp(pattern.data()) != nullptr, "Capture entity tests need an isolated directory.");
         file = path(pattern) / "capture.jsonl";
     }
-    ~Directory() {
-        std::filesystem::remove_all(file.parent_path());
-    }
+    ~Directory() { std::filesystem::remove_all(file.parent_path()); }
 };
-
 
 void write(const path& file, const string& data) {
     std::ofstream output(file, std::ios::binary);
@@ -64,8 +61,8 @@ void check_prefix_and_original_policy() {
     auto removed = json::parse(serialize_play_packet_event_json(packet(6, "entity_destroy", {byte{1}, byte{42}})));
     removed["transform"]["action"] = "drop";
     removed["result"] = nullptr;
-    const auto bytes = line(spawn(1, 1)) + line(spawn(1, 999, 2, "b")) + line(health(2, 17.5F)) + line(injected) + line(delivered)
-        + changed.dump() + '\n' + removed.dump() + '\n' + line(spawn(7, 7, 3));
+    const auto bytes = line(spawn(1, 1)) + line(spawn(1, 999, 2, "b")) + line(health(2, 17.5F)) + line(injected) + line(delivered) + changed.dump() + '\n' +
+        removed.dump() + '\n' + line(spawn(7, 7, 3));
     write(directory.file, bytes);
     CaptureIndex index(directory.file);
     require(index.open().has_value(), "A complete multi-session capture must index.");
@@ -75,8 +72,10 @@ void check_prefix_and_original_policy() {
 
     require(first && first->tracker.snapshot().entries.size() == 1 && !first->tracker.snapshot().entries.front().observations.contains("Health"),
         "An early capture point must not contain health observed later.");
-    require(other && other->session_id == "b" && other->tracker.snapshot().entries.front().position->x == 999, "Interleaved session IDs must reconstruct independently.");
-    require(observed && observed->tracker.snapshot().entries.front().observations.at("Health").value == "17.5" && observed->tracker.history(42).entries.front().sequence == 2,
+    require(other && other->session_id == "b" && other->tracker.snapshot().entries.front().position->x == 999,
+        "Interleaved session IDs must reconstruct independently.");
+    require(observed && observed->tracker.snapshot().entries.front().observations.at("Health").value == "17.5" &&
+            observed->tracker.history(42).entries.front().sequence == 2,
         "History and values must stop at the selected source row.");
 
     const auto later = reconstruct_capture_entities(index, 5);
@@ -90,20 +89,25 @@ void check_prefix_and_original_policy() {
         "A dropped destroy still belongs to the original observed history and must close that observed lifetime.");
     require(reused && reused->tracker.snapshot().entries.front().generation == 2 && !reused->tracker.snapshot().entries.front().observations.contains("Health"),
         "A later reused numeric ID must start a distinct lifetime without inherited values.");
-    require(backward && backward->tracker.snapshot().entries.front().generation == 1 && !backward->tracker.snapshot().entries.front().observations.contains("Health"),
+    require(backward && backward->tracker.snapshot().entries.front().generation == 1 &&
+            !backward->tracker.snapshot().entries.front().observations.contains("Health"),
         "Seeking backwards must discard future reconstructed lifetimes and observations.");
-    require(index.load(0).has_value() && index.load(7).has_value(), "Background reconstruction must use an independent reader rather than sharing the inspector's stream.");
+    require(index.load(0).has_value() && index.load(7).has_value(),
+        "Background reconstruction must use an independent reader rather than sharing the inspector's stream.");
 }
 
 void check_gaps_and_payload_limits() {
     Directory directory;
-    write(directory.file, line(spawn(1, 1)) + line(health(2, 17.5F)) + line(packet(3, "entity_destroy", {byte{1}, byte{42}}), CapturePayloadMode::Metadata) + line(spawn(4, 4, 4)));
+    write(directory.file,
+        line(spawn(1, 1)) + line(health(2, 17.5F)) + line(packet(3, "entity_destroy", {byte{1}, byte{42}}), CapturePayloadMode::Metadata) +
+            line(spawn(4, 4, 4)));
     CaptureIndex metadata(directory.file);
     require(metadata.open().has_value(), "Metadata records must remain valid indexed evidence.");
     const auto gap = reconstruct_capture_entities(metadata, 2);
     const auto after = reconstruct_capture_entities(metadata, 3);
 
-    require(gap && gap->metadata == 1 && gap->gaps == 1 && gap->tracker.snapshot().entries.empty(), "Missing original payloads must close uncertain lifetimes instead of treating missing bytes as valid packets.");
+    require(gap && gap->metadata == 1 && gap->gaps == 1 && gap->tracker.snapshot().entries.empty(),
+        "Missing original payloads must close uncertain lifetimes instead of treating missing bytes as valid packets.");
     const auto closed = gap->tracker.snapshot({}, true).entries.front();
     require(closed.state == EntityState::EvidenceGap && closed.observations.at("Health").stale && !closed.position_issue.empty(),
         "Pre-gap evidence must remain explicitly stale and unavailable for current position or distance.");
@@ -115,8 +119,8 @@ void check_gaps_and_payload_limits() {
     require(invalid.open().has_value(), "Malformed lines must leave indexed valid rows available.");
     const auto missing = reconstruct_capture_entities(invalid, 2);
 
-    require(missing && missing->invalid_lines == 1 && missing->missing_sequences == 1 && missing->tracker.snapshot().entries.front().generation == 2
-        && !missing->tracker.snapshot().entries.front().uuid && !missing->tracker.snapshot().entries.front().position,
+    require(missing && missing->invalid_lines == 1 && missing->missing_sequences == 1 && missing->tracker.snapshot().entries.front().generation == 2 &&
+            !missing->tracker.snapshot().entries.front().uuid && !missing->tracker.snapshot().entries.front().position,
         "Unknown-session malformed lines and sequence gaps must prevent identity and coordinate inheritance across missing evidence.");
 
     auto dropped = health(4, 8);
@@ -126,14 +130,16 @@ void check_gaps_and_payload_limits() {
     require(losses.open().has_value(), "Dropped-event fixtures must index.");
     const auto loss = reconstruct_capture_entities(losses, 1);
 
-    require(loss && loss->drop_records == 1 && loss->gaps == 1 && loss->tracker.snapshot().entries.front().generation == 2, "Reported dropped events must invalidate earlier lifetime assumptions.");
+    require(loss && loss->drop_records == 1 && loss->gaps == 1 && loss->tracker.snapshot().entries.front().generation == 2,
+        "Reported dropped events must invalidate earlier lifetime assumptions.");
 
     write(directory.file, line(spawn(1, 1)) + line(packet(2, "entity_metadata", vector<byte>(65537, byte{0}))));
     CaptureIndex large(directory.file);
     require(large.open().has_value(), "Oversized payloads may still be valid capture records.");
     const auto oversized = reconstruct_capture_entities(large, 1);
 
-    require(oversized && oversized->oversized == 1 && oversized->tracker.snapshot().entries.empty(), "Payloads above the tracker limit must become evidence gaps without oversized retained packet copies.");
+    require(oversized && oversized->oversized == 1 && oversized->tracker.snapshot().entries.empty(),
+        "Payloads above the tracker limit must become evidence gaps without oversized retained packet copies.");
 }
 
 void check_cancellation_mutation_and_order() {
@@ -144,17 +150,20 @@ void check_cancellation_mutation_and_order() {
     std::stop_source stopped;
     stopped.request_stop();
 
-    require(!reconstruct_capture_entities(index, 0, stopped.get_token()) && !reconstruct_capture_entities(index, 99) && !reconstruct_capture_entities(index, 1, {}, 1),
+    require(!reconstruct_capture_entities(index, 0, stopped.get_token()) && !reconstruct_capture_entities(index, 99) &&
+            !reconstruct_capture_entities(index, 1, {}, 1),
         "Cancellation, invalid points and byte-budget exhaustion must return no misleading partial result.");
 
     write(directory.file, line(spawn(1, 9)) + line(health(2, 8)));
 
-    require(!reconstruct_capture_entities(index, 1), "Changing an earlier indexed record must fail fingerprint validation even when the selected row itself did not change.");
+    require(!reconstruct_capture_entities(index, 1),
+        "Changing an earlier indexed record must fail fingerprint validation even when the selected row itself did not change.");
 
     for (const auto& bad : {line(spawn(1, 1)) + line(health(1, 8)), line(spawn(2, 1)) + line(health(1, 8))}) {
         write(directory.file, bad);
         CaptureIndex unordered(directory.file);
-        require(unordered.open().has_value() && !reconstruct_capture_entities(unordered, 1), "Duplicate or reversed session sequence numbers must not produce an invented chronological state.");
+        require(unordered.open().has_value() && !reconstruct_capture_entities(unordered, 1),
+            "Duplicate or reversed session sequence numbers must not produce an invented chronological state.");
     }
 }
 

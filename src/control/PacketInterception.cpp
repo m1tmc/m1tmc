@@ -1,4 +1,5 @@
 #include "control/PacketInterception.hpp"
+
 #include "control/PacketInjection.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -8,7 +9,6 @@
 namespace m1tmc {
 
 using std::byte;
-using std::chrono::milliseconds;
 using std::expected;
 using std::int32_t;
 using std::move;
@@ -20,8 +20,10 @@ using std::string_view;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::chrono::milliseconds;
 
-PacketInterception::PacketInterception(size_t maximum_frames, size_t maximum_bytes) : maximum_frames(maximum_frames), maximum_bytes(maximum_bytes) {}
+PacketInterception::PacketInterception(size_t maximum_frames, size_t maximum_bytes) : maximum_frames(maximum_frames), maximum_bytes(maximum_bytes) {
+}
 
 expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, milliseconds selected_timeout) {
     if (held_packet) {
@@ -31,7 +33,8 @@ expected<void, string> PacketInterception::arm(PacketDirection direction, int32_
     if (identifier < 0 || !valid_direction) {
         return unexpected("Invalid interception direction or packet ID.");
     }
-    if (selected_timeout < std::chrono::milliseconds(MINIMUM_INTERCEPTION_TIMEOUT_MS) || selected_timeout > std::chrono::milliseconds(MAXIMUM_INTERCEPTION_TIMEOUT_MS)) {
+    if (selected_timeout < std::chrono::milliseconds(MINIMUM_INTERCEPTION_TIMEOUT_MS) ||
+        selected_timeout > std::chrono::milliseconds(MAXIMUM_INTERCEPTION_TIMEOUT_MS)) {
         return unexpected("Interception timeout must be 100..30000 milliseconds.");
     }
 
@@ -42,8 +45,8 @@ expected<void, string> PacketInterception::arm(PacketDirection direction, int32_
     return {};
 }
 
-InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, const PacketContext& context, uint64_t sequence,
-    vector<byte> frame, Clock::time_point now) {
+InterceptionResult PacketInterception::offer(
+    const MinecraftPacket& packet, const PacketContext& context, uint64_t sequence, vector<byte> frame, Clock::time_point now) {
     if (context.direction != selected_direction) {
         return {InterceptionStep::Pass, move(frame)};
     }
@@ -169,8 +172,12 @@ expected<vector<byte>, string> PacketInterception::forward(uint64_t sequence, op
     return drain(false);
 }
 
-const optional<MinecraftPacket>& PacketInterception::edited() const { return edited_packet; }
-uint64_t PacketInterception::revision() const { return edit_revision; }
+const optional<MinecraftPacket>& PacketInterception::edited() const {
+    return edited_packet;
+}
+uint64_t PacketInterception::revision() const {
+    return edit_revision;
+}
 
 vector<byte> PacketInterception::disable() {
     return drain(false);
@@ -185,16 +192,38 @@ void PacketInterception::clear() {
     rule_armed = false;
 }
 
-bool PacketInterception::blocks(PacketDirection direction) const { return held_packet && selected_direction == direction; }
-bool PacketInterception::armed() const { return rule_armed; }
-bool PacketInterception::expired(Clock::time_point now) const { return held_packet && now >= expires; }
-const optional<PacketHistoryEntry>& PacketInterception::head() const { return held_packet; }
-PacketInterception::Clock::time_point PacketInterception::deadline() const { return expires; }
-size_t PacketInterception::frame_limit() const { return maximum_frames; }
-size_t PacketInterception::byte_limit() const { return maximum_bytes; }
-size_t PacketInterception::queued_frames() const { return held_frames.size(); }
-size_t PacketInterception::queued_bytes() const { return buffered_bytes; }
-PacketDirection PacketInterception::direction() const { return selected_direction; }
-int32_t PacketInterception::identifier() const { return selected_identifier; }
+bool PacketInterception::blocks(PacketDirection direction) const {
+    return held_packet && selected_direction == direction;
+}
+bool PacketInterception::armed() const {
+    return rule_armed;
+}
+bool PacketInterception::expired(Clock::time_point now) const {
+    return held_packet && now >= expires;
+}
+const optional<PacketHistoryEntry>& PacketInterception::head() const {
+    return held_packet;
+}
+PacketInterception::Clock::time_point PacketInterception::deadline() const {
+    return expires;
+}
+size_t PacketInterception::frame_limit() const {
+    return maximum_frames;
+}
+size_t PacketInterception::byte_limit() const {
+    return maximum_bytes;
+}
+size_t PacketInterception::queued_frames() const {
+    return held_frames.size();
+}
+size_t PacketInterception::queued_bytes() const {
+    return buffered_bytes;
+}
+PacketDirection PacketInterception::direction() const {
+    return selected_direction;
+}
+int32_t PacketInterception::identifier() const {
+    return selected_identifier;
+}
 
 }

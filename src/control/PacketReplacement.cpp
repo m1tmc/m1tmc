@@ -1,16 +1,16 @@
 #include "control/PacketReplacement.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
+
+#include "control/ExperimentValue.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "control/ExperimentValue.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
-#include <utility>
 #include <set>
+#include <utility>
 
 namespace m1tmc {
 
 using std::byte;
-using std::chrono::milliseconds;
 using std::expected;
 using std::int32_t;
 using std::move;
@@ -20,6 +20,7 @@ using std::string;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::chrono::milliseconds;
 
 expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nlohmann::json& value) {
     using nlohmann::json;
@@ -28,7 +29,11 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             return unexpected("Interception requires a rule object within 8192 bytes.");
         }
         const bool modifies = value.value("decision", string{}) == "modify";
-        const std::size_t properties = modifies ? ((value.contains("edits") || value.contains("payload")) ? 5 : 6) : 4;
+        std::size_t properties = 4;
+        if (modifies) {
+            const bool combined_assignment = value.contains("edits") || value.contains("payload");
+            properties = combined_assignment ? 5 : 6;
+        }
         if (value.size() != properties) {
             return unexpected("Interception requires input, condition, decision and continuous; Modify also requires field assignments or a Bytes payload.");
         }
@@ -75,8 +80,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             if (expression.size() == 1 && expression.contains("bytes")) {
                 return experiment_input_matches(expression["bytes"], "bytes") && expression["bytes"].size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES;
             }
-            if (expression.size() == 4 && expression.contains("collection") && expression.contains("type")
-                && expression.contains("valueType") && expression.contains("inputs") && expression["inputs"].is_array()) {
+            if (expression.size() == 4 && expression.contains("collection") && expression.contains("type") && expression.contains("valueType") &&
+                expression.contains("inputs") && expression["inputs"].is_array()) {
                 const auto operation = expression["collection"].get<string>();
                 if (expression["type"] != "bytes" || (operation != "slice" && operation != "replace" && operation != "length" && operation != "lookup")) {
                     return false;
@@ -106,8 +111,9 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
             return false;
         };
         if (!bounded(bounded, rule.condition, 0)) {
-            return unexpected(live_state ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
-                : "Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
+            return unexpected(live_state
+                    ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
+                    : "Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
         }
         const ExperimentInputs inputs{{rule.input, json::object()}};
         const auto condition = evaluate_experiment_input(rule.condition, {}, true, inputs);
@@ -117,7 +123,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
         for (const auto& edit : rule.edits) {
             if (!bounded(bounded, edit.value, 0)) {
                 return unexpected(live_state ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
-                    : "Inline assignments share the 64-expression and depth-8 limits.");
+                                             : "Inline assignments share the 64-expression and depth-8 limits.");
             }
             const auto replacement = evaluate_experiment_input(edit.value, {}, true, inputs);
             if (!replacement || (!replacement->is_number() && !replacement->is_boolean() && !replacement->is_string())) {
@@ -127,7 +133,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
         if (rule.payload) {
             if (!bounded(bounded, *rule.payload, 0)) {
                 return unexpected(live_state ? "Live entity state is unavailable in inline interception. Use an asynchronous workflow."
-                    : "Raw payloads share the 64-expression and depth-8 limits.");
+                                             : "Raw payloads share the 64-expression and depth-8 limits.");
             }
             const auto payload = evaluate_experiment_input(*rule.payload, {}, true, inputs);
             if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
@@ -140,8 +146,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const nloh
     }
 }
 
-expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& selected, const PacketContext& context,
-    uint64_t timeout_ms, Clock::time_point now, ExecutionPermission allowed) {
+expected<void, string> PacketReplacement::arm(
+    const PacketReplacementRequest& selected, const PacketContext& context, uint64_t timeout_ms, Clock::time_point now, ExecutionPermission allowed) {
     if (allowed && !allowed->load()) {
         return unexpected("Replacement was cancelled before arming.");
     }
@@ -176,9 +182,9 @@ expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& se
             return unexpected(valid.error());
         }
         validated.rule = *valid;
-        if (context.state != ProtocolState::Play || !is_supported_interception_protocol(context.protocol_version)
-            || (context.direction != PacketDirection::ClientToServer && context.direction != PacketDirection::ServerToClient)
-            || replacement.identifier < 0 || is_play_state_transition_packet(replacement.identifier, context)) {
+        if (context.state != ProtocolState::Play || !is_supported_interception_protocol(context.protocol_version) ||
+            (context.direction != PacketDirection::ClientToServer && context.direction != PacketDirection::ServerToClient) || replacement.identifier < 0 ||
+            is_play_state_transition_packet(replacement.identifier, context)) {
             return unexpected("Interception requires a nonnegative packet ID in Play.");
         }
     } else {
@@ -198,8 +204,8 @@ expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& se
     return {};
 }
 
-PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing, const PacketContext& context,
-    uint64_t sequence, vector<byte> frame, optional<int32_t> compression, Clock::time_point now, const PlayPacketEvent* event) {
+PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing, const PacketContext& context, uint64_t sequence, vector<byte> frame,
+    optional<int32_t> compression, Clock::time_point now, const PlayPacketEvent* event) {
     PacketReplacementResult result;
     result.frame = move(frame);
     if (!request) {
@@ -235,10 +241,10 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     bool predicate_matched = true;
     if (request->rule) {
         const auto& rule = *request->rule;
-        if (!event || event->origin != PlayPacketOrigin::Received || event->injected || event->delivery || event->interception || event->replay_of || event->draft_id
-            || outgoing.payload.size() > MAXIMUM_PAYLOAD_BYTES || event->original.identifier != outgoing.identifier
-            || event->original.context.protocol_version != context.protocol_version || event->original.context.state != context.state
-            || event->original.context.direction != context.direction || event->original.payload != outgoing.payload) {
+        if (!event || event->origin != PlayPacketOrigin::Received || event->injected || event->delivery || event->interception || event->replay_of ||
+            event->draft_id || outgoing.payload.size() > MAXIMUM_PAYLOAD_BYTES || event->original.identifier != outgoing.identifier ||
+            event->original.context.protocol_version != context.protocol_version || event->original.context.state != context.state ||
+            event->original.context.direction != context.direction || event->original.payload != outgoing.payload) {
             fail("Interception requires an original received packet within 4 KiB");
             return result;
         }
@@ -313,7 +319,13 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         result.frame.clear();
     }
     result.selected = predicate_matched;
-    result.decision = decision == "modify" ? "script_replaced" : decision == "drop" ? "script_dropped" : "script_passed";
+    if (decision == "modify") {
+        result.decision = "script_replaced";
+    } else if (decision == "drop") {
+        result.decision = "script_dropped";
+    } else {
+        result.decision = "script_passed";
+    }
     result.completion = sequence;
     if (!request->rule || !request->rule->continuous) {
         cancel();

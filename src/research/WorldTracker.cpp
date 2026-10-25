@@ -1,13 +1,14 @@
 #include "research/WorldTracker.hpp"
-#include "research/WorldGeometry.hpp"
+
 #include "codec/PacketReader.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
+#include "research/WorldGeometry.hpp"
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 #include <chrono>
+#include <cmath>
 #include <limits>
 
 namespace m1tmc {
@@ -72,8 +73,8 @@ std::expected<std::optional<WorldBlockAction>, string> block_action(const PlayPa
     action.details = {{"face", *face}, {"actionSequence", *sequence}};
     for (size_t axis = 0; axis < 3; ++axis) {
         const auto* coordinate = field(location->children, string(1, "xyz"[axis]));
-        if (!coordinate || !coordinate->integer || *coordinate->integer < std::numeric_limits<int32_t>::min()
-            || *coordinate->integer > std::numeric_limits<int32_t>::max()) {
+        if (!coordinate || !coordinate->integer || *coordinate->integer < std::numeric_limits<int32_t>::min() ||
+            *coordinate->integer > std::numeric_limits<int32_t>::max()) {
             return std::unexpected("Block target coordinates are unavailable");
         }
         action.position[axis] = static_cast<int32_t>(*coordinate->integer);
@@ -241,10 +242,10 @@ WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source
 }
 
 bool same_world_source(const WorldSnapshot& left, const WorldSnapshot& right) {
-    return left.session == right.session && left.protocol == right.protocol && left.release == right.release && left.world == right.world
-        && left.protocol_generation == right.protocol_generation && left.loss_epoch == right.loss_epoch && left.dimension_sequence == right.dimension_sequence
-        && left.world_name == right.world_name && left.dimension.name == right.dimension.name
-        && left.dimension.min_y == right.dimension.min_y && left.dimension.height == right.dimension.height;
+    return left.session == right.session && left.protocol == right.protocol && left.release == right.release && left.world == right.world &&
+        left.protocol_generation == right.protocol_generation && left.loss_epoch == right.loss_epoch && left.dimension_sequence == right.dimension_sequence &&
+        left.world_name == right.world_name && left.dimension.name == right.dimension.name && left.dimension.min_y == right.dimension.min_y &&
+        left.dimension.height == right.dimension.height;
 }
 
 bool same_world_blocks(const WorldSnapshot& left, const WorldSnapshot& right) {
@@ -261,8 +262,8 @@ bool same_world_blocks(const WorldSnapshot& left, const WorldSnapshot& right) {
     return true;
 }
 
-WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, shared_ptr<const BlockStateMapping> mapping,
-    const WorldBlockQuery& query, shared_ptr<const WorldBlockSearch> previous, std::stop_token stop) {
+WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, shared_ptr<const BlockStateMapping> mapping, const WorldBlockQuery& query,
+    shared_ptr<const WorldBlockSearch> previous, std::stop_token stop) {
     WorldBlockSearch result{std::move(source), std::move(mapping), query, {}, 0, false};
     result.cancelled = stop.stop_requested();
     if (!result.source || result.cancelled) {
@@ -291,7 +292,8 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
         accepted[state] = match && !world_air(static_cast<uint16_t>(state), layout);
     }
     std::map<std::pair<int32_t, int32_t>, shared_ptr<const WorldChunkMatches>> reusable;
-    if (previous && previous->source && previous->mapping == result.mapping && previous->query == query && same_world_source(*previous->source, *result.source)) {
+    if (previous && previous->source && previous->mapping == result.mapping && previous->query == query &&
+        same_world_source(*previous->source, *result.source)) {
         for (const auto& chunk : previous->chunks) {
             reusable.emplace(std::pair{chunk->x, chunk->z}, chunk);
         }
@@ -385,7 +387,8 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
         if (matches->count > 256) {
             for (const auto index : sample_indices) {
                 if (index != UINT32_MAX) {
-                    matches->positions.push_back({chunk->x * 16 + static_cast<int32_t>(index % 16), chunk->min_y + static_cast<int32_t>(index / 256), chunk->z * 16 + static_cast<int32_t>(index / 16 % 16)});
+                    matches->positions.push_back({chunk->x * 16 + static_cast<int32_t>(index % 16), chunk->min_y + static_cast<int32_t>(index / 256),
+                        chunk->z * 16 + static_cast<int32_t>(index / 16 % 16)});
                 }
             }
         }
@@ -399,9 +402,9 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
 }
 
 bool current_world_block_observation(const WorldSnapshot& world, const WorldBlockObservation& event, const WorldBlockChange& change) {
-    if (world.session != event.session || world.protocol != event.protocol || world.protocol_generation != event.protocol_generation
-        || world.world != event.world || world.loss_epoch != event.loss_epoch || world.world_name != event.dimension
-        || !world.dimension.available || !event.sequence || event.sequence > world.observation_sequence) {
+    if (world.session != event.session || world.protocol != event.protocol || world.protocol_generation != event.protocol_generation ||
+        world.world != event.world || world.loss_epoch != event.loss_epoch || world.world_name != event.dimension || !world.dimension.available ||
+        !event.sequence || event.sequence > world.observation_sequence) {
         return false;
     }
     if (event.action) {
@@ -411,8 +414,8 @@ bool current_world_block_observation(const WorldSnapshot& world, const WorldBloc
         return false;
     }
     const auto* chunk = world.chunk(chunk_coordinate(change.position[0]), chunk_coordinate(change.position[2]));
-    return chunk && chunk->status == WorldChunkStatus::Decoded && chunk->loaded_sequence == change.loaded_sequence
-        && change.position[1] >= chunk->min_y && change.position[1] < chunk->min_y + chunk->height;
+    return chunk && chunk->status == WorldChunkStatus::Decoded && chunk->loaded_sequence == change.loaded_sequence && change.position[1] >= chunk->min_y &&
+        change.position[1] < chunk->min_y + chunk->height;
 }
 
 WorldTracker::WorldTracker(WorldTrackerLimits configured, Observer observer) : limits(configured), observer(std::move(observer)) {
@@ -581,15 +584,15 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
     const auto* spawn = field(decoded.fields, "worldState");
     const auto* type = spawn ? field(spawn->children, "dimension") : nullptr;
     const auto name = spawn ? field_text(field(spawn->children, "name"), event.original.payload) : std::nullopt;
-    if (decoded.status != StructuredDecodeStatus::Complete || !type || !type->integer || !name || *type->integer < 0
-        || static_cast<size_t>(*type->integer) >= state.dimensions.size()) {
+    if (decoded.status != StructuredDecodeStatus::Complete || !type || !type->integer || !name || *type->integer < 0 ||
+        static_cast<size_t>(*type->integer) >= state.dimensions.size()) {
         reset(state, "Dimension identity or bounds unavailable; connect before Configuration registry data arrives", false);
         ++state.view.rejected;
         return;
     }
     const auto dimension = state.dimensions[*type->integer];
-    const bool changed = login || state.view.world_name != *name || state.view.dimension.name != dimension.name
-        || state.view.dimension.min_y != dimension.min_y || state.view.dimension.height != dimension.height;
+    const bool changed = login || state.view.world_name != *name || state.view.dimension.name != dimension.name ||
+        state.view.dimension.min_y != dimension.min_y || state.view.dimension.height != dimension.height;
     if (changed) {
         reset(state, "Waiting for observed chunks", false);
     }
@@ -763,9 +766,8 @@ std::vector<WorldTracker::Coordinate> WorldTracker::mesh_candidates(State& state
     }
     std::sort(candidates.begin(), candidates.end(), [&](auto left, auto right) { return nearer(state, left, right); });
     if (!candidates.empty() && ++state.mesh_pass % 4 == 0) {
-        const auto oldest = std::min_element(candidates.begin(), candidates.end(), [&](auto left, auto right) {
-            return state.dirty.at(left) < state.dirty.at(right);
-        });
+        const auto oldest =
+            std::min_element(candidates.begin(), candidates.end(), [&](auto left, auto right) { return state.dirty.at(left) < state.dirty.at(right); });
         std::rotate(candidates.begin(), oldest, oldest + 1);
     }
     return candidates;
@@ -881,8 +883,9 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         applied_loss = epoch;
     }
     const auto& packet = event.original;
-    if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id || event.session_id.empty()
-        || (packet.context.state != ProtocolState::Configuration && packet.context.state != ProtocolState::Play) || limits.sessions == 0) {
+    if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id ||
+        event.session_id.empty() || (packet.context.state != ProtocolState::Configuration && packet.context.state != ProtocolState::Play) ||
+        limits.sessions == 0) {
         return;
     }
     const auto definition = get_protocol_definition(packet.context.protocol_version);
@@ -890,18 +893,23 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         return;
     }
     const auto name = get_play_packet_name(packet.identifier, packet.context);
-    const bool action_packet = observer && packet.context.state == ProtocolState::Play && packet.context.direction == PacketDirection::ClientToServer
-        && name && (*name == "block_place" || *name == "block_dig");
-    const bool relevant = packet.context.state == ProtocolState::Configuration ? definition->chunks.has_value()
-        && (packet.identifier == (packet.context.direction == PacketDirection::ServerToClient ? definition->chunks->known_pack_offer : definition->chunks->known_pack_reply)
-            || (packet.context.direction == PacketDirection::ServerToClient && packet.identifier == definition->chunks->registry_data))
-        : action_packet || (packet.context.direction == PacketDirection::ServerToClient && name && (*name == "login" || *name == "respawn" || *name == "map_chunk"
-            || *name == "unload_chunk" || *name == "block_change" || *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration"));
+    const bool action_packet = observer && packet.context.state == ProtocolState::Play && packet.context.direction == PacketDirection::ClientToServer && name &&
+        (*name == "block_place" || *name == "block_dig");
+    const bool relevant = packet.context.state == ProtocolState::Configuration ? definition->chunks.has_value() &&
+            (packet.identifier ==
+                    (packet.context.direction == PacketDirection::ServerToClient ? definition->chunks->known_pack_offer
+                                                                                 : definition->chunks->known_pack_reply) ||
+                (packet.context.direction == PacketDirection::ServerToClient && packet.identifier == definition->chunks->registry_data))
+                                                                               : action_packet ||
+            (packet.context.direction == PacketDirection::ServerToClient && name &&
+                (*name == "login" || *name == "respawn" || *name == "map_chunk" || *name == "unload_chunk" || *name == "block_change" ||
+                    *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration"));
     if (!relevant) {
         return;
     }
     if (!states.contains(event.session_id) && states.size() == limits.sessions) {
-        const auto remove = std::min_element(states.begin(), states.end(), [](const auto& left, const auto& right) { return left.second.touched < right.second.touched; });
+        const auto remove =
+            std::min_element(states.begin(), states.end(), [](const auto& left, const auto& right) { return left.second.touched < right.second.touched; });
         {
             std::lock_guard lock(published_mutex);
             published.erase(remove->first);
@@ -914,8 +922,8 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     if (state.view.protocol && state.view.protocol != packet.context.protocol_version) {
         reset(state, "Protocol identity changed; waiting for fresh registry data", true);
     }
-    if (state.view.dimension.available && state.view.protocol_generation && event.protocol_generation
-        && state.view.protocol_generation != *event.protocol_generation) {
+    if (state.view.dimension.available && state.view.protocol_generation && event.protocol_generation &&
+        state.view.protocol_generation != *event.protocol_generation) {
         reset(state, "Protocol generation changed; waiting for fresh world data", false);
     }
     state.view.protocol = packet.context.protocol_version;
@@ -1003,8 +1011,8 @@ void WorldTracker::record(const PlayPacketEvent& event) {
                 for (const auto& update : *decoded) {
                     const Coordinate coordinate{chunk_coordinate(update.x), chunk_coordinate(update.z)};
                     const auto found = state.chunks.find(coordinate);
-                    if (found == state.chunks.end() || found->second->status != WorldChunkStatus::Decoded || update.y < found->second->min_y
-                        || update.y >= found->second->min_y + found->second->height) {
+                    if (found == state.chunks.end() || found->second->status != WorldChunkStatus::Decoded || update.y < found->second->min_y ||
+                        update.y >= found->second->min_y + found->second->height) {
                         ++state.view.ignored_updates;
                         continue;
                     }

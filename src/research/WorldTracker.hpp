@@ -1,20 +1,20 @@
 #pragma once
 
 #include "events/PlayPacketEvent.hpp"
-#include "research/WorldChunks.hpp"
-#include "protocol/ChunkPacketDecoder.hpp"
 #include "protocol/BlockState.hpp"
+#include "protocol/ChunkPacketDecoder.hpp"
+#include "research/WorldChunks.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <array>
-#include <nlohmann/json.hpp>
-#include <stop_token>
-
 #include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <stop_token>
 
 namespace m1tmc {
 

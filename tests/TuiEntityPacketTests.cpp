@@ -1,21 +1,22 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/TuiEntities.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "ui/TuiRepeater.hpp"
-#include "ui/TerminalUi.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "ui/TerminalUi.hpp"
+#include "ui/TuiEntities.hpp"
+#include "ui/TuiRepeater.hpp"
+
+#include <boost/asio/steady_timer.hpp>
 
 #include <algorithm>
-#include <boost/asio/steady_timer.hpp>
 #include <fcntl.h>
 #include <iostream>
 #include <stdexcept>
 #include <termios.h>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -23,6 +24,8 @@ using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
 
+using boost::asio::io_context;
+using boost::asio::steady_timer;
 using m1tmc::DraftCommand;
 using m1tmc::DraftWorkspaceAccess;
 using m1tmc::DraftWorkspaceSnapshot;
@@ -44,17 +47,12 @@ using m1tmc::TerminalUi;
 using m1tmc::TuiEntities;
 using m1tmc::TuiRepeater;
 using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
-using boost::asio::io_context;
-using boost::asio::steady_timer;
-using std::ranges::all_of;
-using std::ranges::any_of;
-using std::ranges::find;
 using std::byte;
-using std::expected;
 using std::cout;
+using std::expected;
+using std::int32_t;
 using std::move;
 using std::nullopt;
-using std::int32_t;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -62,6 +60,9 @@ using std::string_view;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::ranges::all_of;
+using std::ranges::any_of;
+using std::ranges::find;
 
 bool contains(const vector<string>& screen, string_view text) {
     return any_of(screen, [&](const auto& line) { return line.contains(text); });
@@ -201,7 +202,8 @@ void test_packet_and_byte_views() {
     browser.key('\r');
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
 
-    require(contains(screen, "Entities | original packet") && contains(screen, "entityId: 42"), "Opening a timeline event must use the ordinary decoded packet inspection.");
+    require(contains(screen, "Entities | original packet") && contains(screen, "entityId: 42"),
+        "Opening a timeline event must use the ordinary decoded packet inspection.");
     require(contains(screen, "Hex: 2a0064ff38012c") && contains(screen, "Name at event: Alice"),
         "Packet details must retain exact original bytes and identity at observation time.");
     require(fixture.packet_reads == 1 && fixture.last_session == 1, "Raw lookup must target the selected session and sequence once.");
@@ -209,7 +211,8 @@ void test_packet_and_byte_views() {
     browser.key('u');
     screen = render_test_page(browser.render(40, 180), 180, 40);
 
-    require(contains(screen, "Bytes | Read-only snapshot |") && contains(screen, "entity event 900 original"), "Byte inspection must label the entity event and original payload.");
+    require(contains(screen, "Bytes | Read-only snapshot |") && contains(screen, "entity event 900 original"),
+        "Byte inspection must label the entity event and original payload.");
 
     browser.escape("\x1b[C");
     browser.key('t');
@@ -218,7 +221,8 @@ void test_packet_and_byte_views() {
 
     browser.key('u');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Entities | original packet"), "Leaving bytes must return to the pinned packet details.");
+    require(
+        contains(render_test_page(browser.render(40, 180), 180, 40), "Entities | original packet"), "Leaving bytes must return to the pinned packet details.");
 
     browser.key('b');
 
@@ -227,7 +231,8 @@ void test_packet_and_byte_views() {
 
     browser.key('u');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes | Read-only snapshot |"), "A timeline event must also open directly in the byte inspector.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes | Read-only snapshot |"),
+        "A timeline event must also open directly in the byte inspector.");
     require(fixture.send_commands == 0, "Inspecting an event must never send traffic.");
 }
 
@@ -247,13 +252,15 @@ void test_eviction_and_owned_snapshots() {
 
     packet->packet.payload.front() = byte{1};
 
-    require(browser.packet_for_draft()->packet.payload.front() == byte{42}, "Draft requests must return owning copies without changing the inspection snapshot.");
+    require(
+        browser.packet_for_draft()->packet.payload.front() == byte{42}, "Draft requests must return owning copies without changing the inspection snapshot.");
     require(fixture.packet_reads == 1, "Pinned raw bytes must not be re-read on every render or draft request.");
 
     browser.key('b');
     browser.key('\r');
 
-    require(contains(render_test_page(browser.render(40, 180), 180, 40), "no longer retained"), "A fresh lookup after eviction must explain that only entity metadata remains.");
+    require(contains(render_test_page(browser.render(40, 180), 180, 40), "no longer retained"),
+        "A fresh lookup after eviction must explain that only entity metadata remains.");
     require(!browser.packet_for_draft(), "Evicted bytes must never be reconstructed from the entity detail text.");
     require(browser.selected_event() && browser.selected_event()->name == "Alice", "Raw eviction must preserve the timeline event and its observed identity.");
 }
@@ -326,7 +333,8 @@ void test_partial_and_unknown_packets() {
         browser.key('\r');
         const auto packet = browser.packet_for_draft();
 
-        require(packet && packet->packet.payload == vector<byte>{byte{42}}, "Incomplete schemas and opaque packets must preserve only the actual captured bytes.");
+        require(
+            packet && packet->packet.payload == vector<byte>{byte{42}}, "Incomplete schemas and opaque packets must preserve only the actual captured bytes.");
         require(contains(render_test_page(browser.render(40, 180), 180, 40), "Hex: 2a"), "Unknown or partial event packets must still offer raw inspection.");
     }
 }
@@ -341,14 +349,18 @@ void test_draft_and_session_boundaries() {
     repeater.create(*packet);
     const auto drafts = fixture.drafts.snapshot();
 
-    require(repeater.visible && drafts.size() == 1 && drafts.front().source_sequence == 900, "Creating a draft must open the existing repeater and preserve the event source.");
-    require(drafts.front().packet.payload == packet->packet.payload && fixture.send_commands == 0, "Draft creation must preserve original bytes without sending.");
+    require(repeater.visible && drafts.size() == 1 && drafts.front().source_sequence == 900,
+        "Creating a draft must open the existing repeater and preserve the event source.");
+    require(
+        drafts.front().packet.payload == packet->packet.payload && fixture.send_commands == 0, "Draft creation must preserve original bytes without sending.");
 
     browser.key('u');
     browser.refresh(2);
 
-    require(!browser.selected_event() && browser.selected_entity()->name == "Bob", "Changing sessions must clear event selection and pinned raw data even while paused.");
-    require(!contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes | Read-only snapshot |"), "Session changes must close the old entity byte view.");
+    require(!browser.selected_event() && browser.selected_entity()->name == "Bob",
+        "Changing sessions must clear event selection and pinned raw data even while paused.");
+    require(
+        !contains(render_test_page(browser.render(40, 180), 180, 40), "Bytes | Read-only snapshot |"), "Session changes must close the old entity byte view.");
 
     browser.key('\r');
 
@@ -361,7 +373,8 @@ void test_draft_and_session_boundaries() {
     fixture.active = false;
     repeater.create(*packet);
 
-    require(fixture.drafts.snapshot().size() == 1 && repeater.message == "Session is no longer active.", "Backend session checks must reject a draft if closure wins the UI race.");
+    require(fixture.drafts.snapshot().size() == 1 && repeater.message == "Session is no longer active.",
+        "Backend session checks must reject a draft if closure wins the UI race.");
 }
 
 void test_rendering_and_feedback() {
@@ -396,8 +409,8 @@ void test_rendering_and_feedback() {
 void run_terminal_fixture(bool disconnect) {
     Fixture fixture;
     io_context context;
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true},
-        {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
+    vector<SessionSnapshot> sessions{
+        {1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
     termios original{};

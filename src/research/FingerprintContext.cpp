@@ -1,4 +1,5 @@
 #include "research/FingerprintContext.hpp"
+
 #include "codec/PacketReader.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
@@ -68,8 +69,7 @@ optional<vector<size_t>> utf16_offsets(string_view text) {
             }
             codepoint = (codepoint << 6) | (next & 63);
         }
-        const bool overlong = (*extra == 1 && codepoint < 128) || (*extra == 2 && codepoint < 2048) ||
-            (*extra == 3 && codepoint < 65536);
+        const bool overlong = (*extra == 1 && codepoint < 128) || (*extra == 2 && codepoint < 2048) || (*extra == 3 && codepoint < 65536);
         const bool surrogate = codepoint >= 0xd800 && codepoint <= 0xdfff;
         if (overlong || surrogate || codepoint > 0x10ffff) {
             return nullopt;
@@ -239,7 +239,8 @@ optional<CompletionContext> match_completion(const FingerprintRequest& request, 
         return nullopt;
     }
     const auto decoded = decode_completion_request(request.sample, request.source.context);
-    if (!decoded || !decoded->transaction || !commands.transaction_id || commands.status != CommandEvidenceStatus::Complete || decoded->transaction != commands.transaction_id) {
+    if (!decoded || !decoded->transaction || !commands.transaction_id || commands.status != CommandEvidenceStatus::Complete ||
+        decoded->transaction != commands.transaction_id) {
         return nullopt;
     }
     if (commands.start < 0 || commands.length < 0) {
@@ -286,9 +287,7 @@ optional<string> completed_root(const CompletionContext& context, string_view su
     const auto prefix = context.input.substr(context.root_start, context.start - context.root_start);
     const auto suffix = context.input.substr(context.end, context.root_end - context.end);
     string result = prefix + string(suggestion) + suffix;
-    const bool invalid_character = std::ranges::any_of(result, [](unsigned char value) {
-        return is_command_space(value) || value == '/';
-    });
+    const bool invalid_character = std::ranges::any_of(result, [](unsigned char value) { return is_command_space(value) || value == '/'; });
     if (result.empty() || result.size() > MAXIMUM_COMPLETION_CHARACTERS || invalid_character) {
         return nullopt;
     }
@@ -297,18 +296,31 @@ optional<string> completed_root(const CompletionContext& context, string_view su
 
 string_view completion_target_name(CompletionTarget target) {
     switch (target) {
-        case CompletionTarget::Root: return "root";
-        case CompletionTarget::Argument: return "argument";
-        default: return "unknown";
+        case CompletionTarget::Root:
+            return "root";
+        case CompletionTarget::Argument:
+            return "argument";
+        default:
+            return "unknown";
     }
 }
 
-expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const MinecraftPacket& packet, const PacketContext& context, FingerprintSignal signal, size_t maximum) {
+expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(
+    const MinecraftPacket& packet, const PacketContext& context, FingerprintSignal signal, size_t maximum) {
     if ((signal != FingerprintSignal::SystemMessage && signal != FingerprintSignal::MenuTitle) || !supports_play_context(context)) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
     const bool legacy_chat = signal == FingerprintSignal::SystemMessage && is_play_packet(packet.identifier, "chat", context);
-    const string_view name = signal == FingerprintSignal::MenuTitle ? "open_window" : legacy_chat ? "chat" : "system_chat";
+    const bool menu_title = signal == FingerprintSignal::MenuTitle;
+    string_view name = "system_chat";
+    string_view field = "content";
+    if (menu_title) {
+        name = "open_window";
+        field = "windowTitle";
+    } else if (legacy_chat) {
+        name = "chat";
+        field = "message";
+    }
     if (context.direction != PacketDirection::ServerToClient || !is_play_packet(packet.identifier, name, context)) {
         return unexpected(StructuredDecodeStatus::Unknown);
     }
@@ -322,7 +334,6 @@ expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const Minecr
             return unexpected(StructuredDecodeStatus::Unknown);
         }
     }
-    const string_view field = signal == FingerprintSignal::MenuTitle ? "windowTitle" : legacy_chat ? "message" : "content";
     const auto document = read_packet_document(packet, context, field);
     if (!document) {
         return unexpected(StructuredDecodeStatus::Malformed);
@@ -336,8 +347,8 @@ expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const Minecr
         }
     }
     string result;
-    const bool extracted = document->format == PacketDocumentFormat::Nbt
-        ? component_text(component, result, maximum) : json_component_text(component, result, maximum);
+    const bool extracted =
+        document->format == PacketDocumentFormat::Nbt ? component_text(component, result, maximum) : json_component_text(component, result, maximum);
     if (component.is_discarded() || !extracted || result.empty()) {
         return unexpected(StructuredDecodeStatus::Partial);
     }

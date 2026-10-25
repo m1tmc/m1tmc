@@ -1,4 +1,5 @@
 #include "control/PacketMutationArchive.hpp"
+
 #include "control/ExperimentScript.hpp"
 #include "control/PacketHex.hpp"
 
@@ -13,7 +14,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::filesystem::path;
 using std::int32_t;
 using std::int64_t;
 using std::move;
@@ -24,6 +24,7 @@ using std::string_view;
 using std::to_string;
 using std::uint64_t;
 using std::unexpected;
+using std::filesystem::path;
 
 namespace {
 
@@ -55,15 +56,9 @@ string text_value(const json& value, size_t maximum) {
 }
 
 json source_json(const PacketMutationSource& source) {
-    return {
-        {"draft_id", source.draft_id},
-        {"source_sequence", source.source_sequence},
-        {"protocol", source.context.protocol_version},
-        {"state", "play"},
-        {"direction", source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"},
-        {"packet_id", source.packet.identifier},
-        {"payload_hex", encode_packet_hex(source.packet.payload)}
-    };
+    return {{"draft_id", source.draft_id}, {"source_sequence", source.source_sequence}, {"protocol", source.context.protocol_version}, {"state", "play"},
+        {"direction", source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"}, {"packet_id", source.packet.identifier},
+        {"payload_hex", encode_packet_hex(source.packet.payload)}};
 }
 
 json recipe_json(const PacketMutationRecipe& recipe) {
@@ -73,14 +68,8 @@ json recipe_json(const PacketMutationRecipe& recipe) {
     } else if (recipe.mode == PacketMutationMode::FieldBoundaries) {
         mode = "boundaries";
     }
-    return {
-        {"mode", mode},
-        {"field", recipe.field},
-        {"values", recipe.values},
-        {"count", recipe.count},
-        {"seed", recipe.seed},
-        {"offset", recipe.offset ? json(*recipe.offset) : json(nullptr)}
-    };
+    return {{"mode", mode}, {"field", recipe.field}, {"values", recipe.values}, {"count", recipe.count}, {"seed", recipe.seed},
+        {"offset", recipe.offset ? json(*recipe.offset) : json(nullptr)}};
 }
 
 json case_json(const PacketMutationCase& item, const string& batch_id) {
@@ -88,14 +77,8 @@ json case_json(const PacketMutationCase& item, const string& batch_id) {
     if (item.packet) {
         payload = encode_packet_hex(item.packet->payload);
     }
-    return {
-        {"index", item.index},
-        {"case_id", batch_id + ":" + to_string(item.index)},
-        {"change", item.change},
-        {"status", packet_mutation_status_name(item.status)},
-        {"reason", item.reason},
-        {"payload_hex", move(payload)}
-    };
+    return {{"index", item.index}, {"case_id", batch_id + ":" + to_string(item.index)}, {"change", item.change},
+        {"status", packet_mutation_status_name(item.status)}, {"reason", item.reason}, {"payload_hex", move(payload)}};
 }
 
 json batch_json(const PacketMutationBatch& batch) {
@@ -103,14 +86,8 @@ json batch_json(const PacketMutationBatch& batch) {
     for (const auto& item : batch.cases) {
         cases.push_back(case_json(item, batch.id));
     }
-    return {
-        {"schema_version", 1},
-        {"generator", PACKET_MUTATION_GENERATOR},
-        {"batch_id", batch.id},
-        {"source", source_json(batch.source)},
-        {"recipe", recipe_json(batch.recipe)},
-        {"cases", move(cases)}
-    };
+    return {{"schema_version", 1}, {"generator", PACKET_MUTATION_GENERATOR}, {"batch_id", batch.id}, {"source", source_json(batch.source)},
+        {"recipe", recipe_json(batch.recipe)}, {"cases", move(cases)}};
 }
 
 PacketMutationSource read_source(const json& saved) {
@@ -203,8 +180,8 @@ expected<PacketMutationBatch, string> parse_packet_mutations(string_view text) {
             return true;
         };
         json document = json::parse(text, within_parse_limits);
-        check(document.is_object() && unsigned_number(document.at("schema_version"), 1) == 1
-            && document.at("generator") == PACKET_MUTATION_GENERATOR, "Unsupported mutation archive or generator version.");
+        check(document.is_object() && unsigned_number(document.at("schema_version"), 1) == 1 && document.at("generator") == PACKET_MUTATION_GENERATOR,
+            "Unsupported mutation archive or generator version.");
         const auto source = read_source(document.at("source"));
         const auto recipe = read_recipe(document.at("recipe"));
         const auto generated = generate_packet_mutations(source, recipe);

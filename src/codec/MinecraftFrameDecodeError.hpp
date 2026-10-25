@@ -2,11 +2,6 @@
 
 namespace m1tmc {
 
-enum class MinecraftFrameDecodeError {
-    InvalidPacketLength,
-    PacketTooLarge,
-    MalformedVarInt,
-    BufferLimitReached
-};
+enum class MinecraftFrameDecodeError { InvalidPacketLength, PacketTooLarge, MalformedVarInt, BufferLimitReached };
 
 }

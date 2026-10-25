@@ -1,4 +1,5 @@
 #include "ui/TuiPacketCatalog.hpp"
+
 #include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
@@ -29,17 +30,25 @@ string phase_name(optional<ProtocolState> phase) {
         return "All";
     }
     switch (*phase) {
-        case ProtocolState::Handshake: return "Handshake";
-        case ProtocolState::Status: return "Status";
-        case ProtocolState::Login: return "Login";
-        case ProtocolState::Configuration: return "Configuration";
-        case ProtocolState::Play: return "Play";
+        case ProtocolState::Handshake:
+            return "Handshake";
+        case ProtocolState::Status:
+            return "Status";
+        case ProtocolState::Login:
+            return "Login";
+        case ProtocolState::Configuration:
+            return "Configuration";
+        case ProtocolState::Play:
+            return "Play";
     }
     return "Unknown";
 }
 
 string direction_name(optional<PacketDirection> direction) {
-    return !direction ? "Both" : *direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
+    if (!direction) {
+        return "Both";
+    }
+    return *direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
 }
 
 string entry_label(const PacketCatalogEntry& entry) {
@@ -78,8 +87,8 @@ void TuiPacketCatalog::filter_entries() {
     const auto needle = lowercase(query);
     for (size_t index = 0; index < entries.size(); ++index) {
         const auto& entry = entries[index];
-        if ((!phase || *phase == entry.context.state) && (!direction || *direction == entry.context.direction)
-            && lowercase(entry_label(entry)).contains(needle)) {
+        if ((!phase || *phase == entry.context.state) && (!direction || *direction == entry.context.direction) &&
+            lowercase(entry_label(entry)).contains(needle)) {
             matches.push_back(index);
         }
     }
@@ -122,13 +131,25 @@ void TuiPacketCatalog::follow_session() {
 }
 
 void TuiPacketCatalog::cycle_phase() {
-    phase = !phase ? optional<ProtocolState>{ProtocolState::Handshake} : *phase == ProtocolState::Play ? nullopt : optional<ProtocolState>{static_cast<ProtocolState>(static_cast<int>(*phase) + 1)};
+    if (!phase) {
+        phase = ProtocolState::Handshake;
+    } else if (*phase == ProtocolState::Play) {
+        phase.reset();
+    } else {
+        phase = static_cast<ProtocolState>(static_cast<int>(*phase) + 1);
+    }
     filter_entries();
     message.clear();
 }
 
 void TuiPacketCatalog::cycle_direction() {
-    direction = !direction ? optional<PacketDirection>{PacketDirection::ClientToServer} : *direction == PacketDirection::ClientToServer ? optional<PacketDirection>{PacketDirection::ServerToClient} : nullopt;
+    if (!direction) {
+        direction = PacketDirection::ClientToServer;
+    } else if (*direction == PacketDirection::ClientToServer) {
+        direction = PacketDirection::ServerToClient;
+    } else {
+        direction.reset();
+    }
     filter_entries();
     message.clear();
 }
@@ -161,7 +182,8 @@ const PacketCatalogEntry* TuiPacketCatalog::selected_packet() const {
 
 bool TuiPacketCatalog::can_create_draft() const {
     const auto entry = selected_packet();
-    return entry && session && session->state == ProtocolState::Play && entry->context.state == ProtocolState::Play && session->protocol == entry->context.protocol_version;
+    return entry && session && session->state == ProtocolState::Play && entry->context.state == ProtocolState::Play &&
+        session->protocol == entry->context.protocol_version;
 }
 
 const string& TuiPacketCatalog::search_text() const {
@@ -178,7 +200,8 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     page.title = "Packets | Catalog";
     page.status = connection_status;
     const auto definition = protocol ? get_protocol_definition(*protocol) : nullptr;
-    page.status.push_back("Reference: " + (protocol ? to_string(*protocol) : string("unknown")) + (definition ? " (" + string(definition->releases) + ')' : "") + (following_session ? " | Following connection" : " | Manual reference"));
+    page.status.push_back("Reference: " + (protocol ? to_string(*protocol) : string("unknown")) +
+        (definition ? " (" + string(definition->releases) + ')' : "") + (following_session ? " | Following connection" : " | Manual reference"));
     page.status.push_back("State: " + phase_name(phase) + " | Direction: " + direction_name(direction) + (query.empty() ? "" : " | Search: " + query));
     page.primary.title = "Known packet types | " + to_string(matches.size()) + "/" + to_string(entries.size());
     page.primary.wrap = false;
@@ -198,11 +221,13 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     bool template_available = false;
     if (entry) {
         detail.push_back(entry_label(*entry));
-        detail.push_back("Protocol " + to_string(entry->context.protocol_version) + " | Destination: " + (entry->context.direction == PacketDirection::ClientToServer ? "server" : "client"));
+        detail.push_back("Protocol " + to_string(entry->context.protocol_version) +
+            " | Destination: " + (entry->context.direction == PacketDirection::ClientToServer ? "server" : "client"));
         detail.push_back("n copies a retained example into Repeater; nothing is sent.");
         const auto packet = make_packet_template(*entry);
         template_available = packet.has_value();
-        detail.push_back(packet ? "t creates a " + to_string(packet->payload.size()) + "-byte editable template. Review its defaults before sending." : packet.error());
+        detail.push_back(
+            packet ? "t creates a " + to_string(packet->payload.size()) + "-byte editable template. Review its defaults before sending." : packet.error());
         detail.push_back("Templates require review: IDs, coordinates and other values are not supplied by the connection.");
         if (!can_create_draft()) {
             detail.push_back("Creating a draft requires a matching active Play connection.");
@@ -229,7 +254,8 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     page.secondary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {"Reference only | Drafts stay local; sending still requires confirmation"};
-    page.actions = {{"/ Search", '/'}, {"s State", 's'}, {"d Direction", 'd'}, {"p Protocol", 'p'}, {"P Follow connection", 'P'}, {"a Clear filters", 'a'}, {"n From retained", 'n', can_create_draft()}, {"t Create template", 't', can_create_draft() && template_available}};
+    page.actions = {{"/ Search", '/'}, {"s State", 's'}, {"d Direction", 'd'}, {"p Protocol", 'p'}, {"P Follow connection", 'P'}, {"a Clear filters", 'a'},
+        {"n From retained", 'n', can_create_draft()}, {"t Create template", 't', can_create_draft() && template_available}};
     page.primary_rows = min({max(size_t{1}, matches.size()), size_t{8}, max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }

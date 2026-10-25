@@ -1,9 +1,10 @@
 #include "control/FingerprintInspection.hpp"
-#include "research/CommandEvidence.hpp"
-#include "research/FingerprintContext.hpp"
+
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "research/CommandEvidence.hpp"
+#include "research/FingerprintContext.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -20,11 +21,11 @@ using std::hex;
 using std::min;
 using std::ostringstream;
 using std::setfill;
+using std::setw;
 using std::size_t;
 using std::string;
 using std::string_view;
 using std::to_integer;
-using std::setw;
 using std::vector;
 
 namespace {
@@ -48,7 +49,8 @@ string_view state_name(ProtocolState state) {
 }
 
 void describe_source(ostringstream& output, string_view label, const FingerprintSource& source) {
-    output << "  " << label << ": session=" << source.session << " state=" << state_name(source.context.state) << (source.context.direction == PacketDirection::ClientToServer ? " c2s protocol=" : " s2c protocol=") << source.context.protocol_version;
+    output << "  " << label << ": session=" << source.session << " state=" << state_name(source.context.state)
+           << (source.context.direction == PacketDirection::ClientToServer ? " c2s protocol=" : " s2c protocol=") << source.context.protocol_version;
     output << " id=0x" << hex << source.packet_id << dec << " timestamp_unix_us=" << source.timestamp_unix_us;
     if (source.play_sequence) {
         output << " play-sequence=" << *source.play_sequence;
@@ -234,16 +236,24 @@ string describe_fingerprint_report(const FingerprintReport& report) {
     ostringstream output;
     output << "Passive fingerprint findings; confidence describes inference strength, not verified installation.\n";
     if (!report.signature_catalog.empty()) {
-        output << "Signature catalog: " << report.signature_catalog << ". Exact matches only; repeats do not raise confidence. No plugin versions or vulnerabilities are inferred.\n";
+        output << "Signature catalog: " << report.signature_catalog
+               << ". Exact matches only; repeats do not raise confidence. No plugin versions or vulnerabilities are inferred.\n";
     }
-    output << report.findings.size() << " findings from " << report.analyzed_evidence << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
-    output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets << " skipped=" << report.stats.skipped_packets << " evicted=" << report.stats.evicted_evidence << " rejected signals=" << report.stats.rejected_signals << ".\n";
-    output << "Autocomplete requests=" << report.stats.requests_observed << " expired/evicted=" << report.stats.requests_evicted << " unmatched replies=" << report.stats.responses_unmatched << ".\n";
-    if (report.omitted_evidence || report.omitted_findings || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence || report.stats.rejected_signals) {
-        output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows and " << report.omitted_findings << " findings. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
+    output << report.findings.size() << " findings from " << report.analyzed_evidence
+           << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
+    output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets
+           << " skipped=" << report.stats.skipped_packets << " evicted=" << report.stats.evicted_evidence
+           << " rejected signals=" << report.stats.rejected_signals << ".\n";
+    output << "Autocomplete requests=" << report.stats.requests_observed << " expired/evicted=" << report.stats.requests_evicted
+           << " unmatched replies=" << report.stats.responses_unmatched << ".\n";
+    if (report.omitted_evidence || report.omitted_findings || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence ||
+        report.stats.rejected_signals) {
+        output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows and " << report.omitted_findings
+               << " findings. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
     }
     for (const auto& finding : report.findings) {
-        output << "session=" << finding.session << ' ' << fingerprint_finding_kind_name(finding.kind) << ' ' << finding.key << '=' << json(finding.value).dump();
+        output << "session=" << finding.session << ' ' << fingerprint_finding_kind_name(finding.kind) << ' ' << finding.key << '='
+               << json(finding.value).dump();
         if (finding.confidence) {
             output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
         }

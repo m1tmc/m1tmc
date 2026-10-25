@@ -8,14 +8,14 @@ using m1tmc::InterceptionSnapshot;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
 using m1tmc::test::proxy::C2S;
-using m1tmc::test::proxy::S2C;
 using m1tmc::test::proxy::COMPRESSION;
 using m1tmc::test::proxy::Fixture;
 using m1tmc::test::proxy::framed;
 using m1tmc::test::proxy::joined;
+using m1tmc::test::proxy::S2C;
 using std::byte;
-using std::chrono::milliseconds;
 using std::vector;
+using std::chrono::milliseconds;
 
 InterceptionCommand release(const InterceptionSnapshot& hold, InterceptionAction action, vector<byte> payload = {}) {
     InterceptionCommand command{action};
@@ -100,7 +100,8 @@ void check_server_edits_and_timeout() {
 
     fixture.expect_client(original);
 
-    require(fixture.server.interception_snapshot(1).last_decision->action == "timeout_forward", "The automatic timeout must retain the original-forward decision.");
+    require(
+        fixture.server.interception_snapshot(1).last_decision->action == "timeout_forward", "The automatic timeout must retain the original-forward decision.");
 
     fixture.server.interception_command(1, {InterceptionAction::Arm, S2C, 32767, 0, 30000});
     fixture.server_packet(original);

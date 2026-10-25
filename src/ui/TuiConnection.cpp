@@ -1,6 +1,7 @@
 #include "ui/TuiConnection.hpp"
-#include "ui/TuiLayout.hpp"
+
 #include "ui/TuiCaptureFiles.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
@@ -14,43 +15,43 @@
 
 namespace m1tmc {
 
+using ftxui::bold;
+using ftxui::borderRounded;
 using ftxui::Button;
 using ftxui::CatchEvent;
 using ftxui::Checkbox;
 using ftxui::Color;
+using ftxui::color;
 using ftxui::Component;
-using ftxui::Container::Horizontal;
-using ftxui::Container::Vertical;
-using ftxui::Dimension::Fixed;
+using ftxui::dim;
 using ftxui::Dropdown;
 using ftxui::Element;
 using ftxui::Elements;
 using ftxui::EntryState;
 using ftxui::Event;
+using ftxui::filler;
+using ftxui::flex;
+using ftxui::hbox;
 using ftxui::Input;
 using ftxui::InputOption;
 using ftxui::Maybe;
 using ftxui::Mouse;
+using ftxui::paragraph;
 using ftxui::Render;
 using ftxui::Renderer;
 using ftxui::Screen;
-using ftxui::bold;
-using ftxui::borderRounded;
-using ftxui::color;
-using ftxui::dim;
-using ftxui::flex;
-using ftxui::filler;
-using ftxui::hbox;
-using ftxui::paragraph;
 using ftxui::separator;
 using ftxui::size;
 using ftxui::text;
 using ftxui::vbox;
 using ftxui::yframe;
+using ftxui::Container::Horizontal;
+using ftxui::Container::Vertical;
+using ftxui::Dimension::Fixed;
 using std::array;
-using std::move;
 using std::make_shared;
 using std::min;
+using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -115,9 +116,7 @@ Component TuiConnection::input(string& contents, string placeholder) {
     auto component = Input(&contents, move(placeholder), style);
     auto state = make_shared<TuiTextInput>();
     input_states.push_back(state);
-    auto control = CatchEvent(component, [this, &contents, component, state](Event event) {
-        return input_event(component, contents, *state, event);
-    });
+    auto control = CatchEvent(component, [this, &contents, component, state](Event event) { return input_event(component, contents, *state, event); });
     inputs.push_back(control);
     return control;
 }
@@ -170,24 +169,16 @@ Component TuiConnection::navigation_button(string label, Page destination) {
     style.transform = [this, destination](const EntryState& state) {
         return tui_button_label(state, page == destination);
     };
-    return Button(move(label), [this, destination] {
-        select_page(destination);
-    }, style);
+    return Button(move(label), [this, destination] { select_page(destination); }, style);
 }
 
 void TuiConnection::build_navigation() {
     home_button = navigation_button("Home", Page::Home);
     navigation_settings_button = navigation_button("Settings", Page::Settings);
     workbench_button = navigation_button("Workbench", Page::Workbench);
-    auto disabled_workbench = Renderer([] {
-        return text(" Workbench ") | dim;
-    });
-    auto enabled_workbench = Maybe(workbench_button, [this] {
-        return workbench_available();
-    });
-    auto unavailable_workbench = Maybe(disabled_workbench, [this] {
-        return !workbench_available();
-    });
+    auto disabled_workbench = Renderer([] { return text(" Workbench ") | dim; });
+    auto enabled_workbench = Maybe(workbench_button, [this] { return workbench_available(); });
+    auto unavailable_workbench = Maybe(disabled_workbench, [this] { return !workbench_available(); });
     navigation = Horizontal({home_button, navigation_settings_button, enabled_workbench, unavailable_workbench});
 }
 
@@ -195,17 +186,16 @@ void TuiConnection::build_home() {
     start_button = Button("Start proxy", [this] { start(); }, tui_button_style());
     stop_button = Button("Stop proxy", [this] { stop(); }, tui_button_style());
     settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
-    capture_button = Button("Open capture", [this] {
-        captures->open(settings.capture_path);
-        select_page(Page::Capture);
-    }, tui_button_style());
+    capture_button = Button(
+        "Open capture",
+        [this] {
+            captures->open(settings.capture_path);
+            select_page(Page::Capture);
+        },
+        tui_button_style());
     quit_button = Button("Quit", [this] { quit = true; }, tui_button_style());
-    auto start_control = Maybe(start_button, [this] {
-        return current.state == ProxyConnectionState::Stopped;
-    });
-    auto stop_control = Maybe(stop_button, [this] {
-        return current.state != ProxyConnectionState::Stopped;
-    });
+    auto start_control = Maybe(start_button, [this] { return current.state == ProxyConnectionState::Stopped; });
+    auto stop_control = Maybe(stop_button, [this] { return current.state != ProxyConnectionState::Stopped; });
     home_controls = Horizontal({start_control, stop_control, settings_button, capture_button, quit_button});
 }
 
@@ -227,9 +217,7 @@ void TuiConnection::build_settings() {
     back_button = Button("Home", [this] { home(); }, tui_button_style());
 
     auto capture_fields = Vertical({capture_path_input, payload_input, direction_input});
-    auto agent_field = Maybe(agent_input, [this] {
-        return mode == AgentIntercept;
-    });
+    auto agent_field = Maybe(agent_input, [this] { return mode == AgentIntercept; });
     auto packet_field = Maybe(packets_input, &settings.capture_enabled);
     auto limit_field = Maybe(limit_input, &settings.capture_enabled);
     auto advanced_fields = Vertical({listen_input, agent_field, packet_field, limit_field});
@@ -242,16 +230,10 @@ void TuiConnection::build_components() {
     build_navigation();
     build_home();
     build_settings();
-    auto home_page = Maybe(home_controls, [this] {
-        return page == Page::Home;
-    });
-    auto settings_page = Maybe(settings_controls, [this] {
-        return page == Page::Settings;
-    });
+    auto home_page = Maybe(home_controls, [this] { return page == Page::Home; });
+    auto settings_page = Maybe(settings_controls, [this] { return page == Page::Settings; });
     auto controls = Vertical({navigation, home_page, settings_page});
-    root = Renderer(controls, [this] {
-        return screen_view();
-    });
+    root = Renderer(controls, [this] { return screen_view(); });
 }
 
 Element TuiConnection::navigation_view() {

@@ -1,29 +1,30 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/TuiScripts.hpp"
+#include "control/ExperimentScript.hpp"
+#include "control/PacketInspection.hpp"
+#include "control/PacketInterception.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
-#include <filesystem>
-#include <fstream>
-#include "ui/TerminalUi.hpp"
 #include "ui/TerminalLog.hpp"
+#include "ui/TerminalUi.hpp"
 #include "ui/TuiByteInspector.hpp"
-#include "control/PacketInspection.hpp"
-#include "control/ExperimentScript.hpp"
-#include "control/PacketInterception.hpp"
-#include <algorithm>
+#include "ui/TuiScripts.hpp"
+
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 
+#include <algorithm>
 #include <csignal>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
@@ -35,17 +36,17 @@ using m1tmc::DraftAction;
 using m1tmc::DraftCommand;
 using m1tmc::DraftWorkspaceAccess;
 using m1tmc::DraftWorkspaceSnapshot;
-using m1tmc::PacketHistoryEntry;
 using m1tmc::PacketDirection;
 using m1tmc::PacketHistory;
+using m1tmc::PacketHistoryEntry;
 using m1tmc::PacketHistoryFilter;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
 using m1tmc::SessionSnapshot;
+using m1tmc::terminal_text;
 using m1tmc::TerminalUi;
 using m1tmc::TuiModel;
 using m1tmc::TuiPacketView;
-using m1tmc::terminal_text;
 using std::byte;
 using std::expected;
 using std::string;
@@ -137,8 +138,8 @@ void test_model() {
     concurrent.back().ready = true;
     concurrent.back().encrypted = true;
     model.refresh(concurrent, read);
-    require(!model.session && contains_line(model.connection_status(), "Choose a connection"),
-        "Several compatible connections must require an explicit choice.");
+    require(
+        !model.session && contains_line(model.connection_status(), "Choose a connection"), "Several compatible connections must require an explicit choice.");
     model.next_session();
     model.refresh(concurrent, read);
     require(model.session == 1, "Tab must select a connection without running an action.");
@@ -187,7 +188,8 @@ void test_analysis_filters_and_bookmarks() {
     filter.minimum_bytes = 2;
     filter.maximum_bytes = 2;
 
-    require(history.snapshot(filter).entries.size() == 1 && history.snapshot(filter).entries.front().sequence == 2, "All filters must combine with inclusive byte bounds.");
+    require(history.snapshot(filter).entries.size() == 1 && history.snapshot(filter).entries.front().sequence == 2,
+        "All filters must combine with inclusive byte bounds.");
 
     filter.direction = PacketDirection::ServerToClient;
 
@@ -222,7 +224,8 @@ void test_analysis_filters_and_bookmarks() {
 
     require(model.history.entries.front().sequence == 1, "Clearing filters must restore matching bookmarks.");
     require(model.set_size_filter("2:2"), "Inclusive exact-size filters should work.");
-    require(!model.set_size_filter("3:2") && model.filter.minimum_bytes == 2 && model.filter.maximum_bytes == 2, "Invalid ranges must not partially change the filter.");
+    require(!model.set_size_filter("3:2") && model.filter.minimum_bytes == 2 && model.filter.maximum_bytes == 2,
+        "Invalid ranges must not partially change the filter.");
     require(!model.set_size_filter("0:65537") && !model.set_size_filter("-1:2"), "Unsupported bounds must be rejected.");
     require(!model.set_name_filter(string(65, 'x')) && !model.set_name_filter("bad\x1b"), "Search must reject oversized or control-bearing input.");
 
@@ -278,14 +281,15 @@ void test_packet_status_and_pane_layout() {
     };
     model.refresh({}, empty);
 
-    require(contains_line(model.render(80, 24).secondary.lines, "No connection selected."), "The empty packet view must distinguish a missing connection from filters.");
+    require(contains_line(model.render(80, 24).secondary.lines, "No connection selected."),
+        "The empty packet view must distinguish a missing connection from filters.");
 
     SessionSnapshot session{1, ProtocolState::Login, {}, false, false};
     model.refresh({session}, empty);
     auto page = model.render(79, 24);
 
     require(contains_line(model.status_lines(), "Encryption: not enabled") && contains_line(page.status, "Sending: unavailable") &&
-                contains_line(page.secondary.lines, "Waiting for Play packets."),
+            contains_line(page.secondary.lines, "Waiting for Play packets."),
         "Login status must not imply encrypted or send-ready traffic.");
 
     session.state = ProtocolState::Play;
@@ -348,9 +352,11 @@ void test_packet_type_views() {
     model.refresh(sessions, read);
     const auto hidden = model.render(80, 24);
 
-    require(contains_line(hidden.primary.lines, "c2s 0x34 held_item_slot") && hidden.primary.selected.has_value(), "Hidden must list type rules using protocol names.");
+    require(contains_line(hidden.primary.lines, "c2s 0x34 held_item_slot") && hidden.primary.selected.has_value(),
+        "Hidden must list type rules using protocol names.");
     require(model.history.entries.empty() && !model.packet_list_visible(), "Hidden must not retain or display a second packet stream.");
-    require(contains_line(model.status_lines(), "History counters: open Live"), "Type lists must not report their empty packet snapshot as empty retained history.");
+    require(contains_line(model.status_lines(), "History counters: open Live"),
+        "Type lists must not report their empty packet snapshot as empty retained history.");
 
     model.toggle_pause();
 
@@ -487,7 +493,7 @@ void test_log_view() {
     const auto empty = render_test_page(empty_view.render(24, log), 80, 24);
 
     require(std::ranges::any_of(empty, [](const auto& line) { return line.contains("No application output retained yet."); }) &&
-                std::ranges::any_of(empty, [](const auto& line) { return line.contains("Proxy output (all connections)"); }),
+            std::ranges::any_of(empty, [](const auto& line) { return line.contains("Proxy output (all connections)"); }),
         "Empty logs must explain their state and application-wide scope.");
 
     for (int index = 0; index < 300; ++index) {
@@ -574,7 +580,8 @@ void test_repeater() {
     DraftFixture fixture;
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
-    m1tmc::PacketHistoryEntry entry{7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    m1tmc::PacketHistoryEntry entry{
+        7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
     repeater.create(entry);
 
     require(repeater.visible && fixture.store.find(1).has_value(), "A pinned packet must create a draft without consulting live history.");
@@ -621,7 +628,8 @@ void test_repeater() {
         rendered += line + '\n';
     }
 
-    require(rendered.find("written to socket") != string::npos && rendered.find("Original:") != string::npos, "Repeater must show comparison and correlated delivery status.");
+    require(rendered.find("written to socket") != string::npos && rendered.find("Original:") != string::npos,
+        "Repeater must show comparison and correlated delivery status.");
 
     repeater.key('r');
 
@@ -653,7 +661,8 @@ void test_repeater() {
 
     require(!fixture.store.find(1) && fixture.sent == 1, "Deleting a draft must not send.");
     require(m1tmc::parse_draft_hex("-")->empty(), "Empty payload syntax should work.");
-    require(!m1tmc::parse_draft_hex("0") && !m1tmc::parse_draft_hex("zz") && !m1tmc::parse_draft_hex(string(131074, '0')), "Invalid and oversized hex must be rejected.");
+    require(!m1tmc::parse_draft_hex("0") && !m1tmc::parse_draft_hex("zz") && !m1tmc::parse_draft_hex(string(131074, '0')),
+        "Invalid and oversized hex must be rejected.");
 
     std::deque<m1tmc::DraftSendStatus> statuses;
     for (std::uint64_t seq = 1; seq <= 65; ++seq) {
@@ -686,14 +695,17 @@ void test_rejected_unchanged_edits() {
 
     m1tmc::TuiRepeater repeater(access);
     repeater.refresh(1);
-    const PacketHistoryEntry original{7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    const PacketHistoryEntry original{
+        7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
     repeater.create(original);
     repeater.key('J');
     repeater.key(19);
 
     require(repeater.input_active(), "A rejected unchanged document must keep its editor open.");
-    require(contains_line(render_test_page(repeater.render(24, 120), 120, 24), "Fixture rejected the edit."), "A document rejection must display the backend error.");
-    require(fixture.store.find(1)->packet.payload == original.packet.payload && fixture.sent == 0, "Rejected documents must preserve the draft and send nothing.");
+    require(contains_line(render_test_page(repeater.render(24, 120), 120, 24), "Fixture rejected the edit."),
+        "A document rejection must display the backend error.");
+    require(
+        fixture.store.find(1)->packet.payload == original.packet.payload && fixture.sent == 0, "Rejected documents must preserve the draft and send nothing.");
 
     repeater.key(27);
 
@@ -708,7 +720,8 @@ void test_rejected_unchanged_edits() {
     require(inspector.input_active(), "A rejected unchanged byte edit must keep its editor open.");
     require(contains_line(render_test_page(inspector.render(24, 120), 120, 24), "Fixture rejected the edit."),
         "Byte editing must display a backend rejection instead of reporting a save.");
-    require(fixture.store.find(1)->packet.payload == original.packet.payload && fixture.sent == 0, "Rejected byte edits must preserve the draft and send nothing.");
+    require(
+        fixture.store.find(1)->packet.payload == original.packet.payload && fixture.sent == 0, "Rejected byte edits must preserve the draft and send nothing.");
 }
 
 void test_document_repeater() {
@@ -758,7 +771,8 @@ void test_document_repeater() {
     repeater.key(19);
 
     require(!repeater.input_active() &&
-                fixture.store.find(1)->packet.payload == vector<byte>{byte{8}, byte{0}, byte{7}, byte{'u'}, byte{'p'}, byte{'d'}, byte{'a'}, byte{'t'}, byte{'e'}, byte{'d'}},
+            fixture.store.find(1)->packet.payload ==
+                vector<byte>{byte{8}, byte{0}, byte{7}, byte{'u'}, byte{'p'}, byte{'d'}, byte{'a'}, byte{'t'}, byte{'e'}, byte{'d'}},
         "Multiline documents must validate and apply locally.");
     require(fixture.sent == 0, "A document apply must never invoke the send action.");
 
@@ -767,12 +781,14 @@ void test_document_repeater() {
     replace("{\"type\":\"byte\",\"value\":128}");
     repeater.key(19);
 
-    require(repeater.input_active() && fixture.store.find(1)->packet.payload == saved, "Invalid document edits must keep the editor open and preserve the draft.");
+    require(
+        repeater.input_active() && fixture.store.find(1)->packet.payload == saved, "Invalid document edits must keep the editor open and preserve the draft.");
 
     repeater.key(18);
     repeater.key(19);
 
-    require(!repeater.input_active() && fixture.store.find(1)->packet.payload == saved, "Restoring the original editor value must recover from an invalid edit.");
+    require(
+        !repeater.input_active() && fixture.store.find(1)->packet.payload == saved, "Restoring the original editor value must recover from an invalid edit.");
 
     open();
     replace("{\"type\":\"string\",\"value\":\"cancelled\"}");
@@ -844,13 +860,16 @@ void test_document_selection() {
 
     require(result && std::equal(bytes.begin(), bytes.begin() + 4, result->begin()), "Editing one selected document must preserve the other document.");
 
-    const auto footer = m1tmc::read_packet_document({id, *result}, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, "footer");
+    const auto footer =
+        m1tmc::read_packet_document({id, *result}, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, "footer");
 
     require(footer && footer->text.contains("new footer"), "The selected footer must be the value that changes.");
 
-    editor.open({2, 8, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, {byte{0}, byte{5}}});
+    editor.open(
+        {2, 8, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{5}}}, {byte{0}, byte{5}}});
 
-    require(editor.editing && editor.apply() == vector<byte>{byte{0}, byte{5}}, "Packets without NBT or text values must open their decoded fields as editable packet JSON.");
+    require(editor.editing && editor.apply() == vector<byte>{byte{0}, byte{5}},
+        "Packets without NBT or text values must open their decoded fields as editable packet JSON.");
 
     screen.clear();
     for (const auto& line : render_test_page(editor.render(24, 120), 120, 24)) {
@@ -878,7 +897,8 @@ void test_packet_json_repeater() {
         screen += line;
     }
 
-    require(repeater.input_active() && screen.contains("Packet JSON") && screen.contains("\"x\": 915") && screen.contains("\"y\": 114") && screen.contains("\"z\": 419"),
+    require(repeater.input_active() && screen.contains("Packet JSON") && screen.contains("\"x\": 915") && screen.contains("\"y\": 114") &&
+            screen.contains("\"z\": 419"),
         "Shift+J must display the reported block_dig packet as a full JSON document.");
 
     const auto replace = [&](string_view value) {
@@ -895,11 +915,13 @@ void test_packet_json_repeater() {
     repeater.key(19);
     const auto saved = fixture.store.find(1);
 
-    require(saved && !repeater.input_active() && saved->packet.payload != bytes && fixture.sent == 0, "Ctrl+S must apply all packet JSON edits to the draft without sending.");
+    require(saved && !repeater.input_active() && saved->packet.payload != bytes && fixture.sent == 0,
+        "Ctrl+S must apply all packet JSON edits to the draft without sending.");
 
     const auto inspected = m1tmc::describe_packet_structure(m1tmc::decode_packet_structure(saved->packet, saved->context), saved->packet.payload.size());
 
-    require(inspected.contains("location.x: 916") && inspected.contains("location.y: 115") && inspected.contains("location.z: 420") && inspected.contains("sequence: 300"),
+    require(inspected.contains("location.x: 916") && inspected.contains("location.y: 115") && inspected.contains("location.z: 420") &&
+            inspected.contains("sequence: 300"),
         "A saved packet JSON draft must decode to every edited field.");
 
     repeater.key('J');
@@ -912,7 +934,8 @@ void test_packet_json_repeater() {
     repeater.key(18);
     repeater.key(19);
 
-    require(!repeater.input_active() && fixture.store.find(1)->packet.payload == saved->packet.payload, "Ctrl+R must restore the loaded packet JSON after an invalid edit.");
+    require(!repeater.input_active() && fixture.store.find(1)->packet.payload == saved->packet.payload,
+        "Ctrl+R must restore the loaded packet JSON after an invalid edit.");
 
     repeater.key('J');
     replace("{}");
@@ -950,8 +973,8 @@ void test_nested_document_repeater() {
     m1tmc::TuiRepeater repeater(fixture.access());
     repeater.refresh(1);
     constexpr auto id = m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES, "window_items");
-    const vector<byte>
-        bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'}, byte{'t'}, byte{2}, byte{0}};
+    const vector<byte> bytes{byte{1}, byte{0}, byte{1}, byte{1}, byte{1}, byte{1}, byte{1}, byte{5}, byte{8}, byte{0}, byte{4}, byte{'t'}, byte{'e'}, byte{'s'},
+        byte{'t'}, byte{2}, byte{0}};
     repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient}, {id, bytes}, false});
     repeater.key('J');
     string screen;
@@ -984,7 +1007,8 @@ void test_typed_repeater_edit() {
     auto type = [&](string_view expression) {
         repeater.key(27);
         repeater.key('E');
-        require(contains_line(render_test_page(repeater.render(24, 100), 100, 24), "slotId ="), "Typed editing must offer decoded fields without a manual path.");
+        require(
+            contains_line(render_test_page(repeater.render(24, 100), 100, 24), "slotId ="), "Typed editing must offer decoded fields without a manual path.");
         repeater.key('\r');
         repeater.key(21);
         for (const unsigned char character : expression) {
@@ -998,7 +1022,8 @@ void test_typed_repeater_edit() {
 
     type("9");
 
-    require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0, "Typed field editing must retain existing packet validation and roll back invalid values.");
+    require(fixture.store.find(1)->packet.payload[1] == byte{5} && fixture.sent == 0,
+        "Typed field editing must retain existing packet validation and roll back invalid values.");
 
     repeater.key(27);
     repeater.key('E');
@@ -1048,7 +1073,8 @@ void test_structured_inspection_view() {
     movement.original.payload[24] = byte{3};
     history.record(movement);
     TuiModel model;
-    model.refresh({{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
+    model.refresh(
+        {{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}}, [&history](auto, const auto& filter) { return history.snapshot(filter); });
     string visible;
     for (int page = 0; page < 12; ++page) {
         for (const auto& line : render_test_page(model.render(120, 30), 120, 30)) {
@@ -1115,7 +1141,8 @@ void test_byte_inspector() {
 
     require(contains_line(interpret_packet_bytes(bytes), "ASCII (. = non-printable): ..A."), "ASCII previews must not emit control characters.");
 
-    m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {99, vector<byte>(65536, byte{0})}, false};
+    m1tmc::PacketHistoryEntry entry{
+        9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {99, vector<byte>(65536, byte{0})}, false};
     entry.packet.payload.back() = byte{0x41};
     m1tmc::TuiByteInspector inspector;
 
@@ -1212,9 +1239,11 @@ void test_semantic_byte_inspector() {
     inspector.key('j');
     screen = render_test_page(inspector.render(24, 80), 80, 24);
 
-    require(inspector.offset == 4 && inspector.length == 4 && contains_line(screen, "location.z = 419") && contains_line(screen, "@4=3f") && contains_line(screen, "@7=f0"),
+    require(inspector.offset == 4 && inspector.length == 4 && contains_line(screen, "location.z = 419") && contains_line(screen, "@4=3f") &&
+            contains_line(screen, "@7=f0"),
         "Z must highlight both shared boundaries, including bytes shared with X and Y.");
-    require(contains_line(screen, "@4=11[000000]") && contains_line(screen, "@7=[0011]0000"), "The visual bit groups must show Z's actual six-bit and four-bit ownership.");
+    require(contains_line(screen, "@4=11[000000]") && contains_line(screen, "@7=[0011]0000"),
+        "The visual bit groups must show Z's actual six-bit and four-bit ownership.");
 
     inspector.key('j');
     screen = render_test_page(inspector.render(24, 80), 80, 24);
@@ -1245,13 +1274,14 @@ void test_semantic_byte_inspector() {
     }
     screen = render_test_page(inspector.render(24, 80), 80, 24);
 
-    require(!inspector.field_mode && inspector.offset == 4 && contains_line(screen, "Fields overlapping selection: 2") && contains_line(screen, "location.x = 915") &&
-                contains_line(screen, "location.z = 419"),
+    require(!inspector.field_mode && inspector.offset == 4 && contains_line(screen, "Fields overlapping selection: 2") &&
+            contains_line(screen, "location.x = 915") && contains_line(screen, "location.z = 419"),
         "Selecting a shared byte must show both X and Z.");
 
     inspector.key('n');
 
-    require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Field: location.z"), "Overlap navigation must expose another field without moving the bytes.");
+    require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Field: location.z"),
+        "Overlap navigation must expose another field without moving the bytes.");
 
     inspector.key('p');
     inspector.key('f');
@@ -1265,7 +1295,8 @@ void test_semantic_byte_inspector() {
 
     inspector.key('i');
 
-    require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Field: location.x"), "Leaving candidate interpretations must restore the semantic field panel.");
+    require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Field: location.x"),
+        "Leaving candidate interpretations must restore the semantic field panel.");
 
     inspector.key('+');
 
@@ -1276,14 +1307,15 @@ void test_semantic_byte_inspector() {
     inspector.key('f');
 
     require(!inspector.field_mode && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "No mapped field") &&
-                contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Layout: unknown"),
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Layout: unknown"),
         "Unknown packets must retain raw byte inspection without fabricated semantic fields.");
 
     inspector.open(1, {11, entry.context, {id, {byte{0}, byte{1}}}, false}, "malformed");
     inspector.key('$');
     screen = render_test_page(inspector.render(24, 80), 80, 24);
 
-    require(contains_line(screen, "Layout: malformed") && contains_line(screen, "No mapped field"), "Undecoded suffix bytes must not inherit fields from a malformed prefix.");
+    require(contains_line(screen, "Layout: malformed") && contains_line(screen, "No mapped field"),
+        "Undecoded suffix bytes must not inherit fields from a malformed prefix.");
 
     inspector.close();
 
@@ -1292,7 +1324,8 @@ void test_semantic_byte_inspector() {
 
 void test_draft_byte_inspector() {
     DraftFixture fixture;
-    const m1tmc::PacketHistoryEntry entry{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    const m1tmc::PacketHistoryEntry entry{
+        9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
     const auto id = fixture.store.create(entry);
 
     require(id.has_value(), "A held-slot draft must be available for byte editing.");
@@ -1354,7 +1387,7 @@ void test_draft_byte_inspector() {
     inspector.key(19);
 
     require(inspector.input_active() && fixture.store.find(*id)->packet.payload.back() == byte{5} &&
-                contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Known packet payload failed validation"),
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Known packet payload failed validation"),
         "Rejected known-packet bytes must leave the edit open and preserve the draft.");
 
     inspector.key(27);
@@ -1415,7 +1448,8 @@ void test_packed_byte_edits() {
     inspector.key('\r');
     auto edited = fixture.store.find(*id)->packet.payload;
 
-    require(edited[1] == byte{0xff} && edited[2] == byte{0xff} && edited[3] == byte{0xff} && edited[4] == byte{0xc0} && edited[7] == byte{0x30} && edited[8] == byte{0x72},
+    require(edited[1] == byte{0xff} && edited[2] == byte{0xff} && edited[3] == byte{0xff} && edited[4] == byte{0xc0} && edited[7] == byte{0x30} &&
+            edited[8] == byte{0x72},
         "Packed X replacement must merge its mask and preserve both neighboring coordinates.");
     require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Value: -1"), "Packed field values must decode after byte edits.");
 
@@ -1434,7 +1468,7 @@ void test_packed_byte_edits() {
     inspector.key('\r');
 
     require(inspector.input_active() && fixture.store.find(*id)->packet.payload == edited &&
-                contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Packed fields keep their byte width"),
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Packed fields keep their byte width"),
         "Packed replacement must reject a different byte width.");
 
     inspector.key(27);
@@ -1452,7 +1486,7 @@ void test_packed_byte_edits() {
     inspector.key('j');
 
     require(inspector.offset == 2 && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Field: location.x") &&
-                contains_line(render_test_page(inspector.render(24, 80), 80, 24), "@2+4"),
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "@2+4"),
         "Variable-length prefix edits must remap all subsequent field offsets.");
 
     inspector.key('$');
@@ -1463,7 +1497,8 @@ void test_packed_byte_edits() {
     }
     inspector.key(19);
 
-    require(!inspector.input_active() && inspector.offset == 11 && inspector.length == 2 && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Value: 300"),
+    require(!inspector.input_active() && inspector.offset == 11 && inspector.length == 2 &&
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Value: 300"),
         "A trailing VarInt edit must grow without using stale ranges.");
 
     inspector.key('c');
@@ -1477,7 +1512,7 @@ void test_packed_byte_edits() {
     inspector.key('\r');
 
     require(inspector.input_active() && fixture.store.find(*id)->packet.payload.size() == 13 &&
-                contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Edit changes the field layout"),
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Edit changes the field layout"),
         "Malformed field encodings must be rejected before changing a draft.");
     require(entry.packet.payload == bytes && fixture.store.find(*id)->original_payload == bytes && fixture.sent == 0,
         "Packed and variable-length editing must preserve snapshots and original bytes without sending.");
@@ -1485,10 +1520,8 @@ void test_packed_byte_edits() {
 
 void test_raw_byte_edits() {
     DraftFixture fixture;
-    const m1tmc::PacketHistoryEntry entry{9,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
-        {32767, {byte{1}, byte{2}, byte{3}}},
-        false};
+    const m1tmc::PacketHistoryEntry entry{
+        9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {32767, {byte{1}, byte{2}, byte{3}}}, false};
     const auto id = fixture.store.create(entry);
 
     require(id.has_value(), "Opaque packets must support raw drafts.");
@@ -1548,7 +1581,7 @@ void test_raw_byte_edits() {
     inspector.key('\r');
 
     require(inspector.input_active() && fixture.store.find(*large_id)->packet.payload.size() == 65536 &&
-                contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Edited draft exceeds 64 KiB"),
+            contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Edited draft exceeds 64 KiB"),
         "A selected-byte splice must enforce the total draft size limit before saving.");
     require(fixture.sent == 0, "Raw, missing-session and size-limit paths must never send.");
 }
@@ -1575,13 +1608,11 @@ struct InterceptFixture {
                 },
             [this](auto number, const m1tmc::InterceptionCommand& command) {
                 if (command.action == m1tmc::InterceptionAction::Arm) {
-                    require(queue.arm(command.direction, command.identifier, std::chrono::milliseconds(command.timeout_ms)).has_value(), "Terminal fixture must arm.");
+                    require(queue.arm(command.direction, command.identifier, std::chrono::milliseconds(command.timeout_ms)).has_value(),
+                        "Terminal fixture must arm.");
 
-                    queue.offer({command.identifier, {byte{0}, byte{7}}},
-                        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, command.direction},
-                        77,
-                        {byte{1}},
-                        m1tmc::PacketInterception::Clock::now());
+                    queue.offer({command.identifier, {byte{0}, byte{7}}}, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, command.direction}, 77,
+                        {byte{1}}, m1tmc::PacketInterception::Clock::now());
                     return string("Fixture held sequence 77.");
                 }
 
@@ -1589,14 +1620,14 @@ struct InterceptFixture {
 
                 if (command.action == m1tmc::InterceptionAction::Edit || command.action == m1tmc::InterceptionAction::EditField ||
                     command.action == m1tmc::InterceptionAction::Reset) {
-                    const auto result = command.action == m1tmc::InterceptionAction::Edit        ? queue.edit(77, command.payload)
-                                        : command.action == m1tmc::InterceptionAction::EditField ? queue.edit_field(77, command.expression)
-                                                                                                 : queue.reset(77);
+                    const auto result = command.action == m1tmc::InterceptionAction::Edit ? queue.edit(77, command.payload)
+                        : command.action == m1tmc::InterceptionAction::EditField          ? queue.edit_field(77, command.expression)
+                                                                                          : queue.reset(77);
                     return result ? string("Fixture edit saved locally.") : result.error();
                 }
                 const string action = command.action == m1tmc::InterceptionAction::Drop ? "drop" : queue.edited() ? "forward edited" : "forward";
-                const auto output =
-                    command.action == m1tmc::InterceptionAction::Forward ? queue.forward(77, std::nullopt) : queue.release(77, command.action == m1tmc::InterceptionAction::Drop);
+                const auto output = command.action == m1tmc::InterceptionAction::Forward ? queue.forward(77, std::nullopt)
+                                                                                         : queue.release(77, command.action == m1tmc::InterceptionAction::Drop);
                 require(output.has_value(), "Terminal fixture release must succeed.");
 
                 return "Fixture " + action + " session " + std::to_string(number) + " sequence 77.";
@@ -1621,12 +1652,13 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
         history.record(raw);
     }
     if (packet_json) {
-        auto digging = packet(4, PacketDirection::ClientToServer, m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig"));
+        auto digging = packet(
+            4, PacketDirection::ClientToServer, m1tmc::test::v772::find_play_packet_identifier(m1tmc::test::v772::SERVERBOUND_PLAY_PACKET_NAMES, "block_dig"));
         digging.original.payload = {byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
         history.record(digging);
     }
-    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true},
-        {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
+    vector<SessionSnapshot> sessions{
+        {1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     unsigned int total_sends = 0;
     const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
     const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
@@ -1654,18 +1686,11 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
             scripts.directory = m1tmc::default_script_directory();
         }
         TerminalUi ui(
-            context,
-            [&sessions] { return sessions; },
-            [&history](auto, const auto& filter) { return history.snapshot(filter); },
-            drafts.access(),
-            {},
-            interception.access(),
-            scripts);
+            context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access(), {},
+            interception.access(), scripts);
         if (mutations) {
             ui.set_mutation_workspace({[&](auto, auto draft, const auto& specification) { return workspace.generate(drafts.store, draft, specification); },
-                                          [&](auto, std::string_view batch, auto index) {
-                                              return workspace.stage(drafts.store, batch, index);
-                                          }},
+                                          [&](auto, std::string_view batch, auto index) { return workspace.stage(drafts.store, batch, index); }},
                 scripts.directory);
         }
         for (int index = 0; index < 100; ++index) {
@@ -1702,7 +1727,8 @@ void test_script_page_navigation() {
     scripts.escape("\x1b[6~");
     scripts.key('\r');
 
-    require(contains_line(render_test_page(scripts.render(24, 120), 120, 24), "script-110.m1t"), "PgDn must move by a page of saved scripts rather than one row.");
+    require(
+        contains_line(render_test_page(scripts.render(24, 120), 120, 24), "script-110.m1t"), "PgDn must move by a page of saved scripts rather than one row.");
 
     scripts.key('f');
     scripts.escape("\x1b[5~");
@@ -1728,7 +1754,8 @@ void test_script_workspace() {
     };
     access.run = [&](auto session, std::string_view source) {
         const auto parsed = m1tmc::parse_experiment_script(source);
-        require(session == (parsed && !m1tmc::experiment_requires_session(*parsed) ? 0 : 7), "TUI network runs must retain the selected connection; local calculations must use no session.");
+        require(session == (parsed && !m1tmc::experiment_requires_session(*parsed) ? 0 : 7),
+            "TUI network runs must retain the selected connection; local calculations must use no session.");
 
         ++runs;
         executed = source;
@@ -1823,7 +1850,8 @@ void test_script_workspace() {
         reopened.key('\r');
         const auto screen = render_test_page(reopened.render(24, 120), 120, 24);
 
-        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Name: 1..64") != std::string::npos; }), "Save must reject path traversal.");
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Name: 1..64") != std::string::npos; }),
+            "Save must reject path traversal.");
 
         reopened.close();
         reopened.open(std::nullopt);
@@ -1845,10 +1873,12 @@ void test_script_workspace() {
         }
         scripts.key('\r');
         const auto page = scripts.render(24, 80);
-        require(page.title.contains("local") && std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'r' && action.enabled; }),
+        require(page.title.contains("local") &&
+                std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'r' && action.enabled; }),
             "A saved native calculation must offer Run without a Minecraft connection.");
         scripts.key('r');
-        require(runs == 5 && executed == "protocol 769\nshow-any number 42\n", "TUI local execution must submit the exact reviewed source without a fabricated session.");
+        require(runs == 5 && executed == "protocol 769\nshow-any number 42\n",
+            "TUI local execution must submit the exact reviewed source without a fabricated session.");
     }
     {
         m1tmc::TuiScripts scripts(access);
@@ -1882,10 +1912,8 @@ void test_script_workspace() {
 
 int main(int count, char** arguments) {
     if (count == 2) {
-        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect",
-            string_view(arguments[1]) == "--terminal-packet-json",
-            string_view(arguments[1]) == "--terminal-mutations",
-            string_view(arguments[1]) == "--terminal-bytes");
+        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json",
+            string_view(arguments[1]) == "--terminal-mutations", string_view(arguments[1]) == "--terminal-bytes");
     } else {
         test_script_workspace();
         test_script_page_navigation();

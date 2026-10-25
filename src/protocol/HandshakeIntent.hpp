@@ -2,10 +2,6 @@
 
 namespace m1tmc {
 
-enum class HandshakeIntent {
-    Status,
-    Login,
-    Transfer
-};
+enum class HandshakeIntent { Status, Login, Transfer };
 
 }

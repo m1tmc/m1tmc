@@ -4,14 +4,15 @@
 #include "codec/Hex.hpp"
 #include "codec/VarInt.hpp"
 #include "events/PlayPacketEvent.hpp"
-#include "protocol/play/PlayPacketName.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 
 #include <nlohmann/json.hpp>
 #include <zlib.h>
+
 #include <algorithm>
-#include <bit>
 #include <array>
+#include <bit>
 #include <filesystem>
 
 namespace m1tmc::test::world {
@@ -59,7 +60,8 @@ inline std::vector<std::byte> payload(const nlohmann::json& source, const std::s
     return *decoded;
 }
 
-inline PlayPacketEvent event(int protocol, const std::string& name, std::uint64_t sequence, std::vector<std::byte> data, const std::string& session = "world-connection") {
+inline PlayPacketEvent event(
+    int protocol, const std::string& name, std::uint64_t sequence, std::vector<std::byte> data, const std::string& session = "world-connection") {
     PlayPacketEvent result;
     result.sequence = sequence;
     result.session_id = session;
@@ -103,8 +105,10 @@ inline void fixed(std::vector<std::byte>& bytes, std::uint64_t value, int size) 
 inline PlayPacketEvent block_action(int protocol, const std::string& name, std::uint64_t sequence, std::array<std::int32_t, 3> position, int status = 0) {
     std::vector<std::byte> data;
     integer(data, name == "block_dig" ? status : 1);
-    fixed(data, (static_cast<std::uint64_t>(position[0]) & 0x3ffffff) << 38 | (static_cast<std::uint64_t>(position[2]) & 0x3ffffff) << 12
-        | (static_cast<std::uint64_t>(position[1]) & 4095), 8);
+    fixed(data,
+        (static_cast<std::uint64_t>(position[0]) & 0x3ffffff) << 38 | (static_cast<std::uint64_t>(position[2]) & 0x3ffffff) << 12 |
+            (static_cast<std::uint64_t>(position[1]) & 4095),
+        8);
     if (name == "block_dig") {
         data.push_back(std::byte{1});
     } else {

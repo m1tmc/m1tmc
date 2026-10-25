@@ -4,8 +4,8 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/post.hpp>
-#include <boost/asio/write.hpp>
 #include <boost/asio/read.hpp>
+#include <boost/asio/write.hpp>
 
 #include <array>
 #include <chrono>
@@ -22,39 +22,39 @@
 
 namespace {
 
-using m1tmc::test::require;
 using boost::asio::buffer;
 using boost::asio::io_context;
-using boost::asio::local::stream_protocol;
 using boost::asio::post;
-using boost::asio::write;
 using boost::asio::read;
+using boost::asio::write;
+using boost::asio::local::stream_protocol;
 using boost::system::error_code;
-using m1tmc::AgentKeyReceiver;
-using m1tmc::AgentKey;
 using m1tmc::AGENT_REGISTRATION_BYTE_COUNT;
+using m1tmc::AgentKey;
+using m1tmc::AgentKeyReceiver;
 using m1tmc::MinecraftSharedSecret;
+using m1tmc::test::require;
 using std::array;
 using std::byte;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
-using std::filesystem::path;
-using std::filesystem::perms;
 using std::invalid_argument;
 using std::make_unique;
 using std::ofstream;
 using std::pair;
 using std::size_t;
 using std::string;
-using std::this_thread::sleep_for;
 using std::to_string;
 using std::uint64_t;
 using std::vector;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
+using std::filesystem::path;
+using std::filesystem::perms;
+using std::this_thread::sleep_for;
 
 using Message = array<byte, AGENT_REGISTRATION_BYTE_COUNT>;
 
 class SocketDirectory {
-  public:
+public:
     SocketDirectory() : directory(std::filesystem::temp_directory_path() / ("m1tmc-agent-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
         require(std::filesystem::create_directory(directory), "Test socket directory must be unique.");
     }
@@ -64,11 +64,9 @@ class SocketDirectory {
         std::filesystem::remove_all(directory, ignored);
     }
 
-    path socket_path() const {
-        return directory / "agent.sock";
-    }
+    path socket_path() const { return directory / "agent.sock"; }
 
-  private:
+private:
     path directory;
 };
 
@@ -104,7 +102,8 @@ void test_fragmented_message_and_repeated_start() {
         return true;
     });
 
-    require((std::filesystem::status(directory.socket_path()).permissions() & perms::all) == (perms::owner_read | perms::owner_write), "Agent socket must be owner-only.");
+    require((std::filesystem::status(directory.socket_path()).permissions() & perms::all) == (perms::owner_read | perms::owner_write),
+        "Agent socket must be owner-only.");
 
     receiver.start();
     receiver.start();
@@ -171,14 +170,12 @@ void test_idle_and_partial_connections_expire() {
         io_context context;
         vector<uint64_t> received;
         AgentKeyReceiver receiver(
-            context,
-            directory.socket_path(),
+            context, directory.socket_path(),
             [&](AgentKey key) {
                 received.push_back(key.process_identifier);
                 return true;
             },
-            milliseconds(40),
-            1);
+            milliseconds(40), 1);
         receiver.start();
         stream_protocol::socket stalled(context);
         stalled.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -206,14 +203,12 @@ void test_connection_limit_waits_for_a_slot() {
     io_context context;
     vector<uint64_t> received;
     AgentKeyReceiver receiver(
-        context,
-        directory.socket_path(),
+        context, directory.socket_path(),
         [&](AgentKey key) {
             received.push_back(key.process_identifier);
             return true;
         },
-        milliseconds(2000),
-        1);
+        milliseconds(2000), 1);
     receiver.start();
     stream_protocol::socket first(context);
     first.connect(stream_protocol::endpoint(directory.socket_path().string()));
@@ -305,8 +300,7 @@ void test_message_dispatched_after_deadline() {
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver receiver(
-        context,
-        directory.socket_path(),
+        context, directory.socket_path(),
         [&](AgentKey) {
             ++callbacks;
             return true;
@@ -337,8 +331,7 @@ void test_handler_finishes_after_deadline() {
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver receiver(
-        context,
-        directory.socket_path(),
+        context, directory.socket_path(),
         [&](AgentKey) {
             ++callbacks;
             sleep_for(milliseconds(80));
@@ -355,7 +348,8 @@ void test_handler_finishes_after_deadline() {
     client.non_blocking(true);
     const auto count = client.read_some(buffer(response), error);
 
-    require(callbacks == 1 && count == 0 && error == boost::asio::error::eof, "A slow registration handler must not send success after the absolute acknowledgement deadline.");
+    require(callbacks == 1 && count == 0 && error == boost::asio::error::eof,
+        "A slow registration handler must not send success after the absolute acknowledgement deadline.");
 }
 
 void test_shutdown_preserves_replaced_path() {

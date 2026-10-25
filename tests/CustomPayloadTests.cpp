@@ -1,31 +1,31 @@
 #include "TestSupport.hpp"
-#include "protocol/CustomPayloadSchemas.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "codec/VarInt.hpp"
+#include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/PacketFieldEditor.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
 #include <stdexcept>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
+using m1tmc::decode_packet_structure;
+using m1tmc::edit_packet_field;
+using m1tmc::encode_varint;
+using m1tmc::find_custom_payload_schema;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
 using m1tmc::StructuredDecodeStatus;
-using m1tmc::decode_packet_structure;
-using m1tmc::edit_packet_field;
-using m1tmc::find_custom_payload_schema;
-using m1tmc::encode_varint;
 using std::byte;
 using std::int32_t;
 using std::runtime_error;
-using std::span;
 using std::size_t;
+using std::span;
 using std::string;
 using std::string_view;
 using std::vector;
@@ -59,13 +59,16 @@ void test_known_channels() {
         const auto saved = original.payload;
         const auto decoded = decode_packet_structure(original, context);
 
-        require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == original.payload.size(), "Brand must decode completely in both Play directions.");
+        require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == original.payload.size(),
+            "Brand must decode completely in both Play directions.");
         require(original.payload == saved, "Channel inspection must preserve input bytes.");
-        require(decoded.fields.size() == 2 && decoded.fields[0].name == "channel" && decoded.fields[1].name == "data", "Custom Payload envelope paths must stay stable.");
+        require(decoded.fields.size() == 2 && decoded.fields[0].name == "channel" && decoded.fields[1].name == "data",
+            "Custom Payload envelope paths must stay stable.");
 
         const auto& brand = decoded.fields[1].children.at(0);
 
-        require(brand.name == "brand" && brand.value == "\"vanilla\"" && brand.offset == 16 && brand.length == 8, "Channel fields must retain packet-relative ranges.");
+        require(brand.name == "brand" && brand.value == "\"vanilla\"" && brand.offset == 16 && brand.length == 8,
+            "Channel fields must retain packet-relative ranges.");
         require(!decoded.fields[0].encoding, "Channel discriminator must remain read-only.");
         require(!edit_packet_field(original, context, "channel=\"other:channel\""), "Typed edits must not switch decoder schemas.");
 
@@ -78,7 +81,8 @@ void test_known_channels() {
             auto truncated = original;
             truncated.payload.resize(size);
 
-            require(decode_packet_structure(truncated, context).status == StructuredDecodeStatus::Malformed, "Truncated envelope or brand data must fail explicitly.");
+            require(decode_packet_structure(truncated, context).status == StructuredDecodeStatus::Malformed,
+                "Truncated envelope or brand data must fail explicitly.");
         }
         auto trailing = original;
         trailing.payload.push_back(byte{0});
@@ -138,9 +142,8 @@ void test_configuration_envelope() {
             const auto decoded = decode_packet_structure(original, context);
             require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == payload.size() && decoded.fields.size() == 2,
                 "Configuration envelopes must decode completely without interpreting plugin bytes, including brand data.");
-            require(decoded.fields[0].name == "channel" && decoded.fields[0].encoding->kind == "string"
-                && decoded.fields[1].name == "data" && decoded.fields[1].offset == offset && decoded.fields[1].length == 4
-                && decoded.fields[1].children.empty() && !decoded.fields[1].encoding,
+            require(decoded.fields[0].name == "channel" && decoded.fields[0].encoding->kind == "string" && decoded.fields[1].name == "data" &&
+                    decoded.fields[1].offset == offset && decoded.fields[1].length == 4 && decoded.fields[1].children.empty() && !decoded.fields[1].encoding,
                 "Opaque data must start immediately after the observed channel prefix and remain read-only.");
             require(original.payload == payload, "Inspection must preserve the original payload.");
             require(!edit_packet_field(original, context, "data=1"), "Adding byte inspection must not enable opaque-field editing.");
@@ -151,18 +154,20 @@ void test_configuration_envelope() {
             }
             const auto empty = decode_packet_structure({*identifier, vector<byte>(payload.begin(), payload.begin() + offset)}, context);
             require(empty.status == StructuredDecodeStatus::Complete && empty.fields.at(1).length == 0, "An empty data body must remain a valid byte value.");
-            require(decode_packet_structure(original, {definition.version, ProtocolState::Configuration, PacketDirection::ClientToServer}).status == StructuredDecodeStatus::Unknown,
+            require(decode_packet_structure(original, {definition.version, ProtocolState::Configuration, PacketDirection::ClientToServer}).status ==
+                    StructuredDecodeStatus::Unknown,
                 "The registered S2C ID must not be reused for C2S decoding.");
         }
-        for (const auto& malformed : {vector<byte>{byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}},
-                vector<byte>{byte{2}, byte{0xc0}, byte{0x80}}, vector<byte>{byte{1}, byte{0xff}}}) {
+        for (const auto& malformed : {vector<byte>{byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}}, vector<byte>{byte{2}, byte{0xc0}, byte{0x80}},
+                 vector<byte>{byte{1}, byte{0xff}}}) {
             require(decode_packet_structure({*identifier, malformed}, context).status == StructuredDecodeStatus::Malformed,
                 "Negative lengths and invalid UTF-8 must never produce valid envelopes.");
         }
         require(decode_packet_structure({*identifier, {byte{0}}}, context, {.nodes = 0}).status == StructuredDecodeStatus::Partial,
             "Configuration field reads must retain the shared inspection budget.");
     }
-    require(decode_packet_structure({1, {byte{0}}}, {999999, ProtocolState::Configuration, PacketDirection::ServerToClient}).status == StructuredDecodeStatus::Unknown,
+    require(decode_packet_structure({1, {byte{0}}}, {999999, ProtocolState::Configuration, PacketDirection::ServerToClient}).status ==
+            StructuredDecodeStatus::Unknown,
         "Unregistered versions must not acquire a Configuration layout.");
 }
 
@@ -181,7 +186,8 @@ void test_legacy_brand_edits_rebuild_outer_lengths() {
             const auto edited = edit_packet_field(original, context, "data.brand=\"" + value + "\"");
             const auto expected = legacy_packet(direction, value);
 
-            require(edited && *edited == expected.payload, "Resized legacy brand edits must rebuild the outer signed-short byte count and inner VarInt string length.");
+            require(edited && *edited == expected.payload,
+                "Resized legacy brand edits must rebuild the outer signed-short byte count and inner VarInt string length.");
             require(decode_packet_structure({original.identifier, *edited}, context).status == StructuredDecodeStatus::Complete,
                 "Resized legacy payloads must remain fully inspectable in both directions.");
         }

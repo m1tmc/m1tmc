@@ -13,7 +13,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::filesystem::path;
 using std::ifstream;
 using std::move;
 using std::size_t;
@@ -21,6 +20,7 @@ using std::string;
 using std::string_view;
 using std::unexpected;
 using std::vector;
+using std::filesystem::path;
 
 namespace {
 
@@ -37,9 +37,8 @@ string environment_path(const char* name) {
 }
 
 bool valid_setting(string_view value) {
-    return value.size() <= MAXIMUM_SETTING_CHARACTERS && std::ranges::none_of(value, [](unsigned char character) {
-        return character < ' ' || character == 127;
-    });
+    return value.size() <= MAXIMUM_SETTING_CHARACTERS &&
+        std::ranges::none_of(value, [](unsigned char character) { return character < ' ' || character == 127; });
 }
 
 struct SettingsOutput {
@@ -82,11 +81,9 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
     if (settings.server_address.empty()) {
         return unexpected("Enter the Minecraft server address in Settings.");
     }
-    const vector<string_view> values{
-        settings.server_address, settings.server_port, settings.listen_address, settings.listen_port, settings.mode,
-        settings.agent_socket, settings.capture_path, settings.capture_payload, settings.capture_direction,
-        settings.capture_packets, settings.capture_maximum_bytes
-    };
+    const vector<string_view> values{settings.server_address, settings.server_port, settings.listen_address, settings.listen_port, settings.mode,
+        settings.agent_socket, settings.capture_path, settings.capture_payload, settings.capture_direction, settings.capture_packets,
+        settings.capture_maximum_bytes};
     if (!std::ranges::all_of(values, valid_setting)) {
         return unexpected("Settings must contain at most 4096 characters per field and no control characters.");
     }
@@ -101,8 +98,9 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
         arguments.insert(arguments.end(), {"--agent-socket", settings.agent_socket});
     }
     if (settings.capture_enabled) {
-        arguments.insert(arguments.end(), {"--capture", settings.capture_path, "--capture-payload", settings.capture_payload,
-            "--capture-direction", settings.capture_direction, "--capture-packets", settings.capture_packets, "--capture-max-bytes", settings.capture_maximum_bytes});
+        arguments.insert(arguments.end(),
+            {"--capture", settings.capture_path, "--capture-payload", settings.capture_payload, "--capture-direction", settings.capture_direction,
+                "--capture-packets", settings.capture_packets, "--capture-max-bytes", settings.capture_maximum_bytes});
     }
     arguments.insert(arguments.end(), {settings.listen_address, settings.listen_port, settings.server_address, settings.server_port});
     return parse_proxy_options(arguments);

@@ -1,4 +1,5 @@
 #include "capture/CaptureReader.hpp"
+
 #include "codec/Hex.hpp"
 
 #include <limits>
@@ -77,8 +78,8 @@ CapturedPacket read_packet(const json& value, bool full, const optional<Captured
         }
         result.payload = read_payload_hex(value, result.payload_size);
     } else if (value.contains("payload_ref")) {
-        if (!full || read_text(value, "payload_ref") != "original.payload_hex" || !original
-            || !original->payload || original->payload_size != result.payload_size) {
+        if (!full || read_text(value, "payload_ref") != "original.payload_hex" || !original || !original->payload ||
+            original->payload_size != result.payload_size) {
             throw runtime_error("Unresolved payload_ref");
         }
         result.payload = original->payload;
@@ -240,8 +241,7 @@ expected<CaptureRecord, string> parse_capture_record(string_view line) {
     }
 }
 
-CaptureReadStats scan_capture(std::istream& input,
-    const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& on_record,
+CaptureReadStats scan_capture(std::istream& input, const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& on_record,
     const std::function<void(uint64_t, string_view)>& on_problem, std::stop_token cancellation) {
     CaptureReadStats stats;
     if (cancellation.stop_requested()) {
@@ -346,11 +346,10 @@ uint64_t capture_fingerprint(string_view bytes) {
     return fingerprint;
 }
 
-CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, uint64_t)>& on_record,
-    const std::function<void(uint64_t, string_view)>& on_problem) {
-    return scan_capture(input, [&on_record](const CaptureRecord& value, const CaptureRecordLocation& location) {
-        on_record(value, location.line);
-    }, on_problem);
+CaptureReadStats read_capture(
+    std::istream& input, const std::function<void(const CaptureRecord&, uint64_t)>& on_record, const std::function<void(uint64_t, string_view)>& on_problem) {
+    return scan_capture(
+        input, [&on_record](const CaptureRecord& value, const CaptureRecordLocation& location) { on_record(value, location.line); }, on_problem);
 }
 
 }

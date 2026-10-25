@@ -59,10 +59,13 @@ public:
     EntityTargetSnapshot targeting_snapshot() const;
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
-    std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
-    std::expected<void, std::string> arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission = {});
+    std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction,
+        std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
+    std::expected<void, std::string> arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms,
+        ReplacementCompletion completion, ExecutionPermission permission = {});
     void cancel_script_replacement();
-    std::expected<std::uint64_t, std::string> arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ExecutionPermission permission);
+    std::expected<std::uint64_t, std::string> arm_interception_rule(
+        const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ExecutionPermission permission);
     void disarm_interception_rule(std::uint64_t id);
     std::vector<PacketReplacementSnapshot> interception_rules();
     void enable_history();
@@ -82,12 +85,7 @@ public:
 
 private:
     friend struct ProxySessionTestAccess;
-    enum class InterceptionRelease {
-        Forward,
-        Drop,
-        Disable,
-        Timeout
-    };
+    enum class InterceptionRelease { Forward, Drop, Disable, Timeout };
 
     void handle_server_connect(const boost::system::error_code& error);
     void start_relay();
@@ -112,8 +110,8 @@ private:
     void forward_to_server(std::vector<std::byte> data);
     bool queue_write(PacketDirection direction, std::vector<std::byte> data, PacketWriteCompletion completion);
     void start_write(PacketDirection direction);
-    void handle_write_completion(PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write,
-        const boost::system::error_code& error, std::size_t count);
+    void handle_write_completion(
+        PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write, const boost::system::error_code& error, std::size_t count);
     void handle_server_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
     void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
 
@@ -154,7 +152,8 @@ private:
     void schedule_script_replacement_timeout();
     bool script_replacement_active() const;
     std::vector<ReplacementCompletion> cancel_script_replacements(const std::string& reason);
-    std::expected<std::uint64_t, std::string> add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, std::uint64_t timeout_ms, std::string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed);
+    std::expected<std::uint64_t, std::string> add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
+        std::uint64_t timeout_ms, std::string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed);
     std::string release_interception(std::uint64_t sequence, InterceptionRelease action);
 
     std::function<void()> closed_callback;

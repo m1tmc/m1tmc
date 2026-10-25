@@ -1,7 +1,7 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
-#include "ui/TuiPreferences.hpp"
 #include "ui/TuiLayout.hpp"
+#include "ui/TuiPreferences.hpp"
 
 #include <chrono>
 #include <fstream>
@@ -11,26 +11,23 @@ using m1tmc::test::require;
 
 namespace {
 
-using m1tmc::TuiPacketFamily;
-using m1tmc::TuiPreferences;
-using m1tmc::TuiPage;
-using m1tmc::TuiPageAreas;
 using m1tmc::load_tui_preferences;
 using m1tmc::save_tui_preferences;
 using m1tmc::tui_packet_family;
+using m1tmc::TuiPacketFamily;
+using m1tmc::TuiPage;
+using m1tmc::TuiPageAreas;
+using m1tmc::TuiPreferences;
 using m1tmc::test::screen_lines;
 using std::string;
 
 struct Directory {
-    std::filesystem::path root = std::filesystem::temp_directory_path() / ("m1tmc-presentation-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::path root =
+        std::filesystem::temp_directory_path() / ("m1tmc-presentation-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 
-    Directory() {
-        std::filesystem::create_directories(root);
-    }
+    Directory() { std::filesystem::create_directories(root); }
 
-    ~Directory() {
-        std::filesystem::remove_all(root);
-    }
+    ~Directory() { std::filesystem::remove_all(root); }
 };
 
 string read(const std::filesystem::path& file) {
@@ -42,7 +39,8 @@ void test_preferences() {
     Directory directory;
     const auto file = directory.root / "workbench.json";
 
-    require(load_tui_preferences(file) == TuiPreferences{} && !std::filesystem::exists(file), "Missing UI preferences must use defaults without creating a file.");
+    require(
+        load_tui_preferences(file) == TuiPreferences{} && !std::filesystem::exists(file), "Missing UI preferences must use defaults without creating a file.");
 
     TuiPreferences preferences;
     preferences.packet_colors = false;
@@ -58,8 +56,7 @@ void test_preferences() {
 
     require(!save_tui_preferences(file, invalid) && read(file) == previous, "Invalid proportions must not replace saved preferences.");
 
-    for (const auto* text : {"{}",
-             "{\"version\":2,\"packet_colors\":true,\"panes\":{}}",
+    for (const auto* text : {"{}", "{\"version\":2,\"packet_colors\":true,\"panes\":{}}",
              "{\"version\":1,\"packet_colors\":true,\"panes\":{\"packets.live\":{\"width_percent\":-1}}}",
              "{\"version\":1,\"packet_colors\":true,\"panes\":{\"packets.live\":{\"height_percent\":91}}}",
              "{\"version\":1,\"packet_colors\":true,\"panes\":{\"packets.live\":{\"width_percent\":40.5}}}",
@@ -74,7 +71,8 @@ void test_preferences() {
 
     std::filesystem::create_directory(directory.root / "blocked");
 
-    require(!save_tui_preferences(directory.root / "blocked", preferences), "A failed atomic replacement must report failure without damaging the destination directory.");
+    require(!save_tui_preferences(directory.root / "blocked", preferences),
+        "A failed atomic replacement must report failure without damaging the destination directory.");
     require(std::filesystem::is_directory(directory.root / "blocked"), "Failed saves must preserve the existing destination.");
 
     std::size_t files = 0;
@@ -90,7 +88,7 @@ void test_packet_colors() {
     require(tui_packet_family("entity_metadata") == TuiPacketFamily::Entity && tui_packet_family("entity_equipment") == TuiPacketFamily::Inventory,
         "More specific equipment naming must take precedence over generic entity naming.");
     require(tui_packet_family("chat_message") == TuiPacketFamily::Chat && tui_packet_family("map_chunk") == TuiPacketFamily::World &&
-                tui_packet_family("keep_alive") == TuiPacketFamily::Connection,
+            tui_packet_family("keep_alive") == TuiPacketFamily::Connection,
         "Chat, world and connection packet groups must remain distinct.");
     require(tui_packet_family("unknown") == TuiPacketFamily::Other, "Unknown packet names must retain the default foreground.");
 
@@ -107,7 +105,8 @@ void test_packet_colors() {
     page.primary.packet_colors = true;
     const auto colored = m1tmc::render_tui_page(page, 119, 30);
 
-    require(colored != plain && screen_lines(colored) == screen_lines(plain), "Packet colors must change styling while preserving all copyable names and direction text.");
+    require(colored != plain && screen_lines(colored) == screen_lines(plain),
+        "Packet colors must change styling while preserving all copyable names and direction text.");
 
     page.primary.lines = {"1 position"};
     const auto selected_color = m1tmc::render_tui_page(page, 119, 30);
@@ -134,9 +133,11 @@ void test_divider_geometry() {
     TuiPageAreas areas;
     m1tmc::render_tui_page(page, 119, 30, &areas);
 
-    require(areas.divider_at(areas.primary_frame.x_max, areas.primary_frame.y_min + 1) && areas.divider_at(areas.secondary_frame.x_min, areas.secondary_frame.y_min + 1),
+    require(areas.divider_at(areas.primary_frame.x_max, areas.primary_frame.y_min + 1) &&
+            areas.divider_at(areas.secondary_frame.x_min, areas.secondary_frame.y_min + 1),
         "Both adjacent pane borders must accept divider drags.");
-    require(!areas.divider_at(areas.primary_frame.x_min + 1, areas.primary_frame.y_min + 1) && !areas.divider_at(areas.primary_frame.x_max, areas.primary_frame.y_min),
+    require(!areas.divider_at(areas.primary_frame.x_min + 1, areas.primary_frame.y_min + 1) &&
+            !areas.divider_at(areas.primary_frame.x_max, areas.primary_frame.y_min),
         "Pane contents and title corners must not begin drags.");
     require(areas.primary_frame.x_max - areas.primary_frame.x_min + 1 == 70, "The rendered border geometry must match the actual pane width.");
 

@@ -4,12 +4,12 @@
 
 namespace {
 
+using m1tmc::WorldPickPhase;
 using m1tmc::test::require;
-using m1tmc::test::pick::Service;
 using m1tmc::test::pick::entity_action;
+using m1tmc::test::pick::Service;
 using m1tmc::test::pick::spawn;
 using m1tmc::test::world::block_action;
-using m1tmc::WorldPickPhase;
 
 void check_blocks(int protocol) {
     Service service;
@@ -17,8 +17,8 @@ void check_blocks(int protocol) {
     const auto request = service.arm(service.binding());
     service.send(block_action(protocol, "block_place", 0, {-48, 64, 80}));
     const auto first = service.wait_pick();
-    require(first.phase == WorldPickPhase::Observed && first.binding.request == request && first.target->block == m1tmc::WorldBlockPosition{-48, 64, 80}
-        && first.target->kind == "interaction_attempt" && first.target->source_sequence() > first.binding.after_sequence,
+    require(first.phase == WorldPickPhase::Observed && first.binding.request == request && first.target->block == m1tmc::WorldBlockPosition{-48, 64, 80} &&
+            first.target->kind == "interaction_attempt" && first.target->source_sequence() > first.binding.after_sequence,
         "Decoded Use Item On must produce the exact bound target after the arm watermark without requiring a block change.");
     service.send(block_action(protocol, "block_place", 0, {-47, 64, 80}));
     service.wait_observations(2);
@@ -51,18 +51,23 @@ void check_entities(int protocol) {
         const auto request = service.arm(service.binding());
         service.send(entity_action(protocol, action));
         const auto result = service.wait_pick();
-        require(result.phase == WorldPickPhase::Observed && result.target->entity == 43 && result.target->lifetime
-            && result.target->dimension == service.terrain()->world_name && result.target->position->x == -47.25
-            && result.target->action_details.at("action") == (action == 0 ? "interact" : action == 1 ? "attack" : "interact_at"),
+        require(result.phase == WorldPickPhase::Observed && result.target->entity == 43 && result.target->lifetime &&
+                result.target->dimension == service.terrain()->world_name && result.target->position->x == -47.25 &&
+                result.target->action_details.at("action") ==
+                    (action == 0          ? "interact"
+                            : action == 1 ? "attack"
+                                          : "interact_at"),
             "Entity actions must retain decoded form, exact tracked lifetime, world identity and last observed position.");
         if (action == 2) {
-            require(result.target->action_details["hitLocation"] == nlohmann::json({0.25, 0.5, 0.75}), "Interact-at hit offsets must remain offsets rather than invented world coordinates.");
+            require(result.target->action_details["hitLocation"] == nlohmann::json({0.25, 0.5, 0.75}),
+                "Interact-at hit offsets must remain offsets rather than invented world coordinates.");
         }
         service.cancel(request);
     }
     service.arm(service.binding());
     service.send(entity_action(protocol, 0, 999));
-    require(service.wait_pick().phase == WorldPickPhase::Unavailable, "An unknown entity ID must report an unresolved lifetime rather than selecting an arbitrary entity.");
+    require(service.wait_pick().phase == WorldPickPhase::Unavailable,
+        "An unknown entity ID must report an unresolved lifetime rather than selecting an arbitrary entity.");
 }
 
 void check_stale_and_cancelled() {
@@ -73,12 +78,14 @@ void check_stale_and_cancelled() {
     const auto boundary = service.session->snapshot(2).observation_sequence;
     service.send(block_action(772, "block_dig", 0, {102, 70, 100}, 0));
     auto result = service.wait_pick();
-    require(result.phase == WorldPickPhase::Observed && result.binding.after_sequence == boundary && result.target->block == m1tmc::WorldBlockPosition{102, 70, 100}
-        && !service.terrain()->block(102, 70, 100), "Queued pre-arm attempts must not satisfy a new pick, and missing terrain must not erase known target coordinates.");
+    require(result.phase == WorldPickPhase::Observed && result.binding.after_sequence == boundary &&
+            result.target->block == m1tmc::WorldBlockPosition{102, 70, 100} && !service.terrain()->block(102, 70, 100),
+        "Queued pre-arm attempts must not satisfy a new pick, and missing terrain must not erase known target coordinates.");
     service.cancel(request);
     const auto next = service.arm(service.binding());
     service.cancel(request);
-    require(service.pick().phase == WorldPickPhase::Waiting && service.pick().binding.request == next, "An old cancellation token must not cancel a replacement request.");
+    require(service.pick().phase == WorldPickPhase::Waiting && service.pick().binding.request == next,
+        "An old cancellation token must not cancel a replacement request.");
     service.cancel(next);
     service.send(block_action(772, "block_place", 0, {103, 70, 100}));
     service.wait_observations(3);
@@ -101,7 +108,8 @@ void check_boundaries_and_id_reuse() {
     const auto lifetime = observed.target->lifetime;
     service.send(spawn(772, -40));
     service.wait_observations(4);
-    require(service.pick().phase == WorldPickPhase::Cancelled && !service.pick().target && service.session->entity_snapshot("id:43").entries.front().generation != lifetime,
+    require(service.pick().phase == WorldPickPhase::Cancelled && !service.pick().target &&
+            service.session->entity_snapshot("id:43").entries.front().generation != lifetime,
         "Entity ID reuse before delivery must cancel a result rather than retarget a replacement lifetime.");
     service.arm(service.binding());
     service.send(entity_action(772, 1));
@@ -109,7 +117,8 @@ void check_boundaries_and_id_reuse() {
     const auto count = service.history()->observations;
     service.send(m1tmc::test::world::event(772, "entity_destroy", 0, {std::byte{1}, std::byte{43}}));
     service.wait_observations(count + 1);
-    require(service.pick().phase == WorldPickPhase::Cancelled && !service.pick().target, "Entity removal before delivery must invalidate the captured lifetime.");
+    require(
+        service.pick().phase == WorldPickPhase::Cancelled && !service.pick().target, "Entity removal before delivery must invalidate the captured lifetime.");
     service.arm(service.binding());
     const auto source = m1tmc::test::world::fixture(772);
     service.send(m1tmc::test::world::event(772, "login", 0, m1tmc::test::world::payload(source, "login")));
@@ -144,7 +153,8 @@ void check_foreign_loss_and_malformed() {
     observation.session = binding.session;
     observation.sequence = 10;
     retained.record(observation);
-    require(retained.pick_snapshot().phase == WorldPickPhase::Waiting, "An already-observed occurrence at the arm boundary must remain stale even if delivered later.");
+    require(retained.pick_snapshot().phase == WorldPickPhase::Waiting,
+        "An already-observed occurrence at the arm boundary must remain stale even if delivered later.");
     observation.sequence = 11;
     observation.loss_epoch = binding.loss_epoch + 1;
     retained.record(observation);

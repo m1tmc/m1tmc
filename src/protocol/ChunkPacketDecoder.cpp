@@ -1,6 +1,7 @@
 #include "protocol/ChunkPacketDecoder.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
+
 #include "codec/PacketReader.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -201,8 +202,8 @@ std::expected<vector<WorldDimension>, string> decode_world_dimensions(span<const
                 const auto fields = nbt(input);
                 dimension.min_y = dimension_integer(fields.fields.front(), "min_y");
                 dimension.height = dimension_integer(fields.fields.front(), "height");
-                dimension.available = dimension.min_y >= -2032 && dimension.min_y <= 2032 && dimension.height > 0 && dimension.height <= 512
-                    && dimension.min_y % 16 == 0 && dimension.height % 16 == 0 && dimension.min_y + dimension.height <= 2032;
+                dimension.available = dimension.min_y >= -2032 && dimension.min_y <= 2032 && dimension.height > 0 && dimension.height <= 512 &&
+                    dimension.min_y % 16 == 0 && dimension.height % 16 == 0 && dimension.min_y + dimension.height <= 2032;
             }
             result.push_back(std::move(dimension));
         }
@@ -217,8 +218,8 @@ std::expected<vector<WorldDimension>, string> decode_world_dimensions(span<const
 
 std::expected<WorldChunk, string> decode_chunk_packet(span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout) {
     try {
-        if (!dimension.available || dimension.height <= 0 || dimension.height > 512 || dimension.height % 16 || dimension.min_y < -2032
-            || dimension.min_y > 2032 || dimension.min_y % 16 || dimension.min_y + dimension.height > 2032 || payload.size() > 2 * 1024 * 1024) {
+        if (!dimension.available || dimension.height <= 0 || dimension.height > 512 || dimension.height % 16 || dimension.min_y < -2032 ||
+            dimension.min_y > 2032 || dimension.min_y % 16 || dimension.min_y + dimension.height > 2032 || payload.size() > 2 * 1024 * 1024) {
             throw std::runtime_error("Chunk requires observed dimension bounds within the 512-block height limit");
         }
         PacketReader input(payload);
@@ -301,8 +302,7 @@ std::expected<vector<WorldBlockUpdate>, string> decode_world_block_updates(span<
             if (state > layout.maximum_state || (section && (y < -127 || y > 126))) {
                 throw std::runtime_error("Unsupported block state or vertical section coordinate");
             }
-            result.push_back({section ? x * 16 + static_cast<int32_t>((record >> 8) & 15) : x,
-                section ? y * 16 + static_cast<int32_t>(record & 15) : y,
+            result.push_back({section ? x * 16 + static_cast<int32_t>((record >> 8) & 15) : x, section ? y * 16 + static_cast<int32_t>(record & 15) : y,
                 section ? z * 16 + static_cast<int32_t>((record >> 4) & 15) : z, static_cast<uint16_t>(state)});
         }
         if (input.has_remaining_data()) {

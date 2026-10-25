@@ -1,6 +1,7 @@
 #include "ui/TuiCampaigns.hpp"
-#include "ui/TuiLayout.hpp"
+
 #include "control/PacketInspection.hpp"
+#include "ui/TuiLayout.hpp"
 
 #include <algorithm>
 #include <system_error>
@@ -24,7 +25,8 @@ constexpr size_t MAXIMUM_CAMPAIGN_DETAIL_LINES = 16384;
 
 }
 
-TuiCampaigns::TuiCampaigns(path directory) : directory(directory.empty() ? path("m1tmc-campaigns") : move(directory)) {}
+TuiCampaigns::TuiCampaigns(path directory) : directory(directory.empty() ? path("m1tmc-campaigns") : move(directory)) {
+}
 
 void TuiCampaigns::open() {
     cancel_input();
@@ -53,7 +55,8 @@ void TuiCampaigns::refresh_files() {
     files.clear();
     std::error_code error;
     std::filesystem::directory_iterator entries(directory, error);
-    message = error ? "No saved campaign directory yet, or directory unreadable. o opens a file elsewhere." : "Saved files are read-only. Enter opens the selected file.";
+    message = error ? "No saved campaign directory yet, or directory unreadable. o opens a file elsewhere."
+                    : "Saved files are read-only. Enter opens the selected file.";
     const std::filesystem::directory_iterator end;
     size_t scanned = 0;
     while (!error && entries != end) {
@@ -124,7 +127,8 @@ void TuiCampaigns::navigate(int offset) {
         cursor = responses ? &selected_response : &selected_case;
         count = responses ? current->cases[selected_case].responses.packets.size() : current->cases.size();
     } else if (view == View::Comparison || view == View::Settings) {
-        detail_offset = static_cast<size_t>(std::clamp(static_cast<long long>(detail_offset) + offset, 0LL, static_cast<long long>(MAXIMUM_CAMPAIGN_DETAIL_LINES)));
+        detail_offset =
+            static_cast<size_t>(std::clamp(static_cast<long long>(detail_offset) + offset, 0LL, static_cast<long long>(MAXIMUM_CAMPAIGN_DETAIL_LINES)));
         return;
     }
     if (count) {
@@ -162,9 +166,11 @@ void TuiCampaigns::inspect_packet() {
             message = "This payload is incomplete; inspect its metadata and hex prefix in the details.";
             return;
         }
-        inspector.open(current->session, {response.sequence, response.context, response.packet, false}, "saved server response #" + to_string(response.sequence) + " read-only");
+        inspector.open(current->session, {response.sequence, response.context, response.packet, false},
+            "saved server response #" + to_string(response.sequence) + " read-only");
     } else if (item.packet) {
-        inspector.open(current->session, {current->source_sequence, current->context, *item.packet, false}, "saved candidate case " + to_string(item.index) + " read-only");
+        inspector.open(current->session, {current->source_sequence, current->context, *item.packet, false},
+            "saved candidate case " + to_string(item.index) + " read-only");
     } else {
         message = "This case has no candidate payload.";
     }
@@ -257,7 +263,8 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     page.stacked = columns < 110;
     page.title = "Runs | saved campaigns | read-only";
     page.status.push_back(view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string());
-    string detail = "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
+    string detail =
+        "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
     page.primary.title = "Saved files";
     page.primary.wrap = false;
     page.primary.selectable = true;
@@ -301,9 +308,10 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     } else if (view == View::Settings && settings) {
         page.title = "Runs | campaign settings | read-only";
         const auto& options = settings->options;
-        detail = "Recipe: " + packet_mutation_recipe_text(settings->recipe) + "\nRange: " + to_string(options.first_case) + ".." + to_string(options.last_case)
-            + "\nDelay: " + to_string(options.delay_ms) + " ms\nResponse: " + to_string(options.response_ms) + " ms\nWrite timeout: " + to_string(options.write_timeout_ms)
-            + " ms\n\nTo apply these settings, open a draft's mutation preview and press l. Generate a new preview with g before starting a campaign.\n";
+        detail = "Recipe: " + packet_mutation_recipe_text(settings->recipe) + "\nRange: " + to_string(options.first_case) + ".." +
+            to_string(options.last_case) + "\nDelay: " + to_string(options.delay_ms) + " ms\nResponse: " + to_string(options.response_ms) +
+            " ms\nWrite timeout: " + to_string(options.write_timeout_ms) +
+            " ms\n\nTo apply these settings, open a draft's mutation preview and press l. Generate a new preview with g before starting a campaign.\n";
     }
     page.secondary.title = "Saved result details";
     page.secondary.lines = wrap_terminal_lines(detail, 4096);

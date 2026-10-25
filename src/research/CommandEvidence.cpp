@@ -1,10 +1,10 @@
 #include "research/CommandEvidence.hpp"
-#include "codec/PacketReader.hpp"
-#include "protocol/StructuredPacketDecoder.hpp"
-#include "protocol/ProtocolVersion.hpp"
 
-#include "crypto/Crypto.hpp"
 #include "codec/Hex.hpp"
+#include "codec/PacketReader.hpp"
+#include "crypto/Crypto.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -205,7 +205,8 @@ CommandEvidence decode_command_evidence(const MinecraftPacket& packet, const Pac
 }
 
 bool command_evidence_matches(const CommandEvidence& evidence, const MinecraftPacket& packet, const PacketContext& context) {
-    if (evidence.status != CommandEvidenceStatus::Complete || context.direction != PacketDirection::ServerToClient || !is_play_packet(packet.identifier, "declare_commands", context)) {
+    if (evidence.status != CommandEvidenceStatus::Complete || context.direction != PacketDirection::ServerToClient ||
+        !is_play_packet(packet.identifier, "declare_commands", context)) {
         return false;
     }
     return packet.payload.size() <= COMMAND_TREE_LIMITS.packet_bytes && evidence.summary == tree_summary(evidence, packet);

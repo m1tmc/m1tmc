@@ -1,7 +1,7 @@
 #pragma once
 
-#include "capture/CaptureReader.hpp"
 #include "capture/CaptureAnalysis.hpp"
+#include "capture/CaptureReader.hpp"
 
 #include <filesystem>
 #include <fstream>

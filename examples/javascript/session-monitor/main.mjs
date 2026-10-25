@@ -6,7 +6,7 @@ async function watch(packet, state, slot) {
         const next = await m1tmc.waitPacket(candidate => {
             const value = slotValue(candidate);
             return candidate.direction === packet.direction && value !== undefined && value !== slot;
-        }, {session: packet, timeoutMs: 5000});
+        }, {session : packet, timeoutMs : 5000});
         m1tmc.log(`${next.sessionId}: slot ${slot} -> ${slotValue(next)}`);
     } catch (error) {
         if (!['TimeoutError', 'SessionInvalidatedError', 'EventLossError', 'AbortError'].includes(error.name)) {

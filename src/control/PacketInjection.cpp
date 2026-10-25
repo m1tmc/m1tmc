@@ -1,9 +1,10 @@
 #include "control/PacketInjection.hpp"
-#include "protocol/ProtocolVersion.hpp"
+
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <charconv>
 #include <utility>
@@ -12,10 +13,10 @@ namespace m1tmc {
 
 using std::byte;
 using std::errc;
-using std::from_chars;
-using std::move;
 using std::expected;
+using std::from_chars;
 using std::int32_t;
+using std::move;
 using std::optional;
 using std::string;
 using std::string_view;

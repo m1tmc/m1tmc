@@ -1,29 +1,29 @@
 #include "TestSupport.hpp"
 #include "capture/CaptureInspection.hpp"
-#include "protocol/ProtocolVersion.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
+#include <limits>
 #include <sstream>
 #include <stdexcept>
-#include <limits>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
 using m1tmc::CaptureInspectionOptions;
 using m1tmc::CapturePayloadMode;
 using m1tmc::CaptureRecord;
+using m1tmc::inspect_capture;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
-using m1tmc::PlayPacketEventSource;
-using m1tmc::ProtocolState;
-using m1tmc::inspect_capture;
 using m1tmc::parse_capture_inspection_options;
 using m1tmc::parse_capture_record;
+using m1tmc::PlayPacketEventSource;
+using m1tmc::ProtocolState;
 using m1tmc::read_capture;
 using m1tmc::serialize_play_packet_event_json;
 using nlohmann::json;
@@ -67,7 +67,8 @@ void test_serializer_round_trip() {
         auto legacy = json::parse(legacy_modified_capture(event, mode));
         const auto modified = parse_capture_record(legacy.dump());
 
-        require(modified && modified->result->identifier == 52 && modified->result->payload_size == 2, "Previously saved modified captures must remain readable.");
+        require(
+            modified && modified->result->identifier == 52 && modified->result->payload_size == 2, "Previously saved modified captures must remain readable.");
 
         legacy["result"]["id"] = 53;
         if (mode == CapturePayloadMode::Full) {
@@ -98,7 +99,8 @@ void test_serializer_round_trip() {
     for (const auto mode : {CapturePayloadMode::Full, CapturePayloadMode::Metadata}) {
         const auto record = parse_capture_record(serialize_play_packet_event_json(held, mode));
 
-        require(record && record->replacement && record->replacement->payload_size == 2, "Actual interception replacements must remain readable in both capture modes.");
+        require(record && record->replacement && record->replacement->payload_size == 2,
+            "Actual interception replacements must remain readable in both capture modes.");
     }
     const auto receipt = source.make_delivery_event(held.sequence, C2S, 52, false, "cancelled", event.sequence);
 
@@ -107,13 +109,14 @@ void test_serializer_round_trip() {
     const auto empty = source.make_event({0x7fff, {}}, C2S);
     const auto empty_record = parse_capture_record(serialize_play_packet_event_json(empty));
 
-    require(empty_record && empty_record->original->payload && empty_record->original->payload->empty(), "Recorded empty bytes are present, not metadata-only.");
+    require(
+        empty_record && empty_record->original->payload && empty_record->original->payload->empty(), "Recorded empty bytes are present, not metadata-only.");
     for (const auto state : {ProtocolState::Handshake, ProtocolState::Status, ProtocolState::Login, ProtocolState::Configuration, ProtocolState::Play}) {
         for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
             const auto observed = source.make_received_event({32767, {byte{0}, byte{255}}}, {772, state, direction});
             const auto record = parse_capture_record(serialize_play_packet_event_json(observed));
-            require(record && record->context.state == state && record->context.direction == direction && record->context.protocol_version == 772
-                && record->original->payload == observed.original.payload && record->session == source.identity(),
+            require(record && record->context.state == state && record->context.direction == direction && record->context.protocol_version == 772 &&
+                    record->original->payload == observed.original.payload && record->session == source.identity(),
                 "The shared capture reader must preserve non-Play context, identity and exact local observation bytes.");
             const auto metadata = parse_capture_record(serialize_play_packet_event_json(observed, CapturePayloadMode::Metadata));
             require(metadata && !metadata->original->payload && metadata->original->payload_size == 2 && metadata->context.state == state,
@@ -124,14 +127,8 @@ void test_serializer_round_trip() {
 
 void test_invalid_records() {
     const auto base = fixture();
-    for (const auto& [key, value] : vector<std::pair<string, json>>{{"schema_version", 4},
-             {"sequence", -1},
-             {"sequence", 1.5},
-             {"protocol", 4294967295ULL},
-             {"direction", "sideways"},
-             {"state", "unknown"},
-             {"event", "future_event"},
-             {"payload_mode", "guess"}}) {
+    for (const auto& [key, value] : vector<std::pair<string, json>>{{"schema_version", 4}, {"sequence", -1}, {"sequence", 1.5}, {"protocol", 4294967295ULL},
+             {"direction", "sideways"}, {"state", "unknown"}, {"event", "future_event"}, {"payload_mode", "guess"}}) {
         auto bad = base;
         bad[key] = value;
 
@@ -180,7 +177,8 @@ void test_stream_recovery() {
     istringstream input(valid + "\r\n{broken}\n" + string(m1tmc::CAPTURE_LINE_LIMIT + 1, ' ') + "\n" + valid);
     vector<uint64_t> lines;
     vector<uint64_t> invalid;
-    const auto stats = read_capture(input, [&](const CaptureRecord&, uint64_t line) { lines.push_back(line); }, [&](uint64_t line, string_view) { invalid.push_back(line); });
+    const auto stats =
+        read_capture(input, [&](const CaptureRecord&, uint64_t line) { lines.push_back(line); }, [&](uint64_t line, string_view) { invalid.push_back(line); });
 
     require(stats.records == 2 && stats.invalid == 2 && stats.lines == 4 && !stats.io_error,
         "Streaming must recover after malformed and oversized lines, including a final record without newline.");
@@ -204,7 +202,8 @@ void test_result_filters_and_lifecycle() {
     ostringstream output, errors;
 
     require(inspect_capture(input, options, output, errors) == 0, "Result ID filters and lifecycle records must be readable together.");
-    require(output.str().contains("2 matched") && output.str().contains("slotId: 8") && output.str().contains("release_sequence=17") && output.str().contains("held_sequence=12"),
+    require(output.str().contains("2 matched") && output.str().contains("slotId: 8") && output.str().contains("release_sequence=17") &&
+            output.str().contains("held_sequence=12"),
         "Result ID matching must retain original context and release correlation.");
     require(output.str().contains("Reported event loss: 3") && output.str().contains("not Minecraft acceptance"),
         "Analysis must preserve observed loss and socket-only delivery semantics.");
@@ -230,7 +229,8 @@ void test_byte_search_and_statistics() {
 
     require(found.searchable && found.match && found.match->source == m1tmc::CapturePayloadSelection::Result && found.match->offset == 0,
         "Search must find modified bytes in the result at a payload-relative offset.");
-    require(!m1tmc::search_capture_bytes(*modified, *pattern, m1tmc::CapturePayloadSelection::Original).match, "Original-only search must not search changed output bytes.");
+    require(!m1tmc::search_capture_bytes(*modified, *pattern, m1tmc::CapturePayloadSelection::Original).match,
+        "Original-only search must not search changed output bytes.");
 
     const auto metadata = parse_capture_record(legacy_modified_capture(event, CapturePayloadMode::Metadata));
 
@@ -253,7 +253,8 @@ void test_byte_search_and_statistics() {
     const auto delivery = source.make_delivery_event(event.sequence, C2S, 52, true, "");
     const auto receipt = parse_capture_record(serialize_play_packet_event_json(delivery));
 
-    require(!m1tmc::search_capture_bytes(*receipt, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Write receipts must not expose fabricated bytes.");
+    require(
+        !m1tmc::search_capture_bytes(*receipt, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Write receipts must not expose fabricated bytes.");
 
     auto held = source.make_interception_event(C2S, 52, 1, "forward_edited", 1, 2);
     held.interception->replacement = MinecraftPacket{52, {byte{0}, byte{8}}};
@@ -264,7 +265,8 @@ void test_byte_search_and_statistics() {
 
     const auto empty = parse_capture_record(serialize_play_packet_event_json(source.make_event({0x7fff, {}}, C2S)));
 
-    require(m1tmc::search_capture_bytes(*empty, *pattern, m1tmc::CapturePayloadSelection::Any).searchable, "Recorded empty payloads are searchable nonmatches, not missing data.");
+    require(m1tmc::search_capture_bytes(*empty, *pattern, m1tmc::CapturePayloadSelection::Any).searchable,
+        "Recorded empty payloads are searchable nonmatches, not missing data.");
 
     m1tmc::CaptureAnalysis analysis;
     analysis.add(m1tmc::capture_observation(*modified));
@@ -274,7 +276,8 @@ void test_byte_search_and_statistics() {
     require(analysis.totals().received == 2 && analysis.totals().bytes == 4 && analysis.totals().metadata == 1 && analysis.totals().modified == 2,
         "Statistics must count original packets once, excluding result bytes and receipts.");
 
-    const auto capture = legacy_modified_capture(event) + "\n" + legacy_modified_capture(event, CapturePayloadMode::Metadata) + "\n" + serialize_play_packet_event_json(delivery);
+    const auto capture = legacy_modified_capture(event) + "\n" + legacy_modified_capture(event, CapturePayloadMode::Metadata) + "\n" +
+        serialize_play_packet_event_json(delivery);
     const vector<string_view> args{"capture", "--stats", "--hex", "00 08", "--payload", "result"};
     const auto options = parse_capture_inspection_options(args);
 
@@ -287,7 +290,8 @@ void test_byte_search_and_statistics() {
     require(output.str().contains("received=1") && output.str().contains("original_payload_bytes=2") && output.str().contains("2 records unavailable"),
         "Filtered statistics and unavailable counts must be distinct.");
 
-    for (const auto& invalid : vector<vector<string_view>>{{"f", "--stats", "--details"}, {"f", "--stats", "--sessions"}, {"f", "--hex", "0"}, {"f", "--payload", "result"}}) {
+    for (const auto& invalid :
+        vector<vector<string_view>>{{"f", "--stats", "--details"}, {"f", "--stats", "--sessions"}, {"f", "--hex", "0"}, {"f", "--payload", "result"}}) {
         require(!parse_capture_inspection_options(invalid), "Ambiguous analysis options must be rejected.");
     }
     m1tmc::CaptureAnalysis limited;
@@ -307,7 +311,8 @@ void test_offline_queries() {
     metadata["payload_mode"] = "metadata";
     metadata["original"].erase("payload_hex");
     const auto capture = first.dump() + "\n" + other.dump() + "\n" + metadata.dump() + "\n";
-    const vector<string_view> arguments{"capture.jsonl", "--session", "run-1", "--packet", "0x34", "--direction", "c2s", "--details", "--offset", "1", "--limit", "1"};
+    const vector<string_view> arguments{
+        "capture.jsonl", "--session", "run-1", "--packet", "0x34", "--direction", "c2s", "--details", "--offset", "1", "--limit", "1"};
     const auto options = parse_capture_inspection_options(arguments);
 
     require(options.has_value(), "Offline filter options must parse.");
@@ -338,13 +343,8 @@ void test_offline_queries() {
     require(inspect_capture(list, sessions, output, errors) == 0 && output.str().contains("run-1 records=2") && output.str().contains("run-2 records=1"),
         "Appended sessions must retain independent identities.");
 
-    for (const auto& args : vector<vector<string_view>>{{"f", "--sequence", "1"},
-             {"f", "--limit", "0"},
-             {"f", "--limit", "1001"},
-             {"f", "--packet", "0xzz"},
-             {"f", "--offset", "-1"},
-             {"f", "--unknown", "x"},
-             {"f", "--session"}}) {
+    for (const auto& args : vector<vector<string_view>>{{"f", "--sequence", "1"}, {"f", "--limit", "0"}, {"f", "--limit", "1001"}, {"f", "--packet", "0xzz"},
+             {"f", "--offset", "-1"}, {"f", "--unknown", "x"}, {"f", "--session"}}) {
         require(!parse_capture_inspection_options(args), "Invalid or ambiguous arguments must be rejected.");
     }
     auto escaped = first;
@@ -387,7 +387,8 @@ void test_versioned_capture_round_trips() {
             event.session_id = "versioned";
             const auto saved = parse_capture_record(serialize_play_packet_event_json(event));
 
-            require(saved && saved->context.protocol_version == definition.version && saved->context.direction == direction && saved->context.state == ProtocolState::Play,
+            require(saved && saved->context.protocol_version == definition.version && saved->context.direction == direction &&
+                    saved->context.state == ProtocolState::Play,
                 "Capture serialization and loading must retain every registered protocol context.");
             require(saved->original && saved->original->identifier == identifier && saved->original->payload == payload,
                 "Capture round trips must retain exact packet identities and payload bytes.");
@@ -401,7 +402,8 @@ void test_versioned_capture_round_trips() {
             opaque.session_id = "versioned";
             const auto unknown = parse_capture_record(serialize_play_packet_event_json(opaque));
 
-            require(unknown && unknown->original && unknown->original->payload == opaque.original.payload && m1tmc::describe_capture_record(*unknown, 2).contains("unknown layout"),
+            require(unknown && unknown->original && unknown->original->payload == opaque.original.payload &&
+                    m1tmc::describe_capture_record(*unknown, 2).contains("unknown layout"),
                 "Unknown packets must stay opaque and preserve bytes through every versioned capture round trip.");
         }
     }

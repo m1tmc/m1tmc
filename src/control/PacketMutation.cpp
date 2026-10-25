@@ -1,12 +1,13 @@
 #include "control/PacketMutation.hpp"
-#include "protocol/ProtocolVersion.hpp"
+
+#include "codec/Hex.hpp"
 #include "control/PacketHex.hpp"
+#include "crypto/Crypto.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
-#include "crypto/Crypto.hpp"
-#include "codec/Hex.hpp"
 
 #include <algorithm>
 #include <array>
@@ -54,9 +55,7 @@ bool printable(string_view text, size_t maximum) {
     if (text.empty() || text.size() > maximum) {
         return false;
     }
-    return std::all_of(text.begin(), text.end(), [](unsigned char value) {
-        return value >= 32 && value < 127;
-    });
+    return std::all_of(text.begin(), text.end(), [](unsigned char value) { return value >= 32 && value < 127; });
 }
 
 bool parse_unsigned_number(string_view text, uint64_t& value) {
@@ -67,8 +66,7 @@ bool parse_unsigned_number(string_view text, uint64_t& value) {
     return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
-void locate_field(const vector<PacketField>& fields, string_view requested, const string& prefix,
-    const PacketField*& found, bool& ambiguous) {
+void locate_field(const vector<PacketField>& fields, string_view requested, const string& prefix, const PacketField*& found, bool& ambiguous) {
     for (const auto& field : fields) {
         const string path = packet_field_path(prefix, field.name);
         if (path == requested) {
@@ -81,11 +79,10 @@ void locate_field(const vector<PacketField>& fields, string_view requested, cons
     }
 }
 
-template<class Number>
-string floating_text(Number value) {
+template <class Number> string floating_text(Number value) {
     std::array<char, 64> buffer{};
-    const auto encoded = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
-        std::chars_format::general, std::numeric_limits<Number>::max_digits10);
+    const auto encoded =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::general, std::numeric_limits<Number>::max_digits10);
     return string(buffer.data(), encoded.ptr);
 }
 
@@ -145,25 +142,14 @@ expected<vector<string>, string> boundary_values(const PacketField& field) {
     if (kind == "bool" || kind == "bit") {
         values = {"false", "true"};
     } else if (kind == "f32") {
-        values = {
-            "0", "1", "-1",
-            floating_text(std::numeric_limits<float>::lowest()),
-            floating_text(std::numeric_limits<float>::max()),
-            floating_text(std::numeric_limits<float>::min()),
-            floating_text(std::numeric_limits<float>::denorm_min()),
-            floating_text(std::numeric_limits<float>::epsilon())
-        };
+        values = {"0", "1", "-1", floating_text(std::numeric_limits<float>::lowest()), floating_text(std::numeric_limits<float>::max()),
+            floating_text(std::numeric_limits<float>::min()), floating_text(std::numeric_limits<float>::denorm_min()),
+            floating_text(std::numeric_limits<float>::epsilon())};
     } else if (kind == "f64") {
-        values = {
-            "0", "1", "-1",
-            floating_text(std::numeric_limits<double>::lowest()),
-            floating_text(std::numeric_limits<double>::max()),
-            floating_text(std::numeric_limits<double>::min()),
-            floating_text(std::numeric_limits<double>::denorm_min()),
-            floating_text(std::numeric_limits<double>::epsilon())
-        };
-    } else if (kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u"
-        || kind.starts_with('i') || kind.starts_with('u')) {
+        values = {"0", "1", "-1", floating_text(std::numeric_limits<double>::lowest()), floating_text(std::numeric_limits<double>::max()),
+            floating_text(std::numeric_limits<double>::min()), floating_text(std::numeric_limits<double>::denorm_min()),
+            floating_text(std::numeric_limits<double>::epsilon())};
+    } else if (kind == "varint" || kind == "varlong" || kind == "packed_i" || kind == "packed_u" || kind.starts_with('i') || kind.starts_with('u')) {
         const auto generated = integer_boundaries(field);
         if (!generated) {
             return unexpected(generated.error());
@@ -197,20 +183,10 @@ uint64_t next_random(uint64_t& state) {
 }
 
 expected<string, string> batch_identity(const PacketMutationSource& source, const PacketMutationRecipe& recipe) {
-    const json canonical = {
-        {"generator", PACKET_MUTATION_GENERATOR},
-        {"protocol", source.context.protocol_version},
-        {"direction", source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"},
-        {"state", "play"},
-        {"packet_id", source.packet.identifier},
-        {"payload", encode_packet_hex(source.packet.payload)},
-        {"mode", static_cast<int>(recipe.mode)},
-        {"field", recipe.field},
-        {"values", recipe.values},
-        {"count", recipe.count},
-        {"seed", recipe.seed},
-        {"offset", recipe.offset ? json(*recipe.offset) : json(nullptr)}
-    };
+    const json canonical = {{"generator", PACKET_MUTATION_GENERATOR}, {"protocol", source.context.protocol_version},
+        {"direction", source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"}, {"state", "play"}, {"packet_id", source.packet.identifier},
+        {"payload", encode_packet_hex(source.packet.payload)}, {"mode", static_cast<int>(recipe.mode)}, {"field", recipe.field}, {"values", recipe.values},
+        {"count", recipe.count}, {"seed", recipe.seed}, {"offset", recipe.offset ? json(*recipe.offset) : json(nullptr)}};
     const string text = canonical.dump();
     const auto digest = sha256_digest(as_bytes(span(text.data(), text.size())));
     if (!digest) {
@@ -293,8 +269,7 @@ expected<PacketMutationRecipe, string> parse_byte_recipe(istringstream& input) {
     uint64_t count_value = 0;
     uint64_t offset_value = 0;
     input >> count >> seed;
-    if (!parse_unsigned_number(count, count_value) || !count_value || count_value > MAXIMUM_MUTATION_CASES
-        || !parse_unsigned_number(seed, recipe.seed)) {
+    if (!parse_unsigned_number(count, count_value) || !count_value || count_value > MAXIMUM_MUTATION_CASES || !parse_unsigned_number(seed, recipe.seed)) {
         return unexpected("Use bytes <1..64 cases> <unsigned 64-bit seed> [payload offset].");
     }
     recipe.count = static_cast<size_t>(count_value);
@@ -364,8 +339,8 @@ expected<void, string> generate_field_cases(PacketMutationBatch& batch, const St
 expected<void, string> generate_byte_cases(PacketMutationBatch& batch) {
     const auto& source = batch.source;
     const auto& recipe = batch.recipe;
-    if (!recipe.field.empty() || !recipe.values.empty() || !recipe.count || recipe.count > MAXIMUM_MUTATION_CASES
-        || source.packet.payload.empty() || (recipe.offset && *recipe.offset >= source.packet.payload.size())) {
+    if (!recipe.field.empty() || !recipe.values.empty() || !recipe.count || recipe.count > MAXIMUM_MUTATION_CASES || source.packet.payload.empty() ||
+        (recipe.offset && *recipe.offset >= source.packet.payload.size())) {
         return unexpected("Byte mutations require 1..64 cases, a nonempty source payload and an offset inside that payload.");
     }
     uint64_t random_state = recipe.seed;
@@ -404,9 +379,7 @@ expected<PacketMutationRecipe, string> parse_packet_mutation_recipe(string_view 
     if (text.size() > MAXIMUM_MUTATION_RECIPE_CHARACTERS) {
         return unexpected("Mutation recipe exceeds 8192 characters.");
     }
-    const bool invalid_character = std::any_of(text.begin(), text.end(), [](unsigned char value) {
-        return (value < 32 && value != '\t') || value >= 127;
-    });
+    const bool invalid_character = std::any_of(text.begin(), text.end(), [](unsigned char value) { return (value < 32 && value != '\t') || value >= 127; });
     if (invalid_character) {
         return unexpected("Mutation recipes require one line of printable ASCII text.");
     }
@@ -423,9 +396,9 @@ expected<PacketMutationRecipe, string> parse_packet_mutation_recipe(string_view 
 }
 
 expected<PacketMutationBatch, string> generate_packet_mutations(const PacketMutationSource& source, const PacketMutationRecipe& recipe) {
-    if (!is_supported_interception_protocol(source.context.protocol_version) || source.context.state != ProtocolState::Play
-        || (source.context.direction != PacketDirection::ClientToServer && source.context.direction != PacketDirection::ServerToClient)
-        || source.packet.identifier < 0) {
+    if (!is_supported_interception_protocol(source.context.protocol_version) || source.context.state != ProtocolState::Play ||
+        (source.context.direction != PacketDirection::ClientToServer && source.context.direction != PacketDirection::ServerToClient) ||
+        source.packet.identifier < 0) {
         return unexpected("Mutation previews require a supported Play packet with a valid direction and ID.");
     }
     if (source.packet.payload.size() > MAXIMUM_MUTATION_PAYLOAD) {
@@ -473,8 +446,8 @@ expected<void, string> validate_packet_mutations(const PacketMutationBatch& batc
     for (size_t index = 0; index < batch.cases.size(); ++index) {
         const auto& actual = batch.cases[index];
         const auto& canonical = generated->cases[index];
-        if (actual.index != canonical.index || actual.status != canonical.status || actual.change != canonical.change
-            || actual.reason != canonical.reason || actual.packet.has_value() != canonical.packet.has_value()) {
+        if (actual.index != canonical.index || actual.status != canonical.status || actual.change != canonical.change || actual.reason != canonical.reason ||
+            actual.packet.has_value() != canonical.packet.has_value()) {
             return unexpected("Mutation batch no longer matches its source and recipe.");
         }
         if (actual.packet && (actual.packet->identifier != canonical.packet->identifier || actual.packet->payload != canonical.packet->payload)) {

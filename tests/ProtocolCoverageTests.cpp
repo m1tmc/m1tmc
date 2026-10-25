@@ -11,19 +11,19 @@
 #include <stdexcept>
 #include <utility>
 
-using m1tmc::test::require;
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
 
 namespace {
 
+using m1tmc::audit_play_schema;
+using m1tmc::decode_packet_structure;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
+using m1tmc::run_protocol_coverage;
 using m1tmc::SchemaCoverage;
 using m1tmc::StructuredDecodeStatus;
-using m1tmc::audit_play_schema;
-using m1tmc::decode_packet_structure;
-using m1tmc::run_protocol_coverage;
 using std::byte;
 using std::int32_t;
 using std::ostringstream;
@@ -77,11 +77,13 @@ void test_registry_coverage() {
         }
 
         for (const string& reason : row.reasons) {
-            require(reason != "unsupported type: anonymousNbt" && reason != "unsupported type: anonOptionalNbt", "NBT must no longer be reported as unsupported.");
+            require(
+                reason != "unsupported type: anonymousNbt" && reason != "unsupported type: anonOptionalNbt", "NBT must no longer be reported as unsupported.");
         }
     }
 
-    require(saw_held_item_slot && saw_opaque_payload && saw_nbt && saw_runtime_condition, "Audit must cover primitives, opaque payloads, NBT layouts and runtime conditions.");
+    require(saw_held_item_slot && saw_opaque_payload && saw_nbt && saw_runtime_condition,
+        "Audit must cover primitives, opaque payloads, NBT layouts and runtime conditions.");
     for (const auto protocol : {773, 774, 775}) {
         for (const auto& row : audit_play_schema(protocol)) {
             if (row.direction == PacketDirection::ServerToClient && (row.name == "spawn_entity" || row.name == "entity_velocity")) {
@@ -97,8 +99,10 @@ void test_cli() {
     const vector<string_view> arguments{"--protocol", "772", "--direction", "c2s", "--name", "held_item_slot"};
 
     require(run_protocol_coverage(arguments, output, errors) == 0 && errors.str().empty(), "Valid filters must succeed.");
-    require(output.str().contains("c2s 0x34 held_item_slot | supported") && output.str().contains("supported=1 conditional=0 gaps=0 missing=0"), "Filters and totals must agree.");
-    require(output.str().contains("not observed decode results") && output.str().contains("128 array/NBT collection entries"), "Static audit must disclose runtime limits.");
+    require(output.str().contains("c2s 0x34 held_item_slot | supported") && output.str().contains("supported=1 conditional=0 gaps=0 missing=0"),
+        "Filters and totals must agree.");
+    require(output.str().contains("not observed decode results") && output.str().contains("128 array/NBT collection entries"),
+        "Static audit must disclose runtime limits.");
 
     const vector<vector<string_view>> invalid_arguments{{"--protocol", "999999"}, {"--direction", "bad"}, {"--status", "complete"}, {"--name"}};
     for (const auto& invalid : invalid_arguments) {

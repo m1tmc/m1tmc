@@ -1,8 +1,9 @@
 #include "ui/TerminalUi.hpp"
-#include "ui/TuiModel.hpp"
+
 #include "ui/TerminalLog.hpp"
-#include "ui/TuiWorkspace.hpp"
 #include "ui/TuiConnection.hpp"
+#include "ui/TuiModel.hpp"
+#include "ui/TuiWorkspace.hpp"
 
 #include <boost/asio/posix/stream_descriptor.hpp>
 #include <boost/asio/steady_timer.hpp>
@@ -17,8 +18,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <streambuf>
-#include <system_error>
 #include <sys/ioctl.h>
+#include <system_error>
 #include <termios.h>
 #include <unistd.h>
 #include <utility>
@@ -28,13 +29,11 @@ namespace m1tmc {
 using boost::asio::async_write;
 using boost::asio::buffer;
 using boost::asio::io_context;
-using boost::asio::posix::stream_descriptor;
 using boost::asio::steady_timer;
+using boost::asio::posix::stream_descriptor;
 using boost::system::error_code;
 using std::array;
 using std::cerr;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::cout;
 using std::enable_shared_from_this;
 using std::make_shared;
@@ -47,6 +46,8 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::unique_ptr;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 
 namespace {
 
@@ -71,10 +72,10 @@ void assign_duplicate(stream_descriptor& stream, int source) {
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
-    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts,
-        StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts)
-        : context(context), input(context), output(context), timer(context),
-          sessions(move(sessions)), history(move(history)), drafts(move(drafts)), status(move(status)), interception(move(interception)), scripts(move(scripts)) {
+    State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
+        InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts)
+        : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), drafts(move(drafts)),
+          status(move(status)), interception(move(interception)), scripts(move(scripts)) {
         reset_workspaces();
     }
 
@@ -87,9 +88,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         workspace->set_mutations(mutations, script_directory);
     }
 
-    ~State() {
-        stop();
-    }
+    ~State() { stop(); }
 
     void read_terminal_settings() {
         if (tcgetattr(STDIN_FILENO, &original) != 0) {
@@ -486,8 +485,8 @@ bool TerminalUi::supported() {
     return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && terminal && *terminal && string_view(terminal) != "dumb";
 }
 
-TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts,
-    StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, ProxyConnectionAccess connection)
+TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
+    InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, ProxyConnectionAccess connection)
     : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception), move(scripts))) {
     if (connection.start) {
         state->connection = make_unique<TuiConnection>(move(connection));
@@ -496,7 +495,8 @@ TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnaps
 }
 
 TerminalUi::TerminalUi(io_context& context, TerminalView view)
-    : state(make_shared<State>(context, SessionReader{}, HistorySnapshotReader{}, DraftWorkspaceAccess{}, StatusReader{}, InterceptionWorkspaceAccess{}, ScriptWorkspaceAccess{})) {
+    : state(make_shared<State>(
+          context, SessionReader{}, HistorySnapshotReader{}, DraftWorkspaceAccess{}, StatusReader{}, InterceptionWorkspaceAccess{}, ScriptWorkspaceAccess{})) {
     state->view = move(view);
     state->initialize();
 }

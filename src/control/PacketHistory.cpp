@@ -1,5 +1,6 @@
-#include "control/PacketInspection.hpp"
 #include "control/PacketHistory.hpp"
+
+#include "control/PacketInspection.hpp"
 
 #include <algorithm>
 
@@ -19,7 +20,8 @@ constexpr size_t MAXIMUM_SNAPSHOT_PAYLOAD_BYTES = 1024 * 1024;
 
 }
 
-PacketHistory::PacketHistory(size_t maximum_entries, size_t maximum_bytes) : maximum_entries(maximum_entries), maximum_bytes(maximum_bytes) {}
+PacketHistory::PacketHistory(size_t maximum_entries, size_t maximum_bytes) : maximum_entries(maximum_entries), maximum_bytes(maximum_bytes) {
+}
 
 void PacketHistory::record(const PlayPacketEvent& event) {
     if (event.delivery || event.interception) {

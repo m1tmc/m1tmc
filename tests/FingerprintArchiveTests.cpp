@@ -1,9 +1,9 @@
 #include "TestSupport.hpp"
-#include "research/FingerprintComparison.hpp"
-#include "protocol/ProtocolVersion.hpp"
+#include "codec/VarInt.hpp"
 #include "control/FingerprintFiles.hpp"
 #include "control/FingerprintInspection.hpp"
-#include "codec/VarInt.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "research/FingerprintComparison.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -14,45 +14,43 @@
 #include <sstream>
 #include <stdexcept>
 
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::encode_minecraft_string;
 using m1tmc::test::require;
-using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 
 namespace {
 
+using m1tmc::compare_fingerprint_archives;
+using m1tmc::decode_fingerprint_archive;
+using m1tmc::describe_fingerprint_comparison;
+using m1tmc::describe_fingerprint_packet;
+using m1tmc::encode_fingerprint_archive;
 using m1tmc::FingerprintArchive;
 using m1tmc::FingerprintChangeKind;
 using m1tmc::FingerprintCollector;
 using m1tmc::FingerprintComparison;
 using m1tmc::FingerprintFindingKind;
 using m1tmc::FingerprintSource;
-using m1tmc::PacketDirection;
-using m1tmc::ProtocolState;
-using m1tmc::compare_fingerprint_archives;
-using m1tmc::decode_fingerprint_archive;
-using m1tmc::describe_fingerprint_comparison;
-using m1tmc::describe_fingerprint_packet;
-using m1tmc::encode_fingerprint_archive;
 using m1tmc::load_fingerprint_archive;
 using m1tmc::make_fingerprint_archive;
+using m1tmc::PacketDirection;
+using m1tmc::ProtocolState;
 using m1tmc::save_fingerprint_archive;
 using nlohmann::json;
 using std::byte;
-using std::filesystem::path;
 using std::ostringstream;
 using std::string;
 using std::string_view;
 using std::uint64_t;
 using std::vector;
+using std::filesystem::path;
 
 FingerprintSource source(uint64_t session, ProtocolState state, uint64_t sequence = 0) {
-    FingerprintSource result{session,
-        {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient},
-        state == ProtocolState::Status          ? 0
-        : state == ProtocolState::Configuration ? 1
-                                                : 24,
-        {},
-        100};
+    FingerprintSource result{session, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient},
+        state == ProtocolState::Status              ? 0
+            : state == ProtocolState::Configuration ? 1
+                                                    : 24,
+        {}, 100};
     if (state == ProtocolState::Play) {
         result.play_sequence = sequence;
     }
@@ -74,8 +72,7 @@ void channel(FingerprintCollector& collector, uint64_t session, string_view name
 
 FingerprintArchive archive(string_view name = "Paper", uint64_t session = 1) {
     FingerprintCollector collector;
-    const json status{{"version", {{"name", string(name) + " 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}},
-        {"enforcesSecureChat", true},
+    const json status{{"version", {{"name", string(name) + " 1.21.8"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"enforcesSecureChat", true},
         {"description", "original status"}};
     collector.record(encode_minecraft_string(status.dump()), source(session, ProtocolState::Status));
     brand(collector, session, name);
@@ -92,12 +89,14 @@ const m1tmc::FingerprintChange* find_change(const FingerprintComparison& compari
 void test_round_trip_and_originals() {
     FingerprintCollector collector;
     collector.record(
-        encode_minecraft_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "first description"}}.dump()),
+        encode_minecraft_string(
+            json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "first description"}}.dump()),
         source(1, ProtocolState::Status));
     auto later = source(1, ProtocolState::Status);
     later.timestamp_unix_us = 50;
     collector.record(
-        encode_minecraft_string(json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "later description"}}.dump()),
+        encode_minecraft_string(
+            json{{"version", {{"name", "Paper"}, {"protocol", MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8}}}, {"description", "later description"}}.dump()),
         later);
     brand(collector, 2, "Paper");
     brand(collector, 2, "Paper", ProtocolState::Play, 10);
@@ -109,18 +108,20 @@ void test_round_trip_and_originals() {
 
     const auto decoded = decode_fingerprint_archive(*encoded);
 
-    require(decoded && *encode_fingerprint_archive(*decoded) == *encoded, "Archive round trips must preserve samples, statistics, metadata and findings exactly.");
+    require(
+        decoded && *encode_fingerprint_archive(*decoded) == *encoded, "Archive round trips must preserve samples, statistics, metadata and findings exactly.");
 
     const auto first = describe_fingerprint_packet(decoded->snapshot.entries.front());
 
-    require(first.contains("first description") && !first.contains("later description") && first.contains("observations=2") && first.contains("timestamp_unix_us=50"),
+    require(first.contains("first description") && !first.contains("later description") && first.contains("observations=2") &&
+            first.contains("timestamp_unix_us=50"),
         "First sample and last provenance must survive export without assuming wall-clock monotonicity.");
     require(decoded->snapshot.entries.back().sample.payload.back() == byte{128}, "Unknown inner channel bytes must remain opaque and exact.");
 
     const auto scoped = make_fingerprint_archive(original.snapshot, 2, original.target);
 
     require(scoped && scoped->snapshot.stats.evidence == original.snapshot.stats.evidence &&
-                std::ranges::all_of(scoped->snapshot.entries, [](const auto& row) { return row.first.session == 2; }),
+            std::ranges::all_of(scoped->snapshot.entries, [](const auto& row) { return row.first.session == 2; }),
         "Session exports must retain global coverage totals and filter only evidence rows.");
     require(!make_fingerprint_archive(original.snapshot, 999), "Missing retained sessions must not silently export an empty selected snapshot.");
     require(!make_fingerprint_archive({}), "Disabled collection must not masquerade as an empty recorded sample.");
@@ -164,7 +165,8 @@ void test_rejected_files() {
         }
     });
 
-    require(!decode_fingerprint_archive("{") && !decode_fingerprint_archive(string(4 * 1024 * 1024 + 1, ' ')), "Broken and oversized JSON must fail with a bounded reader.");
+    require(!decode_fingerprint_archive("{") && !decode_fingerprint_archive(string(4 * 1024 * 1024 + 1, ' ')),
+        "Broken and oversized JSON must fail with a bounded reader.");
     require(!decode_fingerprint_archive(string(17, '[') + "0" + string(17, ']')), "Deep JSON must fail before recursive decoding.");
 
     auto duplicate = original.dump();
@@ -228,11 +230,10 @@ void test_comparison_semantics() {
 }
 
 struct TemporaryDirectory {
-    path directory = std::filesystem::temp_directory_path() / ("m1tmc-fingerprint-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    path directory =
+        std::filesystem::temp_directory_path() / ("m1tmc-fingerprint-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 
-    TemporaryDirectory() {
-        std::filesystem::create_directory(directory);
-    }
+    TemporaryDirectory() { std::filesystem::create_directory(directory); }
 
     ~TemporaryDirectory() {
         std::error_code error;
@@ -246,9 +247,11 @@ void test_files_and_offline_commands() {
     const auto after = temporary.directory / "after.json";
     const auto original = archive();
 
-    require(save_fingerprint_archive(file, original).has_value() && load_fingerprint_archive(file).has_value(), "A saved archive must be loadable independently of live sessions.");
+    require(save_fingerprint_archive(file, original).has_value() && load_fingerprint_archive(file).has_value(),
+        "A saved archive must be loadable independently of live sessions.");
     require(!save_fingerprint_archive(file, archive("Purpur")), "Export must preserve existing files.");
-    require(*encode_fingerprint_archive(*load_fingerprint_archive(file)) == *encode_fingerprint_archive(original), "Failed overwrite must not change the saved baseline.");
+    require(*encode_fingerprint_archive(*load_fingerprint_archive(file)) == *encode_fingerprint_archive(original),
+        "Failed overwrite must not change the saved baseline.");
     require(!load_fingerprint_archive(temporary.directory) && !load_fingerprint_archive(temporary.directory / "missing"),
         "Directories and missing inputs must fail without waiting for stream data.");
     require(save_fingerprint_archive(after, archive("Purpur", 2)).has_value(), "The second file must be independently saved.");

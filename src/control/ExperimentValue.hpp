@@ -1,12 +1,13 @@
 #pragma once
 
-#include "protocol/MinecraftPacket.hpp"
 #include "events/PlayPacketEvent.hpp"
+#include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <expected>
 #include <functional>
-#include <nlohmann/json.hpp>
 #include <map>
 #include <string>
 #include <string_view>
@@ -40,7 +41,9 @@ std::expected<nlohmann::json, std::string> experiment_entity_value(const EntityR
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
 using ExperimentInputObserver = std::function<void(const std::string&, const nlohmann::json&, const std::expected<nlohmann::json, std::string>&)>;
 using ExperimentEntityReader = std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&)>;
-std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {}, const ExperimentInputObserver& observer = {}, const ExperimentEntityReader& entity_reader = {});
+std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables,
+    bool validate_only = false, const ExperimentInputs& inputs = {}, const ExperimentInputObserver& observer = {},
+    const ExperimentEntityReader& entity_reader = {});
 
 bool experiment_name(std::string_view name);
 std::expected<double, std::string> evaluate_experiment_value(std::string_view expression, const ExperimentVariables& variables, bool validate_only = false);

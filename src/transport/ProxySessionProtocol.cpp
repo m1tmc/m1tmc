@@ -1,5 +1,3 @@
-#include "transport/ProxySession.hpp"
-
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "codec/VarInt.hpp"
@@ -9,6 +7,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "transport/ProxyPolicy.hpp"
+#include "transport/ProxySession.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -138,10 +137,9 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
         transformed_data.insert(transformed_data.end(), trailing_data.begin(), trailing_data.end());
     }
 
-    osyncstream(cout)
-        << "Rewritten upstream Handshake:\n"
-        << "  Server address: " << rewritten_handshake.server_address << '\n'
-        << "  Server port:    " << rewritten_handshake.server_port << '\n';
+    osyncstream(cout) << "Rewritten upstream Handshake:\n"
+                      << "  Server address: " << rewritten_handshake.server_address << '\n'
+                      << "  Server port:    " << rewritten_handshake.server_port << '\n';
 
     initial_client_data_buffer = vector<byte>{};
     forward_to_server(move(transformed_data));
@@ -221,7 +219,8 @@ void ProxySession::inspect_frame(const MinecraftFrame& frame, PacketDirection di
             if (from_client) {
                 inspect_handshake_frame(frame);
             } else if (auto packet = decode_minecraft_packet(frame.packet_data)) {
-                publish_event(play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, direction}));
+                publish_event(
+                    play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, direction}));
             }
             return;
         case ProtocolState::Status:
@@ -245,7 +244,8 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         client_protocol_version = handshake_result->protocol_version;
     }
     if (auto packet = decode_minecraft_packet(frame.packet_data)) {
-        publish_event(play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, PacketDirection::ClientToServer}));
+        publish_event(play_event_source.make_received_event(
+            move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, PacketDirection::ClientToServer}));
     }
 
     if (!handshake_result) {
@@ -257,9 +257,8 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     const HandshakePacket& handshake_packet = *handshake_result;
 
     if (!supports_protocol_for_mode(proxy_mode, handshake_packet.protocol_version)) {
-        osyncstream(cout)
-            << "Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
-            << "  Use m1tmc protocol-coverage --list-protocols to list supported versions.\n";
+        osyncstream(cout) << "Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
+                          << "  Use m1tmc protocol-coverage --list-protocols to list supported versions.\n";
 
         close_connection();
         return;
@@ -271,19 +270,17 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         set_protocol_state(ProtocolState::Login);
     }
 
-    osyncstream(cout)
-        << "Handshake:\n"
-        << "  Protocol version: " << handshake_packet.protocol_version << '\n'
-        << "  Server address:    " << handshake_packet.server_address << '\n'
-        << "  Server port:       " << handshake_packet.server_port << '\n'
-        << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
+    osyncstream(cout) << "Handshake:\n"
+                      << "  Protocol version: " << handshake_packet.protocol_version << '\n'
+                      << "  Server address:    " << handshake_packet.server_address << '\n'
+                      << "  Server port:       " << handshake_packet.server_port << '\n'
+                      << "  Intent:            " << get_handshake_intent_name(handshake_packet.intent) << '\n';
 
     if (proxy_mode == ProxyMode::Relay && !is_supported_interception_protocol(handshake_packet.protocol_version)) {
         disable_frame_inspection();
 
-        osyncstream(cout)
-            << "Relay mode: protocol " << handshake_packet.protocol_version
-            << " is not supported for packet inspection; continuing as raw relay.\n";
+        osyncstream(cout) << "Relay mode: protocol " << handshake_packet.protocol_version
+                          << " is not supported for packet inspection; continuing as raw relay.\n";
     }
 }
 

@@ -1,8 +1,8 @@
-#include "transport/ProxySession.hpp"
-#include "control/PacketInjection.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
+#include "control/PacketInjection.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "transport/ProxySession.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -13,8 +13,6 @@ namespace m1tmc {
 
 using boost::system::error_code;
 using std::byte;
-using std::chrono::duration_cast;
-using std::chrono::milliseconds;
 using std::cout;
 using std::expected;
 using std::int32_t;
@@ -30,6 +28,8 @@ using std::string_view;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
+using std::chrono::duration_cast;
+using std::chrono::milliseconds;
 
 InterceptionSnapshot ProxySession::interception_snapshot() {
     expire_interception();
@@ -79,8 +79,8 @@ void ProxySession::schedule_interception_timeout() {
     });
 }
 
-expected<void, string> ProxySession::arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
-    uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission) {
+expected<void, string> ProxySession::arm_script_replacement(
+    const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission) {
     const auto armed = add_script_replacement(packet, direction, timeout_ms, "Experiment script", move(completion), move(permission), false);
     if (!armed) {
         return unexpected(armed.error());
@@ -88,8 +88,8 @@ expected<void, string> ProxySession::arm_script_replacement(const PacketReplacem
     return {};
 }
 
-expected<uint64_t, string> ProxySession::arm_interception_rule(const PacketReplacementRequest& packet, PacketDirection direction,
-    uint64_t timeout_ms, string name, ExecutionPermission permission) {
+expected<uint64_t, string> ProxySession::arm_interception_rule(
+    const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms, string name, ExecutionPermission permission) {
     if (!packet.rule || name.empty() || name.size() > 96 || name.find_first_of("\r\n\t") != string::npos) {
         return unexpected("A native rule requires an immutable compiled rule and a name of 1..96 bytes.");
     }
@@ -100,8 +100,8 @@ bool ProxySession::script_replacement_active() const {
     return std::any_of(script_replacements.begin(), script_replacements.end(), [](const auto& rule) { return rule.packet.active(); });
 }
 
-expected<uint64_t, string> ProxySession::add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
-    uint64_t timeout_ms, string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed) {
+expected<uint64_t, string> ProxySession::add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms,
+    string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed) {
     expire_script_replacement();
     if (!can_inject()) {
         return unexpected("Replacement requires an active encrypted Play session with a supported protocol.");
@@ -113,7 +113,9 @@ expected<uint64_t, string> ProxySession::add_script_replacement(const PacketRepl
     if (static_cast<size_t>(active) >= MAXIMUM_INTERCEPTION_RULES) {
         return unexpected("At most four interception rules may be active per session.");
     }
-    if (active && (!managed || std::any_of(script_replacements.begin(), script_replacements.end(), [](const auto& rule) { return rule.packet.active() && !rule.managed; }))) {
+    if (active && (!managed || std::any_of(script_replacements.begin(), script_replacements.end(), [](const auto& rule) {
+            return rule.packet.active() && !rule.managed;
+        }))) {
         return unexpected("An experiment replacement is exclusive; stop it before arming native rules.");
     }
     const PacketContext context{*client_protocol_version, protocol_state, direction};
@@ -178,15 +180,17 @@ void ProxySession::expire_script_replacement(PacketReplacement::Clock::time_poin
             continue;
         }
         const bool cancelled = rule.view.permission && !rule.view.permission->load();
-        const bool invalid = !can_inject() || rule.view.protocol_generation != protocol_generation
-            || rule.view.context.state != protocol_state || rule.view.context.protocol_version != client_protocol_version;
+        const bool invalid = !can_inject() || rule.view.protocol_generation != protocol_generation || rule.view.context.state != protocol_state ||
+            rule.view.context.protocol_version != client_protocol_version;
         if (!cancelled && !invalid && now < rule.packet.deadline()) {
             continue;
         }
         changed = true;
         rule.packet.cancel();
         rule.view.active = false;
-        rule.view.message = invalid ? "Revoked; session or protocol generation changed." : cancelled ? "Disarmed; source or permission invalidated." : "Expired before a qualifying packet arrived.";
+        rule.view.message = invalid ? "Revoked; session or protocol generation changed."
+            : cancelled             ? "Disarmed; source or permission invalidated."
+                                    : "Expired before a qualifying packet arrived.";
         if (rule.view.permission) {
             rule.view.permission->store(false);
         }
@@ -280,8 +284,7 @@ void ProxySession::stage_interception(PlayPacketEvent event, vector<byte> frame,
     }
 }
 
-void ProxySession::stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing,
-    vector<byte> frame, vector<byte>& output) {
+void ProxySession::stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing, vector<byte> frame, vector<byte>& output) {
     const PacketContext context = event.original.context;
     const uint64_t sequence = event.sequence;
     expire_script_replacement();
@@ -302,7 +305,8 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
                 if (*offered.completion) {
                     ++rule.view.accepted;
                     rule.view.accepted_sequence = **offered.completion;
-                    rule.view.message = rule.view.active ? "Armed; forwarding decision staged, acceptance unconfirmed." : "Completed; forwarding decision staged, acceptance unconfirmed.";
+                    rule.view.message = rule.view.active ? "Armed; forwarding decision staged, acceptance unconfirmed."
+                                                         : "Completed; forwarding decision staged, acceptance unconfirmed.";
                 } else {
                     rule.view.failed = !rule.view.permission || rule.view.permission->load();
                     rule.view.message = offered.completion->error();
@@ -349,8 +353,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     }
 }
 
-void ProxySession::stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing,
-    vector<byte> frame, vector<byte>& output) {
+void ProxySession::stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing, vector<byte> frame, vector<byte>& output) {
     const PacketContext context = event.original.context;
     uint64_t held_sequence = event.sequence;
     int32_t held_identifier = outgoing.identifier;
@@ -374,8 +377,8 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
             }
             schedule_interception_timeout();
             const PacketHistoryEntry& head = *interception.head();
-            auto decision = play_event_source.make_interception_event(head.context, head.packet.identifier, head.sequence,
-                "held", interception.queued_frames(), interception.queued_bytes());
+            auto decision = play_event_source.make_interception_event(
+                head.context, head.packet.identifier, head.sequence, "held", interception.queued_frames(), interception.queued_bytes());
             publish_event(move(decision));
             break;
         }
@@ -392,8 +395,8 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
     }
 }
 
-bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame,
-    const PacketContext& context, vector<byte>& output) {
+bool ProxySession::process_play_frame(
+    const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context, vector<byte>& output) {
     const string_view direction = context.direction == PacketDirection::ClientToServer ? "Client -> server" : "Server -> client";
     auto packet = decode_minecraft_packet(packet_frame.packet_data);
     if (!packet) {
@@ -439,19 +442,18 @@ expected<void, string> ProxySession::queue_packet_write(PlayPacketEvent event, v
         held_sequence = event.interception->held_sequence;
     }
 
-    const bool queued = queue_write(context.direction, move(data),
-        [this, context, identifier, sequence, held_sequence](const error_code& error, size_t count) {
-            if (context.direction == PacketDirection::ClientToServer) {
-                client_to_server_byte_count += count;
-            } else {
-                server_to_client_byte_count += count;
-            }
-            string error_message;
-            if (error) {
-                error_message = error.message();
-            }
-            publish_event(play_event_source.make_delivery_event(sequence, context, identifier, !error, move(error_message), held_sequence));
-        });
+    const bool queued = queue_write(context.direction, move(data), [this, context, identifier, sequence, held_sequence](const error_code& error, size_t count) {
+        if (context.direction == PacketDirection::ClientToServer) {
+            client_to_server_byte_count += count;
+        } else {
+            server_to_client_byte_count += count;
+        }
+        string error_message;
+        if (error) {
+            error_message = error.message();
+        }
+        publish_event(play_event_source.make_delivery_event(sequence, context, identifier, !error, move(error_message), held_sequence));
+    });
     if (!queued) {
         return unexpected("Packet write rejected; session closed.");
     }
@@ -463,8 +465,8 @@ expected<void, string> ProxySession::queue_packet_write(PlayPacketEvent event, v
     return {};
 }
 
-expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction,
-    optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
+expected<uint64_t, string> ProxySession::queue_injected_packet(
+    const MinecraftPacket& packet, PacketDirection direction, optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
     if (!can_inject()) {
         return unexpected("Injection requires an active encrypted Play session with a supported protocol.");
     }
@@ -591,7 +593,8 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
     if (!can_inject()) {
         return "Interception requires an active encrypted Play session with a supported protocol.";
     }
-    if (command.expected_revision && (!interception.head() || interception.head()->sequence != command.sequence || interception.revision() != *command.expected_revision)) {
+    if (command.expected_revision &&
+        (!interception.head() || interception.head()->sequence != command.sequence || interception.revision() != *command.expected_revision)) {
         return "Held packet changed or expired. Review the current hold; nothing was applied.";
     }
 

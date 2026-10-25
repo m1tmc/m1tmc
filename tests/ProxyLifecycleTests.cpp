@@ -15,10 +15,13 @@ namespace {
 using boost::asio::async_write;
 using boost::asio::buffer;
 using boost::asio::io_context;
+using boost::asio::write;
 using boost::asio::ip::address_v4;
 using boost::asio::ip::tcp;
-using boost::asio::write;
 using boost::system::error_code;
+using m1tmc::encode_handshake_packet;
+using m1tmc::encode_minecraft_frame;
+using m1tmc::get_protocol_definition;
 using m1tmc::HandshakeIntent;
 using m1tmc::InterceptionAction;
 using m1tmc::InterceptionCommand;
@@ -27,21 +30,16 @@ using m1tmc::PlayPacketEvent;
 using m1tmc::ProxyMode;
 using m1tmc::ProxySession;
 using m1tmc::ProxyTimeouts;
-using m1tmc::get_protocol_definition;
-using m1tmc::encode_handshake_packet;
-using m1tmc::encode_minecraft_frame;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
 using m1tmc::test::proxy::C2S;
-using m1tmc::test::proxy::S2C;
 using m1tmc::test::proxy::COMPRESSION;
 using m1tmc::test::proxy::Fixture;
 using m1tmc::test::proxy::framed;
 using m1tmc::test::proxy::joined;
+using m1tmc::test::proxy::S2C;
 using std::array;
 using std::byte;
-using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::expected;
 using std::make_shared;
 using std::move;
@@ -51,6 +49,8 @@ using std::string;
 using std::uint64_t;
 using std::vector;
 using std::weak_ptr;
+using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 
 void pump(io_context& context, milliseconds duration) {
     context.restart();
@@ -69,7 +69,8 @@ void send_handshake(Fixture& fixture, HandshakeIntent intent) {
 void enter_configuration(Fixture& fixture) {
     fixture.begin_encryption();
     const auto definition = get_protocol_definition(fixture.protocol_version);
-    const auto success = joined(framed({*definition->login.set_compression, {byte{COMPRESSION}}}), framed({definition->login.success, fixture.success_payload()}, COMPRESSION));
+    const auto success =
+        joined(framed({*definition->login.set_compression, {byte{COMPRESSION}}}), framed({definition->login.success, fixture.success_payload()}, COMPRESSION));
     fixture.server_packet(success);
     fixture.expect_client(success);
     const auto acknowledged = framed({*definition->login.acknowledged, {}}, COMPRESSION);
@@ -299,7 +300,8 @@ void test_disconnect_drains_queued_writes() {
             return snapshots.empty() || !snapshots.front().ready;
         });
 
-        require(fixture.server.session_snapshots().size() == 1 && receipts.size() < 6, "EOF must stop new work while retaining outstanding writes until they drain.");
+        require(fixture.server.session_snapshots().size() == 1 && receipts.size() < 6,
+            "EOF must stop new work while retaining outstanding writes until they drain.");
         require(!fixture.server.script_send(1, packet, direction), "A disconnecting session must reject new injections.");
 
         if (direction == C2S) {
@@ -324,10 +326,7 @@ void test_quiet_replacement_timeout_and_cancel() {
     size_t completions = 0;
 
     require(fixture.server
-                .script_replace(1,
-                    {0x34, {byte{0}, byte{6}}},
-                    C2S,
-                    100,
+                .script_replace(1, {0x34, {byte{0}, byte{6}}}, C2S, 100,
                     [&](expected<uint64_t, string> result) {
                         require(!result && result.error().contains("timed out"), "A quiet replacement must report its own timeout.");
 
@@ -360,10 +359,7 @@ void test_quiet_replacement_timeout_and_cancel() {
     require(completions == 1 && interception.last_decision && interception.last_decision->action == "timeout_forward",
         "Canceling an inactive replacement must preserve the manual hold's timeout.");
     require(fixture.server
-                .script_replace(1,
-                    {0x34, {byte{0}, byte{8}}},
-                    C2S,
-                    100,
+                .script_replace(1, {0x34, {byte{0}, byte{8}}}, C2S, 100,
                     [&](expected<uint64_t, string> result) {
                         require(!result && result.error().contains("closed"), "Stopping must complete an armed replacement as a closure.");
 
@@ -418,7 +414,8 @@ void test_disconnect_has_absolute_deadline() {
     }
 
     require(successful > completed_before_drain, "Individual writes must keep making progress during the drain deadline test.");
-    require(fixture.server.session_snapshots().empty() && failed != 0, "The complete disconnect drain must have a deadline even while individual writes keep completing.");
+    require(fixture.server.session_snapshots().empty() && failed != 0,
+        "The complete disconnect drain must have a deadline even while individual writes keep completing.");
 }
 
 void test_session_lifetime_after_stop() {
@@ -428,12 +425,8 @@ void test_session_lifetime_after_stop() {
     tcp::socket client(context);
     client.connect(listener.local_endpoint());
     auto accepted = listener.accept();
-    auto session = make_shared<ProxySession>(move(accepted),
-        context,
-        m1tmc::UpstreamTarget{"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()},
-        ProxyMode::Relay,
-        nullptr,
-        nullptr);
+    auto session = make_shared<ProxySession>(move(accepted), context,
+        m1tmc::UpstreamTarget{"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, nullptr, nullptr);
     const weak_ptr<ProxySession> lifetime = session;
     size_t closures = 0;
     session->set_closed_callback([&] { ++closures; });
@@ -480,8 +473,8 @@ void test_connect_timeout_and_refusal() {
         auto accepted = listener.accept();
         ProxyTimeouts timeouts;
         timeouts.connect = milliseconds(100);
-        auto session =
-            make_shared<ProxySession>(move(accepted), context, m1tmc::UpstreamTarget{"127.0.0.1", endpoint.port(), endpoint}, ProxyMode::Relay, nullptr, nullptr, timeouts);
+        auto session = make_shared<ProxySession>(
+            move(accepted), context, m1tmc::UpstreamTarget{"127.0.0.1", endpoint.port(), endpoint}, ProxyMode::Relay, nullptr, nullptr, timeouts);
         const weak_ptr<ProxySession> lifetime = session;
         size_t closures = 0;
         session->set_closed_callback([&] { ++closures; });

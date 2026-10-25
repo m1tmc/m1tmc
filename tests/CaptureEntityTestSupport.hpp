@@ -19,7 +19,8 @@ inline PlayPacketEvent packet(uint64_t sequence, const string& name, vector<byte
     event.sequence = sequence;
     event.timestamp_unix_us = static_cast<std::int64_t>(1000 + sequence * 10);
     event.elapsed_us = static_cast<std::int64_t>(sequence * 10);
-    event.original = {{772, ProtocolState::Play, PacketDirection::ServerToClient}, play_packet_identifier(772, PacketDirection::ServerToClient, name), {}, std::move(payload)};
+    event.original = {{772, ProtocolState::Play, PacketDirection::ServerToClient}, play_packet_identifier(772, PacketDirection::ServerToClient, name), {},
+        std::move(payload)};
     return event;
 }
 

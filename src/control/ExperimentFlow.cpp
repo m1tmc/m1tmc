@@ -1,4 +1,5 @@
 #include "control/ExperimentFlow.hpp"
+
 #include "control/ExperimentScript.hpp"
 
 #include <charconv>
@@ -71,12 +72,18 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
                 return error("Control blocks exceed 8 levels.");
             }
-            SourceBlock block{index, action == "if-input" ? "if" : action == "while-input" ? "while" : action};
+            string kind = action;
+            if (action == "if-input") {
+                kind = "if";
+            } else if (action == "while-input") {
+                kind = "while";
+            }
+            SourceBlock block{index, kind};
             if (block.kind == "repeat") {
                 tokens >> argument;
                 const auto parsed = std::from_chars(argument.data(), argument.data() + argument.size(), block.count);
-                if (parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size()
-                    || block.count < 1 || block.count > MAXIMUM_REPEAT_COUNT || (tokens >> extra)) {
+                if (parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size() || block.count < 1 || block.count > MAXIMUM_REPEAT_COUNT ||
+                    (tokens >> extra)) {
                     return error("repeat requires a literal count from 1 to 16.");
                 }
             }
@@ -87,7 +94,14 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             }
             blocks.back().has_else = true;
         } else if (action == "endif" || action == "endrepeat" || action == "endfor" || action == "endwhile") {
-            const auto kind = action == "endrepeat" ? "repeat" : action == "endfor" ? "foreach" : action == "endwhile" ? "while" : "if";
+            string_view kind = "if";
+            if (action == "endrepeat") {
+                kind = "repeat";
+            } else if (action == "endfor") {
+                kind = "foreach";
+            } else if (action == "endwhile") {
+                kind = "while";
+            }
             if (blocks.empty() || blocks.back().kind != kind || (tokens >> extra)) {
                 return error("Mismatched block ending or unexpected arguments.");
             }
@@ -107,8 +121,8 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
     return {};
 }
 
-bool append_expanded_lines(const vector<ExperimentSourceLine>& lines, const RepeatBlocks& repeats,
-    size_t begin, size_t end, vector<ExperimentSourceLine>& expanded) {
+bool append_expanded_lines(
+    const vector<ExperimentSourceLine>& lines, const RepeatBlocks& repeats, size_t begin, size_t end, vector<ExperimentSourceLine>& expanded) {
     for (size_t index = begin; index < end; ++index) {
         const auto found = repeats.find(index);
         if (found == repeats.end()) {

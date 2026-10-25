@@ -11,19 +11,18 @@
 
 namespace {
 
+using m1tmc::default_proxy_settings;
+using m1tmc::load_proxy_settings;
+using m1tmc::parse_proxy_settings;
 using m1tmc::ProxyConnectionAccess;
 using m1tmc::ProxyConnectionSnapshot;
 using m1tmc::ProxyConnectionState;
 using m1tmc::ProxyMode;
 using m1tmc::ProxySettings;
-using m1tmc::TuiConnection;
-using m1tmc::default_proxy_settings;
-using m1tmc::load_proxy_settings;
-using m1tmc::parse_proxy_settings;
 using m1tmc::save_proxy_settings;
+using m1tmc::TuiConnection;
 using m1tmc::test::require;
 using std::expected;
-using std::filesystem::path;
 using std::ofstream;
 using std::regex;
 using std::regex_replace;
@@ -33,6 +32,7 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::unexpected;
+using std::filesystem::path;
 
 struct Directory {
     path root;
@@ -67,7 +67,8 @@ void test_settings_validation() {
     auto settings = relay_settings();
     const auto relay = parse_proxy_settings(settings);
 
-    require(relay && relay->tui && relay->mode == ProxyMode::Relay && !relay->agent_socket, "Relay settings must use the shared CLI parser and ignore an unused agent socket.");
+    require(relay && relay->tui && relay->mode == ProxyMode::Relay && !relay->agent_socket,
+        "Relay settings must use the shared CLI parser and ignore an unused agent socket.");
 
     settings.server_port = "65536";
 
@@ -95,7 +96,8 @@ void test_settings_validation() {
     settings.capture_maximum_bytes = "0";
     const auto capture = parse_proxy_settings(settings);
 
-    require(capture && capture->capture_path->string() == settings.capture_path && capture->capture.maximum_bytes == 0 && capture->capture.packet_ids.size() == 2,
+    require(
+        capture && capture->capture_path->string() == settings.capture_path && capture->capture.maximum_bytes == 0 && capture->capture.packet_ids.size() == 2,
         "Settings must preserve capture paths, filters and unlimited output without separate parsing rules.");
 
     settings.server_address = "localhost\x1b[31m";
@@ -120,7 +122,8 @@ void test_settings_files() {
 
     const auto loaded = load_proxy_settings(file);
 
-    require(loaded && loaded->mode == settings.mode && loaded->capture_enabled && loaded->capture_path == settings.capture_path, "Settings must survive a save/load round trip.");
+    require(loaded && loaded->mode == settings.mode && loaded->capture_enabled && loaded->capture_path == settings.capture_path,
+        "Settings must survive a save/load round trip.");
     require(loaded->listen_port == "25566", "A saved custom listener port must survive a change to application defaults.");
 
     settings.server_port = "0";
@@ -203,7 +206,8 @@ void test_connection_keyboard_and_paste() {
     connection.configure();
     const auto compact = connection.render(59, 18);
 
-    require(compact.contains("Settings") && compact.contains("Listen port"), "The listener port must be visible in basic settings even in a 60-column terminal.");
+    require(
+        compact.contains("Settings") && compact.contains("Listen port"), "The listener port must be visible in basic settings even in a 60-column terminal.");
     require(connection.render(40, 10).contains("Resize"), "Undersized terminals must show an actionable size message.");
 }
 
@@ -254,7 +258,8 @@ void test_navigation_and_mouse() {
     const auto initial = connection.render(100, 28);
     const auto first_row = initial.substr(0, initial.find('\n'));
 
-    require(first_row.contains("Home") && first_row.contains("Settings") && first_row.contains("Workbench"), "Navigation must share the top row instead of occupying a sidebar.");
+    require(first_row.contains("Home") && first_row.contains("Settings") && first_row.contains("Workbench"),
+        "Navigation must share the top row instead of occupying a sidebar.");
 
     connection.escape(mouse_at(initial, "Workbench", 0));
 

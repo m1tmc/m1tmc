@@ -7,12 +7,12 @@
 
 namespace {
 
-using m1tmc::test::require;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::ProtocolState;
 using m1tmc::validate_play_packet;
+using m1tmc::test::require;
 using std::byte;
 using std::vector;
 
@@ -39,7 +39,8 @@ void test_payload_validation() {
         const auto id = context.direction == PacketDirection::ClientToServer ? m1tmc::test::v772::SERVERBOUND_KEEP_ALIVE_PACKET_IDENTIFIER
                                                                              : m1tmc::test::v772::CLIENTBOUND_KEEP_ALIVE_PACKET_IDENTIFIER;
         for (std::size_t size : {0, 7, 8, 9}) {
-            require(validate_play_packet({id, vector<byte>(size)}, context).has_value() == (size == 8), "Keep-alive layouts must consume exactly eight bytes in either direction.");
+            require(validate_play_packet({id, vector<byte>(size)}, context).has_value() == (size == 8),
+                "Keep-alive layouts must consume exactly eight bytes in either direction.");
         }
     }
 }
@@ -67,7 +68,8 @@ void test_editing_and_context() {
 
 void test_hex_input_rules() {
     require(m1tmc::decode_hex("00aAFF", 3) == vector<byte>{byte{0}, byte{170}, byte{255}}, "Hex parsing must accept both cases and preserve all bytes.");
-    require(m1tmc::decode_hex("00 aa\tff\n", 3, true).has_value() && !m1tmc::decode_hex("00 aa", 3), "Whitespace must be accepted only by callers that enable it.");
+    require(
+        m1tmc::decode_hex("00 aa\tff\n", 3, true).has_value() && !m1tmc::decode_hex("00 aa", 3), "Whitespace must be accepted only by callers that enable it.");
 
     for (const auto text : {"0", "0g", "0x00", "-", "00\v00"}) {
         require(!m1tmc::decode_hex(text, 8, true), "Malformed hex and unsupported whitespace must be rejected.");

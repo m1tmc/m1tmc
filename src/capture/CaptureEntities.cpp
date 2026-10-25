@@ -16,7 +16,8 @@ using std::string;
 using std::uint64_t;
 using std::unexpected;
 
-expected<CaptureEntityReplay, string> reconstruct_capture_entities(const CaptureIndex& index, size_t row, std::stop_token cancellation, uint64_t maximum_bytes) {
+expected<CaptureEntityReplay, string> reconstruct_capture_entities(
+    const CaptureIndex& index, size_t row, std::stop_token cancellation, uint64_t maximum_bytes) {
     if (row >= index.entries().size()) {
         return unexpected("Select an indexed capture record before reconstructing entities.");
     }
@@ -62,7 +63,8 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
         if (elapsed > static_cast<uint64_t>(numeric_limits<int64_t>::max()) || timestamp > static_cast<uint64_t>(numeric_limits<int64_t>::max())) {
             return unexpected("Capture time exceeds the supported reconstruction range.");
         }
-        if (record->sequence <= previous_sequence || static_cast<int64_t>(elapsed) < previous_elapsed || (protocol && *protocol != record->context.protocol_version)) {
+        if (record->sequence <= previous_sequence || static_cast<int64_t>(elapsed) < previous_elapsed ||
+            (protocol && *protocol != record->context.protocol_version)) {
             return unexpected("Session sequence, elapsed time or protocol is inconsistent. Entity reconstruction stopped.");
         }
         const auto missing = record->sequence - previous_sequence - 1;
@@ -78,7 +80,8 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
         result.oversized += oversized;
         result.drop_records += dropped;
         if (invalid_pending || missing || dropped || metadata || oversized) {
-            result.tracker.record_gap(record->sequence, metadata || oversized ? "original payload unavailable or oversized" : "missing, filtered or malformed records");
+            result.tracker.record_gap(
+                record->sequence, metadata || oversized ? "original payload unavailable or oversized" : "missing, filtered or malformed records");
             ++result.gaps;
         }
         invalid_pending = false;

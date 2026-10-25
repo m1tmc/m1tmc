@@ -1,12 +1,11 @@
 #pragma once
 
-#include "ui/TuiTextInput.hpp"
-
+#include "capture/CaptureComparison.hpp"
 #include "capture/CaptureIndex.hpp"
 #include "capture/CaptureInspection.hpp"
-#include "capture/CaptureComparison.hpp"
 #include "ui/TerminalUi.hpp"
 #include "ui/TuiByteInspector.hpp"
+#include "ui/TuiTextInput.hpp"
 
 namespace m1tmc {
 
@@ -27,9 +26,7 @@ public:
     void back();
     void navigate(int amount);
     std::string render(std::size_t columns, std::size_t rows);
-    std::size_t match_count() const {
-        return matches.size();
-    }
+    std::size_t match_count() const { return matches.size(); }
 
 private:
     TuiTextInput text_input;

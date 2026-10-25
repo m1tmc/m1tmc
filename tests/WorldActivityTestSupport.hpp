@@ -1,7 +1,7 @@
 #pragma once
 
-#include "WorldFixtureSupport.hpp"
 #include "CaptureEntityTestSupport.hpp"
+#include "WorldFixtureSupport.hpp"
 #include "app/ConnectionService.hpp"
 #include "transport/ProxySession.hpp"
 
@@ -19,9 +19,7 @@ struct ProxySessionTestAccess {
     static std::optional<std::vector<std::byte>> receive(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) {
         return session.process_intercepted_data(bytes, direction);
     }
-    static void publish(ProxySession& session, PlayPacketEvent event) {
-        session.publish_event(std::move(event));
-    }
+    static void publish(ProxySession& session, PlayPacketEvent event) { session.publish_event(std::move(event)); }
 };
 
 namespace test::activity {
@@ -73,25 +71,20 @@ public:
     void prepare() {
         options.play_log = PlayLogMode::None;
         start_events();
-        session = std::make_shared<ProxySession>(boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::Relay, observations->dispatcher(), nullptr);
+        session = std::make_shared<ProxySession>(
+            boost::asio::ip::tcp::socket(io_context()), io_context(), UpstreamTarget{}, ProxyMode::Relay, observations->dispatcher(), nullptr);
         session->enable_history();
     }
 
-    void observe(PlayPacketEvent input) {
-        ProxySessionTestAccess::publish(*session, std::move(input));
-    }
+    void observe(PlayPacketEvent input) { ProxySessionTestAccess::publish(*session, std::move(input)); }
 
-    void finish() {
-        observations->dispatcher()->close();
-    }
+    void finish() { observations->dispatcher()->close(); }
 
     std::shared_ptr<const WorldActivitySnapshot> observed(const std::string& identity = "world-connection", std::uint64_t generation = 5) const {
         return world_activity_snapshot(identity, generation);
     }
 
-    std::shared_ptr<const WorldSnapshot> terrain() const {
-        return observations->world_snapshot("world-connection");
-    }
+    std::shared_ptr<const WorldSnapshot> terrain() const { return observations->world_snapshot("world-connection"); }
 
     std::shared_ptr<const WorldActivitySnapshot> await(std::uint64_t count) const {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);

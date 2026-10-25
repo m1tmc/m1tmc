@@ -3,9 +3,11 @@
 #include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/login/LoginPacketDecoder.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
-#include "protocol/ProtocolVersion.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -15,8 +17,6 @@
 #include <span>
 #include <sstream>
 #include <unordered_map>
-
-#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -416,7 +416,8 @@ private:
             const auto header = to_integer<unsigned int>(bytes[start]);
             auto entry = read(parameters.at("type"), "[" + to_string(entries++) + "]", symbols, depth + 1);
             if (!stopped) {
-                if (entry.children.empty() || entry.children.front().offset != start || entry.children.front().length != 1 || !entry.children.front().encoding) {
+                if (entry.children.empty() || entry.children.front().offset != start || entry.children.front().length != 1 ||
+                    !entry.children.front().encoding) {
                     fail(StructuredDecodeStatus::Partial, "Unsupported equipment array entry");
                 } else {
                     auto& slot = entry.children.front();
@@ -863,7 +864,8 @@ private:
     }
 
     PacketField read_nbt_value(unsigned int tag, string name, size_t depth) {
-        static constexpr string_view labels[]{"End", "Byte", "Short", "Int", "Long", "Float", "Double", "ByteArray", "String", "List", "Compound", "IntArray", "LongArray"};
+        static constexpr string_view labels[]{
+            "End", "Byte", "Short", "Int", "Long", "Float", "Double", "ByteArray", "String", "List", "Compound", "IntArray", "LongArray"};
         static constexpr string_view scalar_kinds[]{"void", "i8", "i16", "i32", "i64", "f32", "f64"};
 
         PacketField field;
@@ -994,8 +996,7 @@ private:
 void format_fields(ostringstream& text, const vector<PacketField>& fields, size_t depth, const string& prefix = {}) {
     for (const auto& field : fields) {
         const string path = packet_field_path(prefix, field.name);
-        text << string(depth * 2, ' ') << path << ": " << field.value
-             << " [" << field.type << ", @" << field.offset << "+" << field.length << "]\n";
+        text << string(depth * 2, ' ') << path << ": " << field.value << " [" << field.type << ", @" << field.offset << "+" << field.length << "]\n";
         format_fields(text, field.children, depth + 1, path);
     }
 }
@@ -1059,8 +1060,8 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
             {"name":"channel","type":["pstring",{"countType":"varint"}]},
             {"name":"data","type":["buffer",{"rest":true}]}]])");
         layout = &custom_payload;
-    } else if (get_protocol_definition(context.protocol_version)
-        && (context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient)) {
+    } else if (get_protocol_definition(context.protocol_version) &&
+        (context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient)) {
         static const auto handshake = json::parse(R"(["container",[
             {"name":"protocol_version","type":"varint"},
             {"name":"server_address","type":["pstring",{"countType":"varint"}]},
@@ -1073,7 +1074,8 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
         static const auto request = json::parse(R"(["container",[]])");
         const auto data = encode_minecraft_packet(packet);
         bool valid = false;
-        if (context.state == ProtocolState::Handshake && context.direction == PacketDirection::ClientToServer && packet.identifier == HANDSHAKE_PACKET_IDENTIFIER) {
+        if (context.state == ProtocolState::Handshake && context.direction == PacketDirection::ClientToServer &&
+            packet.identifier == HANDSHAKE_PACKET_IDENTIFIER) {
             layout = &handshake;
             valid = data && decode_handshake_packet(*data).has_value();
         } else if (context.state == ProtocolState::Status && packet.identifier == STATUS_PING_PACKET_IDENTIFIER) {
@@ -1126,8 +1128,7 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
 
 string describe_packet_structure(const StructuredPacket& decoded, size_t payload_size) {
     ostringstream text;
-    text << "Structure: " << decode_status_description(decoded.status)
-         << " (" << decoded.consumed << '/' << payload_size << " bytes consumed)\n";
+    text << "Structure: " << decode_status_description(decoded.status) << " (" << decoded.consumed << '/' << payload_size << " bytes consumed)\n";
     if (!decoded.message.empty()) {
         text << decoded.message << '\n';
     }

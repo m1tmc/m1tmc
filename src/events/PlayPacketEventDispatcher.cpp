@@ -1,9 +1,10 @@
 #include "events/PlayPacketEventDispatcher.hpp"
+
 #include "research/EntityTracker.hpp"
 
-#include <stdexcept>
 #include <chrono>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 namespace m1tmc {
@@ -53,16 +54,20 @@ size_t event_storage_size(const PlayPacketEvent& event) {
 
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
-    : sink(move(sink)), poll(move(poll)), poll_interval(poll_interval), session_sink(move(session_sink)), loss_sink(move(loss_sink)), maximum_events(maximum_events), maximum_bytes(maximum_bytes) {
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll, SessionSink session_sink,
+    LossSink loss_sink, std::chrono::milliseconds poll_interval)
+    : sink(move(sink)), poll(move(poll)), poll_interval(poll_interval), session_sink(move(session_sink)), loss_sink(move(loss_sink)),
+      maximum_events(maximum_events), maximum_bytes(maximum_bytes) {
     if (!this->sink || maximum_events == 0 || maximum_bytes == 0 || poll_interval.count() <= 0) {
         throw invalid_argument("Event dispatcher requires a sink and positive queue limits");
     }
     worker = thread([this] { run(); });
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
-    : PlayPacketEventDispatcher(move(sink), 1024, 8 * 1024 * 1024, move(poll), move(session_sink), move(loss_sink), poll_interval) {}
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(
+    Sink sink, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
+    : PlayPacketEventDispatcher(move(sink), 1024, 8 * 1024 * 1024, move(poll), move(session_sink), move(loss_sink), poll_interval) {
+}
 
 PlayPacketEventDispatcher::~PlayPacketEventDispatcher() {
     close();
@@ -83,8 +88,8 @@ bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
             return false;
         }
         event.dropped_events_before = pending_drops;
-        const bool chunk = event.original.context.state == ProtocolState::Play && event.original.context.direction == PacketDirection::ServerToClient
-            && event.original.name && *event.original.name == "map_chunk";
+        const bool chunk = event.original.context.state == ProtocolState::Play && event.original.context.direction == PacketDirection::ServerToClient &&
+            event.original.name && *event.original.name == "map_chunk";
         queue.push_back(QueuedEvent{move(event), bytes, chunk});
         queued_chunks += chunk;
         queued_bytes += bytes;

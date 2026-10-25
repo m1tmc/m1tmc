@@ -1,4 +1,5 @@
 #include "capture/CaptureInspection.hpp"
+
 #include "control/PacketInspection.hpp"
 
 #include <charconv>
@@ -32,17 +33,16 @@ constexpr size_t MAXIMUM_SESSION_FILTER_CHARACTERS = 1024;
 constexpr uint64_t MAXIMUM_INSPECTION_PAGE_RECORDS = 1000;
 constexpr size_t CAPTURE_EVENT_PREFIX_CHARACTERS = 12;
 
-constexpr string_view HELP =
-    "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] "
-    "[--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--stats] [--hex <byte pairs>] "
-    "[--payload <any|original|result|replacement>] [--tui]\n"
-    "Events: processed, injected, interception, delivery, interception_delivery.\n"
-    "Records appear in file order. Packet filters match original, result or replacement IDs.\n"
-    "--sequence requires --session; --sessions lists session counts instead of packets.\n"
-    "--tui opens the read-only browser; combine with session/direction/packet/sequence/event filters.\n"
-    "--stats groups matching packet observations by original ID/version/direction; --offset/--limit page groups.\n"
-    "--hex searches recorded payload bytes only, excluding packet IDs/framing. One match per record; metadata may be unsearchable.\n"
-    "Supports schema 3. Metadata captures have no bytes to decode. Exit 2 reports invalid records or incomplete reads.\n";
+constexpr string_view HELP = "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] "
+                             "[--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--stats] [--hex <byte pairs>] "
+                             "[--payload <any|original|result|replacement>] [--tui]\n"
+                             "Events: processed, injected, interception, delivery, interception_delivery.\n"
+                             "Records appear in file order. Packet filters match original, result or replacement IDs.\n"
+                             "--sequence requires --session; --sessions lists session counts instead of packets.\n"
+                             "--tui opens the read-only browser; combine with session/direction/packet/sequence/event filters.\n"
+                             "--stats groups matching packet observations by original ID/version/direction; --offset/--limit page groups.\n"
+                             "--hex searches recorded payload bytes only, excluding packet IDs/framing. One match per record; metadata may be unsearchable.\n"
+                             "Supports schema 3. Metadata captures have no bytes to decode. Exit 2 reports invalid records or incomplete reads.\n";
 
 expected<uint64_t, string> parse_number(string_view value, uint64_t maximum, bool hexadecimal = false) {
     int base = 10;
@@ -111,8 +111,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
             return unexpected("Direction must be both, c2s or s2c");
         }
     } else if (option == "--event") {
-        if (value != "processed" && value != "injected" && value != "interception"
-            && value != "delivery" && value != "interception_delivery") {
+        if (value != "processed" && value != "injected" && value != "interception" && value != "delivery" && value != "interception_delivery") {
             return unexpected("Unknown event filter");
         }
         options.event = "play_packet_" + string(value);
@@ -224,8 +223,8 @@ void print_record_summary(ostream& output, const CaptureRecord& record, uint64_t
         identifier = fields.at("packet_id").get<int32_t>();
     }
     output << "line=" << line << " session=" << safe_text(record.session) << " sequence=" << record.sequence;
-    output << (record.context.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ")
-        << record.event.substr(CAPTURE_EVENT_PREFIX_CHARACTERS) << " id=" << id_text(identifier);
+    output << (record.context.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") << record.event.substr(CAPTURE_EVENT_PREFIX_CHARACTERS)
+           << " id=" << id_text(identifier);
     output << " name=" << safe_text(packet_name({identifier, {}}, record.context)) << " protocol=" << record.context.protocol_version;
     if (record.original) {
         output << " bytes=" << record.original->payload_size << (record.original->payload ? " full" : " metadata");
@@ -253,9 +252,9 @@ void print_record_summary(ostream& output, const CaptureRecord& record, uint64_t
 void print_record_details(ostream& output, const CaptureRecord& record) {
     const auto& fields = record.fields;
     output << "Timestamp (Unix us): " << fields["timestamp_unix_us"] << ", elapsed us: " << fields["elapsed_us"]
-        << ", dropped events before: " << fields["dropped_events_before"] << '\n';
-    for (const auto* key : {"transform", "decode_error", "transform_error", "apply_error", "error", "replay_of",
-        "draft_id", "buffered_frames", "buffered_bytes"}) {
+           << ", dropped events before: " << fields["dropped_events_before"] << '\n';
+    for (const auto* key :
+        {"transform", "decode_error", "transform_error", "apply_error", "error", "replay_of", "draft_id", "buffered_frames", "buffered_bytes"}) {
         if (fields.contains(key) && !fields[key].is_null()) {
             output << key << ": " << safe_text(fields[key].dump()) << '\n';
         }
@@ -291,15 +290,12 @@ void print_record(ostream& output, const CaptureRecord& record, uint64_t line, b
 
 class CaptureInspector {
 public:
-    CaptureInspector(const CaptureInspectionOptions& options, ostream& output, ostream& errors)
-        : options(options), output(output), errors(errors) {}
+    CaptureInspector(const CaptureInspectionOptions& options, ostream& output, ostream& errors) : options(options), output(output), errors(errors) {}
 
     int run(std::istream& input) {
-        const auto stats = read_capture(input, [this](const CaptureRecord& record, uint64_t line) {
-            observe(record, line);
-        }, [this](uint64_t line, string_view problem) {
-            report_problem(line, problem);
-        });
+        const auto stats = read_capture(
+            input, [this](const CaptureRecord& record, uint64_t line) { observe(record, line); },
+            [this](uint64_t line, string_view problem) { report_problem(line, problem); });
         print_results(stats);
         if (stats.invalid || stats.io_error || session_overflow || loss_overflow || analysis.incomplete()) {
             return 2;
@@ -345,8 +341,7 @@ private:
         } else if (matched > options.offset && shown < options.limit) {
             print_record(output, record, line, options.details);
             if (search.match) {
-                output << "Hex match: " << capture_payload_name(search.match->source)
-                    << " payload offset " << search.match->offset << '\n';
+                output << "Hex match: " << capture_payload_name(search.match->source) << " payload offset " << search.match->offset << '\n';
             }
             ++shown;
         }
@@ -378,9 +373,8 @@ private:
             }
         }
         if (options.hex) {
-            output << "Hex search (" << capture_payload_name(options.payload_selection) << "): "
-                << searched << " records with searchable bytes, " << unavailable
-                << " records unavailable in this scope (metadata or no payload).\n";
+            output << "Hex search (" << capture_payload_name(options.payload_selection) << "): " << searched << " records with searchable bytes, "
+                   << unavailable << " records unavailable in this scope (metadata or no payload).\n";
         }
         if (options.sessions) {
             print_sessions();

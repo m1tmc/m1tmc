@@ -1,10 +1,11 @@
 #include "research/FingerprintCollector.hpp"
-#include "research/CommandEvidence.hpp"
-#include "research/FingerprintContext.hpp"
+
 #include "codec/PacketReader.hpp"
 #include "codec/VarInt.hpp"
-#include "protocol/status/StatusPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/status/StatusPacketDecoder.hpp"
+#include "research/CommandEvidence.hpp"
+#include "research/FingerprintContext.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -17,9 +18,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::byte;
-using std::chrono::duration_cast;
-using std::chrono::microseconds;
-using std::chrono::system_clock;
 using std::int32_t;
 using std::int64_t;
 using std::make_shared;
@@ -33,6 +31,9 @@ using std::string_view;
 using std::to_integer;
 using std::uint64_t;
 using std::vector;
+using std::chrono::duration_cast;
+using std::chrono::microseconds;
+using std::chrono::system_clock;
 
 namespace {
 
@@ -64,12 +65,9 @@ bool is_relevant_packet(const FingerprintSource& source) {
     if (source.context.state != ProtocolState::Play) {
         return false;
     }
-    return is_play_packet(source.packet_id, "custom_payload", source.context)
-        || is_play_packet(source.packet_id, "declare_commands", source.context)
-        || is_play_packet(source.packet_id, "tab_complete", source.context)
-        || is_play_packet(source.packet_id, "system_chat", source.context)
-        || is_play_packet(source.packet_id, "chat", source.context)
-        || is_play_packet(source.packet_id, "open_window", source.context);
+    return is_play_packet(source.packet_id, "custom_payload", source.context) || is_play_packet(source.packet_id, "declare_commands", source.context) ||
+        is_play_packet(source.packet_id, "tab_complete", source.context) || is_play_packet(source.packet_id, "system_chat", source.context) ||
+        is_play_packet(source.packet_id, "chat", source.context) || is_play_packet(source.packet_id, "open_window", source.context);
 }
 
 bool is_gameplay_signal(FingerprintSignal signal) {
@@ -107,10 +105,8 @@ bool same_request(const FingerprintEvidence& entry, span<const byte> payload, co
     const auto previous_length = previous_reply.read_varint();
     const auto current_start = current_reply.read_varint();
     const auto current_length = current_reply.read_varint();
-    return previous_start && previous_length && current_start && current_length &&
-        *previous_start == *current_start && *previous_length == *current_length;
+    return previous_start && previous_length && current_start && current_length && *previous_start == *current_start && *previous_length == *current_length;
 }
-
 
 bool bounded_json(string_view text, size_t maximum_depth) {
     size_t depth = 0;
@@ -147,7 +143,6 @@ bool valid_utf8(string_view value) {
         return false;
     }
 }
-
 
 bool valid_channel_name(string_view value, bool legacy = false) {
     if (value.empty()) {
@@ -197,21 +192,32 @@ bool valid_protocol_number(const json& value) {
 
 string_view fingerprint_signal_name(FingerprintSignal signal) {
     switch (signal) {
-        case FingerprintSignal::StatusVersion: return "status.version.name";
-        case FingerprintSignal::StatusProtocol: return "status.version.protocol";
-        case FingerprintSignal::SecureChat: return "status.enforcesSecureChat";
-        case FingerprintSignal::PayloadChannel: return "custom_payload.channel";
-        case FingerprintSignal::ServerBrand: return "minecraft:brand";
-        case FingerprintSignal::RegisteredChannel: return "minecraft:register.channel";
-        case FingerprintSignal::CommandTree: return "command.tree";
-        case FingerprintSignal::CommandSuggestion: return "command.suggestion";
-        case FingerprintSignal::SystemMessage: return "gameplay.system_message";
-        case FingerprintSignal::MenuTitle: return "gameplay.menu_title";
+        case FingerprintSignal::StatusVersion:
+            return "status.version.name";
+        case FingerprintSignal::StatusProtocol:
+            return "status.version.protocol";
+        case FingerprintSignal::SecureChat:
+            return "status.enforcesSecureChat";
+        case FingerprintSignal::PayloadChannel:
+            return "custom_payload.channel";
+        case FingerprintSignal::ServerBrand:
+            return "minecraft:brand";
+        case FingerprintSignal::RegisteredChannel:
+            return "minecraft:register.channel";
+        case FingerprintSignal::CommandTree:
+            return "command.tree";
+        case FingerprintSignal::CommandSuggestion:
+            return "command.suggestion";
+        case FingerprintSignal::SystemMessage:
+            return "gameplay.system_message";
+        case FingerprintSignal::MenuTitle:
+            return "gameplay.menu_title";
     }
     return "unknown";
 }
 
-FingerprintCollector::FingerprintCollector(FingerprintLimits limits) : limits(limits) {}
+FingerprintCollector::FingerprintCollector(FingerprintLimits limits) : limits(limits) {
+}
 
 void FingerprintCollector::record_frame(span<const byte> packet_data, FingerprintSource source) {
     if (source.session == 0 || source.context.direction != PacketDirection::ServerToClient) {
@@ -234,13 +240,14 @@ void FingerprintCollector::record_frame(span<const byte> packet_data, Fingerprin
 }
 
 void FingerprintCollector::record_play(const PlayPacketEvent& event, uint64_t session) {
-    if (event.original.context.direction == PacketDirection::ClientToServer && event.original.context.state == ProtocolState::Play && !is_supported_interception_protocol(event.original.context.protocol_version)) {
+    if (event.original.context.direction == PacketDirection::ClientToServer && event.original.context.state == ProtocolState::Play &&
+        !is_supported_interception_protocol(event.original.context.protocol_version)) {
         close_session(session);
         return;
     }
     const bool request = is_play_packet(event.original.identifier, "tab_complete", event.original.context);
-    if (event.original.context.direction == PacketDirection::ClientToServer && (event.interception || request)
-        && (event.injected || event.interception || event.decode_error)) {
+    if (event.original.context.direction == PacketDirection::ClientToServer && (event.interception || request) &&
+        (event.injected || event.interception || event.decode_error)) {
         close_session(session);
         return;
     }
@@ -281,7 +288,8 @@ void FingerprintCollector::record(span<const byte> payload, FingerprintSource so
         record_request(payload, source);
     } else if (source.context.state == ProtocolState::Status) {
         record_status(payload, source);
-    } else if (is_play_packet(source.packet_id, "system_chat", source.context) || is_play_packet(source.packet_id, "chat", source.context) || is_play_packet(source.packet_id, "open_window", source.context)) {
+    } else if (is_play_packet(source.packet_id, "system_chat", source.context) || is_play_packet(source.packet_id, "chat", source.context) ||
+        is_play_packet(source.packet_id, "open_window", source.context)) {
         record_gameplay(payload, source);
     } else if (source.context.state == ProtocolState::Play && !is_play_packet(source.packet_id, "custom_payload", source.context)) {
         record_commands(payload, source);
@@ -297,17 +305,13 @@ bool FingerprintCollector::make_room(size_t bytes, bool gameplay) {
         const bool bytes_full = bytes > limits.payload_bytes - retained_bytes;
         bool gameplay_full = false;
         if (gameplay) {
-            const auto count = std::ranges::count_if(evidence, [](const FingerprintEvidence& entry) {
-                return is_gameplay_signal(entry.signal);
-            });
+            const auto count = std::ranges::count_if(evidence, [](const FingerprintEvidence& entry) { return is_gameplay_signal(entry.signal); });
             gameplay_full = static_cast<size_t>(count) >= gameplay_limit;
         }
         if (!rows_full && !bytes_full && !gameplay_full) {
             return true;
         }
-        auto victim = std::ranges::find_if(evidence, [](const FingerprintEvidence& entry) {
-            return is_gameplay_signal(entry.signal);
-        });
+        auto victim = std::ranges::find_if(evidence, [](const FingerprintEvidence& entry) { return is_gameplay_signal(entry.signal); });
         if (victim == evidence.end()) {
             if (gameplay || evidence.empty()) {
                 ++counters.skipped_packets;
@@ -321,15 +325,15 @@ bool FingerprintCollector::make_room(size_t bytes, bool gameplay) {
     }
 }
 
-void FingerprintCollector::append(FingerprintSignal signal, string value, span<const byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree, optional<FingerprintRequest> request) {
+void FingerprintCollector::append(FingerprintSignal signal, string value, span<const byte> payload, const FingerprintSource& source,
+    std::shared_ptr<const CommandEvidence> command_tree, optional<FingerprintRequest> request) {
     if (value.empty() || value.size() > limits.value_bytes || limits.evidence == 0) {
         ++counters.rejected_signals;
         return;
     }
     const auto found = std::ranges::find_if(evidence, [&](const FingerprintEvidence& entry) {
-        return entry.signal == signal && entry.value == value && entry.first.session == source.session &&
-            entry.first.context.state == source.context.state && entry.first.context.protocol_version == source.context.protocol_version &&
-            same_request(entry, payload, request);
+        return entry.signal == signal && entry.value == value && entry.first.session == source.session && entry.first.context.state == source.context.state &&
+            entry.first.context.protocol_version == source.context.protocol_version && same_request(entry, payload, request);
     });
     if (found != evidence.end()) {
         found->last = source;
@@ -473,9 +477,8 @@ optional<FingerprintRequest> FingerprintCollector::take_request(const CommandEvi
         ++counters.responses_unmatched;
         return request;
     }
-    const auto found = std::ranges::find_if(requests, [&](const PendingRequest& entry) {
-        return entry.transaction == *commands.transaction_id && entry.request.source.session == source.session;
-    });
+    const auto found = std::ranges::find_if(
+        requests, [&](const PendingRequest& entry) { return entry.transaction == *commands.transaction_id && entry.request.source.session == source.session; });
     if (found != requests.end()) {
         if (!found->ambiguous && match_completion(found->request, source, commands)) {
             request = move(found->request);
@@ -525,9 +528,8 @@ void FingerprintCollector::record_request(span<const byte> payload, const Finger
     if (!decoded->transaction) {
         return;
     }
-    const auto existing = std::ranges::find_if(requests, [&](const PendingRequest& entry) {
-        return entry.transaction == *decoded->transaction && entry.request.source.session == source.session;
-    });
+    const auto existing = std::ranges::find_if(
+        requests, [&](const PendingRequest& entry) { return entry.transaction == *decoded->transaction && entry.request.source.session == source.session; });
     if (existing != requests.end()) {
         existing->ambiguous = true;
         return;
@@ -559,9 +561,7 @@ void FingerprintCollector::record_gameplay(span<const byte> payload, const Finge
 }
 
 void FingerprintCollector::close_session(uint64_t session) {
-    std::erase_if(requests, [session](const PendingRequest& entry) {
-        return entry.request.source.session == session;
-    });
+    std::erase_if(requests, [session](const PendingRequest& entry) { return entry.request.source.session == session; });
 }
 
 optional<FingerprintEvidence> FingerprintCollector::find(uint64_t id) const {

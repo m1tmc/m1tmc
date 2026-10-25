@@ -18,13 +18,10 @@ using std::chrono::milliseconds;
 
 struct ManualClock {
     std::atomic<std::int64_t> elapsed{0};
-    auto now() const {
-        return std::chrono::steady_clock::time_point(milliseconds(elapsed.load()));
-    }
+    auto now() const { return std::chrono::steady_clock::time_point(milliseconds(elapsed.load())); }
 };
 
-template<class Result>
-Result finish(std::future<Result> future) {
+template <class Result> Result finish(std::future<Result> future) {
     require(future.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "Calls must always complete within a finite host deadline.");
     return future.get();
 }
@@ -43,13 +40,16 @@ void test_values_and_ownership() {
     auto future = runtime.invoke("input => ({sum: input.a + input.b, nested: input.nested})", input, "sum-node.js");
     input["a"] = 99;
     const auto result = finish(std::move(future));
-    require(result && *result == json{{"sum", 5}, {"nested", {true, "text", nullptr}}}, "Typed input and output transfers must own their data and execute real JavaScript.");
+    require(result && *result == json{{"sum", 5}, {"nested", {true, "text", nullptr}}},
+        "Typed input and output transfers must own their data and execute real JavaScript.");
     runtime.close();
-    require(runtime.snapshot().stopped && !finish(runtime.invoke("() => 99", nullptr)), "A completed callable runtime must stop and never accept another invocation.");
+    require(runtime.snapshot().stopped && !finish(runtime.invoke("() => 99", nullptr)),
+        "A completed callable runtime must stop and never accept another invocation.");
 
     JavaScriptRuntime modified_globals;
     start(modified_globals);
-    const auto preserved = finish(modified_globals.invoke("() => { JSON.stringify = () => 'null'; Object.prototype.toJSON = () => 99; return {value: [1, true]}; }", nullptr));
+    const auto preserved =
+        finish(modified_globals.invoke("() => { JSON.stringify = () => 'null'; Object.prototype.toJSON = () => 99; return {value: [1, true]}; }", nullptr));
     require(preserved && *preserved == json{{"value", {1, true}}}, "User changes to JavaScript globals must not corrupt output transfer.");
 
     JavaScriptRuntime large_value;
@@ -85,10 +85,12 @@ void test_async_completion_and_event_api() {
         return await new Promise(resolve => m1tmc.onPacket(packet => {
             resolve({session: packet.sessionId, generation: packet.proxyGeneration, bytes: Array.from(packet.payload)});
         }));
-    })JS", nullptr);
+    })JS",
+        nullptr);
     require(finish(observer.synchronize()).has_value(), "Callables must be able to use existing packet APIs on the same worker.");
     m1tmc::PlayPacketEventSource source;
-    const auto packet = source.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer});
+    const auto packet =
+        source.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer});
     m1tmc::PlayPacketEventDispatcher dispatcher(observer.packet_sink());
     require(dispatcher.publish(packet), "The actual Community dispatcher must reach callable subscriptions.");
     dispatcher.close();
@@ -98,11 +100,10 @@ void test_async_completion_and_event_api() {
 }
 
 void test_invalid_inputs_outputs_and_errors() {
-    const std::vector<string> implementations{
-        "not a function !", "42", "() => { throw Error('intentional'); }", "async () => { throw Error('rejected'); }",
+    const std::vector<string> implementations{"not a function !", "42", "() => { throw Error('intentional'); }", "async () => { throw Error('rejected'); }",
         "() => undefined", "() => NaN", "() => ({nested: Infinity})", "() => ({method() {}})", "() => 2n",
-        "() => { const value = {}; value.self = value; return value; }", "() => new Date()", "() => new Uint8Array(3)",
-        "() => new Array(3)", "() => { const a = new Array(1); a.extra = 1; return a; }", "() => ({get value() { return 1; }})", "() => 9007199254740992"};
+        "() => { const value = {}; value.self = value; return value; }", "() => new Date()", "() => new Uint8Array(3)", "() => new Array(3)",
+        "() => { const a = new Array(1); a.extra = 1; return a; }", "() => ({get value() { return 1; }})", "() => 9007199254740992"};
     for (const auto& implementation : implementations) {
         JavaScriptRuntime runtime;
         start(runtime);
@@ -114,9 +115,11 @@ void test_invalid_inputs_outputs_and_errors() {
     }
     JavaScriptRuntime runtime;
     start(runtime);
-    require(!finish(runtime.invoke("value => value", std::numeric_limits<double>::infinity())), "Nonfinite host inputs must not be silently converted to null.");
+    require(
+        !finish(runtime.invoke("value => value", std::numeric_limits<double>::infinity())), "Nonfinite host inputs must not be silently converted to null.");
     require(!finish(runtime.invoke("value => value", std::uint64_t{9007199254740993ULL})), "Unsafe integer inputs must not silently lose precision.");
-    require(!finish(runtime.invoke("value => value", json::binary({1, 2}))), "Byte values require a future explicit representation, not an accidental JSON encoding.");
+    require(!finish(runtime.invoke("value => value", json::binary({1, 2}))),
+        "Byte values require a future explicit representation, not an accidental JSON encoding.");
     require(finish(runtime.invoke("value => value", 1)).has_value(), "Rejected host inputs must not consume the runtime's root invocation.");
 }
 

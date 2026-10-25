@@ -1,24 +1,24 @@
 #include "TestSupport.hpp"
 #include "TuiTestSupport.hpp"
+#include "ui/TerminalUi.hpp"
 #include "ui/TuiCaptureFiles.hpp"
 #include "ui/TuiConnection.hpp"
-#include "ui/TerminalUi.hpp"
 
-#include <chrono>
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <thread>
 #include <unistd.h>
 
-using m1tmc::test::require;
 using m1tmc::TuiCaptureFiles;
+using m1tmc::test::require;
 using m1tmc::test::screen_lines;
-using std::filesystem::path;
 using std::size_t;
 using std::string;
 using std::string_view;
+using std::filesystem::path;
 
 namespace {
 
@@ -33,27 +33,14 @@ struct Directory {
         root = pattern;
     }
 
-    ~Directory() {
-        std::filesystem::remove_all(root);
-    }
+    ~Directory() { std::filesystem::remove_all(root); }
 };
 
 string record(unsigned int sequence = 1, unsigned int id = 52) {
-    const nlohmann::json value{{"schema_version", 3},
-        {"payload_mode", "full"},
-        {"event", "play_packet_processed"},
-        {"session_id", "first"},
-        {"sequence", sequence},
-        {"timestamp_unix_us", 100},
-        {"elapsed_us", 10},
-        {"dropped_events_before", 0},
-        {"protocol", 772},
-        {"state", "play"},
-        {"direction", "client_to_server"},
-        {"processing_status", "ok"},
-        {"transform", {{"action", "pass"}, {"rules", nlohmann::json::array()}}},
-        {"original", {{"id", id}, {"payload_size", 2}, {"payload_hex", "0005"}}},
-        {"result", {{"ref", "original"}}}};
+    const nlohmann::json value{{"schema_version", 3}, {"payload_mode", "full"}, {"event", "play_packet_processed"}, {"session_id", "first"},
+        {"sequence", sequence}, {"timestamp_unix_us", 100}, {"elapsed_us", 10}, {"dropped_events_before", 0}, {"protocol", 772}, {"state", "play"},
+        {"direction", "client_to_server"}, {"processing_status", "ok"}, {"transform", {{"action", "pass"}, {"rules", nlohmann::json::array()}}},
+        {"original", {{"id", id}, {"payload_size", 2}, {"payload_hex", "0005"}}}, {"result", {{"ref", "original"}}}};
     return value.dump() + '\n';
 }
 
@@ -119,7 +106,8 @@ void test_recovery_and_reload() {
     settle(files);
     auto frame = files.render(120, 40);
 
-    require(contains(frame, "2 matches / 2 records") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
+    require(
+        contains(frame, "2 matches / 2 records") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
 
     files.key('/');
     type(files, "q");
@@ -188,7 +176,8 @@ void test_cancel_and_initial_filters() {
     settle(files);
     files.back();
 
-    require(contains(files.render(120, 40), "baseline L1"), "Cancelling must not install an already-completed or partial replacement over the previous capture.");
+    require(
+        contains(files.render(120, 40), "baseline L1"), "Cancelling must not install an already-completed or partial replacement over the previous capture.");
 
     files.open();
     files.key(21);
@@ -217,7 +206,8 @@ void test_cancel_and_initial_filters() {
     std::istringstream stream(data);
     const auto stats = m1tmc::scan_capture(stream, [&](const auto&, const auto&) { cancellation.request_stop(); }, [](auto, auto) {}, cancellation.get_token());
 
-    require(stats.cancelled && stats.records == 1, "The scanner must acknowledge cancellation between records without reporting partial bytes as a corrupt record.");
+    require(stats.cancelled && stats.records == 1,
+        "The scanner must acknowledge cancellation between records without reporting partial bytes as a corrupt record.");
 }
 
 void test_home_open_has_no_proxy_side_effects() {
