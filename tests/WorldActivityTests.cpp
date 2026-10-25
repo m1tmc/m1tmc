@@ -1,9 +1,10 @@
 #include "WorldActivityTestSupport.hpp"
 #include "codec/PacketReader.hpp"
 
-#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <future>
+#include <mutex>
 
 namespace {
 
@@ -241,23 +242,24 @@ void check_observation_delivery_lifetime() {
     const auto owner = std::this_thread::get_id();
     std::size_t delivered = 0;
     const auto source = fixture(772);
-    std::atomic<std::uint64_t> completed{0};
+    std::mutex completion_mutex;
+    std::condition_variable completion_ready;
+    std::uint64_t completed = 0;
     m1tmc::ConnectionObservations::Outputs outputs;
     outputs.packets = [&](const auto& event) {
-        completed = event.sequence;
+        {
+            std::lock_guard lock(completion_mutex);
+            completed = event.sequence;
+        }
+        completion_ready.notify_one();
     };
     auto observations = std::make_unique<m1tmc::ConnectionObservations>(context, std::move(outputs));
     const auto publish = [&](m1tmc::PlayPacketEvent input) {
         const auto sequence = input.sequence;
         require(observations->dispatcher()->publish(std::move(input)), "Fixture observations must fit the dispatcher.");
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (completed >= sequence) {
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        throw std::runtime_error("World observation did not complete");
+        std::unique_lock lock(completion_mutex);
+        require(completion_ready.wait_for(lock, std::chrono::seconds(5), [&] { return completed >= sequence; }),
+            "World observation delivery must complete before its existing five-second deadline.");
     };
     publish(registry(772, payload(source, "registry")));
     publish(event(772, "login", 2, payload(source, "login")));

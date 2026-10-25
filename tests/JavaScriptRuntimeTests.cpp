@@ -4,8 +4,10 @@
 #include "scripting/JavaScriptRuntime.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 
 namespace {
 
@@ -168,6 +170,96 @@ void test_exceptions_and_promises() {
         "Error messages must include available JavaScript stack and filename information.");
 }
 
+void test_handled_rejections_release_only_their_own_reasons() {
+    JavaScriptRuntime runtime;
+    succeeded(runtime.start());
+    succeeded(finish(runtime.load(R"JS(
+        const reasons = [];
+        const rejected = [];
+        for (let index = 0; index < 32; ++index) {
+            const reason = {index, payload: new Uint8Array(1024)};
+            reasons.push(reason);
+            rejected.push(Promise.reject(reason));
+        }
+        const pending = [];
+        for (let index = rejected.length - 1; index >= 0; --index) {
+            const reason = reasons[index];
+            pending.push(rejected[index].catch(error => {
+                if (error !== reason || error.index !== index || error.payload.length !== 1024) {
+                    throw new Error('rejection ownership');
+                }
+            }));
+        }
+        Promise.all(pending).then(() => m1tmc.log('all handled'));
+        m1tmc.onPacket(() => Promise.reject(new Error('retained unhandled reason')));
+    )JS",
+        "rejection-ownership.js")));
+    const auto handled = runtime.take_messages();
+    require(handled.size() == 1 && handled.front().text == "all handled" && !handled.front().error,
+        "Handling many distinct promises must retain each exact reason and remove only its own rejection record.");
+    PlayPacketEventSource source;
+    require(runtime.publish(packet(source)), "An unhandled rejection must be produced by the actual packet callback path.");
+    require(!finish(runtime.synchronize()), "A later unhandled rejection must stop the runtime even after earlier reasons were released.");
+    runtime.close();
+    const auto failures = runtime.take_messages();
+    require(failures.size() == 1 && failures.front().error, "Shutdown must retain the single unhandled-rejection diagnostic.");
+    require(failures.front().text.contains("retained unhandled reason") && failures.front().text.contains("rejection-ownership.js"),
+        "The retained rejection reason must remain valid until host formatting and runtime teardown finish.");
+    require(runtime.snapshot().stopped, "Rejection teardown must finish on the owning runtime worker.");
+}
+
+void test_rejection_overflow_shuts_down_safely() {
+    JavaScriptLimits limits;
+    limits.jobs_per_turn = 4;
+    JavaScriptRuntime runtime(limits);
+    succeeded(runtime.start());
+    const auto result = finish(runtime.load("for (let index = 0; index < 5; ++index) Promise.reject(new Error('bounded reason ' + index));"));
+    require(!result, "Retained unhandled rejections must obey the existing per-turn resource bound.");
+    require(result.error() == "JavaScript rejection limit exceeded.", "Rejection overflow must report its own bounded-resource failure.");
+    runtime.close();
+    require(runtime.snapshot().stopped, "Overflow must release retained promises and reasons before freeing the QuickJS context.");
+    require(!runtime.snapshot().accepting_events, "Overflow must leave no partially active callback runtime.");
+}
+
+void test_scheduler_clock_failures_stop_the_runtime_without_crossing_native_callbacks() {
+    for (unsigned failure_read = 1; failure_read <= 12; ++failure_read) {
+        std::atomic<unsigned> clock_reads{0};
+        std::atomic<unsigned> failures{0};
+        JavaScriptRuntime runtime({}, 7, [&] {
+            if (++clock_reads == failure_read) {
+                ++failures;
+                throw std::runtime_error("scheduler fixture failure");
+            }
+            return std::chrono::steady_clock::time_point{};
+        });
+        succeeded(runtime.start());
+        succeeded(finish(runtime.load(R"JS(
+            const remove = m1tmc.onPacket(first => {
+                remove();
+                m1tmc.waitPacket(() => false, {session: first, timeoutMs: 60000}).catch(() => {});
+            });
+        )JS")));
+        PlayPacketEventSource source;
+        bool rejected_work = false;
+        for (unsigned event = 0; event < 32 && !rejected_work; ++event) {
+            auto observed = source.make_received_event({52, {byte{0}, byte{5}}}, {772, ProtocolState::Play, PacketDirection::ClientToServer});
+            observed.protocol_generation = 1;
+            const bool accepted = runtime.publish(observed);
+            const auto result = finish(runtime.synchronize());
+            rejected_work = !accepted || !result;
+        }
+        runtime.close();
+        const auto scenario = "Scheduler failure at read " + std::to_string(failure_read) + ": ";
+        require(failures == 1, scenario + "The packet-wait path must reach the injected clock failure.");
+        require(rejected_work, scenario + "A scheduler failure must reject pending work rather than leaving an active packet wait.");
+        require(runtime.snapshot().stopped && !runtime.snapshot().accepting_events,
+            scenario + "Scheduler failures in host code and native bindings must permit safe worker shutdown.");
+        const auto messages = runtime.take_messages();
+        require(std::any_of(messages.begin(), messages.end(), [](const auto& message) { return message.error; }),
+            scenario + "The host must retain an explicit failure diagnostic.");
+    }
+}
+
 void test_execution_budgets() {
     for (const auto& script :
         {string("while (true) {}"), string("function recurse() { recurse(); } recurse();"), string("const allocation = new ArrayBuffer(64 * 1024 * 1024);"),
@@ -286,6 +378,9 @@ int main() {
         test_borrowed_name_and_payload_lifetime();
         test_event_provenance();
         test_exceptions_and_promises();
+        test_handled_rejections_release_only_their_own_reasons();
+        test_rejection_overflow_shuts_down_safely();
+        test_scheduler_clock_failures_stop_the_runtime_without_crossing_native_callbacks();
         test_execution_budgets();
         test_queue_and_cancellation();
         test_input_output_limits_and_teardown();

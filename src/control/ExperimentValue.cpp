@@ -234,6 +234,242 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
     return bounded_value(std::bit_cast<double>(bits));
 }
 
+size_t collection_input_count(string_view operation) {
+    if (operation == "empty") {
+        return 0;
+    }
+    if (operation == "length") {
+        return 1;
+    }
+    if (operation == "replace") {
+        return 4;
+    }
+    if (operation == "put" || operation == "slice") {
+        return 3;
+    }
+    return 2;
+}
+
+expected<nlohmann::json, string> evaluate_unary_operation(string_view operation, const nlohmann::json& operand, const ExperimentEntityReader& entity_reader) {
+    using nlohmann::json;
+    if (operation == "entity_state") {
+        if (!experiment_entity_reference(operand)) {
+            return unexpected("Read live entity state requires a tracked reference created from World or Entities.");
+        }
+        if (!entity_reader) {
+            return unexpected("Live entity state is unavailable in this execution context.");
+        }
+        return entity_reader(operand);
+    }
+    if (operation == "not") {
+        return json(!operand.get<bool>());
+    }
+    if (operation == "to_string") {
+        if (operand.is_boolean()) {
+            return json(operand.get<bool>() ? "true" : "false");
+        }
+        return json(format_experiment_value(operand.get<double>()));
+    }
+    const auto& text = operand.get_ref<const string&>();
+    if (operation == "to_boolean") {
+        if (text != "true" && text != "false") {
+            return unexpected("Boolean conversion requires exactly true or false.");
+        }
+        return json(text == "true");
+    }
+    double number = 0;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
+        return unexpected("Number conversion requires a complete decimal number without whitespace.");
+    }
+    const auto checked = bounded_value(number);
+    if (!checked) {
+        return unexpected(checked.error());
+    }
+    return json(*checked);
+}
+
+expected<nlohmann::json, string> evaluate_binary_operation(
+    string_view operation, string_view type, const nlohmann::json& left, const nlohmann::json& right, bool validate_only) {
+    using nlohmann::json;
+    if ((type == "number" && !right.is_number()) || (type == "boolean" && !right.is_boolean()) || (type == "string" && !right.is_string()) ||
+        (type == "bytes" && !experiment_input_matches(right, "bytes"))) {
+        return unexpected("Operation inputs must have the same type.");
+    }
+    if (operation == "equal") {
+        return json(left == right);
+    }
+    if (operation == "not_equal") {
+        return json(left != right);
+    }
+    if (operation == "and") {
+        return json(left.get<bool>() && right.get<bool>());
+    }
+    if (operation == "or") {
+        return json(left.get<bool>() || right.get<bool>());
+    }
+    if (operation == "concat" && type == "bytes") {
+        if (left.size() + right.size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+            return unexpected("Byte concatenation exceeds 4096 bytes.");
+        }
+        auto result = left;
+        result.insert(result.end(), right.begin(), right.end());
+        return result;
+    }
+    if (operation == "contains" || operation == "concat") {
+        const auto& left_text = left.get_ref<const string&>();
+        const auto& right_text = right.get_ref<const string&>();
+        if (operation == "contains") {
+            return json(left_text.find(right_text) != string::npos);
+        }
+        if (validate_only) {
+            return json("");
+        }
+        if (left_text.size() + right_text.size() > 4096) {
+            return unexpected("String concatenation exceeds the 4096-byte value limit.");
+        }
+        return json(left_text + right_text);
+    }
+    const double left_number = left.get<double>();
+    const double right_number = right.get<double>();
+    if (operation == "less") {
+        return json(left_number < right_number);
+    }
+    if (operation == "less_equal") {
+        return json(left_number <= right_number);
+    }
+    if (operation == "greater") {
+        return json(left_number > right_number);
+    }
+    if (operation == "greater_equal") {
+        return json(left_number >= right_number);
+    }
+    if (validate_only) {
+        return json(0.0);
+    }
+    if (operation == "divide" && right_number == 0) {
+        return unexpected("Division by zero.");
+    }
+    double result = 0;
+    if (operation == "add") {
+        result = left_number + right_number;
+    } else if (operation == "subtract") {
+        result = left_number - right_number;
+    } else if (operation == "multiply") {
+        result = left_number * right_number;
+    } else {
+        result = left_number / right_number;
+    }
+    const auto checked = bounded_value(result);
+    if (!checked) {
+        return unexpected(checked.error());
+    }
+    return json(*checked);
+}
+
+expected<nlohmann::json, string> evaluate_collection_operation(
+    string_view operation, string_view type, string_view value_type, string_view output_type, nlohmann::json values, bool validate_only) {
+    using nlohmann::json;
+    if (operation == "empty") {
+        return *experiment_input_placeholder(type);
+    }
+    if (!experiment_input_matches(values[0], type)) {
+        return unexpected("Collection input differs from its port type.");
+    }
+    if (operation == "slice" || operation == "replace") {
+        for (size_t index = 1; index <= 2; ++index) {
+            if (!values[index].is_number() || values[index].get<double>() < 0 || values[index].get<double>() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
+                std::floor(values[index].get<double>()) != values[index].get<double>()) {
+                return unexpected("Byte offset and length require integers within 0..4096.");
+            }
+        }
+        if (values[0].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
+            (operation == "replace" && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
+            return unexpected("Byte operations require Bytes inputs within 4096 bytes.");
+        }
+        if (validate_only) {
+            return json::array();
+        }
+        const auto offset = static_cast<size_t>(values[1].get<double>());
+        const auto length = static_cast<size_t>(values[2].get<double>());
+        if (offset > values[0].size() || length > values[0].size() - offset) {
+            return unexpected("Byte range exceeds the input payload.");
+        }
+        if (operation == "slice") {
+            return json(values[0].begin() + offset, values[0].begin() + offset + length);
+        }
+        if (values[0].size() - length + values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+            return unexpected("Byte replacement exceeds 4096 bytes.");
+        }
+        auto result = std::move(values[0]);
+        result.erase(result.begin() + offset, result.begin() + offset + length);
+        result.insert(result.begin() + offset, values[3].begin(), values[3].end());
+        return result;
+    }
+    if ((operation == "append" || operation == "put") && !experiment_input_matches(values.back(), value_type)) {
+        return unexpected("Collection element differs from its port type.");
+    }
+    if (operation == "put" || operation == "lookup") {
+        if (type == "object") {
+            if (!values[1].is_string() || values[1].get_ref<const string&>().size() > 4096) {
+                return unexpected("Object keys require a string of at most 4096 bytes.");
+            }
+        } else if (!values[1].is_number() || values[1].get<double>() < 0 || std::floor(values[1].get<double>()) != values[1].get<double>() ||
+            values[1].get<double>() > 65535) {
+            return unexpected("List indices require nonnegative integers within 0..65535.");
+        }
+    }
+    if (validate_only) {
+        return *experiment_input_placeholder(output_type);
+    }
+    json result = std::move(values[0]);
+    if (operation == "length") {
+        return json(type == "string" ? result.get_ref<const string&>().size() : result.size());
+    }
+    if (operation == "append") {
+        if (result.size() >= MAXIMUM_COLLECTION_ENTRIES) {
+            return unexpected("Lists contain at most 1024 elements.");
+        }
+        result.push_back(std::move(values[1]));
+    } else if (operation == "put" || operation == "lookup") {
+        json* selected = nullptr;
+        if (type == "object") {
+            const auto key = values[1].get<string>();
+            if (operation == "put") {
+                if (!result.contains(key) && result.size() >= MAXIMUM_COLLECTION_ENTRIES) {
+                    return unexpected("Objects contain at most 1024 properties.");
+                }
+                result[key] = std::move(values[2]);
+            }
+            const auto found = result.find(key);
+            if (found != result.end()) {
+                selected = &*found;
+            }
+        } else {
+            const auto index = static_cast<size_t>(values[1].get<double>());
+            if (index < result.size()) {
+                selected = &result[index];
+                if (operation == "put") {
+                    *selected = std::move(values[2]);
+                }
+            }
+        }
+        if (!selected) {
+            return unexpected("Collection key or index is missing.");
+        }
+        if (operation == "lookup") {
+            if (!experiment_input_matches(*selected, value_type)) {
+                return unexpected("Collection lookup differs from its result port type.");
+            }
+            return *selected;
+        }
+    }
+    if (result.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+        return unexpected("Collection exceeds the 1 MiB value budget.");
+    }
+    return result;
+}
+
 }
 
 expected<nlohmann::json, string> experiment_packet_field_value(const MinecraftPacket& packet, const PacketField& field) {
@@ -757,11 +993,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 return unexpected(output_type.error());
             }
             const auto& arguments = value["inputs"];
-            const size_t count = operation == "empty"          ? 0
-                : operation == "length"                        ? 1
-                : operation == "replace"                       ? 4
-                : (operation == "put" || operation == "slice") ? 3
-                                                               : 2;
+            const size_t count = collection_input_count(operation);
             if (arguments.size() != count) {
                 return unexpected("Incorrect collection input count.");
             }
@@ -773,104 +1005,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 }
                 values.push_back(std::move(*result));
             }
-            if (operation == "empty") {
-                return *experiment_input_placeholder(type);
-            }
-            if (!experiment_input_matches(values[0], type)) {
-                return unexpected("Collection input differs from its port type.");
-            }
-            if (operation == "slice" || operation == "replace") {
-                for (size_t index = 1; index <= 2; ++index) {
-                    if (!values[index].is_number() || values[index].get<double>() < 0 || values[index].get<double>() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
-                        std::floor(values[index].get<double>()) != values[index].get<double>()) {
-                        return unexpected("Byte offset and length require integers within 0..4096.");
-                    }
-                }
-                if (values[0].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
-                    (operation == "replace" && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
-                    return unexpected("Byte operations require Bytes inputs within 4096 bytes.");
-                }
-                if (validate_only) {
-                    return json::array();
-                }
-                const auto offset = static_cast<size_t>(values[1].get<double>());
-                const auto length = static_cast<size_t>(values[2].get<double>());
-                if (offset > values[0].size() || length > values[0].size() - offset) {
-                    return unexpected("Byte range exceeds the input payload.");
-                }
-                if (operation == "slice") {
-                    return json(values[0].begin() + offset, values[0].begin() + offset + length);
-                }
-                if (values[0].size() - length + values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
-                    return unexpected("Byte replacement exceeds 4096 bytes.");
-                }
-                auto result = std::move(values[0]);
-                result.erase(result.begin() + offset, result.begin() + offset + length);
-                result.insert(result.begin() + offset, values[3].begin(), values[3].end());
-                return result;
-            }
-            if ((operation == "append" || operation == "put") && !experiment_input_matches(values.back(), value_type)) {
-                return unexpected("Collection element differs from its port type.");
-            }
-            if (operation == "put" || operation == "lookup") {
-                if (type == "object") {
-                    if (!values[1].is_string() || values[1].get_ref<const string&>().size() > 4096) {
-                        return unexpected("Object keys require a string of at most 4096 bytes.");
-                    }
-                } else if (!values[1].is_number() || values[1].get<double>() < 0 || std::floor(values[1].get<double>()) != values[1].get<double>() ||
-                    values[1].get<double>() > 65535) {
-                    return unexpected("List indices require nonnegative integers within 0..65535.");
-                }
-            }
-            if (validate_only) {
-                return *experiment_input_placeholder(*output_type);
-            }
-            json result = std::move(values[0]);
-            if (operation == "length") {
-                return json(type == "string" ? result.get_ref<const string&>().size() : result.size());
-            }
-            if (operation == "append") {
-                if (result.size() >= MAXIMUM_COLLECTION_ENTRIES) {
-                    return unexpected("Lists contain at most 1024 elements.");
-                }
-                result.push_back(std::move(values[1]));
-            } else if (operation == "put" || operation == "lookup") {
-                json* selected = nullptr;
-                if (type == "object") {
-                    const auto key = values[1].get<string>();
-                    if (operation == "put") {
-                        if (!result.contains(key) && result.size() >= MAXIMUM_COLLECTION_ENTRIES) {
-                            return unexpected("Objects contain at most 1024 properties.");
-                        }
-                        result[key] = std::move(values[2]);
-                    }
-                    const auto found = result.find(key);
-                    if (found != result.end()) {
-                        selected = &*found;
-                    }
-                } else {
-                    const auto index = static_cast<size_t>(values[1].get<double>());
-                    if (index < result.size()) {
-                        selected = &result[index];
-                        if (operation == "put") {
-                            *selected = std::move(values[2]);
-                        }
-                    }
-                }
-                if (!selected) {
-                    return unexpected("Collection key or index is missing.");
-                }
-                if (operation == "lookup") {
-                    if (!experiment_input_matches(*selected, value_type)) {
-                        return unexpected("Collection lookup differs from its result port type.");
-                    }
-                    return *selected;
-                }
-            }
-            if (result.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
-                return unexpected("Collection exceeds the 1 MiB value budget.");
-            }
-            return result;
+            return evaluate_collection_operation(operation, type, value_type, *output_type, std::move(values), validate_only);
         }
         if (value.size() == 1 && value.contains("variable") && value["variable"].is_string()) {
             const auto found = variables.find(value["variable"].get<string>());
@@ -900,116 +1035,13 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             if (validate_only) {
                 return *experiment_input_placeholder(*output_type);
             }
-            if (operation == "entity_state") {
-                if (!experiment_entity_reference(*left)) {
-                    return unexpected("Read live entity state requires a tracked reference created from World or Entities.");
-                }
-                if (!entity_reader) {
-                    return unexpected("Live entity state is unavailable in this execution context.");
-                }
-                return entity_reader(*left);
-            }
-            if (operation == "not") {
-                return json(!left->get<bool>());
-            }
-            if (operation == "to_string") {
-                return json(type == "boolean" ? (left->get<bool>() ? "true" : "false") : format_experiment_value(left->get<double>()));
-            }
-            const auto& text = left->get_ref<const string&>();
-            if (operation == "to_boolean") {
-                if (text != "true" && text != "false") {
-                    return unexpected("Boolean conversion requires exactly true or false.");
-                }
-                return json(text == "true");
-            }
-            double number = 0;
-            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
-            if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
-                return unexpected("Number conversion requires a complete decimal number without whitespace.");
-            }
-            const auto checked = bounded_value(number);
-            if (!checked) {
-                return unexpected(checked.error());
-            }
-            return json(*checked);
+            return evaluate_unary_operation(operation, *left, entity_reader);
         }
         const expected<json, string> right = self(self, inputs[1], depth + 1, observer ? path + "/inputs/1" : path);
         if (!right) {
             return unexpected(right.error());
         }
-        if ((type == "number" && !right->is_number()) || (type == "boolean" && !right->is_boolean()) || (type == "string" && !right->is_string()) ||
-            (type == "bytes" && !experiment_input_matches(*right, "bytes"))) {
-            return unexpected("Operation inputs must have the same type.");
-        }
-        if (operation == "equal") {
-            return json(*left == *right);
-        }
-        if (operation == "not_equal") {
-            return json(*left != *right);
-        }
-        if (operation == "and") {
-            return json(left->get<bool>() && right->get<bool>());
-        }
-        if (operation == "or") {
-            return json(left->get<bool>() || right->get<bool>());
-        }
-        if (operation == "concat" && type == "bytes") {
-            if (left->size() + right->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
-                return unexpected("Byte concatenation exceeds 4096 bytes.");
-            }
-            auto result = *left;
-            result.insert(result.end(), right->begin(), right->end());
-            return result;
-        }
-        if (operation == "contains" || operation == "concat") {
-            const auto& a = left->get_ref<const string&>();
-            const auto& b = right->get_ref<const string&>();
-            if (operation == "contains") {
-                return json(a.find(b) != string::npos);
-            }
-            if (validate_only) {
-                return json("");
-            }
-            if (a.size() + b.size() > 4096) {
-                return unexpected("String concatenation exceeds the 4096-byte value limit.");
-            }
-            return json(a + b);
-        }
-        const double left_number = left->get<double>();
-        const double right_number = right->get<double>();
-        if (operation == "less") {
-            return json(left_number < right_number);
-        }
-        if (operation == "less_equal") {
-            return json(left_number <= right_number);
-        }
-        if (operation == "greater") {
-            return json(left_number > right_number);
-        }
-        if (operation == "greater_equal") {
-            return json(left_number >= right_number);
-        }
-        if (validate_only) {
-            return json(0.0);
-        }
-        if (operation == "divide" && right_number == 0) {
-            return unexpected("Division by zero.");
-        }
-        double result = 0;
-        if (operation == "add") {
-            result = left_number + right_number;
-        } else if (operation == "subtract") {
-            result = left_number - right_number;
-        } else if (operation == "multiply") {
-            result = left_number * right_number;
-        } else {
-            result = left_number / right_number;
-        }
-        const auto checked = bounded_value(result);
-        if (!checked) {
-            return unexpected(checked.error());
-        }
-        return json(*checked);
+        return evaluate_binary_operation(operation, type, *left, *right, validate_only);
     };
     const auto evaluate = [&](const auto& self, const json& value, unsigned depth, const string& path) -> expected<json, string> {
         auto result = evaluate_value(self, value, depth, path);

@@ -820,13 +820,10 @@ void check_known_packs_and_bounds() {
         "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
 }
 
-void check_regions() {
-    using m1tmc::WorldBlockRegion;
-    using m1tmc::WorldChunk;
-    using m1tmc::WorldSnapshot;
-    auto source = std::make_shared<WorldSnapshot>();
+std::shared_ptr<m1tmc::WorldSnapshot> region_snapshot() {
+    auto source = std::make_shared<m1tmc::WorldSnapshot>();
     source->protocol = 769;
-    auto left = std::make_shared<WorldChunk>();
+    auto left = std::make_shared<m1tmc::WorldChunk>();
     left->x = -1;
     left->z = -1;
     left->min_y = -64;
@@ -834,10 +831,19 @@ void check_regions() {
     left->status = WorldChunkStatus::Decoded;
     left->blocks.resize(384 * 256, 0);
     left->blocks[255] = 1;
-    auto right = std::make_shared<WorldChunk>(*left);
+    auto right = std::make_shared<m1tmc::WorldChunk>(*left);
     right->x = 0;
     right->blocks[240] = 9;
     source->chunks = {left, right};
+    return source;
+}
+
+void check_region_bounds_known_air_and_unload() {
+    using m1tmc::WorldBlockRegion;
+    using m1tmc::WorldChunk;
+    auto source = region_snapshot();
+    const auto left = source->chunks.front();
+    const auto right = source->chunks.back();
     const WorldBlockRegion bounds{{-1, -64, -1}, {0, -63, 0}};
     auto summary = m1tmc::summarize_world_region(source, bounds);
     require(bounds.volume() == 8 && bounds.dimensions() == std::array<std::uint64_t, 3>{2, 2, 2},
@@ -852,33 +858,56 @@ void check_regions() {
     summary = m1tmc::summarize_world_region(source, bounds);
     require(summary.known == 2 && summary.air == 1 && !summary.states.contains(9),
         "Server unloads must remove current region contents rather than preserve stale types.");
+}
+
+void check_sparse_region_volume_and_overflow() {
+    using m1tmc::WorldBlockRegion;
+    auto source = region_snapshot();
+    const auto left = source->chunks.front();
+    source->chunks = {left};
     const WorldBlockRegion huge{{-30000000, -64, -30000000}, {30000000, 319, 30000000}};
     const auto started = std::chrono::steady_clock::now();
-    summary = m1tmc::summarize_world_region(source, huge);
+    const auto summary = m1tmc::summarize_world_region(source, huge);
     require(huge.volume() && summary.known == left->blocks.size(), "Large regions must scan retained observations only, without allocating their volume.");
     std::cout << "Large sparse region: " << *huge.volume() << " cells, " << summary.known << " observed, "
               << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms\n";
     const WorldBlockRegion overflow{{INT32_MIN, INT32_MIN, INT32_MIN}, {INT32_MAX, INT32_MAX, INT32_MAX}};
     require(!overflow.volume(), "Extreme region volumes must not overflow their counters.");
+}
+
+void check_region_cancellation_discards_partial_counts() {
+    using m1tmc::WorldBlockRegion;
+    using m1tmc::WorldChunk;
+    using m1tmc::WorldSnapshot;
+    auto source = region_snapshot();
+    const auto left = source->chunks.front();
+    source->chunks = {left};
+    const WorldBlockRegion huge{{-30000000, -64, -30000000}, {30000000, 319, 30000000}};
     std::stop_source stop;
     stop.request_stop();
     require(m1tmc::summarize_world_region(source, huge, stop.get_token()).cancelled, "Cancelled region inspection must not publish partial counts.");
     auto many = std::make_shared<WorldSnapshot>(*source);
-    many->chunks = {};
+    m1tmc::WorldChunks::Storage chunks;
+    chunks.reserve(128);
     for (int x = 0; x < 128; ++x) {
         auto chunk = std::make_shared<WorldChunk>(*left);
         chunk->x = x;
-        {
-            auto chunks = many->chunks.values();
-            chunks.push_back(std::move(chunk));
-            many->chunks = std::move(chunks);
-        }
+        chunks.push_back(std::move(chunk));
     }
+    many->chunks = std::move(chunks);
     std::stop_source running;
     auto pending = std::async(std::launch::async, [many, huge, token = running.get_token()] { return m1tmc::summarize_world_region(many, huge, token); });
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     running.request_stop();
     require(pending.get().cancelled, "Stopping an active large region scan must discard partial state counts.");
+}
+
+void check_search_bounds_and_samples_cover_observed_column() {
+    using m1tmc::WorldBlockRegion;
+    using m1tmc::WorldChunk;
+    auto source = region_snapshot();
+    const auto left = source->chunks.front();
+    source->chunks = {left};
     m1tmc::WorldBlockQuery query;
     query.state = 0;
     require(m1tmc::search_world_blocks(source, {}, query).chunks[0]->count == 0, "Region air inspection must not change non-air search semantics.");
@@ -1198,7 +1227,10 @@ int main(int argc, char** argv) {
         check_chunk_snapshot_storage();
         check_publication_storage();
         check_geometry_boundary();
-        check_regions();
+        check_region_bounds_known_air_and_unload();
+        check_sparse_region_volume_and_overflow();
+        check_region_cancellation_discards_partial_counts();
+        check_search_bounds_and_samples_cover_observed_column();
         check_block_identification_and_search();
         check_full_column(769);
         check_full_column(770);

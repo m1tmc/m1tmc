@@ -320,10 +320,7 @@ struct JavaScriptRuntime::State {
             session_handler = Value{};
             loss_handler = Value{};
             entry_evaluation = Value{};
-            for (const auto& rejection : rejections) {
-                JS_FreeValue(context, rejection.first);
-                JS_FreeValue(context, rejection.second);
-            }
+            rejections.clear();
             if (context) {
                 JS_FreeContext(context);
             }
@@ -557,7 +554,15 @@ struct JavaScriptRuntime::State {
                 return JS_EXCEPTION;
             }
             const auto timer = engine.timers.find(static_cast<std::uint64_t>(id));
-            return JS_NewBool(context, timer == engine.timers.end() || timer->second.at <= engine.owner.clock());
+            try {
+                return JS_NewBool(context, timer == engine.timers.end() || timer->second.at <= engine.owner.clock());
+            } catch (const std::bad_alloc&) {
+                return JS_ThrowOutOfMemory(context);
+            } catch (const std::exception& error) {
+                return JS_ThrowInternalError(context, "Timer clock failed: %s", error.what());
+            } catch (...) {
+                return JS_ThrowInternalError(context, "Timer clock failed");
+            }
         }
 
         static JSValue log(JSContext* context, JSValueConst, int count, JSValueConst* arguments) noexcept {
@@ -577,10 +582,8 @@ struct JavaScriptRuntime::State {
         static void rejection(JSContext* context, JSValueConst promise, JSValueConst reason, bool handled, void* opaque) noexcept {
             auto& engine = *static_cast<Engine*>(opaque);
             for (auto entry = engine.rejections.begin(); entry != engine.rejections.end(); ++entry) {
-                if (JS_IsStrictEqual(context, entry->first, promise)) {
+                if (JS_IsStrictEqual(context, entry->first.get(), promise)) {
                     if (handled) {
-                        JS_FreeValue(context, entry->first);
-                        JS_FreeValue(context, entry->second);
                         engine.rejections.erase(entry);
                     }
                     return;
@@ -592,8 +595,7 @@ struct JavaScriptRuntime::State {
                         engine.rejection_overflow = true;
                         return;
                     }
-                    engine.rejections.emplace_back(JS_UNDEFINED, JS_UNDEFINED);
-                    engine.rejections.back() = {JS_DupValue(context, promise), JS_DupValue(context, reason)};
+                    engine.rejections.emplace_back(Value(context, JS_DupValue(context, promise)), Value(context, JS_DupValue(context, reason)));
                 } catch (...) {
                     engine.rejection_overflow = true;
                 }
@@ -686,7 +688,7 @@ struct JavaScriptRuntime::State {
                 return unexpected("JavaScript rejection limit exceeded.");
             }
             if (!rejections.empty()) {
-                JS_Throw(context, JS_DupValue(context, rejections.front().second));
+                JS_Throw(context, JS_DupValue(context, rejections.front().second.get()));
                 return unexpected("Unhandled promise rejection: " + exception(context));
             }
             if (interrupt(runtime, this)) {
@@ -928,6 +930,9 @@ struct JavaScriptRuntime::State {
                 return unexpected(exception(context));
             }
             Value epoch(context, JS_NewBigUint64(context, task.loss_epoch));
+            if (JS_IsException(epoch.get())) {
+                return unexpected(exception(context));
+            }
             JSValue parameters[]{observed.get(), epoch.get()};
             Value matched(context, JS_Call(context, packet_handler.get(), JS_UNDEFINED, 2, parameters));
             if (JS_IsException(matched.get())) {
@@ -1011,7 +1016,7 @@ struct JavaScriptRuntime::State {
         Value packet_handler;
         Value session_handler;
         Value loss_handler;
-        std::vector<std::pair<JSValue, JSValue>> rejections;
+        std::vector<std::pair<Value, Value>> rejections;
         bool rejection_overflow = false;
         Clock::time_point deadline = Clock::now() + std::chrono::seconds(1);
     };
@@ -1065,9 +1070,10 @@ struct JavaScriptRuntime::State {
                             break;
                         }
                         if (next || engine.call_deadline) {
-                            const auto wake = next && engine.call_deadline ? std::min(next->first, *engine.call_deadline)
-                                : next                                     ? next->first
-                                                                           : *engine.call_deadline;
+                            auto wake = engine.call_deadline.value_or(Clock::time_point::max());
+                            if (next) {
+                                wake = std::min(wake, next->first);
+                            }
                             ready.wait_for(lock, wake - clock());
                         } else {
                             ready.wait(lock);
