@@ -39,16 +39,16 @@ uint64_t read_number(const json& object, string_view key, uint64_t maximum = std
     return result;
 }
 
-string read_text(const json& object, string_view key, size_t limit = 1024) {
+const string& read_text(const json& object, string_view key, size_t limit = 1024) {
     const auto& value = object.at(string(key));
     if (!value.is_string() || value.get_ref<const string&>().size() > limit) {
         throw runtime_error(string(key) + " must be a bounded string");
     }
-    return value.get<string>();
+    return value.get_ref<const string&>();
 }
 
 std::vector<byte> read_payload_hex(const json& packet, uint64_t payload_size) {
-    const string hex = read_text(packet, "payload_hex", CAPTURE_LINE_LIMIT);
+    const auto& hex = read_text(packet, "payload_hex", CAPTURE_LINE_LIMIT);
     if (hex.size() % 2 || hex.size() / 2 != payload_size) {
         throw runtime_error("payload_hex length does not match payload_size");
     }

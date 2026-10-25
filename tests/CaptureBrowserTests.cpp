@@ -86,6 +86,9 @@ void test_index_locations() {
     require(limited.open().has_value() && limited.limited() && limited.entries().size() == 1 && limited.stats().records == 2,
         "Index limits must be explicit while scanning statistics remain complete.");
 
+    require(std::ranges::any_of(limited.problems(), [](const auto& problem) { return problem.contains("1 records / 1024 sessions"); }),
+        "A custom index budget must report its actual record bound rather than the desktop default.");
+
     auto changed = packet("first", 1);
     changed["original"]["payload_hex"] = "0008";
     file.write(changed.dump() + "\r\n{broken}\n" + second);

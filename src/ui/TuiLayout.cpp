@@ -501,6 +501,22 @@ Component TuiActionBar::component() const {
     return controls;
 }
 
+optional<int> terminal_vertical_step(string_view sequence) {
+    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
+        return -1;
+    }
+    if (sequence == "\x1b[B" || sequence == "\x1bOB") {
+        return 1;
+    }
+    if (sequence == "\x1b[5~") {
+        return -TERMINAL_PAGE_STEP;
+    }
+    if (sequence == "\x1b[6~") {
+        return TERMINAL_PAGE_STEP;
+    }
+    return std::nullopt;
+}
+
 optional<Mouse> decode_terminal_mouse(string_view sequence, size_t columns, size_t rows, size_t top_rows) {
     if (columns == 0 || rows == 0) {
         return {};

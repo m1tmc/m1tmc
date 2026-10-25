@@ -125,6 +125,20 @@ void test_serializer_round_trip() {
     }
 }
 
+void test_payloads_own_data_after_the_source_text_is_replaced() {
+    auto text = fixture().dump();
+    auto record = parse_capture_record(text);
+    require(record && record->original && record->original->payload, "The ownership fixture must decode full captured payload bytes.");
+
+    text.assign(text.size(), 'x');
+    auto other = parse_capture_record(fixture().dump());
+    require(other.has_value(), "A later parse must remain independent of the retained record.");
+    record->fields.clear();
+
+    require(record->original->payload == std::vector{byte{0}, byte{5}},
+        "Decoded bytes must remain owned after both the input text and retained JSON storage are replaced.");
+}
+
 void test_invalid_records() {
     const auto base = fixture();
     for (const auto& [key, value] : vector<std::pair<string, json>>{{"schema_version", 4}, {"sequence", -1}, {"sequence", 1.5}, {"protocol", 4294967295ULL},
@@ -413,6 +427,7 @@ void test_versioned_capture_round_trips() {
 
 int main() {
     test_serializer_round_trip();
+    test_payloads_own_data_after_the_source_text_is_replaced();
     test_invalid_records();
     test_stream_recovery();
     test_offline_queries();

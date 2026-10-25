@@ -2,6 +2,7 @@
 
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiConnection.hpp"
+#include "ui/TuiLayout.hpp"
 #include "ui/TuiModel.hpp"
 #include "ui/TuiWorkspace.hpp"
 
@@ -233,14 +234,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         } else if (!pasting && view.escape) {
             view.escape(escape_sequence);
         } else if (!pasting && view.render) {
-            if (escape_sequence == "\x1b[A" || escape_sequence == "\x1bOA") {
-                navigate(-1);
-            } else if (escape_sequence == "\x1b[B" || escape_sequence == "\x1bOB") {
-                navigate(1);
-            } else if (escape_sequence == "\x1b[5~") {
-                navigate(-TERMINAL_PAGE_STEP);
-            } else if (escape_sequence == "\x1b[6~") {
-                navigate(TERMINAL_PAGE_STEP);
+            if (const auto step = terminal_vertical_step(escape_sequence)) {
+                navigate(*step);
             }
         } else if (!pasting && workspace) {
             workspace->escape(escape_sequence);

@@ -93,9 +93,14 @@ struct Fixture {
             return result ? "Armed" : result.error();
         }
         if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
-            const auto result = command.action == InterceptionAction::Edit ? queue.edit(command.sequence, command.payload)
-                : command.action == InterceptionAction::EditField          ? queue.edit_field(command.sequence, command.expression)
-                                                                           : queue.reset(command.sequence);
+            std::expected<void, string> result;
+            if (command.action == InterceptionAction::Edit) {
+                result = queue.edit(command.sequence, command.payload);
+            } else if (command.action == InterceptionAction::EditField) {
+                result = queue.edit_field(command.sequence, command.expression);
+            } else {
+                result = queue.reset(command.sequence);
+            }
             return result ? "Edit saved locally" : result.error();
         }
         if (command.action == InterceptionAction::Disable) {
@@ -246,7 +251,7 @@ void test_disable_confirmation_during_match() {
     require(fixture.commands.empty() && fixture.queue.head(), "A hold arriving during disable confirmation must not be silently released.");
 }
 
-void test_oversized_input_and_write_status() {
+void test_oversized_input_requires_explicit_clearing() {
     Fixture fixture;
     fixture.hold(42);
     TuiInterception view(fixture.access());
@@ -272,7 +277,14 @@ void test_oversized_input_and_write_status() {
     view.key('\n');
 
     require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{8}, "Explicit clearing must allow a fresh edit after overflow.");
+}
 
+void test_release_status_preserves_the_written_packet_identity() {
+    Fixture fixture;
+    fixture.hold(42);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
     fixture.last_write = m1tmc::PlayPacketDelivery{100, true, "", 41};
     view.refresh(2);
 
@@ -283,6 +295,28 @@ void test_oversized_input_and_write_status() {
     view.refresh(2);
 
     require(contains(render_test_page(view.render(24, 120), 120, 24), "FAILED: Operation cancelled"), "The TUI must expose failed release writes.");
+}
+
+void test_field_prompt_preserves_unicode_at_the_viewport_edge() {
+    for (const auto& [character, columns] : std::vector<std::pair<string, std::size_t>>{{"é", 80}, {"界", 81}}) {
+        Fixture fixture;
+        fixture.hold(42);
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        view.open();
+        view.key('E');
+        const auto expression = character + string(71, 'x');
+        for (const unsigned char value : expression) {
+            view.paste_character(value);
+        }
+
+        const auto page = view.render(24, columns);
+
+        require(
+            page.prompt == "Field: " + expression + '_', "Field prompts must fit terminal columns without splitting UTF-8 or discarding characters that fit.");
+        require(
+            fixture.commands.empty() && fixture.queue.head(), "Rendering an unfinished field edit must not issue interception commands or release traffic.");
+    }
 }
 
 void test_held_editing() {
@@ -398,8 +432,10 @@ int main() {
     require(!m1tmc::parse_packet_hex("0") && !m1tmc::parse_packet_hex("zz") && !m1tmc::parse_packet_hex(string(131074, '0')),
         "Hex editing must reject malformed and oversized payloads.");
 
-    test_oversized_input_and_write_status();
+    test_oversized_input_requires_explicit_clearing();
+    test_release_status_preserves_the_written_packet_identity();
     test_held_editing();
+    test_field_prompt_preserves_unicode_at_the_viewport_edge();
     test_arm_and_inspect();
     test_confirmations();
     test_stale_confirmations();

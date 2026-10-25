@@ -150,7 +150,8 @@ expected<void, string> CaptureIndex::open(std::stop_token cancellation) {
         diagnostics.push_back("Read failed; the index is incomplete.");
     }
     if (limit_reached) {
-        diagnostics.push_back("Index limit reached (250000 records / 1024 sessions); only indexed records are browsable. CLI inspection can scan all records.");
+        diagnostics.push_back("Index limit reached (" + to_string(maximum_records) + " records / " + to_string(MAXIMUM_CAPTURE_SESSIONS) +
+            " sessions); only indexed records are browsable. CLI inspection can scan all records.");
     }
     return {};
 }

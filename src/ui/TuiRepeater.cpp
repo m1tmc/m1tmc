@@ -492,9 +492,9 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
             direction = "c2s";
         }
         const string state = item.packet.payload == item.original_payload ? (item.source_sequence == 0 ? "template" : "original") : "edited";
-        page.primary.lines.push_back(
-            to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + packet_name(item.packet, item.context));
-        tui_highlight_packet(page.primary, index, packet_name(item.packet, item.context));
+        const auto name = packet_name(item.packet, item.context);
+        page.primary.lines.push_back(to_string(item.id) + " [" + state + "] " + direction + ' ' + to_string(item.packet.payload.size()) + "B " + name);
+        tui_highlight_packet(page.primary, index, name);
         if (selected == item.id) {
             page.primary.selected = index;
         }

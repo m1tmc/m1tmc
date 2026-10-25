@@ -366,17 +366,8 @@ void TuiMutations::escape(string_view sequence) {
         inspector.escape(sequence);
         return;
     }
-    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-        navigate(-1);
-    }
-    if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-        navigate(1);
-    }
-    if (sequence == "\x1b[5~") {
-        navigate(-TERMINAL_PAGE_STEP);
-    }
-    if (sequence == "\x1b[6~") {
-        navigate(TERMINAL_PAGE_STEP);
+    if (const auto step = terminal_vertical_step(sequence)) {
+        navigate(*step);
     }
 }
 
@@ -572,22 +563,17 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     page.secondary.title = "Mutation details";
     page.secondary.offset = detail_offset;
     string description = detail;
-    if (campaign && batch && selected < batch->cases.size()) {
-        for (const auto& item : campaign->cases) {
-            if (item.index == batch->cases[selected].index) {
-                description = "Campaign: " + string(packet_campaign_case_status_name(item.status)) + "\n" + describe_campaign_responses(item.responses) + "\n" +
-                    description;
-                if (item.send_sequence) {
-                    description = "Send sequence: " + to_string(*item.send_sequence) + '\n' + description;
-                }
-                if (!item.error.empty()) {
-                    description = item.error + '\n' + description;
-                }
-                break;
-            }
+    const auto* active_case = selected_campaign_case();
+    if (active_case) {
+        description = "Campaign: " + string(packet_campaign_case_status_name(active_case->status)) + "\n" +
+            describe_campaign_responses(active_case->responses) + "\n" + description;
+        if (active_case->send_sequence) {
+            description = "Send sequence: " + to_string(*active_case->send_sequence) + '\n' + description;
+        }
+        if (!active_case->error.empty()) {
+            description = active_case->error + '\n' + description;
         }
     }
-    const auto active_case = selected_campaign_case();
     if (viewing_responses && active_case) {
         page.primary.title = "SERVER OBSERVATIONS";
         page.primary.selected = selected_response;

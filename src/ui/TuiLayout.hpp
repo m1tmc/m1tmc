@@ -147,6 +147,7 @@ std::size_t tui_button_row_count(const std::vector<std::string>& labels, std::si
 ftxui::Element tui_button_rows(const std::vector<ftxui::Component>& buttons, const std::vector<std::string>& labels, std::size_t columns);
 ftxui::Element tui_button_label(const ftxui::EntryState& state, bool selected = false);
 ftxui::ButtonOption tui_button_style();
+std::optional<int> terminal_vertical_step(std::string_view sequence);
 std::optional<ftxui::Mouse> decode_terminal_mouse(std::string_view sequence, std::size_t columns, std::size_t rows, std::size_t top_rows = 0);
 
 }

@@ -73,7 +73,7 @@ void open(TuiCaptureFiles& files, const path& file) {
     settle(files);
 }
 
-void test_recovery_and_reload() {
+void test_open_failures_preserve_the_previous_capture() {
     Directory directory;
     const auto capture = directory.root / "capture é sample.jsonl";
     std::ofstream(capture) << record();
@@ -101,6 +101,15 @@ void test_recovery_and_reload() {
     require(contains(files.render(120, 40), "is a directory"), "Directory mistakes must explain that a JSONL file is required.");
 
     files.back();
+}
+
+void test_reload_resets_selection_and_preserves_a_failed_snapshot() {
+    Directory directory;
+    const auto capture = directory.root / "capture.jsonl";
+    std::ofstream(capture) << record();
+    TuiCaptureFiles files;
+    open(files, capture);
+    files.key('b');
     std::ofstream(capture, std::ios::app) << record(2);
     files.key('r');
     settle(files);
@@ -125,7 +134,11 @@ void test_recovery_and_reload() {
     files.back();
 
     require(contains(files.render(120, 40), "2 matches / 2 records"), "Escape after a reload failure must restore the old snapshot.");
+}
 
+void test_empty_and_invalid_captures_report_actionable_diagnostics() {
+    Directory directory;
+    TuiCaptureFiles files;
     const auto empty = directory.root / "empty.jsonl";
     std::ofstream(empty).close();
     open(files, empty);
@@ -135,7 +148,7 @@ void test_recovery_and_reload() {
     std::ofstream(empty) << "not json\n";
     files.key('r');
     settle(files);
-    frame = files.render(120, 40);
+    const auto frame = files.render(120, 40);
 
     require(contains(frame, "1 invalid records") && contains(frame, "No supported capture records"),
         "A file with only invalid records must offer diagnostics rather than claim that filters hid valid data.");
@@ -268,7 +281,9 @@ void test_home_open_has_no_proxy_side_effects() {
 }
 
 int main() {
-    test_recovery_and_reload();
+    test_open_failures_preserve_the_previous_capture();
+    test_reload_resets_selection_and_preserves_a_failed_snapshot();
+    test_empty_and_invalid_captures_report_actionable_diagnostics();
     test_cancel_and_initial_filters();
     test_home_open_has_no_proxy_side_effects();
     std::cout << "Capture opening tests passed.\n";

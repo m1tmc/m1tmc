@@ -135,11 +135,12 @@ void TuiCaptureFiles::refresh() {
             return;
         }
         const bool use_initial = !index && pending_path == initial_options.path;
-        browser.reset();
-        index = move(*result);
+        auto next_index = move(*result);
         auto options = use_initial ? initial_options : CaptureInspectionOptions{};
-        options.path = index->file_path();
-        browser = make_unique<CaptureBrowser>(*index, move(options), CaptureFileAccess{[this] { open(); }, [this] { reload(); }, home});
+        options.path = next_index->file_path();
+        auto next_browser = make_unique<CaptureBrowser>(*next_index, move(options), CaptureFileAccess{[this] { open(); }, [this] { reload(); }, home});
+        browser = move(next_browser);
+        index = move(next_index);
         editing = false;
         failed = false;
         message.clear();

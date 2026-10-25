@@ -443,14 +443,8 @@ void TuiWorkspace::escape(string_view sequence) {
         }
     }
     if (help) {
-        if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-            navigate(-1);
-        } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-            navigate(1);
-        } else if (sequence == "\x1b[5~") {
-            navigate(-TERMINAL_PAGE_STEP);
-        } else if (sequence == "\x1b[6~") {
-            navigate(TERMINAL_PAGE_STEP);
+        if (const auto step = terminal_vertical_step(sequence)) {
+            navigate(*step);
         }
         return;
     }
@@ -484,14 +478,8 @@ void TuiWorkspace::escape(string_view sequence) {
         default:
             break;
     }
-    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-        navigate(-1);
-    } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-        navigate(1);
-    } else if (sequence == "\x1b[5~") {
-        navigate(-TERMINAL_PAGE_STEP);
-    } else if (sequence == "\x1b[6~") {
-        navigate(TERMINAL_PAGE_STEP);
+    if (const auto step = terminal_vertical_step(sequence)) {
+        navigate(*step);
     }
 }
 

@@ -140,14 +140,8 @@ void TuiCampaigns::navigate(int offset) {
 void TuiCampaigns::escape(string_view sequence) {
     if (inspector.visible) {
         inspector.escape(sequence);
-    } else if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-        navigate(-1);
-    } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-        navigate(1);
-    } else if (sequence == "\x1b[5~") {
-        navigate(-TERMINAL_PAGE_STEP);
-    } else if (sequence == "\x1b[6~") {
-        navigate(TERMINAL_PAGE_STEP);
+    } else if (const auto step = terminal_vertical_step(sequence)) {
+        navigate(*step);
     }
 }
 

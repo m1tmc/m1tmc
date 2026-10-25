@@ -401,7 +401,7 @@ TuiPage TuiInterception::render(size_t, size_t columns) const {
     if (editing) {
         const string label = input_label();
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
-        page.prompt = label + input.substr(input.size() > available ? input.size() - available : 0) + '_';
+        page.prompt = label + tui_text_tail(input, available) + '_';
         page.shortcuts = {"Enter applies locally | Ctrl+U clear | Esc cancel"};
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (confirmation) {

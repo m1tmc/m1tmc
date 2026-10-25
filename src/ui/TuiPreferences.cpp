@@ -103,7 +103,12 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
                     number.get<size_t>() > 90) {
                     return unexpected("Pane proportions must be integers from 10 to 90 percent.");
                 }
-                (key == "width_percent" ? size.width_percent : size.height_percent) = number.get<size_t>();
+                const auto percent = number.get<size_t>();
+                if (key == "width_percent") {
+                    size.width_percent = percent;
+                } else {
+                    size.height_percent = percent;
+                }
             }
             preferences.panes.emplace(name, size);
         }

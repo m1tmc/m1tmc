@@ -242,6 +242,36 @@ void test_navigation_and_help() {
     require(ui.key('q'), "q must quit outside an editor.");
 }
 
+void test_packet_navigation_preserves_csi_and_ss3_key_sequences() {
+    Fixture fixture;
+    for (uint64_t sequence = 2; sequence <= 24; ++sequence) {
+        fixture.history.record(packet(sequence, static_cast<unsigned char>(sequence % 9)));
+    }
+    auto ui = fixture.workspace();
+    ui.refresh();
+    const auto selected = [&](uint64_t sequence) {
+        return contains(screen_lines(ui.render(120, 40)), "#" + std::to_string(sequence) + " | c2s");
+    };
+    require(selected(24), "Live packet browsing must begin at the newest retained observation.");
+
+    ui.escape("\x1b[B");
+    require(selected(23), "CSI Down must advance by one retained packet.");
+    ui.escape("\x1bOA");
+    require(selected(24), "SS3 Up must return to the preceding retained packet.");
+    ui.escape("\x1bOB");
+    require(selected(23), "SS3 Down must use the same packet navigation as CSI Down.");
+    ui.escape("\x1b[A");
+    require(selected(24), "CSI Up must preserve the current packet occurrence identity.");
+    ui.escape("\x1b[6~");
+    require(selected(14), "Page Down must advance by the established ten-packet step.");
+    ui.escape("\x1b[5~");
+    require(selected(24), "Page Up must restore the original packet after one page down.");
+    ui.escape("\x1b[C");
+    require(selected(24), "An unrelated horizontal escape sequence must not move packet selection.");
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0,
+        "Navigating retained packets must not execute any forwarding, interception or script commands.");
+}
+
 void test_filter_cancellation() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -1610,6 +1640,7 @@ void test_document_mouse_caret() {
 
 int main() {
     test_navigation_and_help();
+    test_packet_navigation_preserves_csi_and_ss3_key_sequences();
     test_remaining_workspace_layouts();
     test_mouse_navigation_and_actions();
     test_packet_filter_controls_and_pins();
