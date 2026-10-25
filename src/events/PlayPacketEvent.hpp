@@ -2,6 +2,7 @@
 
 #include "protocol/PacketValidation.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -60,6 +61,7 @@ struct PlayPacketEvent {
     PlayPacketOrigin origin = PlayPacketOrigin::Synthetic;
     std::optional<std::uint64_t> protocol_generation;
     std::shared_ptr<const EntitySpatialBatch> entities;
+    std::chrono::steady_clock::time_point received_at{};
 };
 
 }

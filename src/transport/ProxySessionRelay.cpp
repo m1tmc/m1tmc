@@ -63,6 +63,7 @@ void ProxySession::handle_client_read(const error_code& error, size_t received_b
     }
     if (received_byte_count != 0) {
         last_activity = steady_clock::now();
+        client_received_at = last_activity;
         process_client_data(span<const byte>(client_receive_buffer.data(), received_byte_count));
     } else if (!error) {
         read_from_client();
@@ -148,6 +149,7 @@ void ProxySession::handle_server_read(const error_code& error, size_t received_b
     }
     if (received_byte_count != 0) {
         last_activity = steady_clock::now();
+        server_received_at = last_activity;
         process_server_data(span<const byte>(server_receive_buffer.data(), received_byte_count));
     } else if (!error) {
         read_from_server();

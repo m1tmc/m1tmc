@@ -18,6 +18,7 @@
 namespace m1tmc {
 
 struct StructuredPacket;
+struct EntityViewpoint;
 
 enum class EntityState { ReferenceOnly, Spawned, Removed, Superseded, WorldReset, EvidenceGap };
 
@@ -34,6 +35,7 @@ struct EntityPosition {
     std::chrono::steady_clock::time_point observed_at{};
     std::int64_t timestamp_unix_us = 0;
     std::int32_t packet_id = -1;
+    std::chrono::steady_clock::time_point received_at{};
 };
 
 inline constexpr std::size_t MAXIMUM_ENTITY_OBSERVATIONS = 64;
@@ -88,6 +90,7 @@ struct PlayerOrientation {
     bool needs_position = false;
     bool needs_angles = false;
     std::uint64_t correction_sequence = 0;
+    std::chrono::steady_clock::time_point received_at{};
 };
 
 struct EntityRotation {
@@ -100,6 +103,7 @@ struct EntityRotation {
     std::chrono::steady_clock::time_point observed_at;
     std::uint64_t teleport_sequence = 0;
     bool head_stale = false;
+    std::chrono::steady_clock::time_point received_at{};
 };
 
 struct TargetEntity {
@@ -247,6 +251,7 @@ public:
     EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
     EntityTargetSnapshot targeting_snapshot() const;
+    EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const;
     std::uint64_t world_boundary_sequence() const { return world_sequence; }
 
 private:

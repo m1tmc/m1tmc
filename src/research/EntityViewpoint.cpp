@@ -1,5 +1,6 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/ObservedViewpoint.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -172,6 +173,7 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
     if (movement) {
         orientation.continuity = evidence(event, name);
         orientation.observed_at = std::chrono::steady_clock::now();
+        orientation.received_at = event.received_at;
         if (!orientation.pending_teleport && !orientation.needs_position && !orientation.needs_angles) {
             orientation.issue.clear();
         }
@@ -236,6 +238,7 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
         }
     }
     rotation.observed_at = std::chrono::steady_clock::now();
+    rotation.received_at = event.received_at;
 }
 
 void EntityTracker::invalidate_rotation(const PlayPacketEvent& event, std::string_view name, const StructuredPacket* packet) {
@@ -280,6 +283,34 @@ EntityTargetSnapshot EntityTracker::targeting_snapshot() const {
         } else {
             result.entities.push_back(target_entity(entity));
         }
+    }
+    return result;
+}
+
+EntityViewpoint EntityTracker::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const {
+    EntityViewpoint result;
+    result.session = viewpoint_session;
+    result.protocol = viewpoint_protocol;
+    result.protocol_generation = viewpoint_generation;
+    result.world_sequence = world_sequence;
+    result.dimension = dimension;
+    result.sequence = world_sequence;
+    const auto selected = current.find(id);
+    if (!lifetime || selected == current.end() || selected->second != lifetime) {
+        result.sample.issue = "The exact POV entity lifetime is no longer tracked";
+        return result;
+    }
+    const auto& entity = entities.at(lifetime);
+    result.sequence = std::max(result.sequence, entity.last_sequence);
+    if (entity.state != EntityState::Spawned || entity.world != world || entity.observation_gaps.contains("lifetime") || !entity.position_issue.empty()) {
+        result.sample.issue = "The POV entity lifetime or position is unavailable";
+        return result;
+    }
+    if (entity.local_player) {
+        result.sequence = std::max(result.sequence, orientation.continuity.sequence);
+        result.sample = observed_player_viewpoint(entity.protocol, target_entity(entity), orientation);
+    } else {
+        result.sample = observed_entity_viewpoint(entity);
     }
     return result;
 }

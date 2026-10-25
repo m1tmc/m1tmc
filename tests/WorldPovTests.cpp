@@ -1,5 +1,6 @@
 #include "WorldPovTestSupport.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -9,6 +10,43 @@ using m1tmc::observed_player_viewpoint;
 using m1tmc::test::require;
 using m1tmc::test::pick::Service;
 using m1tmc::test::pov::entity;
+
+void check_narrow_viewpoint(int protocol) {
+    Service service;
+    service.prepare(protocol);
+    const auto before = std::chrono::steady_clock::now();
+    service.send(m1tmc::test::target::movement(protocol, "position_look", {-47.5, 70, 80.5}, 90, -30));
+    const auto player = service.session->entity_snapshot().local_player;
+    require(player.has_value(), "A decoded local-player movement must retain its exact lifetime.");
+    auto view = service.session->viewpoint_snapshot(player->id, player->generation);
+    require(view.sample.available && view.session == service.session->snapshot(2).identity && view.protocol == protocol && view.protocol_generation == 5,
+        "A narrow viewpoint must retain the native connection and protocol identity without an entity listing.");
+    require(view.world_sequence && view.dimension == "minecraft:overworld" && view.sample.lifetime == player->generation && view.sample.origin[0] == -47.5 &&
+            std::abs(view.sample.origin[1] - 71.62) < 1e-8 && view.sample.origin[2] == 80.5 && view.sample.yaw == 90 && view.sample.pitch == -30,
+        "The narrow view must use the same authoritative position, eye origin and angles as normal World inspection.");
+    require(
+        view.sample.received_at >= before && view.sample.observed_at >= view.sample.received_at && view.sample.observed_at <= std::chrono::steady_clock::now(),
+        "Live viewpoint timing must preserve monotonic decoded-receive and tracked-field boundaries.");
+    const auto sequence = view.sequence;
+    for (int index = 0; index < 64; ++index) {
+        service.send(m1tmc::test::target::movement(protocol, "look", {}, static_cast<float>(index), 0));
+    }
+    view = service.session->viewpoint_snapshot(player->id, player->generation);
+    require(view.sample.available && view.sequence > sequence && view.sample.yaw == 63,
+        "Rapid observations must expose the latest exact viewpoint without coalescing authoritative history.");
+    require(!service.session->viewpoint_snapshot(player->id, player->generation + 1).sample.available,
+        "A narrow query must never substitute a different lifetime for the requested entity.");
+    m1tmc::ProxySessionTestAccess::context(*service.session, protocol, m1tmc::ProtocolState::Play, 6);
+    require(!service.session->viewpoint_snapshot(player->id, player->generation).sample.available,
+        "A protocol transition must reject old tracked state even before a replacement packet is decoded.");
+    m1tmc::ProxySessionTestAccess::context(*service.session, protocol, m1tmc::ProtocolState::Play, 5);
+    service.change_dimension("minecraft:the_nether");
+    require(!service.session->viewpoint_snapshot(player->id, player->generation).sample.available,
+        "A dimension boundary must invalidate the original local-player lifetime.");
+    service.session->stop();
+    require(!service.session->viewpoint_snapshot(player->id, player->generation).sample.available,
+        "Closing the native session must make its narrow viewpoint unavailable.");
+}
 
 void check_local(int protocol) {
     Service service;
@@ -110,6 +148,7 @@ void check_remote(int protocol) {
 int main() {
     try {
         for (const int protocol : {769, 770, 771, 772}) {
+            check_narrow_viewpoint(protocol);
             check_local(protocol);
             check_remote(protocol);
         }

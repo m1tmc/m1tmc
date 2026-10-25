@@ -286,6 +286,21 @@ EntityTargetSnapshot ProxySession::targeting_snapshot() const {
     return entity_tracker ? entity_tracker->targeting_snapshot() : EntityTargetSnapshot{};
 }
 
+EntityViewpoint ProxySession::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const {
+    if (!entity_tracker || connection_closed || connection_closing || protocol_state != ProtocolState::Play || !client_frame_inspection_enabled ||
+        !server_frame_inspection_enabled) {
+        EntityViewpoint unavailable;
+        unavailable.sample.issue = "The POV connection is no longer live and inspectable";
+        return unavailable;
+    }
+    auto result = entity_tracker->viewpoint_snapshot(id, lifetime);
+    if (result.session != play_event_source.identity() || result.protocol_generation != protocol_generation || result.protocol != client_protocol_version) {
+        result.sample.available = false;
+        result.sample.issue = "The POV connection or protocol generation changed";
+    }
+    return result;
+}
+
 EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed, std::size_t maximum_entries) const {
     if (!entity_tracker) {
         return {};
@@ -358,6 +373,12 @@ void ProxySession::publish_session_state(bool closed) {
 }
 
 void ProxySession::publish_event(PlayPacketEvent event) {
+    if (event.origin == PlayPacketOrigin::Received) {
+        const auto received_at = event.original.context.direction == PacketDirection::ClientToServer ? client_received_at : server_received_at;
+        if (received_at != std::chrono::steady_clock::time_point{}) {
+            event.received_at = received_at;
+        }
+    }
     last_observation_sequence = std::max(last_observation_sequence, event.sequence);
     if (!event.protocol_generation) {
         event.protocol_generation = protocol_generation;

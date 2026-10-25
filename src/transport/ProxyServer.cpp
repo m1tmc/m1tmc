@@ -98,6 +98,16 @@ EntityTargetSnapshot ProxyServer::targeting_snapshot(uint64_t number) const {
     return session ? session->targeting_snapshot() : EntityTargetSnapshot{};
 }
 
+EntityViewpoint ProxyServer::viewpoint_snapshot(uint64_t number, int32_t id, uint64_t lifetime) const {
+    const auto session = active_session(number);
+    if (session) {
+        return session->viewpoint_snapshot(id, lifetime);
+    }
+    EntityViewpoint unavailable;
+    unavailable.sample.issue = "The POV connection is no longer active";
+    return unavailable;
+}
+
 EntitySnapshot ProxyServer::entity_snapshot(uint64_t number, string_view filter, bool include_removed, std::size_t maximum_entries) const {
     const auto session = active_session(number);
     if (!session) {

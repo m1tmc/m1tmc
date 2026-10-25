@@ -88,6 +88,7 @@ ObservedViewpoint observed_player_viewpoint(
     result.position_evidence = orientation.position;
     result.angle_evidence = result.pitch_evidence = orientation.angles;
     result.observed_at = orientation.observed_at;
+    result.received_at = orientation.received_at;
     result.discontinuity = orientation.correction_sequence;
     result.description = "Local player · observed client position/look; eye origin estimated, server acceptance unconfirmed";
     result.available = true;
@@ -114,6 +115,7 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
         result.issue = "Entity yaw/pitch is incomplete; position-only Follow remains available";
     } else {
         result.observed_at = std::max(entity.position->observed_at, rotation.observed_at);
+        result.received_at = entity.position->observed_at > rotation.observed_at ? entity.position->received_at : rotation.received_at;
         if (result.observed_at == std::chrono::steady_clock::time_point{} || now < result.observed_at) {
             result.issue = "Remote position/rotation observation time is unavailable";
         }

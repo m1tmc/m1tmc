@@ -16,6 +16,7 @@
 #include "protocol/PacketContext.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/FingerprintCollector.hpp"
+#include "research/ObservedViewpoint.hpp"
 #include "transport/PacketWriteQueue.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/ProxyPolicy.hpp"
@@ -57,6 +58,7 @@ public:
     SessionSnapshot snapshot(std::uint64_t number) const;
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
     EntityTargetSnapshot targeting_snapshot() const;
+    EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const;
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction,
@@ -188,6 +190,8 @@ private:
     ProxyTimeouts timeouts;
     std::uint64_t protocol_timeout_generation = 0;
     std::chrono::steady_clock::time_point last_activity;
+    std::chrono::steady_clock::time_point client_received_at{};
+    std::chrono::steady_clock::time_point server_received_at{};
     UpstreamTarget upstream_target;
     std::string client_address;
     std::array<std::byte, RELAY_BUFFER_SIZE> client_receive_buffer{};

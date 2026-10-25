@@ -836,6 +836,7 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
         }
     }
     position.observed_at = std::chrono::steady_clock::now();
+    position.received_at = event.received_at;
     position.timestamp_unix_us = event.timestamp_unix_us;
     position.packet_id = event.original.identifier;
     position.sequence = event.sequence;

@@ -225,6 +225,27 @@ EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_v
     return proxy ? proxy->entity_snapshot(number, filter, include_removed, maximum_entries) : EntitySnapshot{};
 }
 
+EntityViewpoint ConnectionService::viewpoint_snapshot(uint64_t number, std::int32_t id, uint64_t lifetime) const {
+    if (!proxy) {
+        EntityViewpoint unavailable;
+        unavailable.sample.issue = "The POV proxy is stopped";
+        return unavailable;
+    }
+    auto result = proxy->viewpoint_snapshot(number, id, lifetime);
+    if (!result.sample.available) {
+        return result;
+    }
+    const auto terrain = observations ? observations->world_snapshot(result.session) : nullptr;
+    if (!terrain || !terrain->dimension.available || terrain->protocol != result.protocol || terrain->protocol_generation != result.protocol_generation ||
+        terrain->dimension_sequence != result.world_sequence || terrain->world_name != result.dimension) {
+        result.sample.available = false;
+        result.sample.issue = "POV requires matching live world/dimension evidence";
+    } else {
+        result.loss_epoch = terrain->loss_epoch;
+    }
+    return result;
+}
+
 EntityHistorySnapshot ConnectionService::entity_history_snapshot(uint64_t number, std::int32_t id, uint64_t generation) const {
     return proxy ? proxy->entity_history_snapshot(number, id, generation) : EntityHistorySnapshot{};
 }

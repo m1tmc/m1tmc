@@ -124,7 +124,9 @@ PlayPacketEvent PlayPacketEventSource::make_base_event() {
 }
 
 PlayPacketEvent PlayPacketEventSource::make_received_event(MinecraftPacket packet, const PacketContext& context) {
+    const auto received_at = steady_clock::now();
     auto event = make_event(move(packet), context);
+    event.received_at = received_at;
     event.origin = PlayPacketOrigin::Received;
     return event;
 }
