@@ -446,13 +446,14 @@ struct JavaScriptRuntime::State {
 
         string text(JSValueConst value) {
             size_t length = 0;
-            const auto* characters = JS_ToCStringLen(context, &length, value);
+            const auto release = [this](const char* characters) {
+                JS_FreeCString(context, characters);
+            };
+            std::unique_ptr<const char, decltype(release)> characters(JS_ToCStringLen(context, &length, value), release);
             if (!characters) {
                 return {};
             }
-            string result(characters, std::min(length, owner.limits.message_bytes));
-            JS_FreeCString(context, characters);
-            return result;
+            return string(characters.get(), std::min(length, owner.limits.message_bytes));
         }
 
         string exception(JSContext* source) {

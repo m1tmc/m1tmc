@@ -26,3 +26,5 @@ compile_commands.json
 *.jsonl
 
 .clang-format
+
+FormatToolTests.py

@@ -1557,9 +1557,8 @@ void test_branch_await() {
     require(sends == 1 && runner.status().contains("completed"), "A matched branch must resume at its correct continuation.");
 }
 
-void test_packet_replacement() {
+void test_replacement_identity_deadline_and_framing() {
     using m1tmc::PacketReplacement;
-    using nlohmann::json;
     const auto now = PacketReplacement::Clock::now();
     const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
@@ -1582,9 +1581,12 @@ void test_packet_replacement() {
 
     auto replaced = rule.offer(original, context, 3, frame, {}, now);
 
-    require(replaced.frame == std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{0}} && replaced.completion &&
-            **replaced.completion == 3 && !rule.active(),
+    require(replaced.frame == std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{0}},
         "Replacement must substitute exactly one framed packet.");
+    require(replaced.completion.has_value(), "A substituted packet must complete its one-shot rule.");
+    require(replaced.completion->has_value(), "A substituted packet must report successful completion.");
+    require(**replaced.completion == 3, "Completion must identify the exact substituted packet occurrence.");
+    require(!rule.active(), "A successful one-shot replacement must disarm immediately.");
     require(rule.offer(original, context, 4, frame, {}, now).frame == frame, "Later packets must remain unchanged.");
     require(rule.arm(replacement, context, 100, now).has_value(), "Replacement must rearm after completion or cancellation.");
 
@@ -1611,6 +1613,16 @@ void test_packet_replacement() {
 
     require(compressed.frame == std::vector<std::byte>{std::byte{4}, std::byte{0}, std::byte{52}, std::byte{0}, std::byte{0}},
         "Replacement must respect the compression envelope.");
+}
+
+void test_replacement_permission_isolation() {
+    using m1tmc::PacketReplacement;
+    const auto now = PacketReplacement::Clock::now();
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
+    const m1tmc::MinecraftPacket replacement{52, {std::byte{0}, std::byte{0}}};
     auto permission = std::make_shared<std::atomic<bool>>(false);
     require(!rule.arm(replacement, context, 100, now, permission), "Cancelled submissions must never arm a forwarding replacement.");
     permission = std::make_shared<std::atomic<bool>>(true);
@@ -1624,10 +1636,17 @@ void test_packet_replacement() {
     permission->store(false);
     require(rule.offer(original, context, 10, frame, {}, now).replacement.has_value() && next_permission->load(),
         "An old cancellation token must not invalidate a later arm.");
+}
 
+void test_conditional_one_shot_replacement() {
+    using m1tmc::PacketReplacement;
+    using nlohmann::json;
+    const auto now = PacketReplacement::Clock::now();
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
     const json incoming{{"packet", "incoming"}};
-    const json first_byte{{"get", "/payload/0"}, {"type", "number"}, {"input", incoming}};
-    const json predicate{{"operation", "equal"}, {"inputs", json::array({first_byte, 5})}};
     const json slot_input{{"get", "/fields/slotId"}, {"type", "number"}, {"input", incoming}};
     const json slot_is_three{{"operation", "equal"}, {"inputs", json::array({slot_input, 3})}};
     for (const string decision : {"pass", "drop", "modify"}) {
@@ -1656,8 +1675,11 @@ void test_packet_replacement() {
         const auto expected_frame = decision == "drop" ? std::vector<std::byte>{}
             : decision == "modify"                     ? std::vector<std::byte>{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{4}}
                                                        : matched_frame;
-        require(accepted.frame == expected_frame && accepted.completion && **accepted.completion == 23 && !rule.active(),
-            "The first qualifying Pass, Drop or Modify must consume exactly one arm.");
+        require(accepted.frame == expected_frame, "The first qualifying decision must produce its exact Pass, Drop or Modify frame.");
+        require(accepted.completion.has_value(), "The first qualifying decision must consume its one-shot arm.");
+        require(accepted.completion->has_value(), "The first qualifying decision must complete successfully.");
+        require(**accepted.completion == 23, "Conditional completion must identify the first qualifying packet occurrence.");
+        require(!rule.active(), "The first qualifying decision must disarm before another packet arrives.");
         const auto later = rule.offer({52, event.original.payload}, context, 24, matched_frame, {}, now + std::chrono::milliseconds(99), &event);
         require(later.frame == matched_frame && !later.completion && !later.replacement,
             "A second qualifying packet must pass after the one-shot has been consumed.");
@@ -1683,6 +1705,17 @@ void test_packet_replacement() {
         require(revoked.frame == matched_frame && revoked.completion && !*revoked.completion && !rule.active(),
             "Cancellation after false predicates must still prevent the first qualifying decision.");
     }
+}
+
+void test_continuous_drop_across_protocols_and_directions() {
+    using m1tmc::PacketReplacement;
+    using nlohmann::json;
+    const auto now = PacketReplacement::Clock::now();
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
+    const json incoming{{"packet", "incoming"}};
+    const json first_byte{{"get", "/payload/0"}, {"type", "number"}, {"input", incoming}};
+    const json predicate{{"operation", "equal"}, {"inputs", json::array({first_byte, 5})}};
     for (const auto protocol : {47, 772}) {
         for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
             const m1tmc::PacketContext bound{protocol, m1tmc::ProtocolState::Play, direction};
@@ -1718,6 +1751,17 @@ void test_packet_replacement() {
             }
         }
     }
+}
+
+void test_calculated_field_replacement_fails_open() {
+    using m1tmc::PacketReplacement;
+    using nlohmann::json;
+    const auto now = PacketReplacement::Clock::now();
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
+    const json incoming{{"packet", "incoming"}};
     auto event = slot_event();
     event.origin = m1tmc::PlayPacketOrigin::Received;
     m1tmc::PacketReplacementRequest request{original};
@@ -1746,6 +1790,13 @@ void test_packet_replacement() {
     const auto unsupported = rule.offer({32767, {}}, context, 18, frame, {}, now, &event);
     require(unsupported.frame == frame && unsupported.completion && !*unsupported.completion && !rule.active(),
         "Unknown layouts must not acquire a field encoder.");
+}
+
+void test_registry_field_replacement_with_compression() {
+    using m1tmc::PacketReplacement;
+    using nlohmann::json;
+    const auto now = PacketReplacement::Clock::now();
+    const json incoming{{"packet", "incoming"}};
     for (const auto protocol : {766, 772}) {
         const m1tmc::PacketContext metadata_context{protocol, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
         const auto id = m1tmc::test::play_packet_identifier(protocol, metadata_context.direction, "entity_metadata");
@@ -1780,6 +1831,21 @@ void test_packet_replacement() {
                 "A later explicit arm must retain registry codec compatibility.");
         }
     }
+}
+
+void test_typed_replacement_assignments_are_atomic() {
+    using m1tmc::PacketReplacement;
+    using nlohmann::json;
+    const auto now = PacketReplacement::Clock::now();
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
+    const json incoming{{"packet", "incoming"}};
+    auto event = slot_event();
+    event.origin = m1tmc::PlayPacketOrigin::Received;
+    m1tmc::PacketReplacementRequest request{original};
+    request.packet.identifier = 32767;
     const m1tmc::PacketContext clientbound{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
     const auto difficulty_id = m1tmc::test::play_packet_identifier(772, PacketDirection::ServerToClient, "difficulty");
     m1tmc::PacketReplacementRequest difficulty{difficulty_id, {std::byte{1}, std::byte{0}}};
@@ -1832,6 +1898,24 @@ void test_packet_replacement() {
     require(!m1tmc::parse_packet_replacement_rule(
                 {{"input", "incoming"}, {"condition", true}, {"decision", "modify"}, {"continuous", false}, {"edits", duplicated}}),
         "Duplicate assignments must fail before a rule can arm.");
+}
+
+void test_raw_replacement_bounds_and_validation() {
+    using m1tmc::PacketReplacement;
+    using nlohmann::json;
+    const auto now = PacketReplacement::Clock::now();
+    const m1tmc::PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
+    const m1tmc::MinecraftPacket original{52, {std::byte{0}, std::byte{5}}};
+    const std::vector<std::byte> frame{std::byte{3}, std::byte{52}, std::byte{0}, std::byte{5}};
+    PacketReplacement rule;
+    const json incoming{{"packet", "incoming"}};
+    auto event = slot_event();
+    event.origin = m1tmc::PlayPacketOrigin::Received;
+    m1tmc::PacketReplacementRequest request{original};
+    const json difficulty_value{{"get", "/fields/difficulty"}, {"type", "number"}, {"input", incoming}};
+    const json locked{{"get", "/fields/difficultyLocked"}, {"type", "boolean"}, {"input", incoming}};
+    const json assignments = json::array({{{"field", "difficultyLocked"}, {"value", {{"operation", "not"}, {"inputs", json::array({locked})}}}},
+        {{"field", "difficulty"}, {"value", {{"operation", "add"}, {"inputs", json::array({difficulty_value, 1})}}}}});
     const json payload_input{{"get", "/payload"}, {"type", "bytes"}, {"input", incoming}};
     const json first_payload_byte{{"collection", "slice"}, {"type", "bytes"}, {"valueType", "number"}, {"inputs", json::array({payload_input, 0, 1})}};
     const json raw_value{{"operation", "concat"}, {"inputs", json::array({first_payload_byte, json{{"bytes", json::array({0, 255})}}})}};
@@ -2502,7 +2586,14 @@ int main() {
     test_buffer_run();
     test_parser();
     test_local_execution();
-    test_packet_replacement();
+    test_replacement_identity_deadline_and_framing();
+    test_replacement_permission_isolation();
+    test_conditional_one_shot_replacement();
+    test_continuous_drop_across_protocols_and_directions();
+    test_calculated_field_replacement_fails_open();
+    test_registry_field_replacement_with_compression();
+    test_typed_replacement_assignments_are_atomic();
+    test_raw_replacement_bounds_and_validation();
     test_replacement_runner();
     test_inline_replacement_completion();
     test_completion_from_previous_step();

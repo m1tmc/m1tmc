@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <fstream>
+#include <string_view>
 
 namespace m1tmc {
 
 using std::string;
+using std::string_view;
 using std::unexpected;
 using std::filesystem::path;
 
@@ -92,14 +94,15 @@ std::expected<const string*, string> JavaScriptModules::read(const string& name)
 }
 
 string JavaScriptModules::file_url(const string& name) {
-    const char* hex = "0123456789ABCDEF";
+    constexpr string_view hex = "0123456789ABCDEF";
+    constexpr string_view unescaped = "/-._~:";
     string result = "file://";
     if (!name.starts_with('/')) {
         result += '/';
     }
     for (const unsigned char character : name) {
         const bool plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||
-            string("/-._~:").find(character) != string::npos;
+            unescaped.find(character) != string_view::npos;
         if (plain) {
             result += static_cast<char>(character);
         } else {

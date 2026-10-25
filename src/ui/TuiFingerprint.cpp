@@ -902,10 +902,13 @@ vector<string> TuiFingerprint::details() const {
     }
     const auto* finding = selected_finding();
     if (!finding) {
-        return {archive ? "No findings match in this saved snapshot."
-                        : (snapshot.enabled ? "No retained findings match this category, session and filter."
-                                            : "Fingerprint collection is unavailable. Start with --tui on before connecting."),
-            category_description(), "1 shows all categories; x clears the text filter; e opens all evidence.",
+        string empty_message = "No retained findings match this category, session and filter.";
+        if (archive) {
+            empty_message = "No findings match in this saved snapshot.";
+        } else if (!snapshot.enabled) {
+            empty_message = "Fingerprint collection is unavailable. Start with --tui on before connecting.";
+        }
+        return {move(empty_message), category_description(), "1 shows all categories; x clears the text filter; e opens all evidence.",
             "Missing evidence does not prove that software is absent. A server-list ping through this proxy supplies Status evidence.",
             "This view is passive; it sends no probes."};
     }

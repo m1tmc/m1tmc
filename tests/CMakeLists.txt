@@ -8,6 +8,11 @@ function(m1tmc_add_test name source library)
     add_test(NAME ${name} COMMAND m1tmc_${name})
 endfunction()
 
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME format_tool_tests COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/FormatToolTests.py")
+endif()
+
 m1tmc_add_test(tui_presentation_tests TuiPresentationTests.cpp m1tmc_ui)
 m1tmc_add_test(packet_catalog_tests PacketCatalogTests.cpp m1tmc_core)
 m1tmc_add_test(packet_mutation_tests PacketMutationTests.cpp m1tmc_workbench)

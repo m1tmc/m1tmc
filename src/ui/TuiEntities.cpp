@@ -411,23 +411,7 @@ void TuiEntities::escape(string_view sequence) {
         return;
     }
     if (inspector.visible) {
-        if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-            inspector.key('k');
-        } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-            inspector.key('j');
-        } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
-            inspector.key('h');
-        } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
-            inspector.key('l');
-        } else if (sequence == "\x1b[5~") {
-            inspector.key('[');
-        } else if (sequence == "\x1b[6~") {
-            inspector.key(']');
-        } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
-            inspector.key('0');
-        } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
-            inspector.key('$');
-        }
+        inspector.escape(sequence);
         return;
     }
     if (packet_view && (sequence == "\x1b[D" || sequence == "\x1bOD" || sequence == "\x1b[C" || sequence == "\x1bOC")) {

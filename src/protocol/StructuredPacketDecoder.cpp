@@ -14,6 +14,7 @@
 #include <charconv>
 #include <iomanip>
 #include <limits>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <unordered_map>
@@ -31,6 +32,7 @@ using std::int64_t;
 using std::map;
 using std::min;
 using std::move;
+using std::nullopt;
 using std::numeric_limits;
 using std::optional;
 using std::ostringstream;
@@ -769,6 +771,40 @@ private:
         return result;
     }
 
+    optional<uint32_t> read_nbt_code_unit(size_t end) {
+        const unsigned int lead = to_integer<unsigned int>(bytes[position++]);
+        if (lead < 128) {
+            return lead;
+        }
+
+        size_t continuation_count = 0;
+        uint32_t code_unit = 0;
+        if ((lead & 0xe0) == 0xc0) {
+            continuation_count = 1;
+            code_unit = lead & 0x1f;
+        } else if ((lead & 0xf0) == 0xe0) {
+            continuation_count = 2;
+            code_unit = lead & 0x0f;
+        } else {
+            fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8");
+            return nullopt;
+        }
+        if (continuation_count > end - position) {
+            fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8");
+            return nullopt;
+        }
+
+        for (size_t index = 0; index < continuation_count; ++index) {
+            const unsigned int next = to_integer<unsigned int>(bytes[position++]);
+            if ((next & 0xc0) != 0x80) {
+                fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8 continuation");
+                return nullopt;
+            }
+            code_unit = (code_unit << 6) | (next & 0x3f);
+        }
+        return code_unit;
+    }
+
     PacketField read_nbt_string(string name, size_t depth, bool editable = false) {
         PacketField field;
         field.name = move(name);
@@ -785,43 +821,18 @@ private:
             text << '"';
             size_t characters = 0;
             while (position < end && !stopped) {
-                const unsigned int lead = to_integer<unsigned int>(bytes[position++]);
-                size_t continuation_count = 3;
-                if (lead < 128) {
-                    continuation_count = 0;
-                } else if ((lead & 0xe0) == 0xc0) {
-                    continuation_count = 1;
-                } else if ((lead & 0xf0) == 0xe0) {
-                    continuation_count = 2;
-                }
-                if (continuation_count == 3 || continuation_count > end - position) {
-                    fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8");
-                    break;
-                }
-
-                uint32_t code_unit = lead;
-                if (continuation_count != 0) {
-                    code_unit = lead & (continuation_count == 1 ? 0x1f : 0x0f);
-                }
-                for (size_t index = 0; index < continuation_count; ++index) {
-                    const unsigned int next = to_integer<unsigned int>(bytes[position++]);
-                    if ((next & 0xc0) != 0x80) {
-                        fail(StructuredDecodeStatus::Malformed, "Invalid NBT modified UTF-8 continuation");
-                        break;
-                    }
-                    code_unit = (code_unit << 6) | (next & 0x3f);
-                }
-                if (stopped) {
+                const auto code_unit = read_nbt_code_unit(end);
+                if (!code_unit) {
                     break;
                 }
                 if (characters++ >= PREVIEW_LENGTH) {
                     continue;
                 }
-                const bool printable = code_unit >= 32 && code_unit <= 126 && code_unit != '"' && code_unit != '\\';
+                const bool printable = *code_unit >= 32 && *code_unit <= 126 && *code_unit != '"' && *code_unit != '\\';
                 if (printable) {
-                    text << static_cast<char>(code_unit);
+                    text << static_cast<char>(*code_unit);
                 } else {
-                    text << "\\u" << hex << setfill('0') << setw(4) << code_unit;
+                    text << "\\u" << hex << setfill('0') << setw(4) << *code_unit;
                 }
             }
             if (characters > PREVIEW_LENGTH) {
