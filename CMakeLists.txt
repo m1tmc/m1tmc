@@ -2,10 +2,6 @@ cmake_minimum_required(VERSION 3.20)
 project(m1tmc LANGUAGES CXX)
 
 include(cmake/EngineApi.cmake)
-include(cmake/Formatting.cmake)
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    m1tmc_add_format_targets("${CMAKE_CURRENT_SOURCE_DIR}")
-endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
