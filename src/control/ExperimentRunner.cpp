@@ -34,6 +34,8 @@ using std::unexpected;
 
 namespace {
 
+constexpr uint64_t JAVASCRIPT_POLL_INTERVAL_MS = 5;
+
 string trace_text(std::string_view text, size_t maximum) {
     size_t end = std::min(text.size(), maximum);
     while (end < text.size() && end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) {
@@ -216,15 +218,22 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             });
     }
 
+    bool eligible_bound_session(const SessionSnapshot& current) const {
+        if (spatial_binding || block_binding) {
+            return current.can_process_spatial_event(binding->protocol_generation);
+        }
+        if (event_state) {
+            return current.can_process_packet_handler(binding->state, binding->protocol_generation);
+        }
+        return current.ready && current.encrypted && current.state == ProtocolState::Play;
+    }
+
     bool current_session() const {
         if (!binding) {
             return true;
         }
         const auto current = read_session(session);
-        const bool ready = current &&
-            ((spatial_binding || block_binding) ? current->can_process_spatial_event(binding->protocol_generation)
-                    : event_state               ? current->can_process_packet_handler(binding->state, binding->protocol_generation)
-                                                : current->ready && current->encrypted && current->state == ProtocolState::Play);
+        const bool ready = current && eligible_bound_session(*current);
         if (block_binding) {
             const auto world = read_world ? read_world(session) : nullptr;
             if (!world || !current_world_block_observation(*world, block_binding->observation, block_binding->change)) {
@@ -286,7 +295,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             if (error || self->phase != Phase::Running || generation != self->generation) {
                 return;
             }
-            self->advance();
+            self->dispatch_callback([&] { self->advance_ready(); });
         });
     }
 
@@ -299,7 +308,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void fail(const ExperimentStep& step, const string& reason, bool operation_failure = true) {
-        record_value("failure", {}, {}, {}, reason);
         if (permission) {
             permission->store(false);
         }
@@ -310,6 +318,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         cancel_timer();
         cancel_javascript();
+        record_value("failure", {}, {}, {}, reason);
         clear_inputs();
         status = "failed at line " + to_string(step.line) + ": " + reason;
         emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
@@ -401,7 +410,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             if (error || self->phase != Phase::AwaitingPacket || generation != self->generation || next_step != self->next_step) {
                 return;
             }
-            self->timeout();
+            self->dispatch_callback([&] { self->timeout(); });
         });
         emit("Script " + status + ": awaiting a future original packet for up to " + to_string(*step.await_ms) + " ms.");
     }
@@ -477,7 +486,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             session, request, direction, step.wait_ms,
             [weak = weak_from_this(), armed_generation, armed_step](expected<uint64_t, string> result) {
                 if (const auto self = weak.lock()) {
-                    self->replacement_finished(move(result), armed_generation, armed_step);
+                    self->dispatch_callback([&] { self->replacement_finished(move(result), armed_generation, armed_step); });
                 }
             },
             permission);
@@ -500,7 +509,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         timer.expires_after(std::chrono::milliseconds(step.wait_ms));
         timer.async_wait([self = shared_from_this(), armed_generation, armed_step](const error_code& error) {
             if (!error) {
-                self->replacement_timeout(armed_generation, armed_step);
+                self->dispatch_callback([&] { self->replacement_timeout(armed_generation, armed_step); });
             }
         });
         emit("Script " + status + ". Matching uses the outgoing packet before interception.");
@@ -858,63 +867,53 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         javascript_used = true;
         pending_javascript = javascript->invoke(step.javascript->function, std::move(input), step.name + ".js");
         status = "waiting for JavaScript at line " + to_string(step.line);
-        schedule(5);
+        schedule(JAVASCRIPT_POLL_INTERVAL_MS);
 #else
         fail(step, "This build has no JavaScript runtime.");
 #endif
     }
 
-    void advance() {
-        if (permission && !permission->load()) {
-            stop();
-            return;
+    bool retain_matched_input() {
+        if (!pending_packet_input) {
+            return true;
         }
-        waiting_for_delay = false;
-        const ExperimentStep empty;
-        const auto& previous = script.steps.empty() ? empty : script.steps[next_step ? next_step - 1 : 0];
-        if (event_state && !event_state->available()) {
-            fail(previous, "Packet event subscription was invalidated. No later steps or state commits will run.", false);
-            return;
+        pending_packet_input->original.payload = matched_packet->payload;
+        if (pending_packet_name) {
+            pending_packet_input->original.name = *pending_packet_name;
         }
-        if (!current_session()) {
-            fail(previous, "Workflow session or protocol generation changed. No later steps will run.", false);
-            return;
+        auto value = experiment_packet_value(*pending_packet_input);
+        if (!value) {
+            fail(script.steps[next_step - 1], value.error());
+            return false;
         }
-        if (pending_packet_input) {
-            pending_packet_input->original.payload = matched_packet->payload;
-            if (pending_packet_name) {
-                pending_packet_input->original.name = *pending_packet_name;
-            }
-            auto value = experiment_packet_value(*pending_packet_input);
-            if (!value) {
-                fail(script.steps[next_step - 1], value.error());
-                return;
-            }
-            const auto retained = retain_input(pending_input_name, std::move(*value));
-            if (!retained) {
-                fail(script.steps[next_step - 1], retained.error());
-                return;
-            }
-            pending_packet_input.reset();
-            pending_packet_name.reset();
+        const auto retained = retain_input(pending_input_name, std::move(*value));
+        if (!retained) {
+            fail(script.steps[next_step - 1], retained.error());
+            return false;
         }
+        pending_packet_input.reset();
+        pending_packet_name.reset();
+        return true;
+    }
+
+    bool handle_javascript_step() {
 #ifdef M1TMC_HAS_JAVASCRIPT
         if (!pending_javascript.valid() && next_step < script.steps.size() && script.steps[next_step].action == ExperimentAction::JavaScript &&
             javascript_used) {
             if (!javascript->snapshot().stopped) {
-                schedule(5);
-                return;
+                schedule(JAVASCRIPT_POLL_INTERVAL_MS);
+                return true;
             }
             const auto started = prepare_javascript();
             if (!started) {
                 fail(script.steps[next_step], "JavaScript startup failed: " + started.error());
-                return;
+                return true;
             }
         }
         if (pending_javascript.valid()) {
             if (pending_javascript.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-                schedule(5);
-                return;
+                schedule(JAVASCRIPT_POLL_INTERVAL_MS);
+                return true;
             }
             const auto step = script.steps[next_step - 1];
             JavaScriptRuntime::CallResult result;
@@ -926,62 +925,70 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             cancel_javascript();
             if (!result) {
                 fail(step, result.error());
-                return;
+                return true;
             }
             if (!result->is_object() || result->size() != 1 || !result->contains(step.javascript->output) || !result->at(step.javascript->output).is_number()) {
                 fail(step, "JavaScript must return exactly its declared numeric output.");
-                return;
+                return true;
             }
             const auto value = result->at(step.javascript->output).get<double>();
             if (!std::isfinite(value) || (std::trunc(value) == value && std::abs(value) > 9007199254740991.0)) {
                 fail(step, "JavaScript output must be a finite number with safe integer precision.");
-                return;
+                return true;
             }
             variables[step.name] = value;
             status = "running";
             if (emit("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(value))) {
                 schedule(0);
             }
-            return;
+            return true;
         }
 #endif
-        if (next_step == script.steps.size()) {
-            observe_values();
-            if (recorded) {
-                ExperimentInputs values;
-                for (const auto& [key, value] : inputs) {
-                    if (key.starts_with("state:")) {
-                        values.emplace(key, value);
-                    }
-                }
-                for (const auto& [key, value] : variables) {
-                    values.emplace("value:" + key, value);
-                }
-                result_values = std::make_shared<const ExperimentInputs>(std::move(values));
+        return false;
+    }
+
+    ExperimentInputs retained_variables() const {
+        ExperimentInputs values;
+        for (const auto& [key, value] : inputs) {
+            if (key.starts_with("state:")) {
+                values.emplace(key, value);
             }
-            if (event_state) {
-                ExperimentInputs values;
-                for (const auto& [key, value] : inputs) {
-                    if (key.starts_with("state:")) {
-                        values.emplace(key, value);
-                    }
-                }
-                auto committed = std::make_shared<const ExperimentInputs>(std::move(values));
-                const std::lock_guard lock(event_state->commit_mutex);
-                if (event_state->available()) {
-                    event_state->values = std::move(committed);
-                }
-            }
-            clear_inputs();
-            phase = Phase::Completed;
-            cancel_javascript();
-            status = "completed";
-            emit(recorded      ? "Offline packet calculation completed; no network actions."
-                    : !session ? "Local calculation completed; no network actions."
-                               : "Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) +
-                        " forwarding decisions staged. Minecraft acceptance is not confirmed.");
-            return;
         }
+        return values;
+    }
+
+    void complete_execution() {
+        observe_values();
+        if (recorded) {
+            auto values = retained_variables();
+            for (const auto& [key, value] : variables) {
+                values.emplace("value:" + key, value);
+            }
+            result_values = std::make_shared<const ExperimentInputs>(std::move(values));
+        }
+        if (event_state) {
+            auto values = retained_variables();
+            auto committed = std::make_shared<const ExperimentInputs>(std::move(values));
+            const std::lock_guard lock(event_state->commit_mutex);
+            if (event_state->available()) {
+                event_state->values = std::move(committed);
+            }
+        }
+        clear_inputs();
+        phase = Phase::Completed;
+        cancel_javascript();
+        status = "completed";
+        if (recorded) {
+            emit("Offline packet calculation completed; no network actions.");
+        } else if (!session) {
+            emit("Local calculation completed; no network actions.");
+        } else {
+            emit("Script completed: " + to_string(queued) + " sends queued, " + to_string(replaced) +
+                " forwarding decisions staged. Minecraft acceptance is not confirmed.");
+        }
+    }
+
+    void execute_next_step() {
         source_step = next_step + 1;
         step_states[next_step] = ExperimentStepState::Entered;
         const auto step = script.steps[next_step++];
@@ -1044,6 +1051,90 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             case ExperimentAction::Await:
                 await_packet(step);
                 return;
+        }
+    }
+
+    void advance_ready() {
+        if (permission && !permission->load()) {
+            stop();
+            return;
+        }
+        waiting_for_delay = false;
+        const ExperimentStep empty;
+        const auto& previous = script.steps.empty() ? empty : script.steps[next_step ? next_step - 1 : 0];
+        if (event_state && !event_state->available()) {
+            fail(previous, "Packet event subscription was invalidated. No later steps or state commits will run.", false);
+            return;
+        }
+        if (!current_session()) {
+            fail(previous, "Workflow session or protocol generation changed. No later steps will run.", false);
+            return;
+        }
+        if (!retain_matched_input()) {
+            return;
+        }
+        if (handle_javascript_step()) {
+            return;
+        }
+        if (next_step == script.steps.size()) {
+            complete_execution();
+            return;
+        }
+        execute_next_step();
+    }
+
+    void dispatch_failed(string_view reason, uint64_t dispatched_generation) {
+        if (generation != dispatched_generation) {
+            return;
+        }
+        const bool replacing = phase == Phase::AwaitingReplacement;
+        if (permission) {
+            permission->store(false);
+        }
+        phase = Phase::Failed;
+        failure_line = current_line;
+        ++generation;
+        const auto failed_generation = generation;
+        if (event_state) {
+            event_state->invalidate();
+        }
+        cancel_timer();
+        clear_inputs();
+        try {
+            cancel_javascript();
+        } catch (...) {
+        }
+        try {
+            if (replacing && cancel) {
+                const auto cancel_pending = cancel;
+                cancel_pending(session);
+            }
+        } catch (...) {
+        }
+        if (generation != failed_generation) {
+            return;
+        }
+        try {
+            status = "failed at line " + to_string(current_line) + ": host execution failure: ";
+            status += reason;
+        } catch (...) {
+            status.clear();
+            return;
+        }
+        try {
+            emit("Script " + status + ". Previously queued traffic cannot be recalled.");
+        } catch (...) {
+        }
+    }
+
+    template <class Callback> void dispatch_callback(Callback callback) {
+        const auto dispatched_generation = generation;
+        try {
+            callback();
+        } catch (const std::exception& error) {
+            dispatch_failed(error.what(), dispatched_generation);
+        } catch (...) {
+            dispatch_failed("Unknown host exception", dispatched_generation);
         }
     }
 
@@ -1194,7 +1285,7 @@ ExperimentRunner::~ExperimentRunner() {
 std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer() {
     return [weak = std::weak_ptr<State>(state)](uint64_t session, const PlayPacketEvent& event) {
         if (const auto locked = weak.lock()) {
-            locked->observe(session, event);
+            locked->dispatch_callback([&] { locked->observe(session, event); });
         }
     };
 }
@@ -1202,7 +1293,7 @@ std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer
 std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
     return [weak = std::weak_ptr<State>(state)](uint64_t session) {
         if (const auto locked = weak.lock()) {
-            locked->session_closed(session);
+            locked->dispatch_callback([&] { locked->session_closed(session); });
         }
     };
 }

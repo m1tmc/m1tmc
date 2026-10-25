@@ -240,7 +240,7 @@ void check_block_observations(int protocol) {
     require(observations.back().changes.empty(), "Missing continuity must never invent a transition.");
 }
 
-void check_full_column(int protocol) {
+void check_full_column_decode_validation(int protocol) {
     const auto source = fixture(protocol);
     const auto raw = payload(source, "chunk");
     require(raw.size() > 65536, "Regression fixtures must include a realistic full packet beyond the generic inspector byte limit.");
@@ -310,6 +310,16 @@ void check_full_column(int protocol) {
     auto truncated_registry = payload(source, "registry");
     truncated_registry.pop_back();
     require(!m1tmc::decode_world_dimensions(truncated_registry), "Malformed registry NBT must not establish dimension bounds.");
+}
+
+void check_framed_column_observations_and_lifecycle(int protocol) {
+    const auto source = fixture(protocol);
+    const auto raw = payload(source, "chunk");
+    const auto dimensions = m1tmc::decode_world_dimensions(payload(source, "registry"));
+    require(dimensions && !dimensions->empty(), "The observation fixture must establish its transmitted dimension bounds.");
+    const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
+    const auto decoded = m1tmc::decode_chunk_packet(raw, dimensions->front(), layout);
+    require(decoded.has_value(), "The authoritative column must decode before testing asynchronous publication and lifecycle.");
     WorldTracker tracker;
     m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto& observation) { tracker.record(observation); });
     require(dispatcher.publish(registry(protocol, payload(source, "registry"))), "Configuration evidence must queue.");
@@ -728,85 +738,90 @@ void check_mesh_updates_and_pressure() {
     }
 }
 
-void check_known_packs_and_bounds() {
-    for (int protocol : {769, 770, 771, 772}) {
-        const auto source = fixture(protocol);
-        const auto definition = m1tmc::get_protocol_definition(protocol);
-        vector<byte> omitted;
-        text(omitted, "minecraft:dimension_type");
-        integer(omitted, 1);
-        text(omitted, "minecraft:overworld");
-        omitted.push_back(byte{0});
-        WorldTracker unknown;
-        unknown.record(registry(protocol, omitted));
-        unknown.record(event(protocol, "login", 2, payload(source, "login")));
-        require(!unknown.snapshot("world-connection")->dimension.available, "Omitted dimension NBT must remain unavailable without verified pack negotiation.");
-        WorldTracker known;
-        vector<byte> packs;
-        integer(packs, 1);
-        text(packs, "minecraft");
-        text(packs, "core");
-        text(packs, std::string(definition->minecraft_releases.front()));
-        auto offer = registry(protocol, packs);
-        offer.original.identifier = definition->chunks->known_pack_offer;
-        known.record(offer);
-        offer.original.context.direction = m1tmc::PacketDirection::ClientToServer;
-        offer.original.identifier = definition->chunks->known_pack_reply;
-        known.record(offer);
-        known.record(registry(protocol, omitted));
-        known.record(event(protocol, "login", 2, payload(source, "login")));
-        require(known.snapshot("world-connection")->dimension.available && !known.snapshot("world-connection")->dimension.transmitted,
-            "An exact observed built-in pack agreement may resolve omitted vanilla bounds with explicit provenance.");
-        require(known.snapshot("world-connection")->release == definition->minecraft_releases.front(),
-            "The actual server core release must survive registry and Play transitions.");
-        WorldTracker unrecognized;
-        vector<byte> unknown_packs;
-        integer(unknown_packs, 1);
-        text(unknown_packs, "minecraft");
-        text(unknown_packs, "core");
-        text(unknown_packs, "1.21.unknown");
-        auto unknown_offer = registry(protocol, unknown_packs);
-        unknown_offer.original.identifier = definition->chunks->known_pack_offer;
-        unrecognized.record(unknown_offer);
-        unrecognized.record(registry(protocol, payload(source, "registry")));
-        unrecognized.record(event(protocol, "login", 2, payload(source, "login")));
-        unrecognized.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
-        const auto unidentified = unrecognized.snapshot("world-connection");
-        require(unidentified->dimension.available && unidentified->release == "1.21.unknown" && !unidentified->chunks.empty() &&
-                !m1tmc::builtin_block_states()->states(protocol, unidentified->release),
-            "An unrecognized observed release must retain numeric terrain without borrowing protocol-only names.");
-        unrecognized.record(event(protocol, "start_configuration", 4, {}));
-        require(unrecognized.snapshot("world-connection")->release.empty() && unrecognized.snapshot("world-connection")->chunks.empty(),
-            "Configuration restart must invalidate the prior release and terrain together.");
-        auto invalid_registry = payload(source, "registry");
-        const vector<byte> height_name{byte{3}, byte{0}, byte{6}, byte{'h'}, byte{'e'}, byte{'i'}, byte{'g'}, byte{'h'}, byte{'t'}};
-        const auto height = std::search(invalid_registry.begin(), invalid_registry.end(), height_name.begin(), height_name.end());
-        require(height != invalid_registry.end(), "Fixture must contain the transmitted height tag.");
-        std::fill(height + height_name.size(), height + height_name.size() + 4, byte{0});
-        known.record(registry(protocol, invalid_registry));
-        known.record(event(protocol, "login", 2, payload(source, "login")));
-        require(!known.snapshot("world-connection")->dimension.available, "Known-pack data must never override an explicitly transmitted invalid dimension.");
-        WorldTracker bounded({1, 2, 1024 * 1024, 128});
-        seed(bounded, source);
-        const auto started = std::chrono::steady_clock::now();
-        for (int x = 0; x < 5; ++x) {
-            auto chunk = payload(source, "chunk");
-            chunk[0] = chunk[1] = chunk[2] = byte{0};
-            chunk[3] = static_cast<byte>(x);
-            bounded.record(event(protocol, "map_chunk", x + 3, std::move(chunk)));
-        }
-        finish_meshes(bounded);
-        const auto snapshot = bounded.snapshot("world-connection");
-        require(snapshot->retained_chunks == 2 && snapshot->resource_limited_chunks == 3 && snapshot->bytes <= 1024 * 1024 && snapshot->evicted == 3,
-            "Retention must obey both chunk and byte limits.");
-        require(std::any_of(snapshot->chunks.begin(), snapshot->chunks.end(),
-                    [](const auto& chunk) { return chunk->mesh && chunk->mesh->limited && chunk->mesh->faces.size() <= 128; }),
-            "Geometry truncation must be explicit while full block data remains accessible.");
-        seed(bounded, source, "next-connection");
-        require(!bounded.snapshot("world-connection"), "Session retention must also remain bounded.");
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-        std::cout << "Bounded five-column fixture preparation for protocol " << protocol << ": " << elapsed << " ms\n";
+void check_known_pack_dimension_bounds(int protocol) {
+    const auto source = fixture(protocol);
+    const auto definition = m1tmc::get_protocol_definition(protocol);
+    vector<byte> omitted;
+    text(omitted, "minecraft:dimension_type");
+    integer(omitted, 1);
+    text(omitted, "minecraft:overworld");
+    omitted.push_back(byte{0});
+    WorldTracker unknown;
+    unknown.record(registry(protocol, omitted));
+    unknown.record(event(protocol, "login", 2, payload(source, "login")));
+    require(!unknown.snapshot("world-connection")->dimension.available, "Omitted dimension NBT must remain unavailable without verified pack negotiation.");
+    WorldTracker known;
+    vector<byte> packs;
+    integer(packs, 1);
+    text(packs, "minecraft");
+    text(packs, "core");
+    text(packs, std::string(definition->minecraft_releases.front()));
+    auto offer = registry(protocol, packs);
+    offer.original.identifier = definition->chunks->known_pack_offer;
+    known.record(offer);
+    offer.original.context.direction = m1tmc::PacketDirection::ClientToServer;
+    offer.original.identifier = definition->chunks->known_pack_reply;
+    known.record(offer);
+    known.record(registry(protocol, omitted));
+    known.record(event(protocol, "login", 2, payload(source, "login")));
+    require(known.snapshot("world-connection")->dimension.available && !known.snapshot("world-connection")->dimension.transmitted,
+        "An exact observed built-in pack agreement may resolve omitted vanilla bounds with explicit provenance.");
+    require(known.snapshot("world-connection")->release == definition->minecraft_releases.front(),
+        "The actual server core release must survive registry and Play transitions.");
+    WorldTracker unrecognized;
+    vector<byte> unknown_packs;
+    integer(unknown_packs, 1);
+    text(unknown_packs, "minecraft");
+    text(unknown_packs, "core");
+    text(unknown_packs, "1.21.unknown");
+    auto unknown_offer = registry(protocol, unknown_packs);
+    unknown_offer.original.identifier = definition->chunks->known_pack_offer;
+    unrecognized.record(unknown_offer);
+    unrecognized.record(registry(protocol, payload(source, "registry")));
+    unrecognized.record(event(protocol, "login", 2, payload(source, "login")));
+    unrecognized.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+    const auto unidentified = unrecognized.snapshot("world-connection");
+    require(unidentified->dimension.available && unidentified->release == "1.21.unknown" && !unidentified->chunks.empty() &&
+            !m1tmc::builtin_block_states()->states(protocol, unidentified->release),
+        "An unrecognized observed release must retain numeric terrain without borrowing protocol-only names.");
+    unrecognized.record(event(protocol, "start_configuration", 4, {}));
+    require(unrecognized.snapshot("world-connection")->release.empty() && unrecognized.snapshot("world-connection")->chunks.empty(),
+        "Configuration restart must invalidate the prior release and terrain together.");
+    auto invalid_registry = payload(source, "registry");
+    const vector<byte> height_name{byte{3}, byte{0}, byte{6}, byte{'h'}, byte{'e'}, byte{'i'}, byte{'g'}, byte{'h'}, byte{'t'}};
+    const auto height = std::search(invalid_registry.begin(), invalid_registry.end(), height_name.begin(), height_name.end());
+    require(height != invalid_registry.end(), "Fixture must contain the transmitted height tag.");
+    std::fill(height + height_name.size(), height + height_name.size() + 4, byte{0});
+    known.record(registry(protocol, invalid_registry));
+    known.record(event(protocol, "login", 2, payload(source, "login")));
+    require(!known.snapshot("world-connection")->dimension.available, "Known-pack data must never override an explicitly transmitted invalid dimension.");
+}
+
+void check_chunk_and_session_retention_budgets(int protocol) {
+    const auto source = fixture(protocol);
+    WorldTracker bounded({1, 2, 1024 * 1024, 128});
+    seed(bounded, source);
+    const auto started = std::chrono::steady_clock::now();
+    for (int x = 0; x < 5; ++x) {
+        auto chunk = payload(source, "chunk");
+        chunk[0] = chunk[1] = chunk[2] = byte{0};
+        chunk[3] = static_cast<byte>(x);
+        bounded.record(event(protocol, "map_chunk", x + 3, std::move(chunk)));
     }
+    finish_meshes(bounded);
+    const auto snapshot = bounded.snapshot("world-connection");
+    require(snapshot->retained_chunks == 2 && snapshot->resource_limited_chunks == 3 && snapshot->bytes <= 1024 * 1024 && snapshot->evicted == 3,
+        "Retention must obey both chunk and byte limits.");
+    require(std::any_of(snapshot->chunks.begin(), snapshot->chunks.end(),
+                [](const auto& chunk) { return chunk->mesh && chunk->mesh->limited && chunk->mesh->faces.size() <= 128; }),
+        "Geometry truncation must be explicit while full block data remains accessible.");
+    seed(bounded, source, "next-connection");
+    require(!bounded.snapshot("world-connection"), "Session retention must also remain bounded.");
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    std::cout << "Bounded five-column fixture preparation for protocol " << protocol << ": " << elapsed << " ms\n";
+}
+
+void check_unavailable_world_coverage() {
     WorldTracker exhausted({1, 0, 0, 128});
     const auto source = fixture(772);
     seed(exhausted, source);
@@ -976,12 +991,7 @@ void check_live_block_search(int protocol) {
     require(result.chunks[0]->count == 0, "Breaking a block must remove its named search result.");
 }
 
-void check_block_identification_and_search() {
-    using m1tmc::BlockStateMapping;
-    using m1tmc::WorldBlockQuery;
-    using m1tmc::WorldBlockSearch;
-    using m1tmc::WorldChunk;
-    using m1tmc::WorldSnapshot;
+void check_builtin_block_catalog() {
     const auto bundled = m1tmc::builtin_block_states();
     require(bundled && bundled == m1tmc::builtin_block_states(), "The verified catalog must be available offline and shared without repeated expansion.");
     require(bundled->states(769)->size() == 27866 && bundled->states(770)->size() == 27914 && bundled->states(771)->size() == 27946 &&
@@ -995,6 +1005,15 @@ void check_block_identification_and_search() {
         "Actual door states must preserve named properties.");
     require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(773, 4338) && !bundled->find(772, 65535),
         "Unsupported protocols and state IDs must never borrow another release's mapping.");
+    require(!bundled->find(772, 9, "1.21.99") && !bundled->find(769, 9, "1.21.8"),
+        "An explicit unknown or incompatible release must never fall back to protocol-only lookup.");
+    require(bundled->states(771, "1.21.6") == bundled->states(772, "1.21.7") && bundled->states(772, "1.21.7") == bundled->states(772, "1.21.8"),
+        "Verified equal release mappings must share a single immutable runtime table.");
+}
+
+void check_block_catalog_import_validation() {
+    using m1tmc::BlockStateMapping;
+    const auto bundled = m1tmc::builtin_block_states();
     auto reports = m1tmc::test::world::synthetic_block_reports();
     const auto decoded = m1tmc::decode_block_state_reports(reports.dump());
     require(decoded.has_value(), "Complete local synthetic reports must import without assuming release equivalence.");
@@ -1017,10 +1036,6 @@ void check_block_identification_and_search() {
     const auto missing = m1tmc::decode_block_state_reports(reports.dump());
     require(missing && !missing->find(772, 9) && missing->find(772, 9, "1.21.7") && !missing->find(772, 9, "1.21.8"),
         "A missing release must not invalidate known mappings or borrow another release's table.");
-    require(!bundled->find(772, 9, "1.21.99") && !bundled->find(769, 9, "1.21.8"),
-        "An explicit unknown or incompatible release must never fall back to protocol-only lookup.");
-    require(bundled->states(771, "1.21.6") == bundled->states(772, "1.21.7") && bundled->states(772, "1.21.7") == bundled->states(772, "1.21.8"),
-        "Verified equal release mappings must share a single immutable runtime table.");
     auto metadata_only = reports;
     metadata_only["releases"].push_back({{"release", "1.21.9"}, {"protocol", 773}, {"table", 0}});
     const auto separate = m1tmc::decode_block_state_reports(metadata_only.dump());
@@ -1042,7 +1057,18 @@ void check_block_identification_and_search() {
     reports["tables"][0].erase(3);
     require(
         !m1tmc::decode_block_state_reports(reports.dump()) && !m1tmc::decode_block_state_reports("{}"), "Incomplete or malformed tables must fail atomically.");
+}
 
+void check_block_search_updates_filters_and_cancellation() {
+    using m1tmc::BlockStateMapping;
+    using m1tmc::WorldBlockQuery;
+    using m1tmc::WorldBlockSearch;
+    using m1tmc::WorldChunk;
+    using m1tmc::WorldSnapshot;
+    const auto reports = m1tmc::test::world::synthetic_block_reports();
+    const auto decoded = m1tmc::decode_block_state_reports(reports.dump());
+    require(decoded.has_value(), "The synthetic search catalog must decode before exercising query behavior.");
+    const auto mapping = std::make_shared<const BlockStateMapping>(*decoded);
     auto snapshot = std::make_shared<WorldSnapshot>();
     snapshot->session = "observed-source";
     snapshot->protocol = 769;
@@ -1231,15 +1257,25 @@ int main(int argc, char** argv) {
         check_sparse_region_volume_and_overflow();
         check_region_cancellation_discards_partial_counts();
         check_search_bounds_and_samples_cover_observed_column();
-        check_block_identification_and_search();
-        check_full_column(769);
-        check_full_column(770);
-        check_full_column(771);
-        check_full_column(772);
+        check_builtin_block_catalog();
+        check_block_catalog_import_validation();
+        check_block_search_updates_filters_and_cancellation();
+        check_full_column_decode_validation(769);
+        check_framed_column_observations_and_lifecycle(769);
+        check_full_column_decode_validation(770);
+        check_framed_column_observations_and_lifecycle(770);
+        check_full_column_decode_validation(771);
+        check_framed_column_observations_and_lifecycle(771);
+        check_full_column_decode_validation(772);
+        check_framed_column_observations_and_lifecycle(772);
         for (int protocol : {769, 770, 771, 772}) {
             check_live_block_search(protocol);
         }
-        check_known_packs_and_bounds();
+        for (const int protocol : {769, 770, 771, 772}) {
+            check_known_pack_dimension_bounds(protocol);
+            check_chunk_and_session_retention_budgets(protocol);
+        }
+        check_unavailable_world_coverage();
         check_chunk_boundaries();
         check_movement_retention(769);
         check_movement_retention(772);

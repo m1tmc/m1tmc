@@ -296,11 +296,13 @@ struct JavaScriptRuntime::State {
             task.completion.set_value(unexpected(error));
             return future;
         }
-        if (task.kind == Kind::Load || task.kind == Kind::Call) {
+        const bool loads_script = task.kind == Kind::Load || task.kind == Kind::Call;
+        const auto submitted_bytes = task.bytes;
+        queue.push_back(std::move(task));
+        queued_bytes += submitted_bytes;
+        if (loads_script) {
             load_requested = true;
         }
-        queued_bytes += task.bytes;
-        queue.push_back(std::move(task));
         ready.notify_one();
         return future;
     }
