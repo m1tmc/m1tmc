@@ -1,4 +1,5 @@
 #include "research/WorldTarget.hpp"
+#include "research/EntityGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,7 +40,7 @@ void estimate_eye(ObservedViewpoint& result, const std::optional<EntityPose>& po
     } else if (pose) {
         result.eye_evidence += "; previous pose is stale or client pose intent changed";
     }
-    result.eye_evidence += ". Scale, camera mode and visual interpolation are not reconstructed.";
+    result.eye_evidence += ". Camera mode and visual interpolation are not reconstructed.";
 }
 
 bool stale(std::chrono::steady_clock::time_point observed, std::chrono::steady_clock::time_point now) {
@@ -77,6 +78,12 @@ ObservedViewpoint observed_player_viewpoint(
     estimate_eye(result, player->pose, orientation.crouch_intent, orientation.pose_intent_changed);
     if (!result.issue.empty()) {
         return result;
+    }
+    if (player->scale && std::isfinite(*player->scale) && *player->scale >= 0.0625 && *player->scale <= 16) {
+        result.eye_height *= *player->scale;
+        result.eye_evidence += " Observed scale attribute applied.";
+    } else {
+        result.eye_evidence += " Scale unobserved; reference scale used.";
     }
     result.entity = player->id;
     result.lifetime = player->lifetime;
@@ -125,6 +132,12 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
     }
     if (entity.type_name == "player") {
         estimate_eye(result, entity.pose, false, false);
+        if (const auto scale = observed_entity_scale(entity)) {
+            result.eye_height *= *scale;
+            result.eye_evidence += " Observed scale attribute applied.";
+        } else {
+            result.eye_evidence += " Scale unobserved; reference scale used.";
+        }
         result.eye_evidence += " Remote mounted offsets are unavailable.";
     } else {
         result.eye_evidence = "Observed entity base position; eye height, scale and mounted offsets unavailable. This is an approximate base-position POV.";

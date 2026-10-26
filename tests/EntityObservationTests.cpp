@@ -253,10 +253,46 @@ void test_effects_bounds_and_source_policy() {
         "Unavailable legacy metadata layouts must not borrow a modern health index.");
 }
 
+void test_scale_observations() {
+    EntityTracker tracker;
+    tracker.record(spawn(1));
+    const auto floating64 = [](vector<byte>& payload, double value) {
+        const auto bits = std::bit_cast<std::uint64_t>(value);
+        for (int shift = 56; shift >= 0; shift -= 8) {
+            payload.push_back(static_cast<byte>((bits >> shift) & 255));
+        }
+    };
+    vector<byte> payload;
+    varint(payload, 42);
+    varint(payload, 1);
+    varint(payload, 25);
+    floating64(payload, 2);
+    varint(payload, 3);
+    for (int operation = 0; operation < 3; ++operation) {
+        const string name = "test:scale_" + std::to_string(operation);
+        varint(payload, name.size());
+        for (const auto value : name) {
+            payload.push_back(static_cast<byte>(value));
+        }
+        floating64(payload, operation == 0 ? 1 : 0.5);
+        payload.push_back(static_cast<byte>(operation));
+    }
+    tracker.record(packet(2, "entity_update_attributes", payload));
+    auto record = current(tracker);
+    require(record.observations.contains("Scale") && record.observations.at("Scale").value == "6.75" && record.observations.at("Scale").sequence == 2,
+        "Observed scale must apply vanilla additive, base-multiplier and total-multiplier operations while preserving packet evidence.");
+    payload.pop_back();
+    tracker.record(packet(3, "entity_update_attributes", payload));
+    record = current(tracker);
+    require(record.observations.at("Scale").stale && record.observations.at("Scale").value == "6.75",
+        "Malformed attribute updates must mark retained scale stale rather than supplying fresh dimensions.");
+}
+
 }
 
 int main() {
     try {
+        test_scale_observations();
         test_metadata_and_history();
         test_equipment_decoder_and_observations();
         test_effects_bounds_and_source_policy();

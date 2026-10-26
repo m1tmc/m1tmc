@@ -2,6 +2,7 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -54,16 +55,16 @@ optional<int32_t> integer(const PacketField* value) {
     return static_cast<int32_t>(*value->integer);
 }
 
-optional<double> number(const PacketField* value, const vector<byte>& payload) {
-    if (!value || !value->encoding || value->encoding->kind != "f32" || value->length != 4 || value->offset > payload.size() ||
-        payload.size() - value->offset < 4) {
+optional<double> number(const PacketField* value, const vector<byte>& payload, bool wide = false) {
+    if (!value || !value->encoding || value->encoding->kind != (wide ? "f64" : "f32") || value->length != (wide ? 8 : 4) || value->offset > payload.size() ||
+        payload.size() - value->offset < value->length) {
         return {};
     }
-    uint32_t bits = 0;
-    for (size_t index = 0; index < 4; ++index) {
+    uint64_t bits = 0;
+    for (size_t index = 0; index < value->length; ++index) {
         bits = (bits << 8) | to_integer<unsigned int>(payload[value->offset + index]);
     }
-    const double result = bit_cast<float>(bits);
+    const double result = value->length == 8 ? bit_cast<double>(bits) : bit_cast<float>(static_cast<uint32_t>(bits));
     return isfinite(result) ? optional<double>{result} : optional<double>{};
 }
 
@@ -147,6 +148,9 @@ string group_for(string_view packet_name) {
     if (packet_name == "entity_effect" || packet_name == "remove_entity_effect") {
         return "effects";
     }
+    if (packet_name == "entity_update_attributes") {
+        return "attributes";
+    }
     if (packet_name == "update_health") {
         return "vitals";
     }
@@ -155,7 +159,7 @@ string group_for(string_view packet_name) {
 
 bool belongs_to(string_view key, string_view group) {
     return group.empty() || (group == "metadata" && (key == "Health" || key.starts_with("Metadata"))) ||
-        (group == "equipment" && key.starts_with("Equipment:")) || (group == "effects" && key.starts_with("Effect:")) ||
+        (group == "attributes" && key == "Scale") || (group == "equipment" && key.starts_with("Equipment:")) || (group == "effects" && key.starts_with("Effect:")) ||
         (group == "vitals" && (key == "Health" || key == "Food" || key == "Food saturation"));
 }
 
@@ -192,10 +196,62 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Food", to_string(*food->integer));
         save("Food saturation", decimal(*saturation));
     }
+    if (packet_name == "entity_update_attributes" && entity.protocol == 772) {
+        const auto properties = field(packet.fields, "properties");
+        if (properties) {
+            for (const auto& property : properties->children) {
+                const auto* key = field(property.children, "key");
+                if (!key || key->integer != 25) {
+                    continue;
+                }
+                const auto base = number(field(property.children, "value"), event.original.payload, true);
+                const auto* modifiers = field(property.children, "modifiers");
+                double added = 0;
+                double multiplied_base = 0;
+                double multiplied_total = 1;
+                bool valid = base.has_value() && modifiers;
+                if (modifiers) {
+                    for (const auto& modifier : modifiers->children) {
+                        if (!modifier.name.starts_with('[')) {
+                            continue;
+                        }
+                        const auto amount = number(field(modifier.children, "amount"), event.original.payload, true);
+                        const auto operation = integer(field(modifier.children, "operation"));
+                        if (!amount || !operation || *operation > 2) {
+                            valid = false;
+                            break;
+                        }
+                        if (*operation == 0) {
+                            added += *amount;
+                        } else if (*operation == 1) {
+                            multiplied_base += *amount;
+                        } else {
+                            multiplied_total *= 1 + *amount;
+                        }
+                    }
+                }
+                const auto scale = (base.value_or(1) + added) * (1 + multiplied_base) * multiplied_total;
+                if (!valid || !isfinite(scale)) {
+                    invalidate_observations(event, packet_name, &packet);
+                    return "Unreadable scale attribute; prior scale retained as stale";
+                }
+                save("Scale", decimal(std::clamp(scale, 0.0625, 16.0)));
+            }
+        }
+    }
     if (const auto metadata = field(packet.fields, "metadata")) {
         for (const auto& entry : metadata->children) {
             const auto index = integer(field(entry.children, "key"));
             const auto name = index && entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
+            if (entity.protocol == 772 && name) {
+                const std::string_view expected = *name == "width" || *name == "height" || *name == "radius" ? "f32"
+                    : *name == "baby" ? "bool" : *name == "client_flags" ? "i8" : *name == "size" ? "varint" : "";
+                const auto* value = field(entry.children, "value");
+                if (!expected.empty() && (!value || !value->encoding || value->encoding->kind != expected)) {
+                    invalidate_observations(event, packet_name, &packet);
+                    return "Unexpected dimension metadata encoding; prior metadata retained as stale";
+                }
+            }
             if (name == "health" && !number(field(entry.children, "value"), event.original.payload)) {
                 invalidate_observations(event, packet_name, &packet);
                 return "Unexpected health encoding; prior metadata retained as stale";

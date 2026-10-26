@@ -1,0 +1,7 @@
+#pragma once
+
+namespace m1tmc::protocol_data {
+
+inline constexpr char ENTITY_GEOMETRY[] = R"(@M1TMC_ENTITY_GEOMETRY@)";
+
+}

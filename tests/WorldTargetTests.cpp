@@ -1,4 +1,5 @@
 #include "WorldTargetTestSupport.hpp"
+#include "protocol/BlockState.hpp"
 
 #include <cstdio>
 
@@ -62,6 +63,37 @@ void check_voxels() {
         "Downward rays must cross vertical voxels.");
     require(target_observed_world(ray(vertical, {0, 0, 0}, 90, -90)).intersections.front().block == WorldBlockPosition{0, 8, 0},
         "Floating-point residues at cardinal angles must not shift a vertical ray into the neighboring negative voxel.");
+}
+
+void check_partial_shapes() {
+    const auto mapping = m1tmc::builtin_block_states();
+    const auto* states = mapping->states(772);
+    const auto upper = std::find_if(states->begin(), states->end(), [](const auto& value) {
+        return value.name == "minecraft:oak_slab" && value.properties.at("type") == "top" && value.properties.at("waterlogged") == "false";
+    });
+    require(upper != states->end(), "Slab fixtures need a verified vanilla state.");
+    auto source = air_world(0, 2);
+    block(*source, {5, 1, 0}, static_cast<std::uint16_t>(upper - states->begin()));
+    block(*source, {9, 1, 0});
+    const auto through = target_observed_world(ray(source, {0.5, -0.37, 0.5}), 32);
+    require(through.selectable && through.intersections.front().block == WorldBlockPosition{9, 1, 0},
+        "A horizontal ray must pass through a slab's empty half and reach the observed block behind it.");
+    const auto slab = target_observed_world(ray(source, {0.5, 0.13, 0.5}), 32);
+    require(slab.selectable && slab.intersections.front().block == WorldBlockPosition{5, 1, 0}, "The same ray above the half boundary must hit the slab.");
+    const auto grass = std::find_if(states->begin(), states->end(), [](const auto& value) { return value.name == "minecraft:short_grass"; });
+    require(grass != states->end(), "Offset fixtures need a verified plant state.");
+    auto plants = air_world(-1, 1);
+    block(*plants, {0, 1, 0}, static_cast<std::uint16_t>(grass - states->begin()));
+    const auto offset = target_observed_world(ray(plants, {-0.05, -0.37, 0.8}, 180), 32);
+    require(!offset.selectable && offset.intersections.empty(), "Grass model offsets must not be applied to its fixed vanilla targeting shape.");
+    const auto bamboo = std::find_if(states->begin(), states->end(), [](const auto& value) {
+        return value.name == "minecraft:bamboo" && value.properties.at("leaves") == "large";
+    });
+    require(bamboo != states->end(), "Extended targeting needs a verified large-leaf bamboo state.");
+    block(*plants, {0, 1, 0}, static_cast<std::uint16_t>(bamboo - states->begin()));
+    const auto extended = target_observed_world(ray(plants, {-0.05, -0.37, 0.8}, 180), 32);
+    require(extended.selectable && extended.intersections.front().block == WorldBlockPosition{0, 1, 0},
+        "An offset bamboo outline extending beyond its voxel must remain targetable from the neighboring observed cell.");
 }
 
 void check_coverage_and_entities() {
@@ -260,6 +292,7 @@ void check_performance() {
 
 int main() {
     try {
+        check_partial_shapes();
         check_direction();
         check_voxels();
         check_coverage_and_entities();

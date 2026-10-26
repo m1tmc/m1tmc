@@ -1,6 +1,7 @@
 #include "protocol/EntityType.hpp"
 
 #include "EntityTypeData.hpp"
+#include "EntityGeometryData.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -37,6 +38,19 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
     return found == names.end() ? optional<string_view>{} : found->get_ref<const string&>();
 }
 
+}
+
+optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type) {
+    if (protocol != 772) {
+        return {};
+    }
+    static const auto reference = json::parse(protocol_data::ENTITY_GEOMETRY);
+    if (reference.at("format") != 1 || reference.at("protocol") != 772 || reference.at("release") != "1.21.8") {
+        return {};
+    }
+    const auto& dimensions = reference.at("dimensions");
+    const auto found = dimensions.find(type);
+    return found == dimensions.end() ? optional<std::array<double, 2>>{} : found->get<std::array<double, 2>>();
 }
 
 optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier, bool object_spawn) {

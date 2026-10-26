@@ -70,6 +70,13 @@ void check_local(int protocol) {
         require(
             frame.available && frame.eye_height == height, "Observed standing, crouching and swimming poses must share the existing raycaster eye estimate.");
     }
+    if (protocol == 772) {
+        auto scaled_player = source.observed.player;
+        scaled_player->scale = 2;
+        const auto frame = observed_player_viewpoint(protocol, scaled_player, source.observed.orientation);
+        require(frame.available && frame.eye_height == 0.8 && frame.origin[1] == source.observed.player->position->y + 0.8,
+            "An observed scale must adjust the existing pose-based eye origin immediately without smoothing or a different camera path.");
+    }
     const auto stale =
         observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation, std::chrono::steady_clock::now() + std::chrono::seconds(6));
     require(!stale.available && stale.issue.find("stale") != std::string::npos, "An aged local viewpoint must not be presented as live.");

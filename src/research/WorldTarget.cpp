@@ -1,4 +1,5 @@
 #include "research/WorldTarget.hpp"
+#include "protocol/BlockGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,9 @@ std::optional<double> box_intersection(const Point& origin, const Point& directi
 }
 
 std::optional<Point> approximate_dimensions(const TargetEntity& entity) {
+    if (entity.dimensions) {
+        return Point{(*entity.dimensions)[0], (*entity.dimensions)[1], (*entity.dimensions)[0]};
+    }
     if (entity.type == "player") {
         double height = 1.8;
         if (entity.pose && !entity.pose->stale) {
@@ -172,6 +176,7 @@ WorldTargetResult target_observed_world(
             next[axis] = ((step[axis] > 0 ? cell[axis] + 1.0 : cell[axis]) - result.origin[axis]) / result.direction[axis];
         }
     }
+    const auto geometry = builtin_block_geometry(input.source->protocol, input.source->release);
     double distance = 0;
     std::optional<WorldRayHit> block_hit;
     const std::size_t maximum_cells = static_cast<std::size_t>(std::ceil(maximum_distance * 3)) + 4;
@@ -202,11 +207,52 @@ WorldTargetResult target_observed_world(
                 result.first_unknown = distance;
             }
         } else if (!world_air(state, *definition->chunks)) {
-            block_hit = WorldRayHit{distance, ray_point(result.origin, result.direction, distance), cell, state, chunk->loaded_sequence, {},
-                "Full-voxel approximation for non-air state; collision/selection shapes and opacity unavailable (including fluids and partial blocks)"};
-            break;
+            const auto hit = intersect_block_outline(geometry.get(), state, cell, result.origin, result.direction, maximum_distance);
+            if (hit && (!block_hit || hit->distance < block_hit->distance)) {
+                block_hit = WorldRayHit{hit->distance, ray_point(result.origin, result.direction, hit->distance), cell, state, chunk->loaded_sequence, {},
+                    hit->verified ? "Vanilla 1.21.8 outline shape at the observed block state; empty targeting context. Visual and collision shapes are separate."
+                        : hit->fluid ? "Observed fluid-level volume approximation; neighbor-dependent fluid surface interpolation unavailable."
+                                     : "Full-voxel fallback: version-specific or context-dependent outline unavailable."};
+            }
+        }
+        if (geometry) {
+            for (int y = -1; y <= 1; ++y) {
+                for (int z = -1; z <= 1; ++z) {
+                    for (int x = -1; x <= 1; ++x) {
+                        if (x == 0 && y == 0 && z == 0) {
+                            continue;
+                        }
+                        const WorldBlockPosition position{cell[0] + x, cell[1] + y, cell[2] + z};
+                        const auto cx = chunk_coordinate(position[0]);
+                        const auto cz = chunk_coordinate(position[2]);
+                        const auto entry = chunks.find(chunk_key(cx, cz));
+                        const auto* neighbor = entry == chunks.end() ? nullptr : entry->second;
+                        if (!neighbor || neighbor->status != WorldChunkStatus::Decoded || position[1] < neighbor->min_y ||
+                            static_cast<std::int64_t>(position[1]) >= static_cast<std::int64_t>(neighbor->min_y) + neighbor->height) {
+                            continue;
+                        }
+                        const auto index = static_cast<std::size_t>(position[1] - neighbor->min_y) * 256 + (position[2] - cz * 16) * 16 + position[0] - cx * 16;
+                        if (index >= neighbor->blocks.size()) {
+                            continue;
+                        }
+                        const auto adjacent_state = neighbor->blocks[index];
+                        if (adjacent_state >= geometry->states.size() || !geometry->states[adjacent_state].extended) {
+                            continue;
+                        }
+                        const auto hit = intersect_block_outline(geometry.get(), adjacent_state, position, result.origin, result.direction,
+                            block_hit ? block_hit->distance : maximum_distance);
+                        if (hit && hit->verified && (!block_hit || hit->distance < block_hit->distance)) {
+                            block_hit = WorldRayHit{hit->distance, ray_point(result.origin, result.direction, hit->distance), position, adjacent_state,
+                                neighbor->loaded_sequence, {}, "Vanilla 1.21.8 outline with position offset or extended bounds; empty targeting context."};
+                        }
+                    }
+                }
+            }
         }
         const double boundary = std::min({next[0], next[1], next[2]});
+        if (block_hit && block_hit->distance <= boundary + 1e-10) {
+            break;
+        }
         for (std::size_t axis = 0; axis < 3; ++axis) {
             if (next[axis] <= boundary + 1e-10) {
                 cell[axis] += step[axis];
@@ -247,7 +293,7 @@ WorldTargetResult target_observed_world(
         }
         if (!entity_hit || *intersection < entity_hit->distance) {
             entity_hit = WorldRayHit{*intersection, ray_point(result.origin, result.direction, *intersection), {}, {}, 0, entity,
-                entity.type == "player"
+                !entity.geometry.empty() ? entity.geometry : entity.type == "player"
                     ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
                     : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable."};
         }
@@ -292,7 +338,7 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
         return "Observed terrain changed during targeting; select looked-at target again";
     }
     if (result.orientation.position.sequence != current.observed.orientation.position.sequence ||
-        result.orientation.angles.sequence != current.observed.orientation.angles.sequence || result.player->pose != current.observed.player->pose ||
+        result.orientation.angles.sequence != current.observed.orientation.angles.sequence || result.player->pose != current.observed.player->pose || result.player->dimensions != current.observed.player->dimensions || result.player->scale != current.observed.player->scale ||
         result.orientation.crouch_intent != current.observed.orientation.crouch_intent ||
         result.orientation.pose_intent_changed != current.observed.orientation.pose_intent_changed) {
         return "Player position, orientation or pose changed during targeting; try again";
@@ -302,7 +348,7 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
         const auto found = std::find_if(current.observed.entities.begin(), current.observed.entities.end(),
             [&](const auto& entity) { return entity.id == target.id && entity.lifetime == target.lifetime && entity.world == target.world; });
         if (found == current.observed.entities.end() || !found->position || !target.position || found->position->sequence != target.position->sequence ||
-            found->pose != target.pose) {
+            found->pose != target.pose || found->dimensions != target.dimensions || found->geometry != target.geometry) {
             return "Entity target moved, despawned or changed lifetime during targeting; try again";
         }
     }

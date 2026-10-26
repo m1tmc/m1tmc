@@ -26,6 +26,7 @@ m1tmc_add_test(command_fingerprint_tests CommandFingerprintTests.cpp m1tmc_workb
 m1tmc_add_test(fingerprint_archive_tests FingerprintArchiveTests.cpp m1tmc_workbench)
 m1tmc_add_test(fingerprint_tests FingerprintTests.cpp m1tmc_research)
 m1tmc_add_test(fingerprint_analysis_tests FingerprintAnalysisTests.cpp m1tmc_workbench)
+m1tmc_add_test(block_geometry_tests BlockGeometryTests.cpp m1tmc_research)
 m1tmc_add_test(world_tracker_tests WorldTrackerTests.cpp m1tmc_research)
 target_link_libraries(m1tmc_world_tracker_tests PRIVATE ZLIB::ZLIB)
 m1tmc_add_test(world_activity_tests WorldActivityTests.cpp m1tmc_connection)

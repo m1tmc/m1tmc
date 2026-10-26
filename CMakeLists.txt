@@ -66,10 +66,18 @@ configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/Pr
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json" M1TMC_ENTITY_TYPES)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json")
 configure_file("src/protocol/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityGeometry772.json" M1TMC_ENTITY_GEOMETRY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityGeometry772.json")
+configure_file("src/protocol/EntityGeometryData.hpp.in" "generated/EntityGeometryData.hpp" @ONLY)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/BlockStates.json.gz")
 string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_STATES "${M1TMC_BLOCK_STATES}")
 configure_file("src/protocol/BlockStateData.hpp.in" "generated/BlockStateData.hpp" @ONLY)
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/WorldGeometry772.json.gz" M1TMC_BLOCK_GEOMETRY HEX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/WorldGeometry772.json.gz")
+string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_GEOMETRY "${M1TMC_BLOCK_GEOMETRY}")
+configure_file("src/protocol/BlockGeometryData.hpp.in" "generated/BlockGeometryData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
     src/codec/Hex.cpp
@@ -79,6 +87,7 @@ add_library(m1tmc_core STATIC
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
+    src/protocol/BlockGeometry.cpp
     src/protocol/BlockState.cpp
     src/protocol/ChunkPacketDecoder.cpp
     src/protocol/CustomPayloadSchemas.cpp
@@ -134,6 +143,7 @@ add_library(m1tmc_research STATIC
     src/research/EntityViewpoint.cpp
     src/research/ObservedViewpoint.cpp
     src/research/EntityTracker.cpp
+    src/research/EntityGeometry.cpp
     src/research/WorldChunks.cpp
     src/research/WorldTracker.cpp
     src/research/WorldGeometry.cpp

@@ -1,5 +1,6 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/EntityGeometry.hpp"
 #include "research/ObservedViewpoint.hpp"
 
 #include <algorithm>
@@ -41,9 +42,17 @@ ViewpointEvidence evidence(const PlayPacketEvent& event, std::string_view name) 
     return {event.sequence, event.timestamp_unix_us, event.original.identifier, event.original.context.direction, std::string(name)};
 }
 
-TargetEntity target_entity(const EntityRecord& entity) {
-    return {
-        entity.id, entity.generation, entity.world, entity.type_name.value_or(""), entity.position_issue.empty() ? entity.position : std::nullopt, entity.pose};
+TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false) {
+    TargetEntity result{entity.id, entity.generation, entity.world, entity.type_name.value_or(""),
+        entity.position_issue.empty() ? entity.position : std::nullopt, entity.pose};
+    result.scale = observed_entity_scale(entity);
+    if (dimensions) {
+        if (const auto geometry = observed_entity_geometry(entity)) {
+            result.dimensions = std::array<double, 2>{geometry->width, geometry->height};
+            result.geometry = geometry->evidence;
+        }
+    }
+    return result;
 }
 
 }
@@ -279,9 +288,9 @@ EntityTargetSnapshot EntityTracker::targeting_snapshot() const {
             continue;
         }
         if (entity.local_player) {
-            result.player = target_entity(entity);
+            result.player = target_entity(entity, true);
         } else {
-            result.entities.push_back(target_entity(entity));
+            result.entities.push_back(target_entity(entity, true));
         }
     }
     return result;

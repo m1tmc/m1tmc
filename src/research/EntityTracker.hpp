@@ -113,6 +113,9 @@ struct TargetEntity {
     std::string type;
     std::optional<EntityPosition> position;
     std::optional<EntityPose> pose;
+    std::optional<std::array<double, 2>> dimensions = {};
+    std::string geometry = {};
+    std::optional<double> scale = {};
 };
 
 struct EntityTargetSnapshot {

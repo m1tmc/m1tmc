@@ -1,0 +1,19 @@
+#pragma once
+
+#include "research/EntityTracker.hpp"
+
+namespace m1tmc {
+
+struct ObservedEntityGeometry {
+    double width = 0;
+    double height = 0;
+    bool adjusted = false;
+    std::string evidence;
+    std::optional<double> scale = {};
+    bool operator==(const ObservedEntityGeometry&) const = default;
+};
+
+std::optional<double> observed_entity_scale(const EntityRecord& entity);
+std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecord& entity);
+
+}
