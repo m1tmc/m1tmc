@@ -162,6 +162,7 @@ struct EntitySpatialObservation {
     std::uint64_t lifetime = 0;
     bool local_player = false;
     std::optional<EntityPosition> position;
+    bool reliable_lifetime = false;
 };
 
 struct EntityActivityObservation {

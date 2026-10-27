@@ -163,6 +163,7 @@ void test_spatial_evidence() {
     auto batch = tracker.record_spatial(spawn(1, 42, 1));
     require(batch && batch->changes.size() == 1 && batch->changes.front().position && batch->changes.front().position->x == 12.5,
         "Spatial evidence must reuse the decoded spawn even when history is disabled.");
+    require(batch->changes.front().reliable_lifetime, "Spawn evidence must explicitly qualify the tracked lifetime.");
     const auto lifetime = batch->changes.front().lifetime;
     batch = tracker.record_spatial(movement(2, 42));
     require(batch && batch->changes.size() == 1 && batch->changes.front().lifetime == lifetime && batch->changes.front().position->x == 13.5,
@@ -174,9 +175,13 @@ void test_spatial_evidence() {
     batch = tracker.record_spatial(teleport(4, 42, 3, 64, -1));
     require(batch && batch->changes.front().position->x == 3, "A complete absolute position can establish a fresh baseline after a gap.");
     batch = tracker.record_spatial(remove(5, 42));
-    require(batch && !batch->changes.front().position, "Removal must carry invalidation rather than fabricate a position.");
+    require(batch && !batch->changes.front().position && !batch->changes.front().reliable_lifetime, "Removal must invalidate both position and reliable lifetime evidence.");
     batch = tracker.record_spatial(spawn(6, 42, 2));
     require(batch && batch->changes.front().lifetime != lifetime, "Reused entity IDs need distinct spatial lifetimes.");
+    EntityTracker referenced;
+    const auto reference = referenced.record_spatial(teleport(1, 99, 1, 2, 3));
+    require(reference && !reference->changes.empty() && reference->changes.front().position && !reference->changes.front().reliable_lifetime,
+        "A reference-only absolute position must not pretend that a spawned entity lifetime was observed.");
     require(!tracker.record_spatial(packet(7, "held_item_slot", {byte{0}}, PacketDirection::ServerToClient)),
         "Unrelated packets must not allocate retained spatial batches.");
 }

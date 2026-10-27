@@ -419,7 +419,7 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
     }
     if (spatial && ((!is_open(entity.state) || !entity.position_issue.empty()) || (entity.position && entity.position->sequence == event.sequence))) {
         spatial->changes.push_back(
-            {entity.id, entity.generation, entity.local_player, is_open(entity.state) && entity.position_issue.empty() ? entity.position : std::nullopt});
+            {entity.id, entity.generation, entity.local_player, is_open(entity.state) && entity.position_issue.empty() ? entity.position : std::nullopt, entity.state == EntityState::Spawned});
     }
     if (limits.history == 0) {
         return;
