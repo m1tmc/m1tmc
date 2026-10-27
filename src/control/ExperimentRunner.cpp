@@ -189,7 +189,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression) const {
+    std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression) {
         return evaluate_experiment_input(
             expression, variables, false, inputs, input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
                 if (!binding ||
@@ -211,6 +211,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 }
                 auto value = experiment_entity_value(*entity);
                 if (value) {
+                    const bool retained = std::any_of(bound_inputs.begin(), bound_inputs.end(), [&](const auto& item) { return item.second == reference; });
+                    if (!retained) {
+                        if (bound_inputs.size() >= MAXIMUM_COLLECTION_ENTRIES) {
+                            return unexpected("Live entity reference tracking exceeds the 1024-target run limit.");
+                        }
+                        bound_inputs.emplace("resolved:" + to_string(bound_inputs.size()), reference);
+                    }
                     (*value)["session"] = binding->identity;
                     (*value)["protocolGeneration"] = to_string(binding->protocol_generation);
                 }
@@ -234,6 +241,19 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
         const auto current = read_session(session);
         const bool ready = current && eligible_bound_session(*current);
+        for (const auto& [name, reference] : bound_inputs) {
+            if (!experiment_entity_reference(reference)) {
+                continue;
+            }
+            const auto entity = read_entity ? read_entity(session, reference["entityId"].get<std::int32_t>()) : std::nullopt;
+            if (!entity || !binding->inspecting || reference["session"] != binding->identity ||
+                reference["protocolGeneration"] != to_string(binding->protocol_generation) || reference["entityId"] != entity->id ||
+                reference["lifetime"] != to_string(entity->generation) || reference["world"] != to_string(entity->world) ||
+                entity->protocol != binding->protocol || (reference["localPlayer"] == true && !entity->local_player) ||
+                (entity->state != EntityState::Spawned && entity->state != EntityState::ReferenceOnly)) {
+                return false;
+            }
+        }
         if (block_binding) {
             const auto world = read_world ? read_world(session) : nullptr;
             if (!world || !current_world_block_observation(*world, block_binding->observation, block_binding->change)) {
@@ -528,7 +548,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         next_step = target;
     }
 
-    expected<bool, string> input_condition(const nlohmann::json& expression) const {
+    expected<bool, string> input_condition(const nlohmann::json& expression) {
         const auto result = evaluate_input(expression);
         if (!result) {
             return unexpected(result.error());
@@ -539,7 +559,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return result->get<bool>();
     }
 
-    expected<double, string> input_number(const nlohmann::json& expression) const {
+    expected<double, string> input_number(const nlohmann::json& expression) {
         const auto result = evaluate_input(expression);
         if (!result) {
             return unexpected(result.error());
@@ -602,7 +622,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    expected<double, string> variable_value(const ExperimentStep& step) const {
+    expected<double, string> variable_value(const ExperimentStep& step) {
         if (step.action == ExperimentAction::Let) {
             return step.input ? input_number(*step.input) : evaluate_experiment_value(step.expression, variables);
         }
@@ -1067,7 +1087,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         if (!current_session()) {
-            fail(previous, "Workflow session or protocol generation changed. No later steps will run.", false);
+            fail(previous, "Workflow session or protocol generation changed, or the bound target lifetime ended. No later steps will run.", false);
             return;
         }
         if (!retain_matched_input()) {
@@ -1138,7 +1158,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    void start(uint64_t number, const ExperimentScript& parsed, std::shared_ptr<ExperimentEventState> retained = {}, nlohmann::json packet = {}) {
+    void start(uint64_t number, const ExperimentScript& parsed, std::shared_ptr<ExperimentEventState> retained = {}, nlohmann::json packet = {}, const ExperimentInputs& supplied = {}) {
 #ifdef M1TMC_HAS_JAVASCRIPT
         pending_javascript = {};
 #endif
@@ -1150,6 +1170,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             ? ExperimentInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); })
             : ExperimentInputObserver{};
         clear_inputs();
+        for (const auto& [name, value] : supplied) {
+            if (experiment_entity_reference(value)) {
+                bound_inputs.emplace(name, value);
+            }
+        }
+        inputs = supplied;
+        for (const auto& [key, value] : inputs) {
+            input_bytes += key.size() + value.dump().size();
+        }
         event_state = std::move(retained);
         if (event_state) {
             if (event_state->values) {
@@ -1185,6 +1214,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void clear_inputs() {
         inputs.clear();
+        bound_inputs.clear();
         loops.clear();
         pending_packet_input.reset();
         pending_packet_name.reset();
@@ -1224,6 +1254,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentScript script;
     ExperimentVariables variables;
     ExperimentInputs inputs;
+    ExperimentInputs bound_inputs;
     std::shared_ptr<ExperimentEventState> event_state;
     std::optional<ExperimentSpatialInvocation> spatial_binding;
     std::optional<ExperimentBlockInvocation> block_binding;
@@ -1299,7 +1330,7 @@ std::function<void(uint64_t)> ExperimentRunner::closed_observer() {
 }
 
 string ExperimentRunner::run(
-    uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
+    uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& bound_inputs) {
     if (permission && !permission->load()) {
         return "Execution was cancelled before acceptance.";
     }
@@ -1327,6 +1358,13 @@ string ExperimentRunner::run(
     if (!session && experiment_requires_session(*script)) {
         return "This workflow reads live state or uses packet operations. Choose a compatible Minecraft connection.";
     }
+    const auto checked_inputs = validate_experiment_inputs(*script, bound_inputs);
+    if (!checked_inputs) {
+        return checked_inputs.error();
+    }
+    if (!session && experiment_inputs_require_session(bound_inputs)) {
+        return "Live target inputs require their original Minecraft connection.";
+    }
     const bool calls =
         std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) { return step.action == ExperimentAction::JavaScript; });
     std::optional<SessionSnapshot> binding;
@@ -1341,7 +1379,7 @@ string ExperimentRunner::run(
     if ((!script->event_input.empty()) != (event != nullptr)) {
         return "Event handlers require their observed input and an explicit event-state lifetime.";
     }
-    if (session && (calls || inputs || event)) {
+    if (session && (calls || inputs || event || !bound_inputs.empty())) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || binding->protocol != protocol_version ||
             (event ? !event->eligible_session(*binding) : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
@@ -1517,7 +1555,7 @@ string ExperimentRunner::run(
     state->block_binding = event ? event->block : std::nullopt;
     state->recorded = false;
     state->record_values = false;
-    state->start(session, *script, event ? event->state : nullptr, std::move(packet));
+    state->start(session, *script, event ? event->state : nullptr, std::move(packet), bound_inputs);
     return session ? "Script started for session " + to_string(session) + ". Stop cancels future steps."
                    : "Script started locally. No Minecraft connection is used.";
 }

@@ -138,7 +138,7 @@ public:
     std::string status() const;
     ExperimentSnapshot snapshot() const;
     std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr,
-        ExecutionPermission permission = {});
+        ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
     std::expected<void, std::string> run_recorded(
         std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values = false);
     static std::expected<void, std::string> validate_recorded(const ExperimentScript& script);

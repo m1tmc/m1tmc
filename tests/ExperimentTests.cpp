@@ -897,9 +897,10 @@ void test_packet_input_values() {
     const auto snapshot = evaluate_experiment_input({{"object", recorded_position}}, {});
     require(snapshot && *snapshot == recorded_position,
         "Read-only object constants must preserve typed coordinates and exact identity strings without interpreting their contents as expressions.");
-    require(!evaluate_experiment_input({{"object", {{"nested", {{"variable", "counter"}}}}}}, {}) &&
+    const auto literal_nested = evaluate_experiment_input({{"object", {{"nested", {{"variable", "counter"}}}}}}, {});
+    require(literal_nested && literal_nested->at("nested").at("variable") == "counter" &&
             !evaluate_experiment_input({{"object", {{"oversized", string(4097, 'x')}}}}, {}),
-        "Object constants must reject nested expressions and values beyond the existing scalar limits.");
+        "Nested recorded objects must remain literal data while preserving the existing scalar limits.");
     m1tmc::PlayPacketEventSource source;
     const m1tmc::PacketContext c2s{772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     const m1tmc::PacketContext s2c{772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};

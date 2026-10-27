@@ -5,6 +5,7 @@
 #include "protocol/PacketDocumentEditor.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/EntityGeometry.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -546,6 +547,43 @@ bool experiment_input_matches(const nlohmann::json& value, string_view type) {
     return !type.empty() && (type == "list" ? value.is_array() && value.size() <= MAXIMUM_COLLECTION_ENTRIES : experiment_input_type(value) == type);
 }
 
+expected<void, string> validate_experiment_native_value(const nlohmann::json& value) {
+    std::vector<std::pair<const nlohmann::json*, std::size_t>> pending{{&value, 0}};
+    std::size_t nodes = 0;
+    while (!pending.empty()) {
+        const auto [item, depth] = pending.back();
+        pending.pop_back();
+        const bool bytes = item->is_array() && item->size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES && experiment_input_matches(*item, "bytes");
+        const auto collection_limit = bytes ? MAXIMUM_NATIVE_BYTE_VALUE_BYTES : MAXIMUM_COLLECTION_ENTRIES;
+        if (++nodes > MAXIMUM_NATIVE_VALUE_NODES || depth > MAXIMUM_NATIVE_VALUE_DEPTH ||
+            (item->is_structured() && item->size() > collection_limit)) {
+            return unexpected("Native value exceeds nesting, node or collection limits.");
+        }
+        if (item->is_object()) {
+            for (const auto& [key, child] : item->items()) {
+                if (key.size() > 4096) {
+                    return unexpected("Native object keys exceed 4096 bytes.");
+                }
+                pending.emplace_back(&child, depth + 1);
+            }
+        } else if (item->is_array()) {
+            for (const auto& child : *item) {
+                pending.emplace_back(&child, depth + 1);
+            }
+        } else if (!item->is_null() && experiment_input_type(*item).empty()) {
+            return unexpected("Native value contains an unsupported, oversized or nonfinite scalar.");
+        }
+    }
+    try {
+        if (value.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+            return unexpected("Native value exceeds the 1 MiB input budget.");
+        }
+    } catch (const nlohmann::json::exception&) {
+        return unexpected("Native value contains invalid observation text.");
+    }
+    return {};
+}
+
 expected<string, string> experiment_collection_type(string_view operation, string_view input_type, string_view value_type) {
     if (!experiment_input_placeholder(value_type)) {
         return unexpected("Unsupported collection element type.");
@@ -755,7 +793,7 @@ expected<nlohmann::json, string> experiment_entity_value(const EntityRecord& ent
         return unexpected("The referenced entity is no longer active. Select a current entity in World.");
     }
     json result{{"entityId", entity.id}, {"lifetime", std::to_string(entity.generation)}, {"world", std::to_string(entity.world)},
-        {"localPlayer", entity.local_player}, {"protocolVersion", entity.protocol}, {"sequence", std::to_string(entity.last_sequence)},
+        {"localPlayer", entity.local_player}, {"protocolVersion", entity.protocol}, {"sequence", std::to_string(entity.last_sequence)}, {"firstSequence", std::to_string(entity.first_sequence)},
         {"source", "latest tracked observation"}, {"observations", json::object()}, {"observationsAreSummaries", true},
         {"omittedObservations", entity.omitted_observations}};
     if (entity.uuid) {
@@ -785,6 +823,28 @@ expected<nlohmann::json, string> experiment_entity_value(const EntityRecord& ent
         result["positionObservation"] = {{"sequence", std::to_string(position->sequence)}, {"anchorSequence", std::to_string(position->anchor_sequence)},
             {"elapsedUs", std::to_string(position->elapsed_us)}, {"packet", position->packet_name},
             {"direction", position->direction == PacketDirection::ClientToServer ? "c2s" : "s2c"}, {"accumulated", position->relative}};
+    }
+    if (const auto geometry = observed_entity_geometry(entity)) {
+        result["dimensions"] = {{"width", geometry->width}, {"height", geometry->height}, {"adjusted", geometry->adjusted}, {"evidence", geometry->evidence}};
+        if (geometry->scale) {
+            result["dimensions"]["scale"] = *geometry->scale;
+        }
+    }
+    if (entity.pose) {
+        result["pose"] = {{"available", !entity.pose->stale}, {"stale", entity.pose->stale}, {"sequence", std::to_string(entity.pose->sequence)}};
+        if (!entity.pose->stale) {
+            result["pose"]["value"] = entity.pose->value;
+        }
+    }
+    const auto& rotation = entity.rotation;
+    if (rotation.body_yaw) {
+        result["bodyYaw"] = *rotation.body_yaw;
+    }
+    if (rotation.pitch) {
+        result["pitch"] = *rotation.pitch;
+    }
+    if (rotation.head_yaw && !rotation.head_stale) {
+        result["headYaw"] = *rotation.head_yaw;
     }
     for (const auto& [key, observation] : entity.observations) {
         json item{{"available", !observation.stale}, {"stale", observation.stale}, {"sequence", std::to_string(observation.sequence)},
@@ -882,20 +942,9 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
         if (value.size() == 1 && value.contains("object") && value["object"].is_object()) {
             const auto& object = value["object"];
-            if (object.size() > MAXIMUM_COLLECTION_ENTRIES) {
-                return unexpected("Object literals contain at most 1024 properties.");
-            }
-            for (const auto& [key, item] : object.items()) {
-                if (++nodes > MAXIMUM_EXPRESSION_NODES) {
-                    return unexpected("Input exceeds its nesting or operation limit.");
-                }
-                const auto type = experiment_input_type(item);
-                if (key.size() > 4096 || (item.is_array() ? !experiment_list_literal(item) : type != "number" && type != "boolean" && type != "string")) {
-                    return unexpected("Object literals require bounded scalar or primitive-list properties.");
-                }
-            }
-            if (object.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
-                return unexpected("Object literal exceeds the 1 MiB value budget.");
+            const auto checked = validate_experiment_native_value(object);
+            if (!checked) {
+                return unexpected(checked.error());
             }
             return object;
         }
@@ -905,6 +954,14 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 return unexpected("Byte literals require at most 4096 integer bytes in 0..255.");
             }
             return bytes;
+        }
+        if (value.size() == 1 && value.contains("input") && value["input"].is_string()) {
+            const auto name = value["input"].get<string>();
+            const auto found = inputs.find(name);
+            if (!experiment_name(name) || found == inputs.end()) {
+                return unexpected("Named Script input is not bound: " + name);
+            }
+            return found->second;
         }
         if (value.size() == 1 && value.contains("packet") && value["packet"].is_string()) {
             const auto packet = packet_input(value);

@@ -3,6 +3,7 @@
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "control/ExperimentValue.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -101,10 +102,13 @@ struct ExperimentScript {
     std::uint64_t duration_ms = 0;
     std::size_t execution_budget = DEFAULT_SCRIPT_EXECUTION_BUDGET;
     std::map<std::size_t, std::pair<std::string, nlohmann::json>> observations;
+    std::map<std::string, std::string> input_types;
 };
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
 bool experiment_requires_session(const ExperimentScript& script);
+bool experiment_inputs_require_session(const ExperimentInputs& inputs);
+std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs);
 std::expected<ExperimentScript, std::string> load_experiment_script(const std::filesystem::path& path);
 
 }

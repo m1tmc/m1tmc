@@ -19,7 +19,11 @@ struct PacketField;
 struct EntityRecord;
 
 inline constexpr std::size_t MAXIMUM_COLLECTION_ENTRIES = 1024;
+inline constexpr std::size_t MAXIMUM_NATIVE_VALUE_NODES = 65536;
+inline constexpr std::size_t MAXIMUM_NATIVE_VALUE_DEPTH = 32;
 inline constexpr std::size_t MAXIMUM_NATIVE_BYTE_VALUE_BYTES = 4 * 1024;
+
+std::expected<void, std::string> validate_experiment_native_value(const nlohmann::json& value);
 
 bool experiment_list_literal(const nlohmann::json& value);
 

@@ -121,6 +121,40 @@ bool experiment_requires_session(const ExperimentScript& script) {
     return false;
 }
 
+bool experiment_inputs_require_session(const ExperimentInputs& inputs) {
+    return std::any_of(inputs.begin(), inputs.end(), [](const auto& item) { return experiment_entity_reference(item.second); });
+}
+
+std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs) {
+    if (inputs.size() != script.input_types.size()) {
+        return std::unexpected("Bind each declared Script input before running; undeclared inputs are not accepted.");
+    }
+    std::size_t bytes = 0;
+    try {
+        for (const auto& [name, type] : script.input_types) {
+            const auto value = inputs.find(name);
+            if (value == inputs.end() || !experiment_input_matches(value->second, type)) {
+                return std::unexpected("Script input is missing or has the wrong type: " + name);
+            }
+            if (value->second.is_object() && value->second.value("kind", nlohmann::json{}) == "entity_reference" && !experiment_entity_reference(value->second)) {
+                return std::unexpected("Malformed live entity input: " + name);
+            }
+            const auto checked = validate_experiment_native_value(value->second);
+            if (!checked) {
+                return std::unexpected(checked.error() + " Input: " + name);
+            }
+            const auto size = name.size() + value->second.dump().size();
+            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - bytes) {
+                return std::unexpected("Script inputs exceed the shared 1 MiB value budget.");
+            }
+            bytes += size;
+        }
+    } catch (const nlohmann::json::exception&) {
+        return std::unexpected("Script input contains invalid text or unsupported values.");
+    }
+    return {};
+}
+
 using std::expected;
 using std::istringstream;
 using std::move;
@@ -232,11 +266,27 @@ public:
                 budget_declared = true;
                 continue;
             }
+            if (action == "input") {
+                istringstream tokens(argument);
+                string name;
+                string type;
+                string extra;
+                tokens >> name >> type;
+                const auto placeholder = experiment_input_placeholder(type);
+                if (statements || !script.observations.empty() || !script.event_input.empty() || !experiment_name(name) || !placeholder ||
+                    inputs.contains(name) || inputs.size() >= maximum_variables || (tokens >> extra)) {
+                    return unexpected("input requires a unique name and native type before commands; external inputs cannot be combined with event handlers.");
+                }
+                script.input_types.emplace(name, type);
+                inputs.emplace(name, *placeholder);
+                has_packet_inputs = true;
+                continue;
+            }
             if (action == "event-packet" || action == "event-region") {
                 istringstream tokens(argument);
                 string name;
                 string extra;
-                if (statements || !script.event_input.empty() || !script.observations.empty() || !(tokens >> name) || !experiment_name(name)) {
+                if (statements || !script.input_types.empty() || !script.event_input.empty() || !script.observations.empty() || !(tokens >> name) || !experiment_name(name)) {
                     return unexpected("event-packet requires one named input before all commands.");
                 }
                 if (action == "event-region") {
@@ -302,6 +352,11 @@ public:
                 return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
             }
             script.steps.push_back(move(step));
+        }
+        if (!script.input_types.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
+                return step.action == ExperimentAction::Replace && step.input.has_value();
+            })) {
+            return unexpected("External Script inputs cannot be retained by an interception rule.");
         }
         if (std::any_of(script.steps.begin(), script.steps.end(),
                 [](const auto& step) { return step.action == ExperimentAction::Replace && step.input.has_value(); }) &&

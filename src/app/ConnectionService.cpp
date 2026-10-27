@@ -255,39 +255,39 @@ optional<EntityAliasServer> ConnectionService::entity_alias_server(uint64_t numb
 }
 
 expected<uint64_t, string> ConnectionService::start_script(
-    uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
+    uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& inputs) {
     if (!number) {
         const auto parsed = parse_experiment_script(source);
         if (!parsed) {
             return unexpected(parsed.error());
         }
-        if (event || experiment_requires_session(*parsed)) {
+        if (event || experiment_requires_session(*parsed) || experiment_inputs_require_session(inputs)) {
             return unexpected("This workflow requires a compatible Minecraft connection.");
         }
         if (!experiment) {
             start_experiments();
         }
-        return accept_script({0, ProtocolState::Play, parsed->protocol_version, false, false}, source, event, move(permission));
+        return accept_script({0, ProtocolState::Play, parsed->protocol_version, false, false}, source, event, move(permission), inputs);
     }
     if (!proxy || !experiment) {
         return unexpected("Start the proxy before running a network workflow.");
     }
     for (const auto& session : proxy->session_snapshots()) {
         if (session.number == number) {
-            return accept_script(session, source, event, move(permission));
+            return accept_script(session, source, event, move(permission), inputs);
         }
     }
     return unexpected("Connection is no longer active.");
 }
 
 expected<uint64_t, string> ConnectionService::accept_script(
-    const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission) {
+    const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& inputs) {
     if (!session.protocol ||
         (session.number && (event ? !event->eligible_session(session) : !session.ready || !session.encrypted || session.state != ProtocolState::Play))) {
         return unexpected("Execution requires an eligible observed event, or a ready encrypted Play session for ordinary scripts.");
     }
     const auto before = experiment->snapshot().run_id;
-    const auto result = experiment->run(session.number, *session.protocol, source, event, move(permission));
+    const auto result = experiment->run(session.number, *session.protocol, source, event, move(permission), inputs);
     const auto after = experiment->snapshot();
     if (after.run_id == before) {
         return unexpected(result);

@@ -43,7 +43,7 @@ public:
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t session) const;
     std::string interception_command(std::uint64_t session, const InterceptionCommand& command);
     std::expected<std::uint64_t, std::string> start_script(
-        std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {});
+        std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
     std::string stop_script(std::uint64_t run_id = 0);
     std::expected<std::uint64_t, std::string> arm_interception_rule(
         const SessionSnapshot& binding, std::string_view source, std::string name, ExecutionPermission permission);
@@ -64,7 +64,7 @@ protected:
     void start_events();
     void start_experiments();
     std::expected<std::uint64_t, std::string> accept_script(
-        const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission = {});
+        const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
     boost::asio::io_context context;
     ProxyOptions options;
     std::shared_ptr<PlayPacketCaptureWriter> capture;
