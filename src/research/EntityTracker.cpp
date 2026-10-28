@@ -320,6 +320,9 @@ void EntityTracker::record_gap(uint64_t sequence, string_view reason) {
         }
         entity.position_issue = "Capture evidence gap before #" + to_string(sequence) + ": " + string(reason.substr(0, 160));
         entity.observation_gaps["capture"] = sequence;
+        if (entity.player_latency) {
+            entity.player_latency->stale = true;
+        }
         for (auto& [name, observation] : entity.observations) {
             observation.stale = true;
         }
@@ -454,11 +457,15 @@ void EntityTracker::apply_profile(EntityRecord& entity) {
     }
     const auto found = profiles.find(*entity.uuid);
     if (found != profiles.end()) {
-        entity.name = found->second.name;
-        entity.name_source = "player_info";
-        entity.name_sequence = found->second.sequence;
+        if (!found->second.name.empty()) {
+            entity.name = found->second.name;
+            entity.name_source = "player_info";
+            entity.name_sequence = found->second.sequence;
+        }
+        entity.player_latency = found->second.latency;
         entity.skin = found->second.skin;
-    } else if (entity.local_player && local_uuid == entity.uuid && local_name) {
+    }
+    if (!entity.name && entity.local_player && local_uuid == entity.uuid && local_name) {
         entity.name = local_name;
         entity.name_source = "client_login";
         entity.name_sequence = 0;
@@ -475,7 +482,9 @@ void EntityTracker::remember_profile(const string& uuid, const string& name, con
             }
             profile_order.push_back(uuid);
         }
-        profiles[uuid] = {name, event.sequence, skin};
+        const auto previous = profiles.find(uuid);
+        const auto latency = previous == profiles.end() ? optional<PlayerLatency>{} : previous->second.latency;
+        profiles[uuid] = {name, event.sequence, skin, latency};
     }
     for (auto& [generation, entity] : entities) {
         if (!is_open(entity.state) || entity.uuid != uuid) {
@@ -491,11 +500,17 @@ void EntityTracker::remember_profile(const string& uuid, const string& name, con
 
 void EntityTracker::invalidate_skins() {
     for (auto& [uuid, profile] : profiles) {
+        if (profile.latency) {
+            profile.latency->stale = true;
+        }
         if (profile.skin) {
             profile.skin->stale = true;
         }
     }
     for (auto& [generation, entity] : entities) {
+        if (is_open(entity.state) && entity.player_latency) {
+            entity.player_latency->stale = true;
+        }
         if (is_open(entity.state) && entity.skin) {
             entity.skin->stale = true;
         }
@@ -575,10 +590,67 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
             return;
         }
         updates.emplace_back(
-            uuid->value, Profile{*name, event.sequence, read_skin(profile ? profile->children : item.children, event.original.payload, event.sequence)});
+            uuid->value, Profile{*name, event.sequence, read_skin(profile ? profile->children : item.children, event.original.payload, event.sequence), {}});
     }
     for (const auto& [uuid, profile] : updates) {
         remember_profile(uuid, profile.name, profile.skin, event);
+    }
+}
+
+void EntityTracker::record_player_latency(const PlayPacketEvent& event, const StructuredPacket& packet) {
+    if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id) {
+        return;
+    }
+    const auto* action = find_field(packet.fields, "action");
+    if (!action) {
+        return;
+    }
+    bool latency_update = false;
+    if (const auto* flag = find_field(action->children, "update_latency")) {
+        latency_update = flag->integer && *flag->integer != 0;
+    } else if (action->integer && action->encoding) {
+        const auto choice = action->encoding->choices.find(to_string(*action->integer));
+        latency_update = choice != action->encoding->choices.end() && (choice->second == "update_latency" || choice->second == "add_player");
+    }
+    const auto* data = find_field(packet.fields, "data");
+    if (!latency_update || !data) {
+        return;
+    }
+    vector<std::pair<string, PlayerLatency>> updates;
+    for (const auto& item : data->children) {
+        if (!item.name.starts_with('[')) {
+            continue;
+        }
+        const auto uuid = entity_uuid(find_field(item.children, "uuid"), event.original.payload);
+        const auto* latency = find_field(item.children, "latency");
+        if (!latency) {
+            latency = find_field(item.children, "ping");
+        }
+        if (!uuid || !latency || !latency->integer || *latency->integer < 0 || *latency->integer > std::numeric_limits<int32_t>::max()) {
+            invalidate_skins();
+            ++counters.skipped_packets;
+            return;
+        }
+        updates.push_back({*uuid, {static_cast<int32_t>(*latency->integer), event.sequence, event.elapsed_us, false, event.received_at}});
+    }
+    for (const auto& [uuid, latency] : updates) {
+        if (limits.profiles) {
+            if (!profiles.contains(uuid)) {
+                while (profiles.size() >= limits.profiles) {
+                    profiles.erase(profile_order.front());
+                    profile_order.pop_front();
+                    ++counters.evicted_profiles;
+                }
+                profile_order.push_back(uuid);
+            }
+            profiles[uuid].latency = latency;
+        }
+        for (auto& [generation, entity] : entities) {
+            if (is_open(entity.state) && entity.uuid == uuid) {
+                entity.player_latency = latency;
+                append(entity, event, "player_info", "latency", "Server-reported player latency " + to_string(latency.milliseconds) + " ms");
+            }
+        }
     }
 }
 
@@ -601,8 +673,14 @@ void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const 
             ++counters.skipped_packets;
             return;
         }
+        if (const auto profile = profiles.find(*uuid); profile != profiles.end()) {
+            profile->second.latency.reset();
+        }
         for (auto& [generation, entity] : entities) {
             if (is_open(entity.state) && entity.uuid == uuid) {
+                if (entity.player_latency) {
+                    entity.player_latency->stale = true;
+                }
                 const auto name = get_play_packet_name(event.original.identifier, event.original.context).value_or("player_remove");
                 append(entity, event, name, "profile_removed", "Profile removed; no entity despawn observed");
             }
@@ -953,6 +1031,7 @@ void EntityTracker::record(const PlayPacketEvent& event) {
         }
     } else if (*name == "player_info") {
         record_profiles(event, decoded);
+        record_player_latency(event, decoded);
     } else if (*name == "player_remove") {
         record_profile_removals(event, decoded);
     } else if (*name == "login" || *name == "respawn") {

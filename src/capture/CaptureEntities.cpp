@@ -97,6 +97,7 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(
             continue;
         }
         PlayPacketEvent event;
+        event.origin = PlayPacketOrigin::Received;
         event.session_id = record->session;
         event.sequence = record->sequence;
         event.elapsed_us = result.elapsed_us;

@@ -808,6 +808,16 @@ expected<nlohmann::json, string> experiment_entity_value(const EntityRecord& ent
     if (entity.type_name) {
         result["typeName"] = *entity.type_name;
     }
+    result["serverReportedLatency"] = {{"available", entity.player_latency && !entity.player_latency->stale}, {"source", "server player_info"}};
+    if (entity.player_latency) {
+        auto& latency = result["serverReportedLatency"];
+        latency["stale"] = entity.player_latency->stale;
+        latency["sequence"] = std::to_string(entity.player_latency->sequence);
+        latency["elapsedUs"] = std::to_string(entity.player_latency->elapsed_us);
+        if (!entity.player_latency->stale) {
+            latency["milliseconds"] = entity.player_latency->milliseconds;
+        }
+    }
     const auto& position = entity.position;
     const bool available = position && entity.position_issue.empty() && std::isfinite(position->x) && std::isfinite(position->y) && std::isfinite(position->z);
     result["positionAvailable"] = available;

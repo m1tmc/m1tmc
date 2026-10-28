@@ -145,3 +145,5 @@ m1tmc_add_test(network_delay_tests NetworkDelayTests.cpp m1tmc_transport)
 set_tests_properties(network_delay_tests PROPERTIES TIMEOUT 30 LABELS sockets SKIP_RETURN_CODE 77)
 add_test(NAME network_delay_scheduler_tests COMMAND m1tmc_network_delay_tests --no-sockets)
 set_tests_properties(network_delay_scheduler_tests PROPERTIES TIMEOUT 10)
+
+m1tmc_add_test(player_latency_tests PlayerLatencyTests.cpp m1tmc_workbench)

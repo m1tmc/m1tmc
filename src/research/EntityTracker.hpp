@@ -130,6 +130,15 @@ struct EntityTargetSnapshot {
     std::vector<TargetEntity> entities;
 };
 
+struct PlayerLatency {
+    std::int32_t milliseconds = 0;
+    std::uint64_t sequence = 0;
+    std::int64_t elapsed_us = 0;
+    bool stale = false;
+    std::chrono::steady_clock::time_point received_at{};
+    bool operator==(const PlayerLatency&) const = default;
+};
+
 struct EntityRecord {
     std::int32_t id = 0;
     std::uint64_t generation = 0;
@@ -155,6 +164,7 @@ struct EntityRecord {
     std::optional<EntitySkin> skin;
     std::optional<EntityPose> pose;
     EntityRotation rotation{};
+    std::optional<PlayerLatency> player_latency;
 };
 
 struct EntitySpatialObservation {
@@ -263,6 +273,7 @@ private:
         std::string name;
         std::uint64_t sequence = 0;
         std::optional<EntitySkin> skin;
+        std::optional<PlayerLatency> latency;
     };
 
     EntityRecord* find_current(std::int32_t id);
@@ -275,6 +286,7 @@ private:
     void reset_world(const PlayPacketEvent& event, std::string_view packet_name);
     void record_partial_reference(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void record_player_latency(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_spawn(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);

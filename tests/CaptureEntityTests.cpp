@@ -167,11 +167,30 @@ void check_cancellation_mutation_and_order() {
     }
 }
 
+void check_recorded_latency() {
+    Directory directory;
+    vector<byte> payload{byte{16}, byte{1}};
+    payload.insert(payload.end(), 15, byte{0});
+    payload.push_back(byte{1});
+    payload.push_back(byte{81});
+    write(directory.file, line(spawn(1, 1)) + line(packet(2, "player_info", payload)));
+    CaptureIndex index(directory.file);
+    require(index.open().has_value(), "Recorded latency evidence must index as ordinary capture data.");
+    const auto before = reconstruct_capture_entities(index, 0);
+    const auto reported = reconstruct_capture_entities(index, 1);
+    require(before && !before->tracker.snapshot().entries.front().player_latency, "Earlier capture positions must not acquire later reports.");
+    require(reported && reported->tracker.snapshot().entries.front().player_latency &&
+            reported->tracker.snapshot().entries.front().player_latency->milliseconds == 81 &&
+            reported->tracker.snapshot().entries.front().player_latency->sequence == 2,
+        "Reconstructed original packets must retain server-reported latency with its actual source sequence.");
+}
+
 }
 
 int main() {
     check_prefix_and_original_policy();
     check_gaps_and_payload_limits();
     check_cancellation_mutation_and_order();
+    check_recorded_latency();
     std::cout << "Capture entity tests passed.\n";
 }
