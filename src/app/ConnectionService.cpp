@@ -101,6 +101,10 @@ string ConnectionService::interception_command(uint64_t session, const Intercept
     return proxy ? proxy->interception_command(session, command) : "Proxy stopped.";
 }
 
+FingerprintSnapshot ConnectionService::fingerprint_snapshot() const {
+    return proxy ? proxy->fingerprint_snapshot() : FingerprintSnapshot{};
+}
+
 vector<SessionSnapshot> ConnectionService::session_snapshots() const {
     return proxy ? proxy->session_snapshots() : vector<SessionSnapshot>{};
 }
