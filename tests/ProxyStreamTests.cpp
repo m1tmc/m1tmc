@@ -79,14 +79,20 @@ using std::chrono::milliseconds;
 void test_encrypted_campaign() {
     Fixture fixture;
     fixture.enter_play();
-    const auto history = fixture.server.history_snapshot(1, {});
+    const auto history = fixture.server.history_snapshot(fixture.session_number, {});
+    const auto slot_identifier = m1tmc::test::play_packet_identifier(fixture.protocol_version, C2S, "held_item_slot");
+    const auto selected = std::ranges::find_if(history.entries, [&](const auto& entry) {
+        return entry.packet.identifier == slot_identifier && entry.context.direction == C2S && entry.context.state == ProtocolState::Play &&
+            entry.context.protocol_version == fixture.protocol_version && !entry.injected;
+    });
 
-    require(!history.entries.empty(), "The campaign fixture must retain a source packet.");
+    require(selected != history.entries.end(), "The campaign fixture must retain the original C2S Play held-item-slot packet.");
+    require(selected->packet.payload == vector<byte>{byte{0}, byte{5}}, "The campaign source must retain the fixture's selected slot.");
 
-    const auto source = history.entries.back();
-    const auto draft = fixture.server.create_draft(1, source);
+    const auto source = *selected;
+    const auto draft = fixture.server.create_draft(fixture.session_number, source);
 
-    require(draft.has_value(), "Campaign source must become a draft.");
+    require(draft.has_value(), draft ? "" : "Campaign source must become a draft: " + draft.error());
 
     const auto recipe = parse_packet_mutation_recipe("field slotId 0,9,1");
     const auto generated = fixture.server.generate_mutations(1, *draft, *recipe);
