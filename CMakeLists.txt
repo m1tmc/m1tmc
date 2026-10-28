@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(m1tmc LANGUAGES CXX)
 
+include(GNUInstallDirs)
 include(cmake/EngineApi.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -19,6 +20,7 @@ option(M1TMC_BUILD_JAVASCRIPT "Build the experimental embedded JavaScript runtim
 if(M1TMC_BUILD_TUI)
     find_package(ftxui 7.0.3 EXACT CONFIG QUIET)
     if(NOT ftxui_FOUND)
+        message(STATUS "FTXUI 7.0.3 package not found; using FetchContent (source download requires GitHub access)")
         include(FetchContent)
         if(POLICY CMP0135)
             cmake_policy(SET CMP0135 NEW)
@@ -32,6 +34,9 @@ if(M1TMC_BUILD_TUI)
             URL_HASH SHA256=e7c62ffe19009759821b4f0f8df7f2a6fb83784c3a9f1477d81f56d3ee723c88
         )
         FetchContent_MakeAvailable(ftxui)
+        install(FILES "${ftxui_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/ftxui")
+    else()
+        message(STATUS "Using installed FTXUI 7.0.3: ${ftxui_DIR}")
     endif()
 endif()
 
@@ -260,6 +265,7 @@ if(M1TMC_BUILD_TUI)
 
     add_executable(m1tmc src/main.cpp)
     target_link_libraries(m1tmc PRIVATE m1tmc_app)
+    install(TARGETS m1tmc RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 
 if(BUILD_TESTING AND M1TMC_BUILD_TESTS)

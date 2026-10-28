@@ -18,16 +18,20 @@ java {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
+    options.encoding = "UTF-8"
 }
 
 tasks.jar {
     archiveFileName.set("m1tmc-agent.jar")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 
     manifest {
         attributes(
             "Premain-Class" to "dev.m1tmc.agent.M1tmcAgent",
             "Agent-Class" to "dev.m1tmc.agent.M1tmcAgent",
-            "Can-Retransform-Classes" to "true"
+            "Can-Retransform-Classes" to "true",
+            "Multi-Release" to "true"
         )
     }
 
@@ -39,9 +43,10 @@ tasks.jar {
 }
 
 val agentProtocolTests = tasks.register<JavaExec>("agentProtocolTests") {
-    dependsOn(tasks.testClasses)
+    dependsOn(tasks.testClasses, tasks.jar)
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = sourceSets.test.get().runtimeClasspath
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    jvmArgs("-javaagent:${tasks.jar.get().archiveFile.get().asFile.absolutePath}")
     mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
 }
 
