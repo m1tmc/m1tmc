@@ -1,0 +1,107 @@
+name: Community Linux bundle (internal)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUNDLE_NAME: m1tmc-community-linux-x86_64-ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends g++-14 cmake ninja-build libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev unzip
+          printf 'SOURCE_DATE_EPOCH=%s\n' "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - name: Configure Community with the TUI
+        run: |
+          cmake -S . -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON \
+            -DBUILD_TESTING=ON -DM1TMC_BUILD_TESTS=ON \
+            -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
+
+      - name: Build Community and focused tests
+        run: |
+          cmake --build build-linux --parallel 2 --target m1tmc m1tmc_connection_tests m1tmc_tui_navigation_tests m1tmc_capture_reader_tests m1tmc_crypto_tests m1tmc_compression_tests m1tmc_agent_protocol_tests m1tmc_agent_session_tests m1tmc_proxy_stream_tests m1tmc_network_delay_tests
+
+      - name: Test Community
+        run: |
+          ctest --test-dir build-linux --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|capture_reader|crypto|compression|agent_protocol|agent_session|proxy_stream|network_delay|network_delay_scheduler)_tests$'
+
+      - name: Build and test the packaged Java agent
+        working-directory: agent
+        run: ./gradlew --no-daemon --console=plain clean build
+
+      - name: Assemble the internal bundle
+        run: |
+          bundle="$PWD/build-linux/distribution/$BUNDLE_NAME"
+          cmake --install build-linux --prefix "$bundle" --strip
+          install -Dm644 agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
+          notices="$bundle/share/licenses/m1tmc"
+          for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
+            install -Dm644 "/usr/share/doc/$package/copyright" "$notices/$package/copyright"
+          done
+          install -d "$notices/byte-buddy"
+          unzip -p "$bundle/share/m1tmc/m1tmc-agent.jar" META-INF/LICENSE > "$notices/byte-buddy/LICENSE"
+          unzip -p "$bundle/share/m1tmc/m1tmc-agent.jar" META-INF/NOTICE > "$notices/byte-buddy/NOTICE"
+          tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C build-linux/distribution -cf - "$BUNDLE_NAME" | gzip -n > "build-linux/$BUNDLE_NAME.tar.gz"
+          cd build-linux
+          sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256"
+
+      - name: Verify the extracted bundle
+        run: |
+          cd build-linux
+          sha256sum --check "$BUNDLE_NAME.tar.gz.sha256"
+          tar -tzvf "$BUNDLE_NAME.tar.gz"
+          install -d "$RUNNER_TEMP/m1tmc-extracted"
+          tar -xzf "$BUNDLE_NAME.tar.gz" -C "$RUNNER_TEMP/m1tmc-extracted"
+          cd "$RUNNER_TEMP/m1tmc-extracted/$BUNDLE_NAME"
+          test -x bin/m1tmc
+          test -s share/licenses/m1tmc/ftxui/LICENSE
+          test -s share/licenses/m1tmc/quickjs-ng/LICENSE
+          test -s share/licenses/m1tmc/quickjs-ng/UNICODE-LICENSE
+          test -s share/licenses/m1tmc/byte-buddy/LICENSE
+          test -s share/licenses/m1tmc/byte-buddy/NOTICE
+          dependencies=$(ldd bin/m1tmc)
+          printf '%s\n' "$dependencies"
+          if [[ "$dependencies" == *"not found"* ]]; then
+            exit 1
+          fi
+          readelf --version-info bin/m1tmc
+          ./bin/m1tmc --help
+          ./bin/m1tmc inspect-capture --help
+          unzip -tq share/m1tmc/m1tmc-agent.jar
+          java -javaagent:share/m1tmc/m1tmc-agent.jar -version
+
+      - name: Upload the internal Linux bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1tmc-community-linux-x86_64-ubuntu-24.04-internal
+          path: |
+            build-linux/${{ env.BUNDLE_NAME }}.tar.gz
+            build-linux/${{ env.BUNDLE_NAME }}.tar.gz.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
