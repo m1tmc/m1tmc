@@ -22,10 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.Cipher;
-import net.bytebuddy.ByteBuddy;
-import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
-import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 
 public final class AgentProtocolTests {
     private static final int SHARED_SECRET_BYTES = 16;
@@ -57,17 +54,6 @@ public final class AgentProtocolTests {
         if (!condition) {
             throw new AssertionError(message);
         }
-    }
-
-    private static Method instrumentedEncryption() throws Exception {
-        Class<?> instrumented = new ByteBuddy()
-                                    .redefine(EncryptionFixture.class)
-                                    .name("dev.m1tmc.agent.InstrumentedEncryptionFixture")
-                                    .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods()))
-                                    .make()
-                                    .load(AgentProtocolTests.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER)
-                                    .getLoaded();
-        return instrumented.getMethod("encrypt", Key.class, byte[].class);
     }
 
     private static KeyPair keyPair() throws Exception {
@@ -102,7 +88,8 @@ public final class AgentProtocolTests {
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
             require(Arrays.equals(decrypt.doFinal(result), secret), "Agent failures must not alter the encrypted login bytes.");
-            require(output.toString().contains("Could not register login secret"), "An unavailable proxy must produce a local diagnostic.");
+            long failures = output.toString().lines().filter(line -> line.contains("Could not register login secret")).count();
+            require(failures == 1, "One encryption must attempt exactly one registration; received " + failures + " failure diagnostics.");
         } finally {
             System.setErr(originalError);
             Files.delete(missingDirectory);
@@ -268,7 +255,7 @@ public final class AgentProtocolTests {
 
     public static void main(String[] arguments) throws Exception {
         testMatcher();
-        Method encrypt = instrumentedEncryption();
+        Method encrypt = EncryptionFixture.class.getMethod("encrypt", Key.class, byte[].class);
         KeyPair keys = keyPair();
         testInstrumentationAndFailureIsolation(encrypt, keys);
         if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
