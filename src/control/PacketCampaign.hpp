@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/PacketCampaignAnalysis.hpp"
+#include "control/ExecutionPermission.hpp"
 #include "control/PacketMutation.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "events/PlayPacketEvent.hpp"
@@ -71,7 +72,7 @@ public:
     ~PacketCampaignRunner();
     PacketCampaignRunner(const PacketCampaignRunner&) = delete;
     PacketCampaignRunner& operator=(const PacketCampaignRunner&) = delete;
-    std::expected<void, std::string> start(std::uint64_t session, const PacketMutationBatch& batch, const PacketCampaignOptions& options);
+    std::expected<void, std::string> start(std::uint64_t session, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission = {});
     std::string stop();
     PacketCampaignSnapshot snapshot() const;
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();

@@ -45,6 +45,10 @@ public:
     std::expected<std::uint64_t, std::string> start_script(
         std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
     std::string stop_script(std::uint64_t run_id = 0);
+    std::expected<std::uint64_t, std::string> start_campaign(const SessionSnapshot& binding, const PacketMutationBatch& batch,
+        const PacketCampaignOptions& options, ExecutionPermission permission);
+    std::string stop_campaign(std::uint64_t run_id);
+    PacketCampaignSnapshot campaign_snapshot() const;
     std::expected<std::uint64_t, std::string> arm_interception_rule(
         const SessionSnapshot& binding, std::string_view source, std::string name, ExecutionPermission permission);
     void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
@@ -84,6 +88,8 @@ private:
     ProxyServer::PacketObserver packet_observer;
     BlockObserver block_observer;
     void configure_block_observer();
+    PacketCampaignSnapshot retained_campaign;
+    bool campaign_replay_source = true;
     void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void finish_start(const UpstreamTarget& target);

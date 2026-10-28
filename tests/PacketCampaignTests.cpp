@@ -484,6 +484,65 @@ void test_tui_run_controls() {
 }
 #endif
 
+void test_binding_and_revocable_approval() {
+    Fixture cancelled;
+    auto approval = std::make_shared<std::atomic<bool>>(false);
+    require(!cancelled.runner.start(1, cancelled.batch, {1, 4, 0}, approval), "Revoked approval must reject a campaign before accepting a run identity.");
+    approval->store(true);
+    require(cancelled.runner.start(1, cancelled.batch, {1, 4, 0}, approval).has_value(), "An approved deterministic campaign must remain schedulable.");
+    approval->store(false);
+    cancelled.pump();
+    require(cancelled.packets.empty() && cancelled.runner.snapshot().status == PacketCampaignStatus::Stopped,
+        "Revocation before the first scheduled send must stop all future cases without emitting traffic.");
+
+    for (const bool change_identity : {false, true}) {
+        Fixture changed;
+        changed.session->identity = "approved-session";
+        changed.session->protocol_generation = 7;
+        changed.start({1, 4, 0});
+        require(changed.runner.snapshot().capture_session_id == "approved-session", "Campaign evidence must retain the accepted session identity before any event arrives.");
+        if (change_identity) {
+            changed.session->identity = "another-session";
+        } else {
+            ++changed.session->protocol_generation;
+        }
+        changed.pump();
+        require(changed.packets.empty() && changed.runner.snapshot().status == PacketCampaignStatus::Failed,
+            "A reused numeric session or changed protocol generation must never authorize a scheduled send.");
+    }
+
+    Fixture pending;
+    pending.session->identity = "approved-session";
+    pending.session->protocol_generation = 7;
+    auto permission = std::make_shared<std::atomic<bool>>(true);
+    require(pending.runner.start(1, pending.batch, {1, 4, 0}, permission).has_value(), "An approved run must start with immutable packet cases.");
+    pending.pump();
+    permission->store(false);
+    PlayPacketEvent delivery;
+    delivery.session_id = "approved-session";
+    delivery.protocol_generation = 7;
+    delivery.original.context = pending.batch.source.context;
+    delivery.delivery = PlayPacketDelivery{101, true, {}, {}};
+    pending.runner.observer()(1, delivery);
+    pending.pump();
+    require(pending.runner.snapshot().status == PacketCampaignStatus::Stopped && pending.runner.snapshot().cases.front().status == PacketCampaignCaseStatus::Written && pending.packets.size() == 1,
+        "Approval revocation must retain an already queued write's actual confirmation while cancelling future sends.");
+
+    Fixture unrelated;
+    unrelated.session->identity = "approved-session";
+    unrelated.session->protocol_generation = 7;
+    unrelated.start({1, 4, 0});
+    unrelated.pump();
+    delivery.session_id = "unrelated-session";
+    unrelated.runner.observer()(1, delivery);
+    const auto uncertain = unrelated.runner.snapshot();
+    require(uncertain.status == PacketCampaignStatus::Failed && uncertain.cases.front().status == PacketCampaignCaseStatus::Unconfirmed && uncertain.cases.front().responses.packets.empty(),
+        "Unrelated delivery evidence must not confirm a queued case or become a response association.");
+    require(!unrelated.runner.start(1, unrelated.batch, {1, 4, 0}), "An uncertain queued write must still block a second campaign.");
+    unrelated.runner.closed_observer()(1);
+    require(unrelated.runner.snapshot().session_closed, "Closing the bound session must retain final campaign evidence.");
+}
+
 }
 
 int main() {
@@ -494,6 +553,7 @@ int main() {
     test_unconfirmed_write();
     test_destroy_pending_runner();
     test_restart_from_send_callback();
+    test_binding_and_revocable_approval();
 #ifdef M1TMC_TEST_TUI
     test_tui_run_controls();
 #endif

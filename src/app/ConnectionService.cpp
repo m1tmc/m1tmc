@@ -474,8 +474,10 @@ void ConnectionService::start_experiments() {
         return;
     }
     ProxyServer* server = proxy.get();
-    const auto send_case = [server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
-        return server->script_send(session, packet, direction, source_sequence);
+    campaign_replay_source = true;
+    retained_campaign = {};
+    const auto send_case = [this, server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
+        return server->script_send(session, packet, direction, campaign_replay_source && source_sequence ? optional<uint64_t>(source_sequence) : std::nullopt);
     };
     campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
     const auto generation = startup_generation;
@@ -606,6 +608,13 @@ void ConnectionService::stop_proxy() {
         osyncstream(cout) << "Event output summary: " << observations->dropped_events() << " dropped, " << observations->sink_failures() << " sink failures.\n";
         summary +=
             " Output events dropped: " + to_string(observations->dropped_events()) + "; sink failures: " + to_string(observations->sink_failures()) + '.';
+    }
+    if (campaign) {
+        const auto current = campaign->snapshot();
+        if (current.run_id) {
+            campaign->closed_observer()(current.session);
+            retained_campaign = campaign->snapshot();
+        }
     }
     campaign.reset();
     proxy.reset();

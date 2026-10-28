@@ -144,7 +144,7 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         });
     }
 
-    expected<void, string> check_session(uint64_t number, const PacketContext& context) const {
+    expected<SessionSnapshot, string> check_session(uint64_t number, const PacketContext& context, bool bound = true) const {
         const auto current = sessions ? sessions(number) : nullopt;
         if (!current || current->number != number) {
             return unexpected("Campaign session is no longer active.");
@@ -152,7 +152,10 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         if (!current->ready || !current->encrypted || current->state != context.state || current->protocol != context.protocol_version) {
             return unexpected("Campaign requires the original active encrypted Play session and protocol.");
         }
-        return {};
+        if (bound && binding && (current->identity != binding->identity || current->protocol_generation != binding->protocol_generation)) {
+            return unexpected("Campaign connection identity or protocol generation changed. Prepare a new run explicitly.");
+        }
+        return *current;
     }
 
     void cancel_timer() {
@@ -269,6 +272,10 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         if (record.status != PacketCampaignStatus::Running || pending_write() || response_case) {
             return;
         }
+        if (permission && !permission->load()) {
+            stop();
+            return;
+        }
         while (next_case < record.cases.size() && record.cases[next_case].status == PacketCampaignCaseStatus::Skipped) {
             ++next_case;
         }
@@ -312,6 +319,24 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     void observe(uint64_t number, const PlayPacketEvent& event) {
         if (number != record.session) {
             return;
+        }
+        if (record.status == PacketCampaignStatus::Running || record.status == PacketCampaignStatus::Stopping || pending_write()) {
+            const auto active = check_session(number, record.context);
+            const bool wrong_event = binding && ((!binding->identity.empty() && event.session_id != binding->identity) ||
+                (event.protocol_generation && *event.protocol_generation != binding->protocol_generation));
+            if (!active || wrong_event) {
+                for (auto& item : record.cases) {
+                    if (item.status == PacketCampaignCaseStatus::Queued) {
+                        item.status = PacketCampaignCaseStatus::Unconfirmed;
+                        item.error = "Connection binding changed before write confirmation; the queued write remains unconfirmed.";
+                    }
+                }
+                finish(PacketCampaignStatus::Failed, "Campaign connection or protocol generation changed. Future cases cancelled; unrelated events are excluded.");
+                return;
+            }
+            if (permission && !permission->load()) {
+                stop();
+            }
         }
         if (record.run_id && record.capture_session_id.empty() && event.session_id.size() <= MAXIMUM_CAPTURE_SESSION_CHARACTERS) {
             record.capture_session_id = event.session_id;
@@ -397,6 +422,8 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     Send send;
     SessionReader sessions;
     PacketMutationBatch batch;
+    std::optional<SessionSnapshot> binding;
+    ExecutionPermission permission;
     PacketCampaignSnapshot record;
     size_t next_case = 0;
     uint64_t next_run = 1;
@@ -417,7 +444,7 @@ PacketCampaignRunner::~PacketCampaignRunner() {
     state->sessions = {};
 }
 
-expected<void, string> PacketCampaignRunner::start(uint64_t number, const PacketMutationBatch& batch, const PacketCampaignOptions& options) {
+expected<void, string> PacketCampaignRunner::start(uint64_t number, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission) {
     if (state->record.status == PacketCampaignStatus::Running || state->record.status == PacketCampaignStatus::Stopping || state->pending_write()) {
         return unexpected("A campaign or unconfirmed write is still active. Wait for its delivery or session closure.");
     }
@@ -435,12 +462,18 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
     if (options.last_case > batch.cases.size()) {
         return unexpected("The selected range exceeds the mutation batch.");
     }
-    const auto active = state->check_session(number, batch.source.context);
+    if (permission && !permission->load()) {
+        return unexpected("Campaign execution approval was revoked. Nothing queued.");
+    }
+    const auto active = state->check_session(number, batch.source.context, false);
     if (!active) {
-        return active;
+        return unexpected(active.error());
     }
     PacketCampaignSnapshot record;
     record.session = number;
+    if (active->identity.size() <= MAXIMUM_CAPTURE_SESSION_CHARACTERS) {
+        record.capture_session_id = active->identity;
+    }
     record.batch_id = batch.id;
     record.context = batch.source.context;
     record.source_sequence = batch.source.source_sequence;
@@ -467,6 +500,8 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
     record.run_id = state->next_run++;
     state->record = move(record);
     state->batch = batch;
+    state->binding = *active;
+    state->permission = std::move(permission);
     state->next_case = 0;
     state->schedule(0, State::Wait::Send);
     return {};
