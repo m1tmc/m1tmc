@@ -205,7 +205,6 @@ void ProxySession::handle_server_write(const error_code& error, size_t transferr
     }
 
     client_to_server_byte_count += transferred_byte_count;
-    read_from_client();
 }
 
 void ProxySession::handle_client_write(const error_code& error, size_t transferred_byte_count) {
@@ -215,25 +214,48 @@ void ProxySession::handle_client_write(const error_code& error, size_t transferr
     }
 
     server_to_client_byte_count += transferred_byte_count;
-    read_from_server();
 }
 
 void ProxySession::forward_to_client(vector<byte> data) {
-    queue_write(PacketDirection::ServerToClient, move(data), [this](const error_code& error, size_t count) { handle_client_write(error, count); });
+    const bool read_ahead = s2c_delay.milliseconds || !client_writes.empty();
+    if (queue_write(PacketDirection::ServerToClient, move(data), [this, read_ahead](const error_code& error, size_t count) {
+            handle_client_write(error, count);
+            if (!read_ahead && !error) {
+                read_from_server();
+            }
+        }) && read_ahead) {
+        read_from_server();
+    }
 }
 
 void ProxySession::forward_to_server(vector<byte> data) {
-    queue_write(PacketDirection::ClientToServer, move(data), [this](const error_code& error, size_t count) { handle_server_write(error, count); });
+    const bool read_ahead = c2s_delay.milliseconds || !server_writes.empty();
+    if (queue_write(PacketDirection::ClientToServer, move(data), [this, read_ahead](const error_code& error, size_t count) {
+            handle_server_write(error, count);
+            if (!read_ahead && !error) {
+                read_from_client();
+            }
+        }) && read_ahead) {
+        read_from_client();
+    }
 }
 
 bool ProxySession::queue_write(PacketDirection direction, vector<byte> data, PacketWriteCompletion completion) {
     if (connection_closed) {
         return false;
     }
+    refresh_network_delay();
     PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    const auto milliseconds = direction == PacketDirection::ClientToServer ? c2s_delay.milliseconds : s2c_delay.milliseconds;
     const auto write = make_shared<PendingPacketWrite>(PendingPacketWrite{move(data), move(completion)});
+    if (milliseconds) {
+        write->ready_at = steady_clock::now() + std::chrono::milliseconds(milliseconds);
+    }
     if (!queue.push(write)) {
-        osyncstream(cout) << "Output queue is full; closing session.\n";
+        if (c2s_delay.milliseconds || s2c_delay.milliseconds) {
+            delay_error = "Output exceeded 128 writes or 64 MiB per direction during simulated delay. Session closed; waiting traffic discarded.";
+        }
+        osyncstream(cout) << "Output queue exceeded 128 writes or 64 MiB per direction; closing session and discarding queued traffic.\n";
         close_connection();
         return false;
     }
@@ -246,6 +268,19 @@ void ProxySession::start_write(PacketDirection direction) {
         return;
     }
     PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
+    auto& delay_timer = direction == PacketDirection::ClientToServer ? server_delay_timer : client_delay_timer;
+    if (!queue.empty() && queue.ready_at() > steady_clock::now()) {
+        if (delay_timer.expiry() != queue.ready_at()) {
+            delay_timer.expires_at(queue.ready_at());
+            delay_timer.async_wait([session = shared_from_this(), direction](const error_code& error) {
+                if (!error) {
+                    session->refresh_network_delay();
+                    session->start_write(direction);
+                }
+            });
+        }
+        return;
+    }
     const shared_ptr<PendingPacketWrite> write = queue.begin_write();
     if (!write) {
         return;
@@ -287,6 +322,87 @@ void ProxySession::handle_write_completion(PacketDirection direction, const shar
     }
     start_write(direction);
     finish_disconnect();
+}
+
+std::expected<void, std::string> ProxySession::set_network_delay(
+    optional<std::uint64_t> c2s, optional<std::uint64_t> s2c, std::function<bool()> valid) {
+    if (!can_inject() || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
+        return std::unexpected("Network Delay requires an established compatible encrypted Play session.");
+    }
+    if ((!c2s && !s2c) || c2s.value_or(0) > 10000 || s2c.value_or(0) > 10000 || !valid || !valid()) {
+        return std::unexpected("Network Delay requires selected directions, 0..10000 ms and a live Workflow permission.");
+    }
+    if (c2s) {
+        const bool changed = c2s_delay.milliseconds != *c2s;
+        c2s_delay = {*c2s, *c2s ? valid : std::function<bool()>{}};
+        if (changed) {
+            server_writes.release_waiting();
+            cancel_timer(server_delay_timer);
+            start_write(PacketDirection::ClientToServer);
+        }
+    }
+    if (s2c) {
+        const bool changed = s2c_delay.milliseconds != *s2c;
+        s2c_delay = {*s2c, *s2c ? valid : std::function<bool()>{}};
+        if (changed) {
+            client_writes.release_waiting();
+            cancel_timer(client_delay_timer);
+            start_write(PacketDirection::ServerToClient);
+        }
+    }
+    monitor_network_delay();
+    return {};
+}
+
+void ProxySession::clear_network_delay() {
+    if (!c2s_delay.milliseconds && !s2c_delay.milliseconds) {
+        return;
+    }
+    c2s_delay = {};
+    s2c_delay = {};
+    server_writes.release_waiting();
+    client_writes.release_waiting();
+    cancel_timer(server_delay_timer);
+    cancel_timer(client_delay_timer);
+    start_write(PacketDirection::ClientToServer);
+    start_write(PacketDirection::ServerToClient);
+}
+
+void ProxySession::refresh_network_delay() {
+    if (!c2s_delay.milliseconds && !s2c_delay.milliseconds) {
+        return;
+    }
+    if (!can_inject() || !client_frame_inspection_enabled || !server_frame_inspection_enabled) {
+        clear_network_delay();
+        return;
+    }
+    if (c2s_delay.milliseconds && !c2s_delay.valid()) {
+        c2s_delay = {};
+        server_writes.release_waiting();
+        cancel_timer(server_delay_timer);
+        start_write(PacketDirection::ClientToServer);
+    }
+    if (s2c_delay.milliseconds && !s2c_delay.valid()) {
+        s2c_delay = {};
+        client_writes.release_waiting();
+        cancel_timer(client_delay_timer);
+        start_write(PacketDirection::ServerToClient);
+    }
+}
+
+void ProxySession::monitor_network_delay() {
+    if (delay_monitor_pending || connection_closed || (!c2s_delay.milliseconds && !s2c_delay.milliseconds)) {
+        return;
+    }
+    delay_monitor_pending = true;
+    delay_rule_timer.expires_after(std::chrono::milliseconds(25));
+    delay_rule_timer.async_wait([session = shared_from_this()](const error_code& error) {
+        session->delay_monitor_pending = false;
+        if (!error && !session->connection_closed) {
+            session->refresh_network_delay();
+            session->monitor_network_delay();
+        }
+    });
 }
 
 }

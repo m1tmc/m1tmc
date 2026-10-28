@@ -52,6 +52,7 @@ public:
     void set_packet_observer(PacketObserver observer);
     void set_session_closed_observer(SessionClosedObserver observer);
     std::vector<SessionSnapshot> session_snapshots() const;
+    const std::vector<std::string>& network_delay_errors() const { return *delay_errors; }
     std::uint64_t next_session_number() const { return next_session; }
     PacketHistorySnapshot history_snapshot(std::uint64_t number, const PacketHistoryFilter& filter) const;
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence) const;
@@ -77,6 +78,8 @@ public:
     std::expected<void, std::string> script_replace(std::uint64_t number, const PacketReplacementRequest& packet, PacketDirection direction,
         std::uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission = {});
     void cancel_script_replacement(std::uint64_t number);
+    std::expected<void, std::string> set_network_delay(const SessionSnapshot& binding, std::optional<std::uint64_t> c2s,
+        std::optional<std::uint64_t> s2c, std::function<bool()> valid);
     std::expected<std::uint64_t, std::string> arm_interception_rule(const SessionSnapshot& binding, const PacketReplacementRequest& packet,
         PacketDirection direction, std::uint64_t timeout_ms, std::string name, ExecutionPermission permission);
     void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
@@ -102,6 +105,7 @@ private:
     std::shared_ptr<PacketObserver> packet_observer = std::make_shared<PacketObserver>();
     std::shared_ptr<SessionClosedObserver> session_closed_observer = std::make_shared<SessionClosedObserver>();
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
+    std::shared_ptr<std::vector<std::string>> delay_errors = std::make_shared<std::vector<std::string>>();
     std::uint64_t next_session = 1;
     bool history_enabled = false;
     bool started = false;

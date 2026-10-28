@@ -374,7 +374,13 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
 
     const weak_ptr<SessionMap> registry = sessions;
     const weak_ptr<SessionClosedObserver> closed_observer = session_closed_observer;
-    session->set_closed_callback([registry, closed_observer, number] {
+    session->set_closed_callback([registry, closed_observer, number, source = weak_ptr<ProxySession>(session), failures = delay_errors] {
+        if (const auto closed = source.lock(); closed && !closed->network_delay_error().empty()) {
+            if (failures->size() == 16) {
+                failures->erase(failures->begin());
+            }
+            failures->push_back("Network Delay failure · connection " + std::to_string(number) + ": " + closed->network_delay_error());
+        }
         if (const auto active_sessions = registry.lock()) {
             active_sessions->erase(number);
         }
@@ -393,6 +399,14 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     osyncstream(cout) << "Session " << number << " opened.\n";
     session->connect_to_server();
     accept_client();
+}
+
+std::expected<void, string> ProxyServer::set_network_delay(const SessionSnapshot& binding, optional<uint64_t> c2s, optional<uint64_t> s2c, std::function<bool()> valid) {
+    const auto session = active_session(binding);
+    if (!session) {
+        return unexpected("Network Delay session or protocol generation changed.");
+    }
+    return session->set_network_delay(c2s, s2c, move(valid));
 }
 
 }

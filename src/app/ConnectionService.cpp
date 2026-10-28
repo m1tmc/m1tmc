@@ -468,7 +468,10 @@ void ConnectionService::start_experiments() {
         };
         experiment = make_unique<ExperimentRunner>(
             context, send_packet, [this](const string& line) { record_script_trace(line); }, replace_packet, cancel_replacement, read_session, read_entity,
-            [this](uint64_t session) { return world_snapshot(session); });
+            [this](uint64_t session) { return world_snapshot(session); },
+            [this](const SessionSnapshot& binding, optional<uint64_t> c2s, optional<uint64_t> s2c, std::function<bool()> valid) -> expected<void, string> {
+                return proxy ? proxy->set_network_delay(binding, c2s, s2c, move(valid)) : unexpected("Proxy stopped.");
+            });
     }
     if (!proxy) {
         return;
@@ -555,6 +558,11 @@ vector<string> ConnectionService::status_lines() const {
     }
     lines.push_back("Output events dropped: " + to_string(observations ? observations->dropped_events() : 0) +
         " | sink failures: " + to_string(observations ? observations->sink_failures() : 0));
+    if (proxy) {
+        for (const auto& failure : proxy->network_delay_errors()) {
+            lines.push_back(failure);
+        }
+    }
     lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
     if (campaign) {
         const auto current = campaign->snapshot();
@@ -728,6 +736,10 @@ void ConnectionService::cancel_startup() {
         }
         startup_deadline.reset();
     }
+}
+
+expected<void, string> ConnectionService::set_network_delay(const SessionSnapshot& binding, optional<uint64_t> c2s, optional<uint64_t> s2c, std::function<bool()> valid) {
+    return proxy ? proxy->set_network_delay(binding, c2s, s2c, move(valid)) : unexpected("Proxy stopped.");
 }
 
 }

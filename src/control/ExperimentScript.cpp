@@ -369,7 +369,7 @@ public:
         if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
                 return step.action != ExperimentAction::Store && step.action != ExperimentAction::If && step.action != ExperimentAction::Else &&
                     step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::While &&
-                    step.action != ExperimentAction::EndWhile && step.action != ExperimentAction::Wait;
+                    step.action != ExperimentAction::EndWhile && step.action != ExperimentAction::Wait && step.action != ExperimentAction::NetworkDelay;
             })) {
             return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
@@ -547,6 +547,28 @@ private:
         }
         if (action == "await") {
             return await_packet(step, argument);
+        }
+        if (action == "network-delay") {
+            const auto configuration = nlohmann::json::parse(argument, nullptr, false);
+            if (!configuration.is_object() || configuration.empty() || configuration.size() > 2) {
+                return unexpected("Network Delay requires c2s and/or s2c numeric inputs.");
+            }
+            for (const auto& [direction, expression] : configuration.items()) {
+                const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
+                if ((direction != "c2s" && direction != "s2c") || !checked || !checked->is_number()) {
+                    return unexpected("Network Delay requires c2s and/or s2c numeric inputs.");
+                }
+                if (expression.is_number()) {
+                    const double value = expression.get<double>();
+                    if (!std::isfinite(value) || value < 0 || value > 10000 || std::floor(value) != value) {
+                        return unexpected("Network Delay requires whole milliseconds in 0..10000.");
+                    }
+                }
+            }
+            step.action = ExperimentAction::NetworkDelay;
+            step.input = configuration;
+            has_packet_inputs = true;
+            return {};
         }
         if (action == "wait") {
             return wait(step, argument);

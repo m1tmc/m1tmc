@@ -102,9 +102,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     };
 
     State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity,
-        World world)
+        World world, NetworkDelay network_delay)
         : timer(context), send(move(send)), output(move(output)), replace(move(replace)), cancel(move(cancel)), read_session(move(session)),
-          read_entity(move(entity)), read_world(move(world)) {}
+          read_entity(move(entity)), read_world(move(world)), network_delay(move(network_delay)) {}
 
     bool active() const { return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement; }
 
@@ -1008,6 +1008,44 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
+    void configure_network_delay(const ExperimentStep& step) {
+        if (!network_delay || !binding || recorded || !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play) {
+            fail(step, "Network Delay requires a live compatible encrypted Play session.");
+            return;
+        }
+        std::optional<uint64_t> c2s;
+        std::optional<uint64_t> s2c;
+        for (const auto& [direction, expression] : step.input->items()) {
+            const auto value = evaluate_input(expression);
+            if (!value || !value->is_number()) {
+                fail(step, value ? "Network Delay input must be numeric." : value.error());
+                return;
+            }
+            const double milliseconds = value->get<double>();
+            if (!std::isfinite(milliseconds) || milliseconds < 0 || milliseconds > 10000 || std::floor(milliseconds) != milliseconds) {
+                fail(step, "Network Delay requires whole milliseconds in 0..10000.");
+                return;
+            }
+            if (direction == "c2s") {
+                c2s = static_cast<uint64_t>(milliseconds);
+            } else {
+                s2c = static_cast<uint64_t>(milliseconds);
+            }
+        }
+        if (!permission) {
+            permission = std::make_shared<std::atomic<bool>>(true);
+        }
+        const auto result = network_delay(*binding, c2s, s2c, [permission = permission, retained = event_state] {
+            return permission->load() && (!retained || retained->available());
+        });
+        if (!result) {
+            fail(step, result.error());
+            return;
+        }
+        emit("Script line " + to_string(step.line) + ": persistent Network Delay configured. Changes release waiting writes FIFO; equal values retain deadlines. Large delays may cause real keep-alive timeouts.");
+        schedule(0);
+    }
+
     void execute_next_step() {
         source_step = next_step + 1;
         step_states[next_step] = ExperimentStepState::Entered;
@@ -1018,6 +1056,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
         switch (step.action) {
+            case ExperimentAction::NetworkDelay:
+                configure_network_delay(step);
+                return;
             case ExperimentAction::While:
                 begin_while(step);
                 return;
@@ -1249,6 +1290,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Session read_session;
     Entity read_entity;
     World read_world;
+    NetworkDelay network_delay;
     ExecutionPermission permission;
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
@@ -1297,9 +1339,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #endif
 };
 
-ExperimentRunner::ExperimentRunner(
-    io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world)
-    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session), move(entity), move(world))) {
+ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel,
+    Session session, Entity entity, World world, NetworkDelay network_delay)
+    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session), move(entity), move(world), move(network_delay))) {
 }
 
 ExperimentRunner::~ExperimentRunner() {
@@ -1311,6 +1353,7 @@ ExperimentRunner::~ExperimentRunner() {
     state->read_session = {};
     state->read_entity = {};
     state->read_world = {};
+    state->network_delay = {};
 }
 
 std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer() {
@@ -1548,6 +1591,9 @@ string ExperimentRunner::run(
 #else
         return "This build has no JavaScript runtime; nothing executed.";
 #endif
+    }
+    if (state->session != session && state->permission) {
+        state->permission->store(false);
     }
     state->permission = move(permission);
     state->binding = binding;

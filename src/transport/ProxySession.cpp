@@ -42,7 +42,8 @@ using std::chrono::steady_clock;
 ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events,
     shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
     : client_socket(move(client)), server_socket(context), interception_timer(context), protocol_timer(context), inactivity_timer(context),
-      client_write_timer(context), server_write_timer(context), timeouts(timeouts), upstream_target(move(target)), proxy_mode(mode),
+      client_write_timer(context), server_write_timer(context), client_delay_timer(context), server_delay_timer(context), delay_rule_timer(context),
+      timeouts(timeouts), upstream_target(move(target)), proxy_mode(mode),
       play_event_dispatcher(move(events)), agent_key_store(move(keys)) {
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
@@ -150,6 +151,7 @@ void ProxySession::update_protocol_timeout() {
 
 void ProxySession::set_protocol_state(ProtocolState state) {
     if (protocol_state != state) {
+        clear_network_delay();
         ++protocol_generation;
     }
     protocol_state = state;
@@ -180,6 +182,10 @@ void ProxySession::begin_disconnect() {
     if (connection_closed || connection_closing) {
         return;
     }
+    if (c2s_delay.milliseconds || s2c_delay.milliseconds) {
+        close_connection();
+        return;
+    }
     connection_closing = true;
     arm_protocol_timeout(timeouts.write, "draining queued writes");
     cancel_timer(inactivity_timer);
@@ -202,6 +208,8 @@ void ProxySession::close_connection() {
     }
 
     connection_closed = true;
+    clear_network_delay();
+    cancel_timer(delay_rule_timer);
     connection_closing = true;
     publish_session_state(true);
     cancel_protocol_timeout();
@@ -271,6 +279,10 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.identity = play_event_source.identity();
     result.client_address = client_address;
     result.observation_sequence = last_observation_sequence;
+    result.c2s_delay_ms = c2s_delay.milliseconds;
+    result.s2c_delay_ms = s2c_delay.milliseconds;
+    result.delayed_write_bytes = client_writes.bytes() + server_writes.bytes();
+    result.delayed_writes = client_writes.size() + server_writes.size();
     result.world_sequence = entity_tracker ? entity_tracker->world_boundary_sequence() : 0;
     return result;
 }

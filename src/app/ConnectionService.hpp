@@ -22,6 +22,8 @@ public:
     boost::asio::io_context& io_context() { return context; }
     std::expected<void, std::string> begin_start(const ProxySettings& settings, PlayLogMode log = PlayLogMode::All);
     void stop_proxy();
+    std::expected<void, std::string> set_network_delay(const SessionSnapshot& binding, std::optional<std::uint64_t> c2s,
+        std::optional<std::uint64_t> s2c, std::function<bool()> valid);
     void set_packet_observer(ProxyServer::PacketObserver observer);
     using BlockObserver = std::function<void(std::uint64_t, const WorldBlockObservation&)>;
     void set_block_observer(BlockObserver observer);

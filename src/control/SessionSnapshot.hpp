@@ -2,6 +2,7 @@
 
 #include "protocol/PacketContext.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -23,6 +24,10 @@ struct SessionSnapshot {
     std::string client_address = {};
     std::uint64_t observation_sequence = 0;
     std::uint64_t world_sequence = 0;
+    std::uint64_t c2s_delay_ms = 0;
+    std::uint64_t s2c_delay_ms = 0;
+    std::size_t delayed_write_bytes = 0;
+    std::size_t delayed_writes = 0;
     std::string connection_label() const {
         const char* phase = "Unknown";
         switch (state) {

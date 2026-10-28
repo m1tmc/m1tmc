@@ -50,7 +50,8 @@ enum class ExperimentAction {
     ForEach,
     EndForEach,
     While,
-    EndWhile
+    EndWhile,
+    NetworkDelay
 };
 
 struct ExperimentJavaScript {

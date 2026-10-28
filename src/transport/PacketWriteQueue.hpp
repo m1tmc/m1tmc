@@ -2,6 +2,7 @@
 
 #include <boost/system/error_code.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -16,6 +17,7 @@ using PacketWriteCompletion = std::function<void(const boost::system::error_code
 struct PendingPacketWrite {
     std::vector<std::byte> data;
     PacketWriteCompletion completion;
+    std::chrono::steady_clock::time_point ready_at{};
 };
 
 class PacketWriteQueue {
@@ -35,8 +37,18 @@ public:
         return true;
     }
 
+    std::size_t bytes() const { return queued_bytes; }
+    std::size_t size() const { return entries.size(); }
+    std::chrono::steady_clock::time_point ready_at() const { return entries.empty() ? std::chrono::steady_clock::time_point{} : entries.front()->ready_at; }
+
+    void release_waiting() {
+        for (const auto& write : entries) {
+            write->ready_at = {};
+        }
+    }
+
     std::shared_ptr<PendingPacketWrite> begin_write() {
-        if (write_in_progress || entries.empty()) {
+        if (write_in_progress || entries.empty() || entries.front()->ready_at > std::chrono::steady_clock::now()) {
             return {};
         }
         write_in_progress = true;

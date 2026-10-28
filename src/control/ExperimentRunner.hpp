@@ -122,6 +122,8 @@ struct ExperimentSnapshot {
 
 class ExperimentRunner {
 public:
+    using NetworkDelay = std::function<std::expected<void, std::string>(const SessionSnapshot&, std::optional<std::uint64_t>,
+        std::optional<std::uint64_t>, std::function<bool()>)>;
     using Send = std::function<std::expected<std::uint64_t, std::string>(std::uint64_t, const MinecraftPacket&, PacketDirection)>;
     using Replace = std::function<std::expected<void, std::string>(
         std::uint64_t, const PacketReplacementRequest&, PacketDirection, std::uint64_t, ReplacementCompletion, ExecutionPermission)>;
@@ -130,7 +132,7 @@ public:
     using Entity = std::function<std::optional<EntityRecord>(std::uint64_t, std::int32_t)>;
     using World = std::function<std::shared_ptr<const WorldSnapshot>(std::uint64_t)>;
     ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {},
-        Session session = {}, Entity entity = {}, World world = {});
+        Session session = {}, Entity entity = {}, World world = {}, NetworkDelay network_delay = {});
     ~ExperimentRunner();
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;

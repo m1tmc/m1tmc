@@ -50,10 +50,12 @@ public:
 
     ProxySession(boost::asio::ip::tcp::socket client, boost::asio::io_context& context, UpstreamTarget target, ProxyMode mode,
         std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts = {});
+    std::expected<void, std::string> set_network_delay(std::optional<std::uint64_t> c2s, std::optional<std::uint64_t> s2c, std::function<bool()> valid);
     void connect_to_server();
     void stop();
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t sequence) const;
     bool is_closed() const;
+    const std::string& network_delay_error() const { return delay_error; }
     bool can_inject() const;
     SessionSnapshot snapshot(std::uint64_t number) const;
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
@@ -112,6 +114,9 @@ private:
     void forward_to_server(std::vector<std::byte> data);
     bool queue_write(PacketDirection direction, std::vector<std::byte> data, PacketWriteCompletion completion);
     void start_write(PacketDirection direction);
+    void refresh_network_delay();
+    void clear_network_delay();
+    void monitor_network_delay();
     void handle_write_completion(
         PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write, const boost::system::error_code& error, std::size_t count);
     void handle_server_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
@@ -187,6 +192,17 @@ private:
     boost::asio::steady_timer inactivity_timer;
     boost::asio::steady_timer client_write_timer;
     boost::asio::steady_timer server_write_timer;
+    boost::asio::steady_timer client_delay_timer;
+    boost::asio::steady_timer server_delay_timer;
+    boost::asio::steady_timer delay_rule_timer;
+    struct DelayRule {
+        std::uint64_t milliseconds = 0;
+        std::function<bool()> valid;
+    };
+    DelayRule c2s_delay;
+    DelayRule s2c_delay;
+    bool delay_monitor_pending = false;
+    std::string delay_error;
     ProxyTimeouts timeouts;
     std::uint64_t protocol_timeout_generation = 0;
     std::chrono::steady_clock::time_point last_activity;
