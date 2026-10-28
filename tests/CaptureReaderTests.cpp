@@ -263,6 +263,12 @@ void test_byte_search_and_statistics() {
     }
 
     require(!m1tmc::parse_capture_byte_pattern(string(514, '0')), "Patterns must be bounded to 256 bytes.");
+    const auto compiled = m1tmc::make_capture_byte_pattern(suffix->bytes);
+    require(compiled && m1tmc::search_capture_bytes(*repeated, *compiled, m1tmc::CapturePayloadSelection::Result).match->offset == 1,
+        "Byte-input search patterns must reuse the same overlapping-prefix matcher as hexadecimal patterns.");
+    require(m1tmc::make_capture_byte_pattern(vector<byte>(4096, byte{0})).has_value() &&
+        !m1tmc::make_capture_byte_pattern(vector<byte>(4097, byte{0})) && !m1tmc::make_capture_byte_pattern({}),
+        "Programmatic byte patterns must remain explicitly bounded without weakening the CLI hexadecimal limit.");
 
     const auto delivery = source.make_delivery_event(event.sequence, C2S, 52, true, "");
     const auto receipt = parse_capture_record(serialize_play_packet_event_json(delivery));
@@ -290,6 +296,10 @@ void test_byte_search_and_statistics() {
     require(analysis.totals().received == 2 && analysis.totals().bytes == 4 && analysis.totals().metadata == 1 && analysis.totals().modified == 2,
         "Statistics must count original packets once, excluding result bytes and receipts.");
 
+    const auto groups = analysis.packet_groups(0, 1);
+    require(analysis.group_count() == 1 && groups.size() == 1 && groups.front().identifier == 52 && groups.front().totals.modified == 2 &&
+        analysis.packet_groups(1, 1).empty() && analysis.packet_groups(0, 0).empty(),
+        "Typed statistics pages must preserve existing grouping, outcomes and exact page boundaries.");
     const auto capture = legacy_modified_capture(event) + "\n" + legacy_modified_capture(event, CapturePayloadMode::Metadata) + "\n" +
         serialize_play_packet_event_json(delivery);
     const vector<string_view> args{"capture", "--stats", "--hex", "00 08", "--payload", "result"};

@@ -104,6 +104,15 @@ expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text
         return unexpected("Hex search requires 1..256 complete bytes");
     }
 
+    return make_capture_byte_pattern(pattern.bytes);
+}
+
+expected<CaptureBytePattern, string> make_capture_byte_pattern(std::span<const byte> bytes) {
+    if (bytes.empty() || bytes.size() > 4096) {
+        return unexpected("Byte search requires 1..4096 bytes");
+    }
+    CaptureBytePattern pattern;
+    pattern.bytes.assign(bytes.begin(), bytes.end());
     pattern.fallback.resize(pattern.bytes.size());
     size_t prefix_length = 0;
     for (size_t index = 1; index < pattern.bytes.size(); ++index) {
@@ -265,6 +274,27 @@ vector<string> CaptureAnalysis::lines(uint64_t offset, uint64_t limit) const {
         "Write receipts: written=" + to_string(written) + " failed=" + to_string(failed) + " (socket outcomes, not Minecraft acceptance).",
         "Result/replacement bytes and lifecycle events are not counted again as packets or payload bytes.",
         "Groups sorted by observed packet count; captured bytes exclude framing/compression/encryption."};
+    const auto page = packet_groups(offset, limit);
+    for (const auto& entry : page) {
+        const auto& counts = entry.totals;
+        std::ostringstream line;
+        line << "v" << entry.protocol << ' ' << (entry.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << " 0x" << std::hex << entry.identifier << std::dec << ' '
+             << packet_name({entry.identifier, {}}, {entry.protocol, ProtocolState::Play, entry.direction});
+        line << " recv=" << counts.received << " injected=" << counts.injected << " bytes=" << counts.bytes << " metadata=" << counts.metadata
+             << " modify=" << counts.modified << " drop=" << counts.dropped << " errors=" << counts.errors;
+        output.push_back(line.str());
+    }
+    output.push_back("Groups shown: " + to_string(page.size()) + "/" + to_string(groups.size()) + " (offset " + to_string(offset) + ").");
+    if (group_limit) {
+        output.push_back("INCOMPLETE GROUP TABLE: 4096 group limit reached; overall totals still include all matching records.");
+    }
+    if (overflow) {
+        output.push_back("INCOMPLETE TOTALS: counter overflow; affected counters were saturated.");
+    }
+    return output;
+}
+
+vector<CapturePacketGroup> CaptureAnalysis::packet_groups(uint64_t offset, uint64_t limit) const {
     vector<std::pair<Key, CapturePacketTotals>> ordered(groups.begin(), groups.end());
     std::sort(ordered.begin(), ordered.end(), [](const auto& left, const auto& right) {
         const uint64_t left_count = left.second.received + left.second.injected;
@@ -279,29 +309,16 @@ vector<string> CaptureAnalysis::lines(uint64_t offset, uint64_t limit) const {
         }
         return left.first < right.first;
     });
-    uint64_t shown = 0;
-    for (size_t index = 0; index < ordered.size(); ++index) {
-        if (index < offset || shown == limit) {
+    vector<CapturePacketGroup> result;
+    for (size_t index = 0; index < ordered.size() && result.size() < limit; ++index) {
+        if (index < offset) {
             continue;
         }
-        const auto& [key, counts] = ordered[index];
+        const auto& [key, totals] = ordered[index];
         const auto& [protocol, direction, identifier] = key;
-        std::ostringstream line;
-        line << "v" << protocol << ' ' << (direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << " 0x" << std::hex << identifier << std::dec << ' '
-             << packet_name({identifier, {}}, {protocol, ProtocolState::Play, direction});
-        line << " recv=" << counts.received << " injected=" << counts.injected << " bytes=" << counts.bytes << " metadata=" << counts.metadata
-             << " modify=" << counts.modified << " drop=" << counts.dropped << " errors=" << counts.errors;
-        output.push_back(line.str());
-        ++shown;
+        result.push_back({protocol, direction, identifier, totals});
     }
-    output.push_back("Groups shown: " + to_string(shown) + "/" + to_string(groups.size()) + " (offset " + to_string(offset) + ").");
-    if (group_limit) {
-        output.push_back("INCOMPLETE GROUP TABLE: 4096 group limit reached; overall totals still include all matching records.");
-    }
-    if (overflow) {
-        output.push_back("INCOMPLETE TOTALS: counter overflow; affected counters were saturated.");
-    }
-    return output;
+    return result;
 }
 
 }
