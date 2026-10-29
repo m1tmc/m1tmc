@@ -42,11 +42,9 @@ using std::ofstream;
 using std::pair;
 using std::size_t;
 using std::string;
-using std::to_string;
 using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::filesystem::path;
 using std::filesystem::perms;
 using std::this_thread::sleep_for;
@@ -55,9 +53,7 @@ using Message = array<byte, AGENT_REGISTRATION_BYTE_COUNT>;
 
 class SocketDirectory {
 public:
-    SocketDirectory() : directory(std::filesystem::temp_directory_path() / ("m1tmc-agent-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
-        require(std::filesystem::create_directory(directory), "Test socket directory must be unique.");
-    }
+    SocketDirectory() : directory(m1tmc::test::temporary_directory("m1r-")) {}
 
     ~SocketDirectory() {
         std::error_code ignored;

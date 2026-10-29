@@ -11,9 +11,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
+#include <iostream>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,19 +39,14 @@ using std::make_unique;
 using std::move;
 using std::size_t;
 using std::string;
-using std::to_string;
 using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
-using std::chrono::steady_clock;
 using std::filesystem::path;
 
 class SocketDirectory {
 public:
-    SocketDirectory()
-        : directory(std::filesystem::temp_directory_path() / ("m1tmc-session-test-" + to_string(steady_clock::now().time_since_epoch().count()))) {
-        require(std::filesystem::create_directory(directory), "Test socket directory must be unique.");
-    }
+    SocketDirectory() : directory(m1tmc::test::temporary_directory("m1s-")) {}
 
     ~SocketDirectory() {
         std::error_code ignored;
@@ -274,8 +270,17 @@ void test_stop_with_pending_acknowledgement_and_restart() {
 }
 
 int main() {
-    test_overlapping_registrations();
-    test_abandoned_registration_and_capacity_recovery();
-    test_retry_acknowledgements_and_clear();
-    test_stop_with_pending_acknowledgement_and_restart();
+    try {
+        std::cerr << "Testing overlapping registrations\n";
+        test_overlapping_registrations();
+        std::cerr << "Testing abandoned registration and capacity recovery\n";
+        test_abandoned_registration_and_capacity_recovery();
+        std::cerr << "Testing retry acknowledgements and clear\n";
+        test_retry_acknowledgements_and_clear();
+        std::cerr << "Testing stop with pending acknowledgement and restart\n";
+        test_stop_with_pending_acknowledgement_and_restart();
+    } catch (const std::exception& error) {
+        std::cerr << "Agent session tests failed: " << error.what() << '\n';
+        return 1;
+    }
 }
