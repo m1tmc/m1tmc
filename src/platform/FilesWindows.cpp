@@ -68,6 +68,28 @@ public:
         return reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid;
     }
 
+    void verify_owner_only(HANDLE object, const char* object_name) const {
+        PSID object_owner = nullptr;
+        PACL acl = nullptr;
+        LocalMemory descriptor;
+        const DWORD result = GetSecurityInfo(object, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &object_owner, nullptr, &acl, nullptr, reinterpret_cast<PSECURITY_DESCRIPTOR*>(&descriptor.value));
+        if (result != ERROR_SUCCESS) {
+            throw std::system_error(result, std::system_category(), string("Could not read the ") + object_name + " ACL");
+        }
+        if (!object_owner || !EqualSid(object_owner, owner()) || !acl || !acl->AceCount) {
+            throw std::runtime_error(string(object_name) + " must be owned and accessible only by the current Windows user");
+        }
+        for (DWORD index = 0; index < acl->AceCount; ++index) {
+            void* entry = nullptr;
+            check_windows(GetAce(acl, index, &entry), "Could not inspect the agent IPC ACL");
+            const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(entry);
+            if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || !EqualSid(const_cast<DWORD*>(&ace->SidStart), owner())) {
+                throw std::runtime_error(string(object_name) + " grants access to another Windows identity; choose a new private directory");
+            }
+        }
+    }
+
     SECURITY_ATTRIBUTES attributes{};
 
 private:
@@ -177,25 +199,7 @@ void create_private_directory(const path& directory) {
     if (!(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
         throw std::runtime_error("Agent socket directory must be a real directory, not a reparse point");
     }
-    PSID owner = nullptr;
-    PACL acl = nullptr;
-    LocalMemory descriptor;
-    const DWORD result = GetSecurityInfo(folder.value, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        &owner, nullptr, &acl, nullptr, reinterpret_cast<PSECURITY_DESCRIPTOR*>(&descriptor.value));
-    if (result != ERROR_SUCCESS) {
-        throw std::system_error(result, std::system_category(), "Could not read the agent socket directory ACL");
-    }
-    if (!owner || !EqualSid(owner, security.owner()) || !acl || !acl->AceCount) {
-        throw std::runtime_error("Agent socket directory must be owned and accessible only by the current Windows user");
-    }
-    for (DWORD index = 0; index < acl->AceCount; ++index) {
-        void* entry = nullptr;
-        check_windows(GetAce(acl, index, &entry), "Could not inspect the agent socket directory ACL");
-        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(entry);
-        if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || !EqualSid(const_cast<DWORD*>(&ace->SidStart), security.owner())) {
-            throw std::runtime_error("Agent socket directory grants access to another Windows identity; choose a new private directory");
-        }
-    }
+    security.verify_owner_only(folder.value, "Agent socket directory");
 }
 
 struct AgentSocketFile::State {
@@ -217,7 +221,7 @@ void AgentSocketFile::prepare() {
 
 void AgentSocketFile::claim() {
     Handle socket;
-    socket.value = CreateFileW(state->file.c_str(), DELETE | FILE_READ_ATTRIBUTES | WRITE_DAC | WRITE_OWNER, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    socket.value = CreateFileW(state->file.c_str(), DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     check_windows(socket.value != INVALID_HANDLE_VALUE, "Could not claim the bound agent socket");
     FILE_ATTRIBUTE_TAG_INFO tag{};
@@ -227,15 +231,7 @@ void AgentSocketFile::claim() {
     }
     state->handle = std::exchange(socket.value, INVALID_HANDLE_VALUE);
     PrivateSecurity security;
-    BOOL present = FALSE;
-    BOOL defaulted = FALSE;
-    PACL acl = nullptr;
-    check_windows(GetSecurityDescriptorDacl(security.attributes.lpSecurityDescriptor, &present, &acl, &defaulted), "Could not prepare the agent socket ACL");
-    const DWORD result = SetSecurityInfo(state->handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        security.owner(), nullptr, acl, nullptr);
-    if (result != ERROR_SUCCESS) {
-        throw std::system_error(result, std::system_category(), "Could not restrict the agent socket ACL");
-    }
+    security.verify_owner_only(state->handle, "Agent socket endpoint");
 }
 
 void AgentSocketFile::remove() {

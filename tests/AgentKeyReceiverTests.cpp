@@ -13,12 +13,19 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#endif
 
 namespace {
 
@@ -50,6 +57,73 @@ using std::filesystem::perms;
 using std::this_thread::sleep_for;
 
 using Message = array<byte, AGENT_REGISTRATION_BYTE_COUNT>;
+
+#ifdef _WIN32
+struct WindowsHandle {
+    HANDLE value = nullptr;
+
+    ~WindowsHandle() {
+        if (value && value != INVALID_HANDLE_VALUE) {
+            CloseHandle(value);
+        }
+    }
+};
+
+bool is_agent_socket(const path& file) {
+    WindowsHandle handle;
+    handle.value = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    return handle.value != INVALID_HANDLE_VALUE && GetFileInformationByHandleEx(handle.value, FileAttributeTagInfo, &tag, sizeof(tag)) &&
+        tag.ReparseTag == IO_REPARSE_TAG_AF_UNIX;
+}
+
+void verify_private_socket(const path& file) {
+    WindowsHandle handle;
+    handle.value = CreateFileW(file.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    require(handle.value != INVALID_HANDLE_VALUE, "The socket reparse point must allow security inspection without ACL write access.");
+    PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
+    const auto result = GetSecurityInfo(handle.value, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, nullptr, nullptr, &raw_descriptor);
+    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(raw_descriptor, LocalFree);
+    require(result == ERROR_SUCCESS, "The bound socket's actual security descriptor must be readable.");
+
+    WindowsHandle process_token;
+    WindowsHandle client_token;
+    WindowsHandle restricted_token;
+    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token.value), "The current user token must be available.");
+    require(DuplicateTokenEx(process_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, nullptr,
+                SecurityImpersonation, TokenImpersonation, &client_token.value),
+        "The access check must use an impersonation token that can be restricted.");
+    SID world{SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, {SECURITY_WORLD_RID}};
+    SID_AND_ATTRIBUTES restriction{&world, 0};
+    require(CreateRestrictedToken(client_token.value, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr, 1, &restriction, &restricted_token.value),
+        "The security fixture must create a token restricted to public access.");
+    const auto can_write = [&](HANDLE token) {
+        GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+        PRIVILEGE_SET privileges{};
+        DWORD privilege_size = sizeof(privileges);
+        DWORD granted = 0;
+        BOOL allowed = FALSE;
+        require(AccessCheck(descriptor.get(), token, FILE_WRITE_DATA, &mapping, &privileges, &privilege_size, &granted, &allowed),
+            "The effective socket permissions must support an access check.");
+        return allowed != FALSE;
+    };
+    require(can_write(client_token.value) && !can_write(restricted_token.value),
+        "The actual socket ACL must grant user write access and deny a token restricted to public access.");
+    require(is_agent_socket(file), "The secured endpoint must remain an AF_UNIX reparse point.");
+}
+#else
+bool is_agent_socket(const path& file) {
+    return std::filesystem::is_socket(file);
+}
+
+void verify_private_socket(const path& file) {
+    require((std::filesystem::status(file).permissions() & perms::all) == (perms::owner_read | perms::owner_write),
+        "Agent socket must be owner-only.");
+}
+#endif
 
 class SocketDirectory {
 public:
@@ -98,8 +172,7 @@ void test_fragmented_message_and_repeated_start() {
         return true;
     });
 
-    require((std::filesystem::status(directory.socket_path()).permissions() & perms::all) == (perms::owner_read | perms::owner_write),
-        "Agent socket must be owner-only.");
+    verify_private_socket(directory.socket_path());
 
     receiver.start();
     receiver.start();
@@ -366,7 +439,7 @@ void test_shutdown_preserves_replaced_path() {
         replacement.start();
         old_receiver.stop();
 
-        require(std::filesystem::is_socket(directory.socket_path()), "Stopping an old receiver must preserve a socket bound by its replacement.");
+        require(is_agent_socket(directory.socket_path()), "Stopping an old receiver must preserve a socket bound by its replacement.");
 
         send_message(context, directory.socket_path(), message_for(2));
         pump(context);
@@ -436,21 +509,65 @@ void test_invalid_configuration_and_existing_path() {
         rejected = true;
     }
 
-    require(rejected && std::filesystem::is_socket(directory.socket_path()), "A failed second receiver must not remove the first receiver's socket.");
+    require(rejected && is_agent_socket(directory.socket_path()), "A failed second receiver must not remove the first receiver's socket.");
 }
+
+#ifdef _WIN32
+void test_insecure_inherited_socket_acl() {
+    SocketDirectory directory;
+    m1tmc::AgentSocketFile socket_file(directory.socket_path());
+    socket_file.prepare();
+    PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1, &raw_descriptor, nullptr),
+        "The fixture must create a shared inheritable ACL.");
+    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(raw_descriptor, LocalFree);
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL acl = nullptr;
+    require(GetSecurityDescriptorDacl(descriptor.get(), &present, &acl, &defaulted) && present && acl,
+        "The fixture must expose its shared ACL.");
+    const auto directory_path = directory.socket_path().parent_path();
+    const DWORD result = SetNamedSecurityInfoW(const_cast<wchar_t*>(directory_path.c_str()), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
+    require(result == ERROR_SUCCESS, "The fixture must change directory permissions between preparation and binding.");
+
+    io_context context;
+    stream_protocol::acceptor acceptor(context);
+    acceptor.open();
+    acceptor.bind(stream_protocol::endpoint(directory.socket_path().string()));
+    bool rejected = false;
+    try {
+        socket_file.claim();
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    require(rejected, "Claim must reject an insecure inherited endpoint ACL even after successful directory preparation.");
+    acceptor.close();
+    socket_file.remove();
+    require(!std::filesystem::exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
+}
+#endif
 
 }
 
 int main() {
-    test_fragmented_message_and_repeated_start();
-    test_invalid_and_truncated_messages();
-    test_idle_and_partial_connections_expire();
-    test_connection_limit_waits_for_a_slot();
-    test_destroy_with_pending_operations_and_rebind();
-    test_stop_with_ready_message();
-    test_message_dispatched_after_deadline();
-    test_handler_finishes_after_deadline();
-    test_shutdown_preserves_replaced_path();
-    test_rejected_registration_acknowledgement();
-    test_invalid_configuration_and_existing_path();
+    try {
+        test_fragmented_message_and_repeated_start();
+        test_invalid_and_truncated_messages();
+        test_idle_and_partial_connections_expire();
+        test_connection_limit_waits_for_a_slot();
+        test_destroy_with_pending_operations_and_rebind();
+        test_stop_with_ready_message();
+        test_message_dispatched_after_deadline();
+        test_handler_finishes_after_deadline();
+        test_shutdown_preserves_replaced_path();
+        test_rejected_registration_acknowledgement();
+        test_invalid_configuration_and_existing_path();
+#ifdef _WIN32
+        test_insecure_inherited_socket_acl();
+#endif
+    } catch (const std::exception& error) {
+        std::cerr << "Agent receiver tests failed: " << error.what() << '\n';
+        return 1;
+    }
 }

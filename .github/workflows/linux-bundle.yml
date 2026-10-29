@@ -165,14 +165,14 @@ jobs:
             'm1tmc', 'm1tmc_connection_tests', 'm1tmc_tui_navigation_tests', 'm1tmc_tui_presentation_tests',
             'm1tmc_tui_tests', 'm1tmc_tui_text_input_tests', 'm1tmc_terminal_io_tests', 'm1tmc_platform_files_tests',
             'm1tmc_capture_input_tests', 'm1tmc_entity_alias_tests', 'm1tmc_capture_reader_tests', 'm1tmc_capture_opening_tests',
-            'm1tmc_crypto_tests', 'm1tmc_compression_tests', 'm1tmc_agent_protocol_tests', 'm1tmc_agent_session_tests',
+            'm1tmc_crypto_tests', 'm1tmc_compression_tests', 'm1tmc_agent_protocol_tests', 'm1tmc_agent_session_tests', 'm1tmc_agent_key_receiver_tests',
             'm1tmc_proxy_stream_tests', 'm1tmc_network_delay_tests', 'm1tmc_javascript_tests', 'm1tmc_agent_ipc_tests'
           )
           cmake --build build-windows --config Release --parallel 2 --target @targets
 
       - name: Test native Community
         run: |
-          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui|tui_text_input|terminal_io|platform_files|capture_input|entity_alias|capture_reader|capture_opening|crypto|compression|agent_protocol|agent_session|proxy_stream|network_delay|network_delay_scheduler|javascript)_tests$'
+          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui|tui_text_input|terminal_io|platform_files|capture_input|entity_alias|capture_reader|capture_opening|crypto|compression|agent_protocol|agent_session|agent_key_receiver|proxy_stream|network_delay|network_delay_scheduler|javascript)_tests$'
 
       - name: Build and test the Java agent on Windows
         working-directory: agent
