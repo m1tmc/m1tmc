@@ -549,7 +549,8 @@ void test_privileged_inherited_socket_acl() {
     SocketDirectory directory;
     const auto parent = directory.socket_path().parent_path();
     const auto user = current_user_sid();
-    set_directory_acl(parent, "D:P(D;OICI;FW;;;AN)(A;OICI;FA;;;" + user + ")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;WD)");
+    const auto allowed_acl = "D:P(D;OICI;FW;;;AN)(A;OICI;FA;;;" + user + ")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;WD)";
+    set_directory_acl(parent, allowed_acl);
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
@@ -567,15 +568,30 @@ void test_privileged_inherited_socket_acl() {
     require(callbacks == 1 && acknowledgement[0] == byte{1}, "Inherited system/admin ACEs must preserve registration and acknowledgement.");
     client.close();
     receiver.stop();
+    require(!agent_socket_path_exists(directory.socket_path()), "The initial receiver must remove its endpoint before applying the deny.");
 
-    set_directory_acl(parent, "D:P(D;OICI;FW;;;" + user + ")(A;OICI;FA;;;" + user + ")");
-    string failure;
     try {
-        m1tmc::create_private_directory(parent);
-    } catch (const std::runtime_error& error) {
-        failure = error.what();
+        set_directory_acl(parent, "D:P(D;OICI;0x2;;;" + user + ")(A;OICI;FA;;;" + user + ")");
+        string failure;
+        try {
+            AgentKeyReceiver denied(context, directory.socket_path(), [](AgentKey) { return true; });
+            denied.start();
+        } catch (const std::runtime_error& error) {
+            failure = error.what();
+        }
+        require(failure.starts_with("Agent socket directory: Current user has no effective write access;"),
+            "An effective deny must prevent startup: " + failure);
+        require(!agent_socket_path_exists(directory.socket_path()), "Denied startup must not leave a socket endpoint.");
+    } catch (...) {
+        set_directory_acl(parent, allowed_acl);
+        throw;
     }
-    require(failure.contains("Current user has no effective write access"), "An effective deny must prevent startup: " + failure);
+    set_directory_acl(parent, allowed_acl);
+    AgentKeyReceiver restored(context, directory.socket_path(), [](AgentKey) { return true; });
+    restored.start();
+    verify_private_socket(directory.socket_path());
+    restored.stop();
+    require(!agent_socket_path_exists(directory.socket_path()), "The restored receiver must clean up its endpoint.");
 }
 
 void test_insecure_inherited_socket_acl() {
