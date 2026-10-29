@@ -138,7 +138,7 @@ PacketMutationRecipe read_recipe(const json& saved) {
 }
 
 expected<void, string> save_text(const path& file, string_view text) {
-    if (file.empty() || file.native().size() > MAXIMUM_ARCHIVE_PATH_CHARACTERS || file.native().find('\0') != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_ARCHIVE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
         return unexpected("Choose a nonempty file path of at most 4096 characters.");
     }
     std::ofstream output(file, std::ios::binary | std::ios::out | std::ios::noreplace);

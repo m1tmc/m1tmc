@@ -204,7 +204,7 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
 }
 
 expected<string, string> read_file(const path& file, size_t maximum) {
-    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find('\0') != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
         return unexpected("Choose a nonempty campaign path of at most 4096 characters.");
     }
     ifstream input(file, ios::binary);
@@ -286,7 +286,7 @@ expected<void, string> save_packet_campaign_settings(const path& file, const Pac
     if (!text) {
         return unexpected(text.error());
     }
-    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find('\0') != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
         return unexpected("Choose a nonempty settings path of at most 4096 characters.");
     }
     ofstream output(file, ios::binary | ios::out | ios::noreplace);

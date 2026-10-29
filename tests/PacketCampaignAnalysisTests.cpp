@@ -329,6 +329,13 @@ void test_export(const path& directory) {
 
     require(!serialize_packet_campaign_evidence(invalid), "Inconsistent byte-retention claims must not be exported.");
     require(!save_packet_campaign_evidence(directory / "missing" / "evidence.json", snapshot), "Unwritable destinations must fail without claiming a save.");
+
+    auto invalid_path = (directory / "embedded-null.json").native();
+    invalid_path.push_back(path::value_type{});
+    invalid_path += path("suffix").native();
+
+    require(!save_packet_campaign_evidence(path(invalid_path), snapshot) && !exists(directory / "embedded-null.json"),
+        "Evidence paths containing embedded nulls must be rejected without creating a file at the truncated path.");
 }
 
 #ifdef M1TMC_TEST_TUI

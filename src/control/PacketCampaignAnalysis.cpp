@@ -250,7 +250,7 @@ expected<void, string> save_packet_campaign_evidence(const path& file, const Pac
     if (!text) {
         return unexpected(text.error());
     }
-    if (file.empty() || file.native().size() > MAXIMUM_EVIDENCE_PATH_CHARACTERS || file.native().find('\0') != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_EVIDENCE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
         return unexpected("Choose a nonempty evidence path of at most 4096 characters.");
     }
     ofstream output(file, ios::binary | ios::out | ios::noreplace);
