@@ -115,7 +115,8 @@ bool component_text(const json& tag, string& text, size_t maximum, size_t depth 
         }
         for (const string_view name : {"text", "translate", "extra"}) {
             for (const auto& child : value) {
-                if (!child.is_object() || !child.contains("name") || child.at("name") != name) {
+                if (!child.is_object() || !child.contains("name") || !child.at("name").is_string() ||
+                    child.at("name").get_ref<const string&>() != name) {
                     continue;
                 }
                 if (name == "translate") {

@@ -145,10 +145,11 @@ PacketCampaignCaseStatus read_case_status(const json& value) {
 
 PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOptions& options) {
     PacketCampaignResponses responses;
+    const auto window = text_value(saved.at("window"), 16);
     bool window_found = false;
     for (auto status : {PacketCampaignWindowStatus::NotStarted, PacketCampaignWindowStatus::Disabled, PacketCampaignWindowStatus::Open,
              PacketCampaignWindowStatus::Completed, PacketCampaignWindowStatus::Interrupted}) {
-        if (saved.at("window") == packet_campaign_window_name(status)) {
+        if (window == packet_campaign_window_name(status)) {
             responses.status = status;
             window_found = true;
         }
@@ -179,10 +180,11 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
         response.payload_size = static_cast<size_t>(unsigned_number(packet.at("payload_size"), numeric_limits<size_t>::max()));
         response.payload_truncated = boolean_value(packet.at("payload_truncated"));
         response.validation_failed = boolean_value(packet.at("typed_decode_failed"));
+        const auto kind_name = text_value(packet.at("kind"), 32);
         bool kind_found = false;
         for (auto kind : {PacketCampaignResponseKind::Other, PacketCampaignResponseKind::PlayerCorrection, PacketCampaignResponseKind::InventoryUpdate,
                  PacketCampaignResponseKind::Disconnect}) {
-            if (packet.at("kind") == packet_campaign_response_name(kind)) {
+            if (kind_name == packet_campaign_response_name(kind)) {
                 response.kind = kind;
                 kind_found = true;
             }

@@ -180,7 +180,8 @@ expected<PacketMutationBatch, string> parse_packet_mutations(string_view text) {
             return true;
         };
         json document = json::parse(text, within_parse_limits);
-        check(document.is_object() && unsigned_number(document.at("schema_version"), 1) == 1 && document.at("generator") == PACKET_MUTATION_GENERATOR,
+        check(document.is_object() && unsigned_number(document.at("schema_version"), 1) == 1 &&
+                text_value(document.at("generator"), PACKET_MUTATION_GENERATOR.size()) == PACKET_MUTATION_GENERATOR,
             "Unsupported mutation archive or generator version.");
         const auto source = read_source(document.at("source"));
         const auto recipe = read_recipe(document.at("recipe"));
