@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "AgentSocketTestSupport.hpp"
 #include "platform/Files.hpp"
 
 #include <fstream>
@@ -18,6 +19,19 @@ using std::filesystem::path;
 std::string contents(const path& file) {
     std::ifstream input(file, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+void test_agent_socket_path_inspection(const path& directory) {
+    const auto file = directory / "agent.sock";
+    require(!m1tmc::test::agent_socket_path_exists(file) && !m1tmc::test::is_agent_socket(file), "A missing endpoint must be reported as absent.");
+    {
+        std::ofstream output(file);
+        output << "replacement";
+        require(output.good(), "The fixture must create an endpoint replacement.");
+    }
+    require(m1tmc::test::agent_socket_path_exists(file) && !m1tmc::test::is_agent_socket(file),
+        "An unrelated file must exist without being identified as an agent socket.");
+    require(std::filesystem::remove(file) && !m1tmc::test::agent_socket_path_exists(file), "Removing the fixture must make the path absent.");
 }
 
 void verify_private_file(const path& file) {
@@ -61,6 +75,20 @@ void test_files(const path& directory) {
 }
 
 #ifdef _WIN32
+void test_agent_socket_path_errors(const path& directory) {
+    const auto invalid = directory / L"invalid|agent.sock";
+    for (const auto inspect : {m1tmc::test::agent_socket_path_exists, m1tmc::test::is_agent_socket}) {
+        std::error_code error;
+        try {
+            inspect(invalid);
+        } catch (const std::system_error& failure) {
+            error = failure.code();
+        }
+        require(error == std::error_code(ERROR_INVALID_NAME, std::system_category()),
+            "An unexpected endpoint inspection error must propagate instead of reporting an absent socket.");
+    }
+}
+
 void test_shared_socket_directory(const path& directory) {
     const auto shared = directory / "shared";
     std::filesystem::create_directory(shared);
@@ -91,7 +119,9 @@ int main() {
     const auto directory = m1tmc::test::temporary_directory("m1f-");
     try {
         test_files(directory);
+        test_agent_socket_path_inspection(directory);
 #ifdef _WIN32
+        test_agent_socket_path_errors(directory);
         test_shared_socket_directory(directory);
 #endif
     } catch (...) {

@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "AgentSocketTestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 
 #include <boost/asio/buffer.hpp>
@@ -40,6 +41,8 @@ using m1tmc::AGENT_REGISTRATION_BYTE_COUNT;
 using m1tmc::AgentKey;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::MinecraftSharedSecret;
+using m1tmc::test::agent_socket_path_exists;
+using m1tmc::test::is_agent_socket;
 using m1tmc::test::require;
 using std::array;
 using std::byte;
@@ -52,6 +55,7 @@ using std::string;
 using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
+using std::chrono::steady_clock;
 using std::filesystem::path;
 using std::filesystem::perms;
 using std::this_thread::sleep_for;
@@ -98,15 +102,6 @@ void set_directory_acl(const path& directory, const string& sddl) {
     require(result == ERROR_SUCCESS, "The fixture must apply its directory ACL.");
 }
 
-bool is_agent_socket(const path& file) {
-    WindowsHandle handle;
-    handle.value = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    FILE_ATTRIBUTE_TAG_INFO tag{};
-    return handle.value != INVALID_HANDLE_VALUE && GetFileInformationByHandleEx(handle.value, FileAttributeTagInfo, &tag, sizeof(tag)) &&
-        tag.ReparseTag == IO_REPARSE_TAG_AF_UNIX;
-}
-
 void verify_private_socket(const path& file) {
     WindowsHandle handle;
     handle.value = CreateFileW(file.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -144,10 +139,6 @@ void verify_private_socket(const path& file) {
     require(is_agent_socket(file), "The secured endpoint must remain an AF_UNIX reparse point.");
 }
 #else
-bool is_agent_socket(const path& file) {
-    return std::filesystem::is_socket(file);
-}
-
 void verify_private_socket(const path& file) {
     require((std::filesystem::status(file).permissions() & perms::all) == (perms::owner_read | perms::owner_write),
         "Agent socket must be owner-only.");
@@ -183,6 +174,32 @@ Message message_for(uint64_t pid) {
 void pump(io_context& context, milliseconds duration = milliseconds(20)) {
     context.restart();
     context.run_for(duration);
+}
+
+void require_connection_closed(io_context& context, stream_protocol::socket& client, const char* message) {
+    client.non_blocking(true);
+    const auto deadline = steady_clock::now() + milliseconds(500);
+    array<byte, 1> response{};
+    error_code error;
+    size_t count = 0;
+    while (true) {
+        count = client.read_some(buffer(response), error);
+        if (count != 0 || (error != boost::asio::error::would_block && error != boost::asio::error::try_again)) {
+            break;
+        }
+        if (steady_clock::now() >= deadline) {
+            break;
+        }
+        pump(context, milliseconds(5));
+    }
+    bool closed = error == boost::asio::error::eof;
+#ifdef _WIN32
+    closed = closed || error == boost::asio::error::connection_reset;
+    std::cerr << "Expired agent connection read: bytes=" << count << ", error=" << error.category().name() << ':' << error.value()
+              << " (" << error.message() << ")\n";
+#endif
+    require(count == 0 && closed, string(message) + " Read bytes=" + std::to_string(count) + ", error=" + error.category().name() + ':' +
+            std::to_string(error.value()) + " (" + error.message() + ").");
 }
 
 void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = AGENT_REGISTRATION_BYTE_COUNT) {
@@ -237,7 +254,7 @@ void test_fragmented_message_and_repeated_start() {
     receiver.start();
     pump(context);
 
-    require(!std::filesystem::exists(directory.socket_path()), "Stopping must remove the owned socket path.");
+    require(!agent_socket_path_exists(directory.socket_path()), "Stopping must remove the owned socket path.");
 }
 
 void test_invalid_and_truncated_messages() {
@@ -287,12 +304,7 @@ void test_idle_and_partial_connections_expire() {
 
         require(received == vector<uint64_t>{2}, "An expired connection must release its slot without publishing a partial secret.");
 
-        array<byte, 1> data{};
-        error_code error;
-        stalled.non_blocking(true);
-        const auto count = stalled.read_some(buffer(data), error);
-
-        require(count == 0 && error == boost::asio::error::eof, "Timed-out agent connections must be closed.");
+        require_connection_closed(context, stalled, "Timed-out agent connections must be closed.");
     }
 }
 
@@ -338,7 +350,7 @@ void test_destroy_with_pending_operations_and_rebind() {
     pump(context);
     receiver.reset();
 
-    require(!std::filesystem::exists(directory.socket_path()), "Destruction must release the socket path immediately.");
+    require(!agent_socket_path_exists(directory.socket_path()), "Destruction must release the socket path immediately.");
 
     AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
@@ -349,7 +361,7 @@ void test_destroy_with_pending_operations_and_rebind() {
     pump(context);
 
     require(callbacks == 1, "Cancelled callbacks must not access a destroyed receiver or publish stale keys.");
-    require(std::filesystem::exists(directory.socket_path()), "Old callbacks must not remove a replacement receiver's socket.");
+    require(is_agent_socket(directory.socket_path()), "Old callbacks must not remove a replacement receiver's socket.");
 }
 
 void test_rejected_registration_acknowledgement() {
@@ -416,12 +428,7 @@ void test_message_dispatched_after_deadline() {
 
     require(callbacks == 0, "A registration dispatched after its deadline must not publish a key even if the read completed first.");
 
-    array<byte, 1> response{};
-    error_code error;
-    client.non_blocking(true);
-    const auto count = client.read_some(buffer(response), error);
-
-    require(count == 0 && error == boost::asio::error::eof, "An expired registration must close without a success acknowledgement.");
+    require_connection_closed(context, client, "An expired registration must close without a success acknowledgement.");
 }
 
 void test_handler_finishes_after_deadline() {
@@ -441,12 +448,8 @@ void test_handler_finishes_after_deadline() {
     client.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(client, buffer(message_for(1)));
     pump(context, milliseconds(120));
-    array<byte, 1> response{};
-    error_code error;
-    client.non_blocking(true);
-    const auto count = client.read_some(buffer(response), error);
-
-    require(callbacks == 1 && count == 0 && error == boost::asio::error::eof,
+    require(callbacks == 1, "The slow handler must run exactly once.");
+    require_connection_closed(context, client,
         "A slow registration handler must not send success after the absolute acknowledgement deadline.");
 }
 
@@ -514,7 +517,7 @@ void test_invalid_configuration_and_existing_path() {
             rejected = true;
         }
 
-        require(rejected && !std::filesystem::exists(directory.socket_path()), "Invalid configuration must fail without leaving a socket.");
+        require(rejected && !agent_socket_path_exists(directory.socket_path()), "Invalid configuration must fail without leaving a socket.");
     }
     {
         ofstream existing(directory.socket_path());
@@ -599,7 +602,7 @@ void test_insecure_inherited_socket_acl() {
             "ACL rejection must retain user/owner SIDs and ACE trustees, permissions and flags: " + failure);
         acceptor.close();
         socket_file.remove();
-        require(!std::filesystem::exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
+        require(!agent_socket_path_exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
     }
 }
 #endif

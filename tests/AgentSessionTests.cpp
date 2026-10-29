@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "AgentSocketTestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 #include "agent/AgentKeyStore.hpp"
 #include "crypto/Crypto.hpp"
@@ -32,6 +33,7 @@ using m1tmc::AgentKey;
 using m1tmc::AgentKeyReceiver;
 using m1tmc::AgentKeyStore;
 using m1tmc::fingerprint_agent_secret;
+using m1tmc::test::is_agent_socket;
 using m1tmc::test::require;
 using std::array;
 using std::byte;
@@ -256,7 +258,7 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     pump(context);
 
     require(!fresh_store.take(previous.key.fingerprint), "Restarted proxy must not inherit the previous store's registration.");
-    require(std::filesystem::exists(directory.socket_path()), "Cancelled callbacks must not remove the replacement socket.");
+    require(is_agent_socket(directory.socket_path()), "Cancelled callbacks must not remove the replacement socket.");
 
     const auto current = registration(100, byte{2});
     stream_protocol::socket current_client(context);
