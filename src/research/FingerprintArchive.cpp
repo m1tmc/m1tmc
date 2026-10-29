@@ -118,7 +118,7 @@ FingerprintSource read_source(const json& value, bool request = false) {
         source.context.state = ProtocolState::Play;
     }
     const string_view direction = request ? "client_to_server" : "server_to_client";
-    check(value.at("direction") == direction, "Fingerprint packet direction disagrees with its provenance role.");
+    check(text_value(value.at("direction"), direction.size()) == direction, "Fingerprint packet direction disagrees with its provenance role.");
     source.context.direction = request ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
     source.packet_id = static_cast<int32_t>(unsigned_number(value.at("packet_id"), std::numeric_limits<int32_t>::max()));
     if (!value.at("play_sequence").is_null()) {
