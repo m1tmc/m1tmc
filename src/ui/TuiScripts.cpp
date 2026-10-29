@@ -1,15 +1,13 @@
 #include "ui/TuiScripts.hpp"
 
 #include "control/ExperimentScript.hpp"
+#include "platform/Files.hpp"
 #include "ui/TuiLayout.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <cstdlib>
 #include <expected>
-#include <fcntl.h>
 #include <fstream>
-#include <unistd.h>
 #include <utility>
 
 namespace m1tmc {
@@ -50,50 +48,11 @@ size_t line_start(string_view text, size_t cursor) {
     return newline == string_view::npos ? 0 : newline + 1;
 }
 
-expected<void, string> write_script_file(const path& file, string_view text) {
-    const int descriptor = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (descriptor < 0) {
-        return unexpected("Cannot create temporary script file.");
-    }
-    size_t offset = 0;
-    bool failed = false;
-    while (offset < text.size()) {
-        const auto count = ::write(descriptor, text.data() + offset, text.size() - offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            failed = true;
-            break;
-        }
-        offset += static_cast<size_t>(count);
-    }
-    if (::fsync(descriptor) != 0) {
-        failed = true;
-    }
-    if (::close(descriptor) != 0) {
-        failed = true;
-    }
-    if (failed) {
-        std::error_code ignored;
-        std::filesystem::remove(file, ignored);
-        return unexpected("Save failed; existing script preserved.");
-    }
-    return {};
-}
-
 }
 
 path default_script_directory() {
-    const char* config_directory = std::getenv("XDG_CONFIG_HOME");
-    if (config_directory && *config_directory && path(config_directory).is_absolute()) {
-        return path(config_directory) / "m1tmc/scripts";
-    }
-    const char* home_directory = std::getenv("HOME");
-    if (home_directory && *home_directory) {
-        return path(home_directory) / ".config/m1tmc/scripts";
-    }
-    return std::filesystem::current_path() / "m1tmc-scripts";
+    const auto directory = configuration_directory();
+    return directory.empty() ? std::filesystem::current_path() / "m1tmc-scripts" : directory / "scripts";
 }
 
 TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {
@@ -216,18 +175,9 @@ void TuiScripts::save() {
         message = "Name already exists; choose another name or load that script first.";
         return;
     }
-    static unsigned serial = 0;
-    ++serial;
-    const auto temporary = access.directory / (".save-" + std::to_string(getpid()) + "-" + std::to_string(serial));
-    const auto written = write_script_file(temporary, text);
+    const auto written = atomic_save(destination, text);
     if (!written) {
         message = written.error();
-        return;
-    }
-    std::filesystem::rename(temporary, destination, error);
-    if (error) {
-        std::filesystem::remove(temporary, error);
-        message = "Save failed; existing script preserved.";
         return;
     }
     name = input;

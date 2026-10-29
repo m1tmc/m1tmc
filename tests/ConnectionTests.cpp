@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <fstream>
 #include <regex>
-#include <unistd.h>
 
 namespace {
 
@@ -38,11 +37,7 @@ struct Directory {
     path root;
 
     Directory() {
-        string pattern = (std::filesystem::temp_directory_path() / "m1tmc-settings-XXXXXX").string();
-
-        require(mkdtemp(pattern.data()) != nullptr, "Settings tests need a private temporary directory.");
-
-        root = pattern;
+        root = m1tmc::test::temporary_directory("m1t-");
     }
 
     ~Directory() {

@@ -4,10 +4,14 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
+#include "platform/Files.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <source_location>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -41,6 +45,16 @@ inline void require(bool condition, string_view message, std::source_location lo
     if (!condition) {
         throw runtime_error(string(location.file_name()) + ":" + std::to_string(location.line()) + ": " + string(message));
     }
+}
+
+inline std::filesystem::path temporary_directory(string_view prefix) {
+    static std::atomic<uint64_t> serial{0};
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto nonce = std::random_device{}();
+    const auto directory = std::filesystem::temp_directory_path() /
+        (string(prefix) + std::to_string(stamp) + "-" + std::to_string(nonce) + "-" + std::to_string(++serial));
+    create_private_directory(directory);
+    return directory;
 }
 
 inline vector<byte> packet_bytes(string_view text) {

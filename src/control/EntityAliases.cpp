@@ -1,12 +1,12 @@
 #include "control/EntityAliases.hpp"
 
+#include "platform/Files.hpp"
+
 #include <boost/asio/ip/address.hpp>
 #include <nlohmann/json.hpp>
 
-#include <cerrno>
 #include <cstdlib>
 #include <fstream>
-#include <unistd.h>
 
 namespace m1tmc {
 
@@ -67,65 +67,15 @@ bool valid_label(string_view label) {
     return true;
 }
 
-struct AliasOutput {
-    path file;
-    int descriptor;
-    ~AliasOutput() {
-        if (descriptor >= 0) {
-            ::close(descriptor);
-        }
-        std::error_code error;
-        std::filesystem::remove(file, error);
-    }
-};
-
 expected<void, string> write_aliases(const path& file, const string& data) {
-    std::error_code error;
-    if (!file.parent_path().empty()) {
-        std::filesystem::create_directories(file.parent_path(), error);
-    }
-    if (error) {
-        return unexpected("Could not create the entity aliases directory: " + error.message());
-    }
-    string temporary = file.string() + ".XXXXXX";
-    const int descriptor = mkstemp(temporary.data());
-    if (descriptor < 0) {
-        return unexpected("Could not create an entity aliases file; previous aliases were kept.");
-    }
-    AliasOutput output{temporary, descriptor};
-    size_t offset = 0;
-    while (offset < data.size()) {
-        const auto count = ::write(descriptor, data.data() + offset, data.size() - offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            return unexpected("Could not write entity aliases; previous aliases were kept.");
-        }
-        offset += static_cast<size_t>(count);
-    }
-    const int synced = ::fsync(descriptor);
-    const int closed = ::close(descriptor);
-    output.descriptor = -1;
-    if (synced != 0 || closed != 0) {
-        return unexpected("Could not finish writing entity aliases; previous aliases were kept.");
-    }
-    std::filesystem::rename(output.file, file, error);
-    if (error) {
-        return unexpected("Could not save entity aliases: " + error.message());
-    }
-    return {};
+    return atomic_save(file, data);
 }
 
 }
 
 path default_entity_aliases_path() {
-    const char* config = std::getenv("XDG_CONFIG_HOME");
-    if (config && *config && path(config).is_absolute()) {
-        return path(config) / "m1tmc/entity-aliases.json";
-    }
-    const char* home = std::getenv("HOME");
-    return home && *home ? path(home) / ".config/m1tmc/entity-aliases.json" : path{};
+    const auto directory = configuration_directory();
+    return directory.empty() ? path{} : directory / "entity-aliases.json";
 }
 
 optional<string> entity_alias_server_key(const EntityAliasServer& server) {

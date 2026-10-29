@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TerminalTestSupport.hpp"
 #include "TuiTestSupport.hpp"
 #include "control/ExperimentScript.hpp"
 #include "control/PacketInspection.hpp"
@@ -15,13 +16,11 @@
 
 #include <algorithm>
 #include <csignal>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -1660,8 +1659,8 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
     vector<SessionSnapshot> sessions{
         {1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     unsigned int total_sends = 0;
-    const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
-    const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
+    const m1tmc::test::TerminalRestoreCheck terminal;
+
     boost::asio::signal_set signals(context, SIGINT, SIGTERM);
     signals.async_wait([&context](const auto& error, int) {
         if (!error) {
@@ -1705,7 +1704,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
         }
     }
 
-    require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Terminal descriptor flags must be restored.");
+    terminal.verify();
 
     std::cout << "Draft sends: " << total_sends << '\n';
     std::cout << (mutations ? "Mutation terminal restored. No sends.\n" : "Terminal restored.\n");
@@ -1714,7 +1713,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
 }
 
 void test_script_page_navigation() {
-    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-pages-" + std::to_string(getpid()));
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-pages-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(directory);
     for (int index = 100; index < 125; ++index) {
         std::ofstream file(directory / ("script-" + std::to_string(index) + ".m1t"));
@@ -1740,7 +1739,7 @@ void test_script_page_navigation() {
 }
 
 void test_script_workspace() {
-    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(getpid()));
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(directory);
     unsigned runs = 0;
     unsigned checks = 0;

@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TerminalTestSupport.hpp"
 #include "TuiTestSupport.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
@@ -9,11 +10,8 @@
 #include <boost/asio/steady_timer.hpp>
 
 #include <algorithm>
-#include <fcntl.h>
 #include <iostream>
 #include <stdexcept>
-#include <termios.h>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -411,11 +409,7 @@ void run_terminal_fixture(bool disconnect) {
     io_context context;
     vector<SessionSnapshot> sessions{
         {1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
-    const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
-    const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
-    termios original{};
-
-    require(tcgetattr(STDIN_FILENO, &original) == 0, "Terminal fixture must read original settings.");
+    const m1tmc::test::TerminalRestoreCheck terminal;
 
     steady_timer closing(context);
     if (disconnect) {
@@ -433,11 +427,7 @@ void run_terminal_fixture(bool disconnect) {
         ui.start();
         context.run();
     }
-    termios restored{};
-
-    require(tcgetattr(STDIN_FILENO, &restored) == 0 && restored.c_lflag == original.c_lflag && restored.c_iflag == original.c_iflag,
-        "Entity-packet exit must restore terminal settings.");
-    require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Entity-packet exit must restore descriptor flags.");
+    terminal.verify();
     require(fixture.send_commands == 0, "Terminal inspection and draft creation must not issue a send.");
 
     cout << "Entity packet terminal restored.\n";

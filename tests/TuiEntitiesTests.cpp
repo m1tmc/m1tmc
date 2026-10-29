@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TerminalTestSupport.hpp"
 #include "TuiTestSupport.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
@@ -11,12 +12,9 @@
 #include <algorithm>
 #include <bit>
 #include <csignal>
-#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
-#include <termios.h>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -224,11 +222,8 @@ void type(TuiEntities& browser, string_view text) {
 }
 
 void test_local_aliases() {
-    string pattern = (std::filesystem::temp_directory_path() / "m1tmc-ui-alias-tests-XXXXXX").string();
+    const auto directory = m1tmc::test::temporary_directory("m1t-alias-");
 
-    require(mkdtemp(pattern.data()) != nullptr, "Alias UI tests need a private directory.");
-
-    const std::filesystem::path directory(pattern);
     const auto file = directory / "aliases.json";
     Fixture fixture;
     std::optional<m1tmc::EntityAliasServer> server = m1tmc::EntityAliasServer{"example.org", 25565};
@@ -628,11 +623,7 @@ void run_terminal_fixture(bool disconnect, std::filesystem::path aliases_file = 
     boost::asio::io_context context;
     vector<SessionSnapshot> sessions{
         {1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}, {2, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
-    const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
-    const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
-    termios original{};
-
-    require(tcgetattr(STDIN_FILENO, &original) == 0, "Terminal fixture must read original settings.");
+    const m1tmc::test::TerminalRestoreCheck terminal;
 
     boost::asio::signal_set signals(context, SIGINT, SIGTERM);
     signals.async_wait([&context](const auto& error, int) {
@@ -660,11 +651,7 @@ void run_terminal_fixture(bool disconnect, std::filesystem::path aliases_file = 
         ui.start();
         context.run();
     }
-    termios restored{};
-
-    require(tcgetattr(STDIN_FILENO, &restored) == 0 && restored.c_lflag == original.c_lflag && restored.c_iflag == original.c_iflag,
-        "Entity-browser exit must restore terminal settings.");
-    require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Entity-browser exit must restore descriptor flags.");
+    terminal.verify();
 
     std::cout << "Entity terminal restored.\n";
 }

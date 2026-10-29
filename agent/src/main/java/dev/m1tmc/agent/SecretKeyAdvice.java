@@ -39,6 +39,12 @@ public final class SecretKeyAdvice {
             Path socketPath;
             if (configuredSocket != null && !configuredSocket.isBlank()) {
                 socketPath = Path.of(configuredSocket);
+            } else if (System.getProperty("os.name", "").startsWith("Windows")) {
+                String applicationData = System.getenv("LOCALAPPDATA");
+                if (applicationData == null || applicationData.isBlank()) {
+                    throw new IOException("Set LOCALAPPDATA or -Dm1tmc.agent.socket");
+                }
+                socketPath = Path.of(applicationData, "m1tmc", "run", "agent.sock");
             } else {
                 String runtimeDirectory = System.getenv("XDG_RUNTIME_DIR");
                 if (runtimeDirectory == null || runtimeDirectory.isBlank()) {

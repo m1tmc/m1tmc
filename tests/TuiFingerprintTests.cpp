@@ -1,4 +1,5 @@
 #include "TestSupport.hpp"
+#include "TerminalTestSupport.hpp"
 #include "TuiTestSupport.hpp"
 #include "codec/VarInt.hpp"
 #include "control/FingerprintInspection.hpp"
@@ -13,12 +14,9 @@
 
 #include <algorithm>
 #include <csignal>
-#include <fcntl.h>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
-#include <termios.h>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -797,7 +795,7 @@ void test_malformed_and_large_packet_display() {
 }
 
 void test_saved_snapshots_and_comparison() {
-    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-tui-fingerprint-" + to_string(getpid()));
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-tui-fingerprint-" + to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(directory);
 
     struct Cleanup {
@@ -953,12 +951,8 @@ void run_terminal_fixture(bool disconnect, bool commands, bool completion = fals
             }
         });
     }
-    termios original{};
+    const m1tmc::test::TerminalRestoreCheck terminal;
 
-    require(tcgetattr(STDIN_FILENO, &original) == 0, "Terminal fixture must read original settings.");
-
-    const int input_flags = fcntl(STDIN_FILENO, F_GETFL);
-    const int output_flags = fcntl(STDOUT_FILENO, F_GETFL);
     {
         TerminalUi ui(
             context, [&] { return fixture.sessions; }, [](auto, const auto&) { return PacketHistorySnapshot{}; }, fixture.drafts(),
@@ -967,11 +961,7 @@ void run_terminal_fixture(bool disconnect, bool commands, bool completion = fals
         ui.start();
         context.run();
     }
-    termios restored{};
-
-    require(tcgetattr(STDIN_FILENO, &restored) == 0 && original.c_lflag == restored.c_lflag && original.c_iflag == restored.c_iflag,
-        "Leaving the fingerprint browser must restore terminal settings.");
-    require(fcntl(STDIN_FILENO, F_GETFL) == input_flags && fcntl(STDOUT_FILENO, F_GETFL) == output_flags, "Leaving the browser must restore descriptor flags.");
+    terminal.verify();
     require(!fixture.draft_commands && fixture.collector.find(1)->sample.payload.size() > 0,
         "Read-only evidence browsing must never issue draft or send commands or mutate packet samples.");
 

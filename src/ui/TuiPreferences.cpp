@@ -1,11 +1,11 @@
 #include "ui/TuiPreferences.hpp"
 
+#include "platform/Files.hpp"
+
 #include <nlohmann/json.hpp>
 
-#include <cerrno>
 #include <cstdlib>
 #include <fstream>
-#include <unistd.h>
 
 namespace m1tmc {
 
@@ -39,27 +39,11 @@ bool valid_view(const string& name) {
     return true;
 }
 
-struct PreferenceOutput {
-    path file;
-    int descriptor;
-    ~PreferenceOutput() {
-        if (descriptor >= 0) {
-            ::close(descriptor);
-        }
-        std::error_code error;
-        std::filesystem::remove(file, error);
-    }
-};
-
 }
 
 path default_tui_preferences_path() {
-    const char* config = std::getenv("XDG_CONFIG_HOME");
-    if (config && *config && path(config).is_absolute()) {
-        return path(config) / "m1tmc/workbench.json";
-    }
-    const char* home = std::getenv("HOME");
-    return home && *home ? path(home) / ".config/m1tmc/workbench.json" : path{};
+    const auto directory = configuration_directory();
+    return directory.empty() ? path{} : directory / "workbench.json";
 }
 
 expected<TuiPreferences, string> load_tui_preferences(const path& file) {
@@ -139,40 +123,7 @@ expected<void, string> save_tui_preferences(const path& file, const TuiPreferenc
         }
     }
     const string data = document.dump(2) + '\n';
-    std::error_code error;
-    if (!file.parent_path().empty()) {
-        std::filesystem::create_directories(file.parent_path(), error);
-    }
-    if (error) {
-        return unexpected("Could not create the workbench configuration directory: " + error.message());
-    }
-    string temporary = file.string() + ".XXXXXX";
-    const int descriptor = mkstemp(temporary.data());
-    if (descriptor < 0) {
-        return unexpected("Could not create a workbench preferences file.");
-    }
-    PreferenceOutput output{temporary, descriptor};
-    size_t offset = 0;
-    while (offset < data.size()) {
-        const auto count = ::write(descriptor, data.data() + offset, data.size() - offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            return unexpected("Could not write workbench preferences; previous preferences were kept.");
-        }
-        offset += static_cast<size_t>(count);
-    }
-    const int closed = ::close(descriptor);
-    output.descriptor = -1;
-    if (closed != 0) {
-        return unexpected("Could not close workbench preferences; previous preferences were kept.");
-    }
-    std::filesystem::rename(output.file, file, error);
-    if (error) {
-        return unexpected("Could not save workbench preferences: " + error.message());
-    }
-    return {};
+    return atomic_save(file, data);
 }
 
 }

@@ -14,7 +14,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <unistd.h>
 
 namespace {
 
@@ -69,11 +68,7 @@ struct Directory {
     path root;
 
     Directory() {
-        string pattern = (std::filesystem::temp_directory_path() / "m1tmc-text-XXXXXX").string();
-
-        require(mkdtemp(pattern.data()) != nullptr, "Text input tests need a temporary directory.");
-
-        root = pattern;
+        root = m1tmc::test::temporary_directory("m1t-");
     }
 
     ~Directory() {

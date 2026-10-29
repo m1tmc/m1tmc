@@ -9,7 +9,6 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -33,7 +32,7 @@ bool contains(const vector<string>& screen, string_view needle) {
 }
 
 struct Fixture {
-    std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-browser-" + std::to_string(getpid()) + ".jsonl");
+    std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-browser-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".jsonl");
 
     ~Fixture() {
         std::error_code ignored;

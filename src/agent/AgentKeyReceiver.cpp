@@ -1,4 +1,5 @@
 #include "agent/AgentKeyReceiver.hpp"
+#include "platform/Files.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
@@ -9,11 +10,8 @@
 #include <openssl/crypto.h>
 
 #include <array>
-#include <cerrno>
 #include <limits>
 #include <stdexcept>
-#include <sys/stat.h>
-#include <system_error>
 #include <unordered_set>
 #include <utility>
 
@@ -34,16 +32,12 @@ using std::invalid_argument;
 using std::make_shared;
 using std::move;
 using std::numeric_limits;
-using std::runtime_error;
 using std::shared_ptr;
 using std::size_t;
 using std::unordered_set;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 using std::filesystem::path;
-using std::filesystem::perm_options;
-using std::filesystem::permissions;
-using std::filesystem::perms;
 
 namespace {
 
@@ -70,8 +64,8 @@ struct AgentConnection {
 
 struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     State(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
-        : socket_path(move(socket_path)), acceptor(input_output_context), key_handler(move(key_handler)), registration_timeout(registration_timeout),
-          maximum_connections(maximum_connections) {}
+        : socket_path(move(socket_path)), socket_file(this->socket_path), acceptor(input_output_context), key_handler(move(key_handler)),
+          registration_timeout(registration_timeout), maximum_connections(maximum_connections) {}
 
     ~State() { stop(); }
 
@@ -86,16 +80,10 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
 
     void open() {
         validate_configuration();
+        socket_file.prepare();
         acceptor.open();
         acceptor.bind(stream_protocol::endpoint(socket_path.string()));
-        if (::lstat(socket_path.c_str(), &bound_socket) != 0) {
-            throw std::system_error(errno, std::generic_category(), "Could not inspect the bound agent socket");
-        }
-        if (!S_ISSOCK(bound_socket.st_mode)) {
-            throw runtime_error("Agent socket path was replaced during startup");
-        }
-        socket_bound = true;
-        permissions(socket_path, perms::owner_read | perms::owner_write, perm_options::replace);
+        socket_file.claim();
         acceptor.listen(static_cast<int>(maximum_connections));
     }
 
@@ -121,15 +109,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
         }
         connections.clear();
         key_handler = {};
-        if (socket_bound) {
-            struct stat current_socket{};
-            if (::lstat(socket_path.c_str(), &current_socket) == 0 && S_ISSOCK(current_socket.st_mode) && current_socket.st_dev == bound_socket.st_dev &&
-                current_socket.st_ino == bound_socket.st_ino) {
-                std::error_code filesystem_error;
-                std::filesystem::remove(socket_path, filesystem_error);
-            }
-            socket_bound = false;
-        }
+        socket_file.remove();
     }
 
     void accept_connection() {
@@ -216,13 +196,12 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     }
 
     path socket_path;
+    AgentSocketFile socket_file;
     stream_protocol::acceptor acceptor;
     KeyHandler key_handler;
     milliseconds registration_timeout;
     size_t maximum_connections;
     unordered_set<shared_ptr<AgentConnection>> connections;
-    struct stat bound_socket{};
-    bool socket_bound = false;
     bool started = false;
     bool stopping = false;
     bool accepting = false;

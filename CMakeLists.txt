@@ -8,6 +8,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(WIN32 AND (NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT MSVC))
+    message(FATAL_ERROR "Windows builds require ClangCL with the MSVC standard library (-T ClangCL); cl.exe cannot compile the embedded schema literals.")
+endif()
+
 find_path(BOOST_INCLUDE_DIRECTORY boost/asio.hpp REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
@@ -47,9 +51,22 @@ option(M1TMC_BUILD_TESTS "Build Community test suites" ${BUILD_TESTING})
 add_library(m1tmc_build_options INTERFACE)
 target_compile_definitions(m1tmc_build_options INTERFACE BOOST_ASIO_NO_DEPRECATED)
 if(MSVC)
-    target_compile_options(m1tmc_build_options INTERFACE /W4 /permissive-)
+    target_compile_options(m1tmc_build_options INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
 else()
     target_compile_options(m1tmc_build_options INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+if(WIN32)
+    target_compile_definitions(m1tmc_build_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(m1tmc_build_options INTERFACE ws2_32 mswsock advapi32 bcrypt)
+    if(MSVC)
+        target_link_options(m1tmc_build_options INTERFACE /STACK:8388608)
+    endif()
+    set(M1TMC_FILES_SOURCE src/platform/FilesWindows.cpp)
+    set(M1TMC_TERMINAL_SOURCE src/ui/TerminalIoWindows.cpp)
+else()
+    set(M1TMC_FILES_SOURCE src/platform/FilesPosix.cpp)
+    set(M1TMC_TERMINAL_SOURCE src/ui/TerminalIoPosix.cpp)
 endif()
 
 if(M1TMC_ENABLE_SANITIZERS)
@@ -85,6 +102,7 @@ string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_GEOMETRY "${M1TMC_BLOCK_GEOMETR
 configure_file("src/protocol/BlockGeometryData.hpp.in" "generated/BlockGeometryData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
+    ${M1TMC_FILES_SOURCE}
     src/codec/Hex.cpp
     src/codec/MinecraftCompression.cpp
     src/codec/MinecraftFrameDecoder.cpp
@@ -198,6 +216,9 @@ add_library(m1tmc_workbench STATIC
     src/capture/PlayPacketCaptureWriter.cpp
 )
 target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research)
+if(WIN32)
+    target_sources(m1tmc_workbench PRIVATE src/capture/CaptureInputWindows.cpp)
+endif()
 if(TARGET m1tmc_javascript)
     target_link_libraries(m1tmc_workbench PUBLIC m1tmc_javascript)
     target_compile_definitions(m1tmc_workbench PRIVATE M1TMC_HAS_JAVASCRIPT)
@@ -232,6 +253,7 @@ endif()
 
 if(M1TMC_BUILD_TUI)
     add_library(m1tmc_ui STATIC
+        ${M1TMC_TERMINAL_SOURCE}
         src/ui/CaptureBrowser.cpp
         src/ui/TuiCaptureFiles.cpp
         src/ui/TerminalLog.cpp
@@ -265,6 +287,9 @@ if(M1TMC_BUILD_TUI)
 
     add_executable(m1tmc src/main.cpp)
     target_link_libraries(m1tmc PRIVATE m1tmc_app)
+    if(WIN32 AND MSVC)
+        target_link_options(m1tmc PRIVATE "/MANIFEST:EMBED" "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/cmake/Windows.manifest")
+    endif()
     install(TARGETS m1tmc RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 

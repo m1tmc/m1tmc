@@ -16,7 +16,6 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -35,7 +34,7 @@ using std::uint64_t;
 
 struct ScriptFileFixture {
     string source;
-    std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-experiment-" + std::to_string(getpid()) + ".m1t");
+    std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-experiment-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".m1t");
 
     ~ScriptFileFixture() {
         std::error_code error;

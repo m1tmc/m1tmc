@@ -6,8 +6,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <sys/stat.h>
-#include <unistd.h>
 
 using m1tmc::EntityAliases;
 using m1tmc::EntityAliasServer;
@@ -24,11 +22,7 @@ struct Directory {
     std::filesystem::path path;
 
     Directory() {
-        string pattern = (std::filesystem::temp_directory_path() / "m1tmc-alias-tests-XXXXXX").string();
-
-        require(mkdtemp(pattern.data()) != nullptr, "Alias tests need an isolated configuration directory.");
-
-        path = pattern;
+        path = m1tmc::test::temporary_directory("m1t-");
     }
 
     ~Directory() { std::filesystem::remove_all(path); }
@@ -72,9 +66,10 @@ void test_keys_and_persistence() {
     require(restarted.load(file).has_value() && !restarted.find(SERVER, UUID) && restarted.find({"other.org", 25565}, UUID) == "Other server",
         "Removal must survive reopening and preserve other servers.");
 
-    struct stat status{};
-
-    require(::stat(file.c_str(), &status) == 0 && (status.st_mode & 0777) == 0600, "Saved aliases must use a private file mode.");
+#ifndef _WIN32
+    require((std::filesystem::status(file).permissions() & std::filesystem::perms::all) ==
+            (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write), "Saved aliases must use a private file mode.");
+#endif
 
     for (const auto& entry : std::filesystem::directory_iterator(file.parent_path())) {
         require(entry.path() == file, "Atomic alias saves must not leave temporary files behind.");

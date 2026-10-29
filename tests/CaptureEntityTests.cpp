@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 namespace {
 
@@ -36,9 +35,7 @@ using std::filesystem::path;
 struct Directory {
     path file;
     Directory() {
-        string pattern = (std::filesystem::temp_directory_path() / "m1tmc-capture-entities-XXXXXX").string();
-        require(mkdtemp(pattern.data()) != nullptr, "Capture entity tests need an isolated directory.");
-        file = path(pattern) / "capture.jsonl";
+        file = m1tmc::test::temporary_directory("m1t-capture-") / "capture.jsonl";
     }
     ~Directory() { std::filesystem::remove_all(file.parent_path()); }
 };

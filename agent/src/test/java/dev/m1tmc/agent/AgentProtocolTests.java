@@ -1,7 +1,9 @@
 package dev.m1tmc.agent;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.net.StandardProtocolFamily;
@@ -16,6 +18,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -253,12 +256,61 @@ public final class AgentProtocolTests {
         }
     }
 
+    private static void testNativeReceiver(Method encrypt, KeyPair keys, String executable) throws Exception {
+        Path directory = Files.createTempDirectory("m1a-");
+        Path socket = directory.resolve("ipc/agent.sock");
+        if (!System.getProperty("os.name", "").startsWith("Windows")) {
+            Files.createDirectory(socket.getParent());
+        }
+        String previous = System.getProperty("m1tmc.agent.socket");
+        Process receiver = new ProcessBuilder(executable, socket.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        BufferedReader output = new BufferedReader(new InputStreamReader(receiver.getInputStream()));
+        try {
+            require("READY".equals(executor.submit(output::readLine).get(5, TimeUnit.SECONDS)), "The native receiver must start.");
+            System.setProperty("m1tmc.agent.socket", socket.toString());
+            byte[] secret = new byte[SHARED_SECRET_BYTES];
+            Arrays.fill(secret, (byte)0x5A);
+            PrintStream originalError = System.err;
+            ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+            byte[] ciphertext;
+            try (PrintStream capture = new PrintStream(diagnostics)) {
+                System.setErr(capture);
+                ciphertext = (byte[])encrypt.invoke(null, keys.getPublic(), secret);
+            } finally {
+                System.setErr(originalError);
+            }
+            require(diagnostics.toString().lines().filter(line -> line.contains("Login secret registered with m1tmc.")).count() == 1 &&
+                    !diagnostics.toString().contains("Could not register"), "The native receiver must acknowledge exactly one real agent registration.");
+            String fingerprint = executor.submit(output::readLine).get(5, TimeUnit.SECONDS);
+            require(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(ciphertext)).equalsIgnoreCase(fingerprint),
+                "The native receiver must correlate the actual encrypted login bytes.");
+            Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
+            require(Arrays.equals(decrypt.doFinal(ciphertext), secret), "Native registration must preserve the encrypted login output.");
+            receiver.getOutputStream().write("STOP\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            receiver.getOutputStream().flush();
+            require(receiver.waitFor(5, TimeUnit.SECONDS) && receiver.exitValue() == 0, "The native receiver must cleanly finish one registration.");
+        } finally {
+            receiver.destroyForcibly();
+            receiver.waitFor(5, TimeUnit.SECONDS);
+            executor.shutdownNow();
+            output.close();
+            Files.deleteIfExists(socket);
+            Files.deleteIfExists(socket.getParent());
+            Files.delete(directory);
+            restoreSocketProperty(previous);
+        }
+    }
+
     public static void main(String[] arguments) throws Exception {
         testMatcher();
         Method encrypt = EncryptionFixture.class.getMethod("encrypt", Key.class, byte[].class);
         KeyPair keys = keyPair();
         testInstrumentationAndFailureIsolation(encrypt, keys);
-        if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
+        if (arguments.length == 2 && arguments[0].equals("--native-receiver")) {
+            testNativeReceiver(encrypt, keys, arguments[1]);
+        } else if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)1);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)0);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)-1);

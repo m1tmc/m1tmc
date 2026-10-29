@@ -1,4 +1,4 @@
-name: Community Linux bundle (internal)
+name: Community bundles (internal)
 
 on:
   workflow_dispatch:
@@ -54,6 +54,12 @@ jobs:
         working-directory: agent
         run: ./gradlew --no-daemon --console=plain clean build
 
+      - name: Verify agent-to-native IPC
+        run: |
+          cmake --build build-linux --parallel 2 --target m1tmc_agent_ipc_tests m1tmc_platform_files_tests m1tmc_capture_input_tests
+          ctest --test-dir build-linux --output-on-failure --no-tests=error -R '^(platform_files|capture_input)_tests$'
+          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar dev.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-linux/m1tmc_agent_ipc_tests"
+
       - name: Assemble the internal bundle
         run: |
           bundle="$PWD/build-linux/distribution/$BUNDLE_NAME"
@@ -102,6 +108,134 @@ jobs:
           path: |
             build-linux/${{ env.BUNDLE_NAME }}.tar.gz
             build-linux/${{ env.BUNDLE_NAME }}.tar.gz.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BUNDLE_NAME: m1tmc-community-windows-x64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Windows dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: 9eec002df1cd109f8f104cd966a763daf9751489
+          path: build-dependencies/vcpkg
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build static Windows dependencies
+        run: |
+          $vcpkg = "$PWD/build-dependencies/vcpkg"
+          & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$vcpkg/vcpkg.exe" install boost-asio:x64-windows-static nlohmann-json:x64-windows-static openssl:x64-windows-static zlib:x64-windows-static --disable-metrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure native Windows Community
+        run: |
+          $arguments = @(
+            '-S', '.', '-B', 'build-windows', '-G', 'Visual Studio 17 2022', '-T', 'ClangCL', '-A', 'x64',
+            "-DCMAKE_TOOLCHAIN_FILE=$PWD/build-dependencies/vcpkg/scripts/buildsystems/vcpkg.cmake",
+            '-DVCPKG_TARGET_TRIPLET=x64-windows-static', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',
+            '-DOPENSSL_USE_STATIC_LIBS=ON', '-DM1TMC_BUILD_TUI=ON', '-DM1TMC_BUILD_JAVASCRIPT=ON',
+            '-DBUILD_TESTING=ON', '-DM1TMC_BUILD_TESTS=ON', '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON'
+          )
+          cmake @arguments
+
+      - name: Build native Community and focused tests
+        run: |
+          $targets = @(
+            'm1tmc', 'm1tmc_connection_tests', 'm1tmc_tui_navigation_tests', 'm1tmc_tui_presentation_tests',
+            'm1tmc_tui_tests', 'm1tmc_tui_text_input_tests', 'm1tmc_terminal_io_tests', 'm1tmc_platform_files_tests',
+            'm1tmc_capture_input_tests', 'm1tmc_entity_alias_tests', 'm1tmc_capture_reader_tests', 'm1tmc_capture_opening_tests',
+            'm1tmc_crypto_tests', 'm1tmc_compression_tests', 'm1tmc_agent_protocol_tests', 'm1tmc_agent_session_tests',
+            'm1tmc_proxy_stream_tests', 'm1tmc_network_delay_tests', 'm1tmc_javascript_tests', 'm1tmc_agent_ipc_tests'
+          )
+          cmake --build build-windows --config Release --parallel 2 --target @targets
+
+      - name: Test native Community
+        run: |
+          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui|tui_text_input|terminal_io|platform_files|capture_input|entity_alias|capture_reader|capture_opening|crypto|compression|agent_protocol|agent_session|proxy_stream|network_delay|network_delay_scheduler|javascript)_tests$'
+
+      - name: Build and test the Java agent on Windows
+        working-directory: agent
+        run: ./gradlew.bat --no-daemon --console=plain clean build
+
+      - name: Verify Java agent to native Windows IPC
+        run: |
+          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp "agent/build/classes/java/test;agent/build/libs/m1tmc-agent.jar" dev.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-windows/Release/m1tmc_agent_ipc_tests.exe"
+
+      - name: Install and archive the Windows bundle
+        run: |
+          $bundle = "$PWD/build-windows/distribution/$env:BUNDLE_NAME"
+          cmake --install build-windows --config Release --prefix "$bundle"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "$bundle/share/m1tmc" | Out-Null
+          Copy-Item agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
+          Get-ChildItem build-dependencies/vcpkg/installed/x64-windows-static/share -Directory | ForEach-Object {
+            $copyright = Join-Path $_.FullName copyright
+            if (Test-Path $copyright) {
+              $destination = "$bundle/share/licenses/m1tmc/$($_.Name)"
+              New-Item -ItemType Directory -Force $destination | Out-Null
+              Copy-Item $copyright $destination
+            }
+          }
+          $jar = "$bundle/share/m1tmc/m1tmc-agent.jar"
+          New-Item -ItemType Directory -Force "$bundle/share/licenses/m1tmc/byte-buddy" | Out-Null
+          Push-Location "$bundle/share/licenses/m1tmc/byte-buddy"
+          jar xf "$jar" META-INF/LICENSE META-INF/NOTICE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Compress-Archive -Path "$bundle" -DestinationPath "build-windows/$env:BUNDLE_NAME.zip"
+          $hash = (Get-FileHash "build-windows/$env:BUNDLE_NAME.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $env:BUNDLE_NAME.zip" | Set-Content "build-windows/$env:BUNDLE_NAME.zip.sha256" -Encoding ascii
+
+      - name: Verify extracted Windows bundle and dependencies
+        run: |
+          Expand-Archive "build-windows/$env:BUNDLE_NAME.zip" "$env:RUNNER_TEMP/m1tmc-extracted"
+          $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
+          Push-Location $bundle
+          ./bin/m1tmc.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./bin/m1tmc.exe inspect-capture --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -javaagent:share/m1tmc/m1tmc-agent.jar -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($notice in @('ftxui/LICENSE', 'quickjs-ng/LICENSE', 'quickjs-ng/UNICODE-LICENSE', 'byte-buddy/META-INF/LICENSE', 'byte-buddy/META-INF/NOTICE')) {
+            if (!(Test-Path "share/licenses/m1tmc/$notice")) { throw "Missing notice: $notice" }
+          }
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
+          $tools = Get-ChildItem "$vs/VC/Tools/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $dependencies = & "$($tools.FullName)/bin/Hostx64/x64/dumpbin.exe" /DEPENDENTS bin/m1tmc.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dependencies
+          if ($dependencies -match '(?i)(vcruntime|msvcp|libcrypto|libssl|zlib).*\.dll') { throw 'Unexpected non-system DLL dependency in the static bundle' }
+          Pop-Location
+
+      - name: Upload the internal Windows bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1tmc-community-windows-x64-internal
+          path: |
+            build-windows/${{ env.BUNDLE_NAME }}.zip
+            build-windows/${{ env.BUNDLE_NAME }}.zip.sha256
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

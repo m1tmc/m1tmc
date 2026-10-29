@@ -1,13 +1,13 @@
 #include "app/ProxySettings.hpp"
 
+#include "platform/Files.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <system_error>
-#include <unistd.h>
 
 namespace m1tmc {
 
@@ -28,53 +28,22 @@ constexpr size_t MAXIMUM_SETTINGS_BYTES = 32768;
 constexpr size_t MAXIMUM_SETTING_CHARACTERS = 4096;
 constexpr int SETTINGS_FORMAT_VERSION = 1;
 
-string environment_path(const char* name) {
-    const char* value = std::getenv(name);
-    if (!value || !*value) {
-        return {};
-    }
-    return value;
-}
-
 bool valid_setting(string_view value) {
     return value.size() <= MAXIMUM_SETTING_CHARACTERS &&
         std::ranges::none_of(value, [](unsigned char character) { return character < ' ' || character == 127; });
 }
 
-struct SettingsOutput {
-    path file;
-    int descriptor = -1;
-
-    ~SettingsOutput() {
-        if (descriptor >= 0) {
-            ::close(descriptor);
-        }
-        std::error_code error;
-        std::filesystem::remove(file, error);
-    }
-};
-
 }
 
 ProxySettings default_proxy_settings() {
     ProxySettings settings;
-    const auto runtime = environment_path("XDG_RUNTIME_DIR");
-    if (!runtime.empty()) {
-        settings.agent_socket = (path(runtime) / "m1tmc-agent.sock").string();
-    }
+    settings.agent_socket = default_agent_socket().string();
     return settings;
 }
 
 path default_proxy_settings_path() {
-    const auto config = environment_path("XDG_CONFIG_HOME");
-    if (!config.empty() && path(config).is_absolute()) {
-        return path(config) / "m1tmc" / "settings.json";
-    }
-    const auto home = environment_path("HOME");
-    if (home.empty()) {
-        return {};
-    }
-    return path(home) / ".config" / "m1tmc" / "settings.json";
+    const auto directory = configuration_directory();
+    return directory.empty() ? path{} : directory / "settings.json";
 }
 
 expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& settings) {
@@ -161,7 +130,7 @@ expected<void, string> save_proxy_settings(const path& file, const ProxySettings
         return unexpected(parsed.error());
     }
     if (file.empty()) {
-        return unexpected("Could not determine the settings directory; set XDG_CONFIG_HOME or HOME.");
+        return unexpected("Could not determine the user configuration directory.");
     }
     string data;
     try {
@@ -183,40 +152,7 @@ expected<void, string> save_proxy_settings(const path& file, const ProxySettings
     } catch (const json::exception&) {
         return unexpected("Settings contain invalid text.");
     }
-    std::error_code error;
-    if (!file.parent_path().empty()) {
-        std::filesystem::create_directories(file.parent_path(), error);
-    }
-    if (error) {
-        return unexpected("Could not create the settings directory: " + error.message());
-    }
-    string temporary = file.string() + ".XXXXXX";
-    const int descriptor = mkstemp(temporary.data());
-    if (descriptor < 0) {
-        return unexpected("Could not create the settings file.");
-    }
-    SettingsOutput output{temporary, descriptor};
-    size_t offset = 0;
-    while (offset < data.size()) {
-        const auto written = ::write(descriptor, data.data() + offset, data.size() - offset);
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-        if (written <= 0) {
-            return unexpected("Could not write the settings file; previous settings were kept.");
-        }
-        offset += static_cast<size_t>(written);
-    }
-    if (::close(descriptor) != 0) {
-        output.descriptor = -1;
-        return unexpected("Could not close the settings file; previous settings were kept.");
-    }
-    output.descriptor = -1;
-    std::filesystem::rename(output.file, file, error);
-    if (error) {
-        return unexpected("Could not save settings: " + error.message());
-    }
-    return {};
+    return atomic_save(file, data);
 }
 
 }

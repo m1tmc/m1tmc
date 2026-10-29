@@ -5,7 +5,6 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
-#include <unistd.h>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -141,7 +140,7 @@ void test_selected_lines() {
 }
 
 void test_command() {
-    const auto path = std::filesystem::temp_directory_path() / ("m1tmc-comparison-" + std::to_string(getpid()) + ".jsonl");
+    const auto path = std::filesystem::temp_directory_path() / ("m1tmc-comparison-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".jsonl");
 
     struct Cleanup {
         std::filesystem::path path;

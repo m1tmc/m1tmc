@@ -10,7 +10,6 @@
 #include <iostream>
 #include <sstream>
 #include <thread>
-#include <unistd.h>
 
 using m1tmc::TuiCaptureFiles;
 using m1tmc::test::require;
@@ -26,11 +25,7 @@ struct Directory {
     path root;
 
     Directory() {
-        string pattern = (std::filesystem::temp_directory_path() / "m1tmc-capture-opening-XXXXXX").string();
-
-        require(mkdtemp(pattern.data()) != nullptr, "Capture opening tests need a private directory.");
-
-        root = pattern;
+        root = m1tmc::test::temporary_directory("m1t-");
     }
 
     ~Directory() { std::filesystem::remove_all(root); }

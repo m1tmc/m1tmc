@@ -2,6 +2,7 @@
 
 #include "capture/CaptureAnalysis.hpp"
 #include "capture/CaptureReader.hpp"
+#include "capture/CaptureInput.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -33,7 +34,7 @@ public:
 private:
     friend class CaptureIndex;
     explicit CaptureIndexReader(const std::filesystem::path& path);
-    std::ifstream input;
+    CaptureInput input;
 };
 
 class CaptureIndex {
@@ -53,7 +54,7 @@ public:
 
 private:
     std::filesystem::path path;
-    std::ifstream input;
+    CaptureInput input;
     std::vector<CaptureIndexEntry> records;
     std::vector<std::string> session_ids;
     std::vector<std::string> diagnostics;

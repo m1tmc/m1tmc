@@ -1,37 +1,26 @@
 #include "ui/TerminalUi.hpp"
 
+#include "ui/TerminalIo.hpp"
 #include "ui/TerminalLog.hpp"
 #include "ui/TuiConnection.hpp"
 #include "ui/TuiLayout.hpp"
 #include "ui/TuiModel.hpp"
 #include "ui/TuiWorkspace.hpp"
 
-#include <boost/asio/posix/stream_descriptor.hpp>
 #include <boost/asio/steady_timer.hpp>
-#include <boost/asio/write.hpp>
 #include <boost/system/system_error.hpp>
 
 #include <array>
-#include <cerrno>
 #include <chrono>
-#include <cstdlib>
-#include <fcntl.h>
 #include <iostream>
 #include <stdexcept>
 #include <streambuf>
-#include <sys/ioctl.h>
-#include <system_error>
-#include <termios.h>
-#include <unistd.h>
 #include <utility>
 
 namespace m1tmc {
 
-using boost::asio::async_write;
-using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::steady_timer;
-using boost::asio::posix::stream_descriptor;
 using boost::system::error_code;
 using std::array;
 using std::cerr;
@@ -57,25 +46,12 @@ constexpr auto WORKSPACE_REFRESH_INTERVAL = milliseconds(250);
 constexpr auto TERMINAL_REDRAW_INTERVAL = milliseconds(50);
 constexpr size_t MAXIMUM_ESCAPE_SEQUENCE_BYTES = 16;
 
-void assign_duplicate(stream_descriptor& stream, int source) {
-    const int descriptor = dup(source);
-    if (descriptor < 0) {
-        throw std::system_error(errno, std::generic_category(), "Could not duplicate terminal descriptor");
-    }
-    error_code error;
-    stream.assign(descriptor, error);
-    if (error) {
-        ::close(descriptor);
-        throw boost::system::system_error(error);
-    }
-}
-
 }
 
 struct TerminalUi::State : enable_shared_from_this<State> {
     State(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
         InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts)
-        : context(context), input(context), output(context), timer(context), sessions(move(sessions)), history(move(history)), drafts(move(drafts)),
+        : context(context), terminal(context), timer(context), sessions(move(sessions)), history(move(history)), drafts(move(drafts)),
           status(move(status)), interception(move(interception)), scripts(move(scripts)) {
         reset_workspaces();
     }
@@ -91,38 +67,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     ~State() { stop(); }
 
-    void read_terminal_settings() {
-        if (tcgetattr(STDIN_FILENO, &original) != 0) {
-            throw std::system_error(errno, std::generic_category(), "Could not read terminal settings");
-        }
-        input_flags = fcntl(STDIN_FILENO, F_GETFL);
-        output_flags = fcntl(STDOUT_FILENO, F_GETFL);
-        if (input_flags < 0 || output_flags < 0) {
-            throw std::system_error(errno, std::generic_category(), "Could not read terminal flags");
-        }
-    }
-
-    void configure_terminal_input() {
-        auto settings = original;
-        settings.c_lflag &= ~(ICANON | ECHO | IEXTEN | ISIG);
-        settings.c_iflag &= ~(IXON | ICRNL | INLCR | IGNCR | ISTRIP);
-        settings.c_cc[VMIN] = 1;
-        settings.c_cc[VTIME] = 0;
-        settings.c_cc[VSUSP] = _POSIX_VDISABLE;
-        if (tcsetattr(STDIN_FILENO, TCSANOW, &settings) != 0) {
-            throw std::system_error(errno, std::generic_category(), "Could not configure terminal input");
-        }
-        configured = true;
-    }
-
     void initialize() {
-        if (!TerminalUi::supported()) {
-            throw std::runtime_error("TUI requires interactive stdin/stdout and TERM other than dumb");
-        }
-        read_terminal_settings();
-        assign_duplicate(input, STDIN_FILENO);
-        assign_duplicate(output, STDOUT_FILENO);
-        configure_terminal_input();
+        terminal.initialize();
         cout.flush();
         cerr.flush();
         previous_output = cout.rdbuf(&logs);
@@ -134,9 +80,6 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return;
         }
         stopped = true;
-        error_code ignored;
-        input.close(ignored);
-        output.close(ignored);
         try {
             timer.cancel();
         } catch (const boost::system::system_error&) {
@@ -147,23 +90,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (previous_error) {
             cerr.rdbuf(previous_error);
         }
-        if (configured) {
-            tcsetattr(STDIN_FILENO, TCSANOW, &original);
-            fcntl(STDIN_FILENO, F_SETFL, input_flags);
-            fcntl(STDOUT_FILENO, F_SETFL, output_flags);
-        }
-        if (entered) {
-            constexpr string_view restore = "\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l";
-            const auto ignored_write = ::write(STDOUT_FILENO, restore.data(), restore.size());
-            static_cast<void>(ignored_write);
-        }
+        constexpr string_view restore = "\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l";
+        terminal.stop(entered ? restore : string_view{});
         workspace.reset();
         connection.reset();
         view = {};
     }
 
     void read() {
-        input.async_read_some(buffer(keys), [self = shared_from_this()](const error_code& error, size_t count) {
+        terminal.async_read(keys, [self = shared_from_this()](const error_code& error, size_t count) {
             if (self->stopped) {
                 return;
             }
@@ -339,11 +274,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     bool write_frame() {
-        winsize size{};
-        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0) {
+        const auto dimensions = terminal.dimensions();
+        if (!dimensions) {
             context.stop();
             return false;
         }
+        const auto size = *dimensions;
         const bool entering = !entered;
         optional<TuiTextCursor> caret;
         string contents = "\x1b[H";
@@ -351,18 +287,18 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             contents = "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J";
             entered = true;
         }
-        const size_t columns = size.ws_col > 0 ? size.ws_col - 1 : 0;
+        const size_t columns = size.columns > 0 ? size.columns - 1 : 0;
         if (connection && !connection->workspace_visible()) {
-            contents += connection->render(columns, size.ws_row);
+            contents += connection->render(columns, size.rows);
         } else if (view.render) {
-            contents += view.render(size.ws_col, size.ws_row);
+            contents += view.render(size.columns, size.rows);
         } else {
             const size_t top_rows = connection ? TuiConnection::NAVIGATION_ROWS : 0;
             if (connection) {
                 contents += connection->render_navigation(columns) + "\r\n";
             }
-            const auto workspace_frame = workspace->render(size.ws_col, size.ws_row, top_rows);
-            if (size.ws_row < MINIMUM_WORKSPACE_ROWS || size.ws_col < MINIMUM_TERMINAL_COLUMNS) {
+            const auto workspace_frame = workspace->render(size.columns, size.rows, top_rows);
+            if (size.rows < MINIMUM_WORKSPACE_ROWS || size.columns < MINIMUM_TERMINAL_COLUMNS) {
                 contents += "Workbench needs at least 80 columns x 24 rows.\r\nResize the terminal or press F10 for Home.";
             } else {
                 contents += workspace_frame;
@@ -373,14 +309,14 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             }
         }
         contents += "\x1b[0m\x1b[J";
-        if (!entering && contents == last_frame && caret == last_caret && size.ws_col == last_columns && size.ws_row == last_rows) {
+        if (!entering && contents == last_frame && caret == last_caret && size.columns == last_columns && size.rows == last_rows) {
             return true;
         }
         const bool hide_caret = last_caret.has_value() && !caret;
         last_frame = contents;
         last_caret = caret;
-        last_columns = size.ws_col;
-        last_rows = size.ws_row;
+        last_columns = size.columns;
+        last_rows = size.rows;
         contents.insert(0, "\x1b[?25l");
         if (caret) {
             contents += "\x1b[5 q\x1b[" + to_string(caret->row + 1) + ';' + to_string(caret->column + 1) + "H\x1b[?25h";
@@ -389,7 +325,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         auto frame = make_shared<string>(move(contents));
         writing = true;
-        async_write(output, buffer(*frame), [self = shared_from_this(), frame](const error_code& error, size_t) {
+        terminal.async_write(frame, [self = shared_from_this()](const error_code& error) {
             self->writing = false;
             if (error && !self->stopped) {
                 self->context.stop();
@@ -438,8 +374,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     TerminalView view;
     io_context& context;
-    stream_descriptor input;
-    stream_descriptor output;
+    TerminalIo terminal;
     steady_timer timer;
     TerminalLog logs;
     SessionReader sessions;
@@ -459,13 +394,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     string paste_sequence;
     streambuf* previous_output = nullptr;
     streambuf* previous_error = nullptr;
-    termios original{};
-    int input_flags = -1;
-    int output_flags = -1;
     array<char, 256> keys{};
     string escape_sequence;
     steady_clock::time_point escape_deadline{};
-    bool configured = false;
     bool entered = false;
     bool stopped = false;
     bool writing = false;
@@ -476,8 +407,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 };
 
 bool TerminalUi::supported() {
-    const char* terminal = std::getenv("TERM");
-    return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && terminal && *terminal && string_view(terminal) != "dumb";
+    return TerminalIo::supported();
 }
 
 TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
