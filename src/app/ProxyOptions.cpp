@@ -13,6 +13,7 @@ using std::size_t;
 using std::span;
 using std::string;
 using std::string_view;
+using std::u8string;
 using std::uint16_t;
 using std::unexpected;
 using std::filesystem::path;
@@ -69,16 +70,16 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
         }
         options.tui = value == "on";
     } else if (option == "--capture") {
-        options.capture_path = path(value);
+        options.capture_path = path(u8string(value.begin(), value.end()));
     } else if (option == "--script") {
         if (value.empty()) {
             return unexpected("JavaScript requires a nonempty file path.");
         }
-        options.script_path = path(value);
+        options.script_path = path(u8string(value.begin(), value.end()));
     } else if (option.starts_with("--capture-")) {
         return apply_capture_option(options.capture, option, value);
     } else if (option == "--agent-socket") {
-        options.agent_socket = path(value);
+        options.agent_socket = path(u8string(value.begin(), value.end()));
     } else {
         return unexpected("Unknown option: " + string(option));
     }

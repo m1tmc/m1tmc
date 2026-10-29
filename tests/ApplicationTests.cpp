@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -45,6 +46,7 @@ using std::vector;
 using std::weak_ptr;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
+using std::filesystem::path;
 
 auto options(std::initializer_list<string_view> arguments) {
     return parse_proxy_options({arguments.begin(), arguments.size()});
@@ -69,6 +71,13 @@ void test_options() {
     require(capture && capture->capture_path->string() == "file with spaces.jsonl" && capture->capture.maximum_bytes == 0 &&
             capture->capture.packet_ids.size() == 2,
         "Capture options must retain full payloads, filters, paths and unlimited size.");
+
+    const auto unicode = options({"--mode", "agent-intercept", "--agent-socket", "agent \xc3\xa9.sock", "--capture", "live capture \xc3\xa9.jsonl",
+        "--script", "script \xe4\xb8\xad.js", "127.0.0.1", "25565", "server", "25565"});
+
+    require(unicode && unicode->capture_path == path(u"live capture \u00e9.jsonl"), "Capture paths must decode UTF-8 independently of the native code page.");
+    require(unicode->agent_socket == path(u"agent \u00e9.sock"), "Agent socket paths must decode UTF-8 independently of the native code page.");
+    require(unicode->script_path == path(u"script \u4e2d.js"), "Script paths must decode UTF-8 independently of the native code page.");
 
     for (const auto* mode : {"online-intercept", "invalid"}) {
         require(!options({"--mode", mode, "127.0.0.1", "25565", "server", "25565"}), "Removed and unknown modes must remain rejected.");
