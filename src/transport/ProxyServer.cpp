@@ -31,7 +31,13 @@ using std::weak_ptr;
 
 ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode,
     shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
-    : context(context), acceptor(context, listen_endpoint), target(move(target)), mode(mode), timeouts(timeouts), events(move(events)), keys(move(keys)) {
+    : context(context), acceptor(context), target(move(target)), mode(mode), timeouts(timeouts), events(move(events)), keys(move(keys)) {
+    acceptor.open(listen_endpoint.protocol());
+#ifndef _WIN32
+    acceptor.set_option(tcp::acceptor::reuse_address(true));
+#endif
+    acceptor.bind(listen_endpoint);
+    acceptor.listen();
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
     }
