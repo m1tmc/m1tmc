@@ -270,17 +270,17 @@ void test_stop_with_pending_acknowledgement_and_restart() {
 }
 
 int main() {
+    const char* scenario = "overlapping registrations";
     try {
-        std::cerr << "Testing overlapping registrations\n";
         test_overlapping_registrations();
-        std::cerr << "Testing abandoned registration and capacity recovery\n";
+        scenario = "abandoned registration and capacity recovery";
         test_abandoned_registration_and_capacity_recovery();
-        std::cerr << "Testing retry acknowledgements and clear\n";
+        scenario = "retry acknowledgements and clear";
         test_retry_acknowledgements_and_clear();
-        std::cerr << "Testing stop with pending acknowledgement and restart\n";
+        scenario = "stop with pending acknowledgement and restart";
         test_stop_with_pending_acknowledgement_and_restart();
     } catch (const std::exception& error) {
-        std::cerr << "Agent session tests failed: " << error.what() << '\n';
+        std::cerr << "Agent session tests failed (" << scenario << "): " << error.what() << '\n';
         return 1;
     }
 }

@@ -69,6 +69,35 @@ struct WindowsHandle {
     }
 };
 
+string current_user_sid() {
+    WindowsHandle token;
+    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "The fixture must read the current user token.");
+    DWORD bytes = 0;
+    GetTokenInformation(token.value, TokenUser, nullptr, 0, &bytes);
+    require(bytes > 0, "The current user token must have a SID.");
+    vector<byte> user(bytes);
+    require(GetTokenInformation(token.value, TokenUser, user.data(), bytes, &bytes), "The fixture must read the current user SID.");
+    LPSTR text = nullptr;
+    require(ConvertSidToStringSidA(reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid, &text), "The fixture must encode the user SID.");
+    const std::unique_ptr<void, decltype(&LocalFree)> encoded(text, LocalFree);
+    return text;
+}
+
+void set_directory_acl(const path& directory, const string& sddl) {
+    PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl.c_str(), SDDL_REVISION_1, &raw_descriptor, nullptr),
+        "The fixture must create its directory ACL.");
+    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(raw_descriptor, LocalFree);
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL acl = nullptr;
+    require(GetSecurityDescriptorDacl(descriptor.get(), &present, &acl, &defaulted) && present && acl,
+        "The fixture must expose its directory ACL.");
+    const DWORD result = SetNamedSecurityInfoW(const_cast<wchar_t*>(directory.c_str()), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
+    require(result == ERROR_SUCCESS, "The fixture must apply its directory ACL.");
+}
+
 bool is_agent_socket(const path& file) {
     WindowsHandle handle;
     handle.value = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -513,38 +542,65 @@ void test_invalid_configuration_and_existing_path() {
 }
 
 #ifdef _WIN32
-void test_insecure_inherited_socket_acl() {
+void test_privileged_inherited_socket_acl() {
     SocketDirectory directory;
-    m1tmc::AgentSocketFile socket_file(directory.socket_path());
-    socket_file.prepare();
-    PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
-    require(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1, &raw_descriptor, nullptr),
-        "The fixture must create a shared inheritable ACL.");
-    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(raw_descriptor, LocalFree);
-    BOOL present = FALSE;
-    BOOL defaulted = FALSE;
-    PACL acl = nullptr;
-    require(GetSecurityDescriptorDacl(descriptor.get(), &present, &acl, &defaulted) && present && acl,
-        "The fixture must expose its shared ACL.");
-    const auto directory_path = directory.socket_path().parent_path();
-    const DWORD result = SetNamedSecurityInfoW(const_cast<wchar_t*>(directory_path.c_str()), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
-    require(result == ERROR_SUCCESS, "The fixture must change directory permissions between preparation and binding.");
-
+    const auto parent = directory.socket_path().parent_path();
+    const auto user = current_user_sid();
+    set_directory_acl(parent, "D:P(D;OICI;FW;;;AN)(A;OICI;FA;;;" + user + ")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;WD)");
     io_context context;
-    stream_protocol::acceptor acceptor(context);
-    acceptor.open();
-    acceptor.bind(stream_protocol::endpoint(directory.socket_path().string()));
-    bool rejected = false;
+    size_t callbacks = 0;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        return true;
+    });
+    verify_private_socket(directory.socket_path());
+    receiver.start();
+    stream_protocol::socket client(context);
+    client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+    write(client, buffer(message_for(42)));
+    pump(context);
+    array<byte, 1> acknowledgement{};
+    read(client, buffer(acknowledgement));
+    require(callbacks == 1 && acknowledgement[0] == byte{1}, "Inherited system/admin ACEs must preserve registration and acknowledgement.");
+    client.close();
+    receiver.stop();
+
+    set_directory_acl(parent, "D:P(D;OICI;FW;;;" + user + ")(A;OICI;FA;;;" + user + ")");
+    string failure;
     try {
-        socket_file.claim();
-    } catch (const std::runtime_error&) {
-        rejected = true;
+        m1tmc::create_private_directory(parent);
+    } catch (const std::runtime_error& error) {
+        failure = error.what();
     }
-    require(rejected, "Claim must reject an insecure inherited endpoint ACL even after successful directory preparation.");
-    acceptor.close();
-    socket_file.remove();
-    require(!std::filesystem::exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
+    require(failure.contains("Current user has no effective write access"), "An effective deny must prevent startup: " + failure);
+}
+
+void test_insecure_inherited_socket_acl() {
+    const auto user = current_user_sid();
+    for (const auto* grant : {"(A;OICI;FA;;;WD)", "(A;OICI;WD;;;BU)", "(A;OICI;FW;;;LS)"}) {
+        SocketDirectory directory;
+        m1tmc::AgentSocketFile socket_file(directory.socket_path());
+        socket_file.prepare();
+        set_directory_acl(directory.socket_path().parent_path(), "D:P(A;OICI;FA;;;" + user + ")" + grant);
+
+        io_context context;
+        stream_protocol::acceptor acceptor(context);
+        acceptor.open();
+        acceptor.bind(stream_protocol::endpoint(directory.socket_path().string()));
+        string failure;
+        try {
+            socket_file.claim();
+        } catch (const std::runtime_error& error) {
+            failure = error.what();
+        }
+        require(failure.contains("Unsafe access grant"), "Claim must reject an unsafe inherited grant: " + failure);
+        require(failure.contains("current_user_sid=" + user) && failure.contains("owner_sid=S-") &&
+                failure.contains("acl_sddl=") && !failure.contains("unavailable"),
+            "ACL rejection must retain user/owner SIDs and ACE trustees, permissions and flags: " + failure);
+        acceptor.close();
+        socket_file.remove();
+        require(!std::filesystem::exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
+    }
 }
 #endif
 
@@ -564,6 +620,7 @@ int main() {
         test_rejected_registration_acknowledgement();
         test_invalid_configuration_and_existing_path();
 #ifdef _WIN32
+        test_privileged_inherited_socket_acl();
         test_insecure_inherited_socket_acl();
 #endif
     } catch (const std::exception& error) {

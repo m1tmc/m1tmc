@@ -46,6 +46,18 @@ struct LocalMemory {
     }
 };
 
+string sid_text(PSID sid) {
+    if (!sid) {
+        return "missing";
+    }
+    LPSTR text = nullptr;
+    if (!ConvertSidToStringSidA(sid, &text)) {
+        return "unreadable";
+    }
+    LocalMemory encoded{text};
+    return text;
+}
+
 class PrivateSecurity {
 public:
     PrivateSecurity() {
@@ -68,31 +80,77 @@ public:
         return reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid;
     }
 
-    void verify_owner_only(HANDLE object, const char* object_name) const {
+    void verify_private_access(HANDLE object, const char* object_name, bool directory) const {
         PSID object_owner = nullptr;
         PACL acl = nullptr;
         LocalMemory descriptor;
-        const DWORD result = GetSecurityInfo(object, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        const DWORD result = GetSecurityInfo(object, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             &object_owner, nullptr, &acl, nullptr, reinterpret_cast<PSECURITY_DESCRIPTOR*>(&descriptor.value));
         if (result != ERROR_SUCCESS) {
             throw std::system_error(result, std::system_category(), string("Could not read the ") + object_name + " ACL");
         }
-        if (!object_owner || !EqualSid(object_owner, owner()) || !acl || !acl->AceCount) {
-            throw std::runtime_error(string(object_name) + " must be owned and accessible only by the current Windows user");
+        if (!object_owner || !trusted_identity(object_owner)) {
+            reject(object_name, "Untrusted or missing owner SID", object_owner, descriptor.value);
+        }
+        if (!acl) {
+            reject(object_name, "Missing or null DACL", object_owner, descriptor.value);
+        }
+        if (!acl->AceCount) {
+            reject(object_name, "Empty DACL", object_owner, descriptor.value);
         }
         for (DWORD index = 0; index < acl->AceCount; ++index) {
             void* entry = nullptr;
             check_windows(GetAce(acl, index, &entry), "Could not inspect the agent IPC ACL");
-            const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(entry);
-            if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || !EqualSid(const_cast<DWORD*>(&ace->SidStart), owner())) {
-                throw std::runtime_error(string(object_name) + " grants access to another Windows identity; choose a new private directory");
+            const auto* header = static_cast<const ACE_HEADER*>(entry);
+            if ((!directory && (header->AceFlags & INHERIT_ONLY_ACE)) || header->AceType == ACCESS_DENIED_ACE_TYPE) {
+                continue;
             }
+            if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
+                reject(object_name, "Unsupported ACE type at index " + std::to_string(index), object_owner, descriptor.value);
+            }
+            const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(entry);
+            if (!trusted_identity(const_cast<DWORD*>(&ace->SidStart))) {
+                DWORD access = ace->Mask;
+                GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+                MapGenericMask(&access, &mapping);
+                constexpr DWORD metadata_access = READ_CONTROL | SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_READ_EA;
+                if (access & ~metadata_access) {
+                    reject(object_name, "Unsafe access grant at ACE index " + std::to_string(index), object_owner, descriptor.value);
+                }
+            }
+        }
+        Handle token;
+        Handle client;
+        check_windows(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token.value), "Could not inspect the current Windows token");
+        check_windows(DuplicateToken(token.value, SecurityImpersonation, &client.value), "Could not create an agent IPC access-check token");
+        GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+        PRIVILEGE_SET privileges{};
+        DWORD privilege_size = sizeof(privileges);
+        DWORD granted = 0;
+        BOOL allowed = FALSE;
+        check_windows(AccessCheck(descriptor.value, client.value, FILE_WRITE_DATA, &mapping, &privileges, &privilege_size, &granted, &allowed),
+            "Could not check the effective agent IPC permissions");
+        if (!allowed) {
+            reject(object_name, "Current user has no effective write access", object_owner, descriptor.value);
         }
     }
 
     SECURITY_ATTRIBUTES attributes{};
 
 private:
+    bool trusted_identity(PSID sid) const {
+        return EqualSid(sid, owner()) || IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid);
+    }
+
+    [[noreturn]] void reject(const char* object_name, const string& reason, PSID object_owner, PSECURITY_DESCRIPTOR security) const {
+        LPSTR text = nullptr;
+        const BOOL encoded = ConvertSecurityDescriptorToStringSecurityDescriptorA(security, SDDL_REVISION_1,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &text, nullptr);
+        LocalMemory description{text};
+        throw std::runtime_error(string(object_name) + ": " + reason + "; current_user_sid=" + sid_text(owner()) +
+            "; owner_sid=" + sid_text(object_owner) + "; acl_sddl=" + (encoded ? text : "unavailable"));
+    }
+
     std::vector<unsigned char> user;
     LocalMemory descriptor;
 };
@@ -199,7 +257,7 @@ void create_private_directory(const path& directory) {
     if (!(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
         throw std::runtime_error("Agent socket directory must be a real directory, not a reparse point");
     }
-    security.verify_owner_only(folder.value, "Agent socket directory");
+    security.verify_private_access(folder.value, "Agent socket directory", true);
 }
 
 struct AgentSocketFile::State {
@@ -231,7 +289,7 @@ void AgentSocketFile::claim() {
     }
     state->handle = std::exchange(socket.value, INVALID_HANDLE_VALUE);
     PrivateSecurity security;
-    security.verify_owner_only(state->handle, "Agent socket endpoint");
+    security.verify_private_access(state->handle, "Agent socket endpoint", false);
 }
 
 void AgentSocketFile::remove() {
