@@ -8,6 +8,8 @@ Everything runs locally.
 
 No Minecraft server plugin or game mod is required.
 
+![m1tmc community screenshot](./docs/m1tmc-community.png)
+
 ## Features
 
 ### Live packet inspection
