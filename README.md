@@ -1,67 +1,278 @@
 # m1tmc Community
 
-A Minecraft Java protocol workbench for inspecting, modifying and recording network traffic through a terminal interface.
+m1tmc is a real-time protocol workbench for Minecraft Java Edition. It lets you inspect, modify and experiment with the network communication between Minecraft clients and servers.
+
+Community provides an interactive terminal interface and command-line tools for analyzing live traffic, exploring the protocol and automating experiments. 
+
+Everything runs locally.
+
+No Minecraft server plugin or game mod is required.
 
 ## Features
 
-- Live packet inspection and modification
-- Encrypted session inspection using a local Java agent
-- Packet captures and offline analysis
-- Scripting and programmable traffic transformations
-- Entity tracking and server investigation
+### Live packet inspection
 
-## Build
+- **Real-time traffic inspection** - Monitor packets exchanged between Minecraft clients and servers, including their names, IDs, directions and sizes.
+- **Packet decoding** - Explore decoded fields for supported packet types, while preserving unknown packet data as raw bytes.
+- **Hex and byte inspector** - Examine complete payloads through synchronized hexadecimal and ASCII views, field boundaries, bit masks and numeric interpretations.
+- **Advanced filtering** - Filter packets by name, ID, direction, origin and size. Hide packet types, maintain watchlists and bookmark interesting packets.
+- **Packet catalog** - Browse packet definitions by protocol version, connection state and direction, and create drafts from supported templates.
+- **Encrypted traffic inspection** - Inspect online-mode connections using the included Java agent, with support for Minecraft encryption and compression.
 
-Requires Linux, a C++23 compiler, CMake 3.20+, Boost, nlohmann_json, OpenSSL and Zlib.
+### Packet modification and experimentation
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+- **Packet Repeater** - Create, edit and send packet drafts, with original-versus-edited comparisons.
+- **Structured packet editing** - Modify decoded fields, raw bytes, JSON and NBT data where supported, with validation of edited values.
+- **Live interception** - Pause matching packets, inspect or modify their contents, then forward or drop them.
+- **Custom packet sending** - Construct and send packets through the Repeater or scripting tools, independently of normal Minecraft input.
+- **Mutation testing** - Generate packet variations, test boundary conditions and inspect candidate modifications.
+- **Automated campaigns** - Run controlled packet experiments with configurable timing, collect responses and compare saved results.
+
+### Scripting and automation
+
+- **Experiment scripts** - Automate packet operations using conditions, loops, variables, timing and packet events.
+- **JavaScript transformations** - Process live packet events and implement custom traffic behavior using an embedded JavaScript runtime.
+- **Script execution tools** - Validate scripts, inspect execution traces and stop running experiments.
+- **Reusable experiments** - Save and reload scripts, mutation recipes and campaign configurations.
+
+### Investigation and research
+
+- **Entity tracking** - Observe client-visible entities, including their types, identifiers, UUIDs, coordinates and movement.
+- **Entity timelines** - Investigate entity lifetimes, packet history and observed metadata, equipment, health and effects where available.
+- **Persistent entity aliases** - Assign local names to recognized entities and restore them when the same identity is observed again.
+- **Server analysis** - Investigate protocol characteristics, advertised software information, custom payload channels, commands and other server behavior.
+- **Evidence and comparisons** - Distinguish observations from claims and inferences, and compare saved server fingerprints and research results.
+
+### Captures and developer tools
+
+- **Traffic recording** - Save Minecraft Play traffic to JSONL files with configurable capture options and size limits.
+- **Offline analysis** - Reopen recordings, inspect packets, apply filters and examine capture statistics without a live connection.
+- **Captured packet comparison** - Compare individual recorded packets at the byte and decoded-field level where the necessary data is available.
+- **Session management and diagnostics** - Inspect connection sessions, encryption, compression, capture activity and application logs.
+
+## Download
+
+Download the latest Community release for your operating system:
+
+**[GitHub Releases](https://github.com/m1tmc/m1tmc/releases)**
+
+| Platform | Download |
+| --- | --- |
+| Windows (x64) | `m1tmc-community-windows-x64.zip` |
+| Linux (x86-64) | `m1tmc-community-linux-x86_64-ubuntu-24.04.tar.gz` |
+
+No compilation is necessary.
+
+### Windows
+
+1. Download and extract the ZIP.
+2. Open Windows Terminal in the extracted folder.
+3. Run:
+
+```powershell
+.\bin\m1tmc.exe
 ```
 
-## Usage
+### Linux
 
-Launch the terminal interface:
+Download the archive and run:
 
 ```bash
+tar -xzf m1tmc-community-linux-x86_64-ubuntu-24.04.tar.gz
+cd m1tmc-community-linux-x86_64-ubuntu-24.04
+./bin/m1tmc
+```
+
+Use a terminal window of at least 80×24 characters.
+
+## Quick start
+
+### 1. Configure your connection
+
+Launch m1tmc and press **F11** to open Settings.
+
+Enter the Minecraft server address and port you want to connect to. By default, m1tmc listens locally on `127.0.0.1:25565`.
+
+Choose a connection mode:
+
+- **Agent intercept** - Inspect encrypted online-mode connections using the included Java agent.
+- **Relay** - Forward traffic without the Java agent. Encrypted packet contents remain unreadable.
+- **Offline intercept** - Inspect connections that don't negotiate online-mode encryption (Cracked servers).
+
+For most online-mode servers, use **Agent intercept** and follow the Java agent instructions below.
+
+### 2. Start m1tmc
+
+Save your settings, press **F10** to return Home, and select **Start proxy**.
+
+Wait until m1tmc is listening for connections.
+
+### 3. Connect Minecraft
+
+Open Minecraft Java Edition and select **Direct Connection**.
+
+Enter:
+
+```text
+127.0.0.1:25565
+```
+
+If you changed the local listen port, use that port instead.
+
+Minecraft connects through m1tmc to the server you configured. If the server runs on the same computer, use different ports for the server and m1tmc.
+
+### 4. Explore live traffic
+
+Once connected, you can:
+
+- Press **F1** to inspect live packets.
+- Use the arrow keys to select a packet and **u** to inspect its bytes and fields.
+- Press **n** to create an unsent Repeater draft from a packet.
+- Use **Ctrl+F** to filter the packet display.
+- Press **?** for contextual help.
+- Open **F6 Server** for server observations and protocol findings.
+- Open **F8 Status** for connection and capture information.
+
+To record a session, enable **Record Play packets to a file** in Settings and choose a new filename. After stopping the connection, open the recording through **Home → Open capture**.
+
+**F10** returns Home, **F12** stops the connection, and **Ctrl+C** or **Ctrl+D** exits m1tmc.
+
+## Java agent
+
+Minecraft online-mode connections use encryption. To inspect their packet contents, m1tmc includes a Java agent that integrates with Minecraft's Java runtime.
+
+The agent is included with every Community download:
+
+```text
+share/m1tmc/m1tmc-agent.jar
+```
+
+Add the appropriate `-javaagent` argument to your Minecraft launcher's **JVM arguments**, replacing the example path with the actual absolute path to the JAR.
+
+**Windows example:**
+
+```text
+"-javaagent:C:\Users\USER\m1tmc-community-windows-x64\share\m1tmc\m1tmc-agent.jar"
+```
+
+**Linux example:**
+
+```text
+"-javaagent:/home/USER/m1tmc-community-linux-x86_64-ubuntu-24.04/share/m1tmc/m1tmc-agent.jar"
+```
+
+Use only the argument for your operating system. Keep the quotes if the path contains spaces.
+
+Restart Minecraft after changing its JVM arguments. Run Minecraft and m1tmc as the same user, and start m1tmc before joining a server.
+
+The default agent connection settings normally require no changes.
+
+<details>
+<summary>Advanced agent configuration</summary>
+
+The default local agent socket paths are:
+
+- Windows: `%LOCALAPPDATA%\m1tmc\run\agent.sock`
+- Linux: `$XDG_RUNTIME_DIR/m1tmc-agent.sock`
+
+To use a custom socket, change **Settings → Advanced → Agent socket** and add the following Minecraft JVM argument:
+
+```text
+"-Dm1tmc.agent.socket=ABSOLUTE_SOCKET_PATH"
+```
+
+Replace the placeholder with the same absolute path configured in m1tmc.
+
+JVM arguments don't expand environment variables in these paths. Use the expanded path shown in Settings.
+
+On Linux systems without `XDG_RUNTIME_DIR`, configure a custom socket in a private directory owned by your user.
+
+</details>
+
+## Troubleshooting
+
+| Problem | Solution |
+| --- | --- |
+| Address already in use | Select another local listen port and update Minecraft's connection address. |
+| Cannot connect to the server | Check the configured server address, port and availability. |
+| Java agent not detected | Verify the JVM argument, JAR path and agent socket settings. Restart Minecraft. |
+| Encrypted packets are unreadable | Use Agent intercept with the included Java agent. |
+| Capture already exists | Select another filename. Existing captures aren't overwritten. |
+| Terminal doesn't display correctly | Use a modern terminal with a window of at least 80×24. |
+| Missing Linux libraries | Check the platform requirements below. |
+
+For additional CLI commands, run:
+
+```bash
+./bin/m1tmc --help
+```
+
+On Windows, use `.\bin\m1tmc.exe --help`.
+
+## Build from source
+
+Community can also be compiled from source.
+
+Linux requires a C++23 compiler, CMake 3.20+, Boost, nlohmann_json, OpenSSL and Zlib. FTXUI 7.0.3 is used for the terminal interface and can be obtained automatically by CMake.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DM1TMC_BUILD_TUI=ON
+cmake --build build --parallel
 ./build/m1tmc
 ```
 
-Configure the upstream server in **Settings**, start the proxy and connect Minecraft to the local listening address.
-
-For a simple command line relay:
+To build the Minecraft Java agent, use JDK 21 and run the Gradle wrapper from `agent/`:
 
 ```bash
-./build/m1tmc --mode relay --tui on 127.0.0.1 25565 SERVER_HOST SERVER_PORT
-```
-
-### Encrypted connections
-
-For packet inspection on online-mode servers, build the Java agent:
-
-```bash
-cd agent
 ./gradlew build
-cd ..
 ```
 
-Add these arguments to Minecraft's JVM configuration:
+The resulting JAR is `agent/build/libs/m1tmc-agent.jar`.
 
-```text
--javaagent:/absolute/path/to/agent/build/libs/m1tmc-agent.jar
--Dm1tmc.agent.socket=/absolute/path/to/m1tmc-agent.sock
-```
+Windows source builds use Visual Studio 2022 with ClangCL. See the [build workflow](.github/workflows/linux-bundle.yml) for the dependency and toolchain configuration.
 
-Start the proxy with the matching socket path:
+<details>
+<summary>Platform requirements</summary>
+
+**Windows:** x64 with Unix-domain socket and modern terminal support. Windows Terminal is recommended. The distributed executable statically links its C++ runtime and third-party libraries, so a separate Visual C++ redistributable isn't required.
+
+**Linux:** x86-64 with libraries compatible with the Ubuntu 24.04 build environment. The application requires compatible glibc, libstdc++, libgcc, OpenSSL 3 and Zlib. Support for older distributions, Alpine/musl and ARM isn't established.
+
+On Ubuntu 24.04, install the runtime dependencies with:
 
 ```bash
-./build/m1tmc --mode agent-intercept --agent-socket /absolute/path/to/m1tmc-agent.sock --tui on 127.0.0.1 25565 SERVER_HOST SERVER_PORT
+sudo apt-get install libstdc++6 libgcc-s1 libssl3t64 zlib1g
 ```
 
-Connect Minecraft to `127.0.0.1:25565`.
+The Java agent requires Java 17 or newer and a runtime compatible with the Minecraft version being launched. Java is not required to launch Community itself.
 
-For available commands and options:
+Third-party redistribution notices are included under `share/licenses/m1tmc/`.
+
+</details>
+
+<details>
+<summary>Verify a download (optional)</summary>
+
+Each release includes SHA-256 checksums.
+
+Download the `.sha256` file matching your archive.
+
+**Linux:**
 
 ```bash
-./build/m1tmc --help
+sha256sum --check m1tmc-community-linux-x86_64-ubuntu-24.04.tar.gz.sha256
 ```
+
+**Windows:**
+
+```powershell
+Get-FileHash m1tmc-community-windows-x64.zip -Algorithm SHA256
+```
+
+Compare the result with the checksum published alongside the release.
+
+</details>
+
+---
+
+m1tmc is an independent project and is not affiliated with or endorsed by Mojang Studios or Microsoft.

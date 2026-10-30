@@ -44,11 +44,11 @@ jobs:
 
       - name: Build Community and focused tests
         run: |
-          cmake --build build-linux --parallel 2 --target m1tmc m1tmc_connection_tests m1tmc_tui_navigation_tests m1tmc_capture_reader_tests m1tmc_crypto_tests m1tmc_compression_tests m1tmc_agent_protocol_tests m1tmc_agent_session_tests m1tmc_proxy_stream_tests m1tmc_network_delay_tests
+          cmake --build build-linux --parallel 2 --target m1tmc m1tmc_connection_tests m1tmc_tui_navigation_tests m1tmc_tui_presentation_tests m1tmc_tui_text_input_tests m1tmc_tui_tests m1tmc_capture_reader_tests m1tmc_crypto_tests m1tmc_compression_tests m1tmc_agent_protocol_tests m1tmc_agent_session_tests m1tmc_proxy_stream_tests m1tmc_network_delay_tests
 
       - name: Test Community
         run: |
-          ctest --test-dir build-linux --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|capture_reader|crypto|compression|agent_protocol|agent_session|proxy_stream|network_delay|network_delay_scheduler)_tests$'
+          ctest --test-dir build-linux --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui_text_input|tui|capture_reader|crypto|compression|agent_protocol|agent_session|proxy_stream|network_delay|network_delay_scheduler)_tests$'
 
       - name: Build and test the packaged Java agent
         working-directory: agent
@@ -64,6 +64,7 @@ jobs:
         run: |
           bundle="$PWD/build-linux/distribution/$BUNDLE_NAME"
           cmake --install build-linux --prefix "$bundle" --strip
+          install -m644 README.md "$bundle/README.md"
           install -Dm644 agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
           notices="$bundle/share/licenses/m1tmc"
           for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
@@ -85,20 +86,42 @@ jobs:
           tar -xzf "$BUNDLE_NAME.tar.gz" -C "$RUNNER_TEMP/m1tmc-extracted"
           cd "$RUNNER_TEMP/m1tmc-extracted/$BUNDLE_NAME"
           test -x bin/m1tmc
+          test -s README.md
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              ./README.md|./bin/m1tmc|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
+              *) printf 'Unexpected bundle file: %s\n' "$file"; exit 1 ;;
+            esac
+            if [[ -L "$file" ]]; then
+              printf 'Unexpected bundle symlink: %s\n' "$file"
+              exit 1
+            fi
+          done < <(find . \( -type f -o -type l \) -print0)
           test -s share/licenses/m1tmc/ftxui/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/UNICODE-LICENSE
           test -s share/licenses/m1tmc/byte-buddy/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/NOTICE
+          for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
+            test -s "share/licenses/m1tmc/$package/copyright"
+          done
+          unset LD_LIBRARY_PATH LD_PRELOAD
           dependencies=$(ldd bin/m1tmc)
           printf '%s\n' "$dependencies"
           if [[ "$dependencies" == *"not found"* ]]; then
+            exit 1
+          fi
+          if [[ "$dependencies" == *"$GITHUB_WORKSPACE"* ]]; then
+            printf 'Runtime dependencies must not resolve from the checkout or build directory.\n'
             exit 1
           fi
           readelf --version-info bin/m1tmc
           ./bin/m1tmc --help
           ./bin/m1tmc inspect-capture --help
           unzip -tq share/m1tmc/m1tmc-agent.jar
+          unzip -p share/m1tmc/m1tmc-agent.jar META-INF/MANIFEST.MF
+          unzip -p share/m1tmc/m1tmc-agent.jar dev/m1tmc/agent/M1tmcAgent.class > /dev/null
+          unzip -p share/m1tmc/m1tmc-agent.jar net/bytebuddy/agent/builder/AgentBuilder.class > /dev/null
           java -javaagent:share/m1tmc/m1tmc-agent.jar -version
 
       - name: Upload the internal Linux bundle
@@ -187,6 +210,7 @@ jobs:
           $bundle = "$PWD/build-windows/distribution/$env:BUNDLE_NAME"
           cmake --install build-windows --config Release --prefix "$bundle"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item README.md "$bundle/README.md"
           New-Item -ItemType Directory -Force "$bundle/share/m1tmc" | Out-Null
           Copy-Item agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
           Get-ChildItem build-dependencies/vcpkg/installed/x64-windows-static/share -Directory | ForEach-Object {
@@ -209,17 +233,39 @@ jobs:
 
       - name: Verify extracted Windows bundle and dependencies
         run: |
+          $checksum = (Get-Content "build-windows/$env:BUNDLE_NAME.zip.sha256" -Raw).Trim() -split '\s+', 2
+          $hash = (Get-FileHash "build-windows/$env:BUNDLE_NAME.zip" -Algorithm SHA256).Hash
+          if ($checksum.Count -ne 2 -or $checksum[1] -ne "$env:BUNDLE_NAME.zip" -or $hash -ne $checksum[0]) {
+            throw 'Windows archive checksum verification failed'
+          }
           Expand-Archive "build-windows/$env:BUNDLE_NAME.zip" "$env:RUNNER_TEMP/m1tmc-extracted"
           $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
+          foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
+            $relative = [System.IO.Path]::GetRelativePath($bundle, $file.FullName).Replace('\', '/')
+            if ($relative -notin @('README.md', 'bin/m1tmc.exe', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
+              throw "Unexpected bundle file: $relative"
+            }
+            if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+              throw "Unexpected bundle reparse point: $relative"
+            }
+          }
           Push-Location $bundle
+          if (!(Test-Path README.md) -or !(Test-Path share/m1tmc/m1tmc-agent.jar)) { throw 'Missing bundle instructions or agent' }
+          $java = "$env:JAVA_HOME/bin/java.exe"
+          $entries = & "$env:JAVA_HOME/bin/jar.exe" tf share/m1tmc/m1tmc-agent.jar
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($entry in @('META-INF/MANIFEST.MF', 'dev/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
+            if ($entries -notcontains $entry) { throw "Missing agent JAR entry: $entry" }
+          }
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
           ./bin/m1tmc.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./bin/m1tmc.exe inspect-capture --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          java -javaagent:share/m1tmc/m1tmc-agent.jar -version
+          & $java -javaagent:share/m1tmc/m1tmc-agent.jar -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($notice in @('ftxui/LICENSE', 'quickjs-ng/LICENSE', 'quickjs-ng/UNICODE-LICENSE', 'byte-buddy/META-INF/LICENSE', 'byte-buddy/META-INF/NOTICE')) {
-            if (!(Test-Path "share/licenses/m1tmc/$notice")) { throw "Missing notice: $notice" }
+          foreach ($notice in @('ftxui/LICENSE', 'quickjs-ng/LICENSE', 'quickjs-ng/UNICODE-LICENSE', 'byte-buddy/META-INF/LICENSE', 'byte-buddy/META-INF/NOTICE', 'boost-asio/copyright', 'nlohmann-json/copyright', 'openssl/copyright', 'zlib/copyright')) {
+            if (!(Test-Path "share/licenses/m1tmc/$notice") -or (Get-Item "share/licenses/m1tmc/$notice").Length -eq 0) { throw "Missing or empty notice: $notice" }
           }
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
           $tools = Get-ChildItem "$vs/VC/Tools/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
