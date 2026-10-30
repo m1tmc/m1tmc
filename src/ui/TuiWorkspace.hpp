@@ -2,18 +2,18 @@
 
 #pragma once
 
-#include "ui/TerminalLog.hpp"
-#include "ui/TuiCampaigns.hpp"
-#include "ui/TuiEntities.hpp"
-#include "ui/TuiFingerprint.hpp"
-#include "ui/TuiInterception.hpp"
+#include "ui/terminal/TerminalLog.hpp"
+#include "ui/workspaces/TuiCampaigns.hpp"
+#include "ui/workspaces/TuiEntities.hpp"
+#include "ui/workspaces/TuiFingerprint.hpp"
+#include "ui/workspaces/TuiInterception.hpp"
 #include "ui/TuiModel.hpp"
-#include "ui/TuiMutations.hpp"
-#include "ui/TuiPacketCatalog.hpp"
+#include "ui/workspaces/TuiMutations.hpp"
+#include "ui/workspaces/TuiPacketCatalog.hpp"
 #include "ui/TuiPreferences.hpp"
-#include "ui/TuiRepeater.hpp"
-#include "ui/TuiScripts.hpp"
-#include "ui/TuiTextInput.hpp"
+#include "ui/workspaces/TuiRepeater.hpp"
+#include "ui/workspaces/TuiScripts.hpp"
+#include "ui/components/TuiTextInput.hpp"
 
 #include <chrono>
 

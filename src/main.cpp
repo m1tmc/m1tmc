@@ -8,7 +8,7 @@
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
 #include "protocol/ProtocolCoverage.hpp"
-#include "ui/CaptureBrowser.hpp"
+#include "ui/workspaces/CaptureBrowser.hpp"
 
 #include <charconv>
 #include <cstddef>

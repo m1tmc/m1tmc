@@ -69,10 +69,10 @@ if(WIN32)
         target_link_options(m1tmc_build_options INTERFACE /STACK:8388608)
     endif()
     set(M1TMC_FILES_SOURCE src/platform/FilesWindows.cpp)
-    set(M1TMC_TERMINAL_SOURCE src/ui/TerminalIoWindows.cpp)
+    set(M1TMC_TERMINAL_SOURCE src/ui/terminal/TerminalIoWindows.cpp)
 else()
     set(M1TMC_FILES_SOURCE src/platform/FilesPosix.cpp)
-    set(M1TMC_TERMINAL_SOURCE src/ui/TerminalIoPosix.cpp)
+    set(M1TMC_TERMINAL_SOURCE src/ui/terminal/TerminalIoPosix.cpp)
 endif()
 
 if(M1TMC_ENABLE_SANITIZERS)
@@ -91,21 +91,21 @@ foreach(M1TMC_SCHEMA_PATH IN LISTS M1TMC_PLAY_SCHEMAS)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${M1TMC_SCHEMA_PATH}")
 endforeach()
 configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/ProtocolCatalogData.hpp" @ONLY)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json" M1TMC_ENTITY_TYPES)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityTypes.json")
-configure_file("src/protocol/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityGeometry772.json" M1TMC_ENTITY_GEOMETRY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/EntityGeometry772.json")
-configure_file("src/protocol/EntityGeometryData.hpp.in" "generated/EntityGeometryData.hpp" @ONLY)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/BlockStates.json.gz")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityTypes.json" M1TMC_ENTITY_TYPES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityTypes.json")
+configure_file("src/protocol/data/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityGeometry772.json" M1TMC_ENTITY_GEOMETRY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityGeometry772.json")
+configure_file("src/protocol/data/EntityGeometryData.hpp.in" "generated/EntityGeometryData.hpp" @ONLY)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz")
 string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_STATES "${M1TMC_BLOCK_STATES}")
-configure_file("src/protocol/BlockStateData.hpp.in" "generated/BlockStateData.hpp" @ONLY)
+configure_file("src/protocol/data/BlockStateData.hpp.in" "generated/BlockStateData.hpp" @ONLY)
 
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/WorldGeometry772.json.gz" M1TMC_BLOCK_GEOMETRY HEX)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/WorldGeometry772.json.gz")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/WorldGeometry772.json.gz" M1TMC_BLOCK_GEOMETRY HEX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/WorldGeometry772.json.gz")
 string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_GEOMETRY "${M1TMC_BLOCK_GEOMETRY}")
-configure_file("src/protocol/BlockGeometryData.hpp.in" "generated/BlockGeometryData.hpp" @ONLY)
+configure_file("src/protocol/data/BlockGeometryData.hpp.in" "generated/BlockGeometryData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
     ${M1TMC_FILES_SOURCE}
@@ -260,27 +260,27 @@ endif()
 if(M1TMC_BUILD_TUI)
     add_library(m1tmc_ui STATIC
         ${M1TMC_TERMINAL_SOURCE}
-        src/ui/CaptureBrowser.cpp
-        src/ui/TuiCaptureFiles.cpp
-        src/ui/TerminalLog.cpp
-        src/ui/TerminalUi.cpp
-        src/ui/TuiConnection.cpp
-        src/ui/TuiLayout.cpp
-        src/ui/TuiByteInspector.cpp
-        src/ui/TuiCampaigns.cpp
-        src/ui/TuiDocumentEditor.cpp
-        src/ui/TuiEntities.cpp
-        src/ui/TuiFingerprint.cpp
+        src/ui/workspaces/CaptureBrowser.cpp
+        src/ui/workspaces/TuiCaptureFiles.cpp
+        src/ui/terminal/TerminalLog.cpp
+        src/ui/terminal/TerminalUi.cpp
+        src/ui/workspaces/TuiConnection.cpp
+        src/ui/components/TuiLayout.cpp
+        src/ui/components/TuiByteInspector.cpp
+        src/ui/workspaces/TuiCampaigns.cpp
+        src/ui/components/TuiDocumentEditor.cpp
+        src/ui/workspaces/TuiEntities.cpp
+        src/ui/workspaces/TuiFingerprint.cpp
         src/ui/TuiHelp.cpp
-        src/ui/TuiInterception.cpp
+        src/ui/workspaces/TuiInterception.cpp
         src/ui/TuiModel.cpp
-        src/ui/TuiMutations.cpp
-        src/ui/TuiPacketStyle.cpp
+        src/ui/workspaces/TuiMutations.cpp
+        src/ui/components/TuiPacketStyle.cpp
         src/ui/TuiPreferences.cpp
-        src/ui/TuiPacketCatalog.cpp
-        src/ui/TuiRepeater.cpp
-        src/ui/TuiScripts.cpp
-        src/ui/TuiTextInput.cpp
+        src/ui/workspaces/TuiPacketCatalog.cpp
+        src/ui/workspaces/TuiRepeater.cpp
+        src/ui/workspaces/TuiScripts.cpp
+        src/ui/components/TuiTextInput.cpp
         src/ui/TuiWorkspace.cpp
     )
     target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)

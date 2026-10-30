@@ -3,7 +3,7 @@
 #pragma once
 
 #include "app/ConnectionService.hpp"
-#include "ui/TerminalUi.hpp"
+#include "ui/terminal/TerminalUi.hpp"
 
 #include <boost/asio/signal_set.hpp>
 

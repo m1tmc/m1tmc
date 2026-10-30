@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#pragma once
+
+#include "control/PacketCampaignWorkspace.hpp"
+#include "ui/components/TuiByteInspector.hpp"
+#include "ui/components/TuiLayout.hpp"
+#include "ui/components/TuiTextInput.hpp"
+
+namespace m1tmc {
+
+class TuiCampaigns {
+public:
+    explicit TuiCampaigns(std::filesystem::path directory = {});
+    void open();
+    void close();
+    void cancel_input();
+    bool input_active() const;
+    void key(unsigned char value);
+    void paste(unsigned char value);
+    void escape(std::string_view sequence);
+    void navigate(int offset);
+    void scroll_to(std::size_t offset);
+    TuiPage render(std::size_t rows, std::size_t columns = 120);
+
+private:
+    TuiTextInput text_input;
+    enum class View { Files, Run, Settings, Comparison };
+    enum class Input { None, File, Directory };
+    void refresh_files();
+    void load_file(const std::filesystem::path& file);
+    void inspect_packet();
+    std::filesystem::path directory;
+    std::vector<std::filesystem::path> files;
+    std::filesystem::path current_file;
+    std::filesystem::path baseline_file;
+    std::optional<PacketCampaignSnapshot> current;
+    std::optional<PacketCampaignSnapshot> baseline;
+    std::optional<PacketCampaignSettings> settings;
+    TuiByteInspector inspector;
+    View view = View::Files;
+    Input editing = Input::None;
+    std::size_t selected = 0;
+    std::size_t selected_case = 0;
+    std::size_t selected_response = 0;
+    std::size_t detail_offset = 0;
+    bool responses = false;
+    std::string input;
+    std::string message;
+};
+
+}

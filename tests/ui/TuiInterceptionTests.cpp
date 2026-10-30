@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "TestSupport.hpp"
+#include "ui/TuiTestSupport.hpp"
+#include "control/PacketHex.hpp"
+#include "control/PacketInterception.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "ui/workspaces/TuiInterception.hpp"
+
+#include <map>
+#include <stdexcept>
+#include <string_view>
+
+using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
+using m1tmc::test::require;
+
+namespace {
+
+using m1tmc::test::render_test_page;
+using m1tmc::test::screen_lines;
+using m1tmc::test::screen_width;
+
+using m1tmc::InterceptionAction;
+using m1tmc::InterceptionCommand;
+using m1tmc::InterceptionSnapshot;
+using m1tmc::InterceptionWorkspaceAccess;
+using m1tmc::MinecraftPacket;
+using m1tmc::PacketContext;
+using m1tmc::PacketDirection;
+using m1tmc::PacketHistoryEntry;
+using m1tmc::PacketInterception;
+using m1tmc::PlayPacketInterception;
+using m1tmc::ProtocolState;
+using m1tmc::TuiInterception;
+using std::byte;
+using std::string;
+using std::string_view;
+using std::uint64_t;
+using std::vector;
+using std::chrono::milliseconds;
+
+constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
+const PacketHistoryEntry SELECTED{20, C2S, {0x34, {byte{0}, byte{7}}}, false};
+
+bool contains(const vector<string>& lines, string_view value) {
+    for (const auto& line : lines) {
+        if (line.find(value) != string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct Fixture {
+    PacketInterception queue;
+    PacketInterception::Clock::time_point now{};
+    bool active = true;
+    vector<InterceptionCommand> commands;
+    vector<byte> output;
+    std::optional<PlayPacketInterception> last;
+    std::optional<m1tmc::PlayPacketDelivery> last_write;
+
+    InterceptionSnapshot snapshot(uint64_t number) {
+        if (number != 2 || !active) {
+            return {};
+        }
+        if (queue.expired(now)) {
+            last = PlayPacketInterception{queue.head()->sequence, "timeout_forward", queue.queued_frames(), queue.queued_bytes()};
+            output = queue.disable();
+        }
+        InterceptionSnapshot result;
+        result.ready = true;
+        result.armed = queue.armed();
+        result.direction = queue.direction();
+        result.identifier = queue.identifier();
+        result.held = queue.head();
+        result.edited = queue.edited();
+        result.edit_revision = queue.revision();
+        result.frames = queue.queued_frames();
+        result.bytes = queue.queued_bytes();
+        result.maximum_frames = queue.frame_limit();
+        result.maximum_bytes = queue.byte_limit();
+        result.remaining_ms = queue.head() ? std::chrono::duration_cast<milliseconds>(queue.deadline() - now).count() : 0;
+        result.last_decision = last;
+        result.last_write = last_write;
+        return result;
+    }
+
+    string command(uint64_t number, const InterceptionCommand& command) {
+        require(number == 2 && active, "TUI must target only the active session.");
+
+        commands.push_back(command);
+        if (command.action == InterceptionAction::Arm) {
+            const auto result = queue.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
+            return result ? "Armed" : result.error();
+        }
+        if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
+            std::expected<void, string> result;
+            if (command.action == InterceptionAction::Edit) {
+                result = queue.edit(command.sequence, command.payload);
+            } else if (command.action == InterceptionAction::EditField) {
+                result = queue.edit_field(command.sequence, command.expression);
+            } else {
+                result = queue.reset(command.sequence);
+            }
+            return result ? "Edit saved locally" : result.error();
+        }
+        if (command.action == InterceptionAction::Disable) {
+            output = queue.disable();
+            return "Disabled";
+        }
+        const auto released =
+            command.action == InterceptionAction::Forward ? queue.forward(command.sequence, std::nullopt) : queue.release(command.sequence, true);
+        if (!released) {
+            return released.error();
+        }
+        output = *released;
+        return "Released";
+    }
+
+    InterceptionWorkspaceAccess access() {
+        return {[this](auto number) { return snapshot(number); }, [this](auto number, const auto& request) { return command(number, request); }};
+    }
+
+    void hold(uint64_t sequence) {
+        require(queue.arm(C2S.direction, 0x34, milliseconds(30000)).has_value(), "Fixture should arm.");
+
+        queue.offer(SELECTED.packet, C2S, sequence, {byte{1}}, now);
+        queue.offer(MinecraftPacket{99, {}}, C2S, sequence + 1, {byte{2}}, now);
+    }
+};
+
+void test_arm_and_inspect() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open(&SELECTED);
+
+    require(fixture.commands.empty() && !fixture.queue.armed(), "Opening Intercept must not change traffic.");
+
+    view.key('a');
+
+    require(
+        view.input_active() && contains(render_test_page(view.render(24, 120), 120, 24), "c2s 0x34 30000"), "Selected packet must prefill a reviewable rule.");
+
+    view.key(27);
+
+    require(!view.input_active() && fixture.commands.empty(), "Cancelling the rule must not arm it.");
+
+    view.key('a');
+    view.key('\n');
+
+    require(fixture.commands.size() == 1 && fixture.queue.armed(), "Enter should arm exactly once.");
+    require(fixture.commands.back().identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction,
+        "Rule must preserve selector and timeout.");
+
+    fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}, byte{2}}, fixture.now);
+    view.refresh(2);
+    const auto screen = render_test_page(view.render(24, 120), 120, 24);
+
+    require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId: 7"),
+        "Panel must show the held outgoing packet and decoded fields.");
+    require(contains(screen, "1/4096 frames") && contains(screen, "30000 ms"), "Panel must expose real limits and deadline.");
+
+    auto inspected = view.inspection_packet();
+
+    require(inspected && inspected->sequence == 42, "Byte inspection must use the held packet, not the live list selection.");
+
+    inspected->packet.payload[1] = byte{1};
+
+    require(view.inspection_packet()->packet.payload[1] == byte{7}, "Inspection snapshots must own their bytes.");
+
+    view.close();
+
+    require(!view.visible && fixture.queue.head(), "Leaving the panel must not release the hold.");
+}
+
+void test_confirmations() {
+    for (const auto key : {'f', 'd', 'x'}) {
+        Fixture fixture;
+        fixture.hold(42);
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        view.open();
+        view.key(key);
+
+        require(view.input_active() && fixture.commands.empty(), "Release must require explicit confirmation.");
+        require(contains(render_test_page(view.render(24, 160), 160, 24), "packet sequence 42"),
+            "Confirmation must identify the reviewed packet without exposing an internal session number.");
+
+        view.key(27);
+
+        require(fixture.queue.head() && fixture.commands.empty(), "Esc must cancel without releasing or dropping.");
+
+        view.key(key);
+        view.key('\r');
+        view.key('\n');
+
+        require(fixture.commands.size() == 1 && !fixture.queue.head(), "Enter must execute exactly one action.");
+        require(fixture.commands.front().sequence == 42, "Release must use the displayed held sequence automatically.");
+        require(fixture.output == (key == 'd' ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}),
+            "Drop must remove only the head; forwarding and disable must preserve all frames.");
+    }
+}
+
+void test_stale_confirmations() {
+    for (int change = 0; change < 4; ++change) {
+        Fixture fixture;
+        fixture.hold(42);
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        view.open();
+        view.key('d');
+        if (change == 0) {
+            fixture.now += milliseconds(30000);
+        }
+        if (change == 1) {
+            fixture.queue.clear();
+            fixture.hold(99);
+        }
+        if (change == 2) {
+            fixture.active = false;
+        }
+        if (change == 3) {
+            view.refresh(3);
+        }
+        view.key('\n');
+
+        require(fixture.commands.empty(), "Timeout, replacement, closure, or session switch must cancel a stale confirmation even before a render tick.");
+        require(!view.input_active(), "Stale confirmation must leave input mode.");
+
+        if (change == 1) {
+            require(fixture.queue.head()->sequence == 99, "Stale drop must not affect a newer held packet.");
+        }
+    }
+}
+
+void test_disable_confirmation_during_match() {
+    Fixture fixture;
+
+    require(fixture.queue.arm(C2S.direction, 52, milliseconds(30000)).has_value(), "Fixture should arm.");
+
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    view.key('x');
+
+    require(view.input_active(), "Disarming a waiting rule requires confirmation.");
+
+    fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}}, fixture.now);
+    view.key('\n');
+
+    require(fixture.commands.empty() && fixture.queue.head(), "A hold arriving during disable confirmation must not be silently released.");
+}
+
+void test_oversized_input_requires_explicit_clearing() {
+    Fixture fixture;
+    fixture.hold(42);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    view.key('e');
+    view.key(21);
+    for (const auto value : string("00 08")) {
+        view.paste_character(value);
+    }
+    for (int index = 0; index < 262144; ++index) {
+        view.paste_character(' ');
+    }
+    view.key('\n');
+
+    require(fixture.commands.empty() && !fixture.queue.edited() && view.input_active(), "An oversized paste must not save its valid but truncated prefix.");
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "Input exceeds"), "Input overflow must be visible.");
+
+    view.key(21);
+    for (const auto value : string("0008")) {
+        view.paste_character(value);
+    }
+    view.key('\n');
+
+    require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{8}, "Explicit clearing must allow a fresh edit after overflow.");
+}
+
+void test_release_status_preserves_the_written_packet_identity() {
+    Fixture fixture;
+    fixture.hold(42);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    fixture.last_write = m1tmc::PlayPacketDelivery{100, true, "", 41};
+    view.refresh(2);
+
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "held #41: written to socket (not Minecraft acceptance)"),
+        "Write status must distinguish a prior held packet from the current one and avoid claiming acceptance.");
+
+    fixture.last_write = m1tmc::PlayPacketDelivery{101, false, "Operation cancelled", 41};
+    view.refresh(2);
+
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "FAILED: Operation cancelled"), "The TUI must expose failed release writes.");
+}
+
+void test_field_prompt_preserves_unicode_at_the_viewport_edge() {
+    for (const auto& [character, columns] : std::vector<std::pair<string, std::size_t>>{{"é", 80}, {"界", 81}}) {
+        Fixture fixture;
+        fixture.hold(42);
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        view.open();
+        view.key('E');
+        const auto expression = character + string(71, 'x');
+        for (const unsigned char value : expression) {
+            view.paste_character(value);
+        }
+
+        const auto page = view.render(24, columns);
+
+        require(
+            page.prompt == "Field: " + expression + '_', "Field prompts must fit terminal columns without splitting UTF-8 or discarding characters that fit.");
+        require(
+            fixture.commands.empty() && fixture.queue.head(), "Rendering an unfinished field edit must not issue interception commands or release traffic.");
+    }
+}
+
+void test_held_editing() {
+    Fixture fixture;
+    fixture.hold(42);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    view.key('E');
+    for (const auto value : string("slotId=5")) {
+        view.paste_character(value);
+    }
+    view.key('\n');
+
+    require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{5} && fixture.output.empty(), "Saving a typed edit must not send traffic.");
+    require(contains(render_test_page(view.render(30, 120), 120, 30), "EDITED locally") && view.inspection_packet()->packet.payload[1] == byte{5},
+        "Both field view and byte inspector must expose the working copy.");
+
+    view.key('c');
+
+    require(contains(render_test_page(view.render(40, 120), 120, 40), "Original held packet:") &&
+            contains(render_test_page(view.render(40, 120), 120, 40), "Working copy:"),
+        "Compare must show original and edited values.");
+
+    view.key('r');
+
+    require(!fixture.queue.edited(), "Reset must restore the original without forwarding.");
+
+    view.key('e');
+    view.key(21);
+    for (const auto value : string("00 08")) {
+        view.paste_character(value);
+    }
+    view.key('\n');
+
+    require(fixture.queue.edited()->payload[1] == byte{8}, "Hex editor must accept byte pairs separated by spaces.");
+
+    view.key('f');
+
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "FORWARD EDITED"), "Forward confirmation must explicitly identify edited traffic.");
+    require(fixture.queue.edit_field(42, "slotId=6").has_value(), "External edit fixture must change revision.");
+
+    const auto before = fixture.commands.size();
+    view.key('\n');
+
+    require(fixture.commands.size() == before && fixture.queue.head(), "Changed edits must invalidate pending forwarding confirmation.");
+
+    view.key('E');
+    for (const auto value : string("slotId=4")) {
+        view.paste_character(value);
+    }
+    fixture.now += milliseconds(30000);
+    view.key('\n');
+
+    require(!view.input_active() && !fixture.queue.head() && fixture.output == vector<byte>{byte{1}, byte{2}},
+        "Expiry during editing must cancel input and release the original bytes.");
+}
+
+void test_rule_input_and_missing_sessions() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh(1);
+    view.open();
+    view.key('a');
+    view.key('f');
+
+    require(!view.input_active() && fixture.commands.empty(), "Unavailable sessions must reject actions.");
+
+    view.refresh(2);
+    view.key('a');
+    view.key(21);
+    for (const auto value : string("s2c 0x0a 99")) {
+        view.paste_character(value);
+    }
+    view.key('\n');
+
+    require(view.input_active() && fixture.commands.empty(), "Invalid rules must stay editable without backend calls.");
+
+    view.key(21);
+    for (const auto value : string("s2c 0x0a 5000")) {
+        view.paste_character(value);
+    }
+    view.paste_character('\n');
+
+    require(fixture.commands.empty(), "Pasted newline must not arm a rule.");
+
+    view.key('\n');
+
+    require(fixture.queue.armed() && fixture.queue.direction() == PacketDirection::ServerToClient, "Manual rule must support the opposite direction.");
+
+    view.key('x');
+    const auto calls = fixture.commands.size();
+    view.paste_character('\n');
+
+    require(fixture.commands.size() == calls, "Pasting must never confirm a release or disable.");
+
+    view.key('\n');
+
+    require(!fixture.queue.armed(), "Explicit disable should disarm a waiting rule.");
+
+    view.scroll(10000);
+
+    require(render_test_page(view.render(10, 40), 40, 10).size() == 1, "Small terminals must show the shared resize message.");
+}
+
+}
+
+int main() {
+    const vector<byte> bytes{byte{0}, byte{0xAF}, byte{0xFF}};
+
+    require(m1tmc::encode_packet_hex(bytes) == "00afff" && *m1tmc::parse_packet_hex("00 Af FF") == bytes, "Hex editing must round-trip mixed-case byte pairs.");
+    require(m1tmc::parse_packet_hex("-")->empty() && m1tmc::parse_packet_hex("")->empty(), "Empty payloads must be representable.");
+    require(!m1tmc::parse_packet_hex("0") && !m1tmc::parse_packet_hex("zz") && !m1tmc::parse_packet_hex(string(131074, '0')),
+        "Hex editing must reject malformed and oversized payloads.");
+
+    test_oversized_input_requires_explicit_clearing();
+    test_release_status_preserves_the_written_packet_identity();
+    test_held_editing();
+    test_field_prompt_preserves_unicode_at_the_viewport_edge();
+    test_arm_and_inspect();
+    test_confirmations();
+    test_stale_confirmations();
+    test_disable_confirmation_during_match();
+    test_rule_input_and_missing_sessions();
+}

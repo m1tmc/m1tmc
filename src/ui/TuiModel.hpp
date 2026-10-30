@@ -4,7 +4,7 @@
 
 #include "control/PacketHistory.hpp"
 #include "control/SessionSnapshot.hpp"
-#include "ui/TuiLayout.hpp"
+#include "ui/components/TuiLayout.hpp"
 
 #include <functional>
 #include <map>
