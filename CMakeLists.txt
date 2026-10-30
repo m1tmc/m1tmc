@@ -46,6 +46,7 @@ if(M1TMC_BUILD_TUI)
         install(FILES "${ftxui_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/ftxui")
     else()
         message(STATUS "Using installed FTXUI 7.0.3: ${ftxui_DIR}")
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ftxui/LICENSE" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/ftxui")
     endif()
 endif()
 

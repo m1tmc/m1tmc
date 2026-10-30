@@ -1,0 +1,3 @@
+FTXUI v7.0.3 redistribution notice only; no library sources are vendored here.
+https://github.com/ArthurSonzogni/FTXUI/blob/v7.0.3/LICENSE
+Used when CMake finds an already-installed FTXUI 7.0.3 package.
