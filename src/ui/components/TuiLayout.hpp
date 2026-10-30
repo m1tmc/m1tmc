@@ -64,10 +64,21 @@ struct TuiTextRange {
     bool operator==(const TuiTextRange&) const = default;
 };
 
+enum class TuiTone { Data, Muted, Accent, Field, Type, Value, Modified, Error, Overlap };
+
+ftxui::Color tui_tone_color(TuiTone tone);
+
+struct TuiStyledRange {
+    std::size_t offset;
+    std::size_t length;
+    TuiTone tone;
+};
+
 TuiPacketFamily tui_packet_family(std::string_view name);
 
 struct TuiPanel {
     std::string title;
+    std::string heading;
     std::vector<std::string> lines;
     std::optional<std::size_t> selected;
     std::size_t offset = 0;
@@ -80,7 +91,9 @@ struct TuiPanel {
     bool packet_colors = false;
     std::vector<std::optional<TuiPacketLabel>> packet_labels;
     std::vector<std::vector<TuiTextRange>> highlights;
+    std::vector<std::vector<TuiStyledRange>> styles;
     bool highlight_selected_row = true;
+    bool focused = false;
 };
 
 struct TuiPanelArea {
@@ -103,8 +116,10 @@ struct TuiPageAreas {
 };
 
 struct TuiPage {
+    bool investigation = false;
     std::string title;
     std::vector<std::string> status;
+    std::vector<TuiTone> status_tones;
     TuiPanel primary;
     TuiPanel secondary;
     std::size_t primary_columns = 0;
@@ -112,6 +127,7 @@ struct TuiPage {
     bool resizable = false;
     std::size_t primary_rows = 0;
     std::string message;
+    TuiTone message_tone = TuiTone::Modified;
     std::string prompt;
     std::vector<std::string> shortcuts;
     std::vector<TuiAction> actions;
@@ -143,6 +159,7 @@ std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t 
 TuiTextCursor tui_editor_panel(TuiPanel& panel, std::string_view text, std::size_t cursor, std::size_t columns, std::size_t& first_column, bool show_caret);
 
 std::size_t tui_panel_rows(const TuiPage& page, std::size_t rows);
+ftxui::Element tui_shell(ftxui::Element contents);
 ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
 std::string render_tui_page(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
 std::size_t tui_button_row_count(const std::vector<std::string>& labels, std::size_t columns);

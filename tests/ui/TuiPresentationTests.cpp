@@ -4,7 +4,12 @@
 #include "ui/TuiTestSupport.hpp"
 #include "ui/components/TuiLayout.hpp"
 #include "ui/TuiPreferences.hpp"
+#include "ui/TuiModel.hpp"
 
+#include <ftxui/screen/screen.hpp>
+#include <ftxui/screen/terminal.hpp>
+
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -86,6 +91,8 @@ void test_preferences() {
 }
 
 void test_packet_colors() {
+    const auto previous = ftxui::Terminal::ColorSupport();
+    ftxui::Terminal::SetColorSupport(ftxui::Terminal::TrueColor);
     require(tui_packet_family("position_look") == TuiPacketFamily::Movement, "Movement packets must have a stable visual family.");
     require(tui_packet_family("entity_metadata") == TuiPacketFamily::Entity && tui_packet_family("entity_equipment") == TuiPacketFamily::Inventory,
         "More specific equipment naming must take precedence over generic entity naming.");
@@ -96,6 +103,7 @@ void test_packet_colors() {
 
     TuiPage page;
     page.title = "Presentation";
+    page.investigation = true;
     page.primary.title = "Packets";
     page.primary.wrap = false;
     page.primary.lines = {"1 position", "2 entity_metadata", "3 unknown"};
@@ -114,7 +122,114 @@ void test_packet_colors() {
     const auto selected_color = m1tmc::render_tui_page(page, 119, 30);
     page.primary.packet_colors = false;
 
-    require(selected_color == m1tmc::render_tui_page(page, 119, 30), "The selected row must retain its normal high-contrast selection styling.");
+    const auto selected_plain = m1tmc::render_tui_page(page, 119, 30);
+    require(selected_color != selected_plain && screen_lines(selected_color) == screen_lines(selected_plain),
+        "A selected packet must retain its family color without changing its copyable text.");
+    ftxui::Terminal::SetColorSupport(previous);
+}
+
+void test_investigation_styles_and_fallbacks() {
+    const auto previous = ftxui::Terminal::GetQuirks();
+    TuiPage page;
+    page.investigation = true;
+    page.title = "Packets";
+    page.primary.title = "Hex and ASCII";
+    page.primary.focused = true;
+    page.primary.wrap = false;
+    page.primary.lines = {"1 position", "2 position", "世界: 915"};
+    page.primary.selected = 0;
+    page.primary.packet_colors = true;
+    m1tmc::tui_highlight_packet(page.primary, 0, "position");
+    m1tmc::tui_highlight_packet(page.primary, 1, "position");
+
+    for (const auto palette : {ftxui::Terminal::Palette1, ftxui::Terminal::Palette16, ftxui::Terminal::Palette256, ftxui::Terminal::TrueColor}) {
+        auto quirks = previous;
+        quirks.SetColorSupport(palette);
+        quirks.SetComponentAscii(palette == ftxui::Terminal::Palette1);
+        ftxui::Terminal::SetQuirks(quirks);
+        for (const std::size_t columns : {80, 120, 160}) {
+            TuiPageAreas areas;
+            auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(static_cast<int>(columns)), ftxui::Dimension::Fixed(24));
+            ftxui::Render(screen, m1tmc::tui_page_body(page, columns, 24, &areas));
+            const auto& selected = screen.PixelAt(areas.primary.box.x_min + 2, areas.primary.box.y_min);
+            const auto& ordinary = screen.PixelAt(areas.primary.box.x_min + 2, areas.primary.box.y_min + 1);
+
+            require(!selected.inverted && selected.bold && selected.foreground_color == ordinary.foreground_color,
+                "Selection must preserve packet-family color and remain recognizable without inversion.");
+            require(selected.background_color != ordinary.background_color, "Selected rows must have a distinct background.");
+            const auto lines = screen_lines(screen.ToString());
+            require(lines.size() == 24, "Investigation views must retain the terminal height.");
+            require(std::any_of(lines.begin(), lines.end(), [](const string& line) { return line.contains("世界: 915"); }),
+                "Unicode field text must remain intact.");
+            require(std::any_of(lines.begin(), lines.end(), [&](const string& line) {
+                return line.contains(quirks.ComponentAscii() ? "> Hex and ASCII" : "▸ Hex and ASCII");
+            }), "Focused panels must use the terminal's Unicode or ASCII selection marker.");
+            for (const auto& line : lines) {
+                require(m1tmc::test::screen_width(line) <= columns, "Semantic styling must not affect display width.");
+            }
+        }
+    }
+    ftxui::Terminal::SetQuirks(previous);
+    require(m1tmc::tui_button_row_count({"▸ Bytes", "世界"}, 15) == 1, "Action wrapping must count terminal columns rather than UTF-8 bytes.");
+}
+
+void test_packet_columns_and_preview() {
+    m1tmc::TuiModel model;
+    model.session = 1;
+    const m1tmc::PacketContext outbound{772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    auto inbound = outbound;
+    inbound.direction = m1tmc::PacketDirection::ServerToClient;
+    model.history.entries = {{9, outbound, {0, {std::byte{0}}}, false},
+        {123456, inbound, {32767, std::vector<std::byte>(4096, std::byte{'A'})}, true}};
+    model.history.retained = 2;
+    for (const std::size_t columns : {80, 120, 160}) {
+        auto page = model.render(columns, 24);
+        require(page.primary.heading.contains("DIR") && page.primary.heading.contains("SIZE"), "Packet columns must have a stable visible heading.");
+        require(page.primary.lines[0].find("c2s") == page.primary.lines[1].find("s2c") &&
+                page.primary.lines[0].find("0x0") == page.primary.lines[1].find("0x7fff") &&
+                page.primary.lines[0].find("B ") == page.primary.lines[1].find("B "),
+            "Directions, identifiers and byte counts must align across different sequence, identifier and payload sizes.");
+        require(page.primary.packet_labels[0]->offset == page.primary.packet_labels[1]->offset,
+            "Packet names must start at the same column regardless of injection or other metadata.");
+        model.selected = 1;
+        page = model.render(columns, 24);
+        require(std::any_of(page.secondary.lines.begin(), page.secondary.lines.end(), [](const string& line) { return line.contains("00000000  41 41 41 41  41 41 41 41"); }) &&
+                std::any_of(page.secondary.lines.begin(), page.secondary.lines.end(), [](const string& line) { return line.contains("|AAAAAAAA|"); }),
+            "The compact payload preview must keep hexadecimal pairs and ASCII aligned without decoding opaque bytes.");
+        require(std::any_of(page.secondary.lines.begin(), page.secondary.lines.end(), [](const string& line) { return line.contains("+4064 bytes"); }),
+            "A truncated preview must identify retained bytes available in the full inspector.");
+    }
+}
+
+void test_retro_shell_contrast() {
+    const auto previous = ftxui::Terminal::GetQuirks();
+    auto quirks = previous;
+    quirks.SetColorSupport(ftxui::Terminal::TrueColor);
+    ftxui::Terminal::SetQuirks(quirks);
+    TuiPage page;
+    page.title = "Packet inspection";
+    page.status = {"Connected", "Invalid modification"};
+    page.status_tones = {m1tmc::TuiTone::Value, m1tmc::TuiTone::Error};
+    page.primary.title = "Payload";
+    page.primary.lines = {"Ordinary data"};
+    TuiPageAreas areas;
+    auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(24));
+    auto body = m1tmc::tui_page_body(page, 120, 24, &areas) | ftxui::color(ftxui::Color::GreenLight) | ftxui::bgcolor(ftxui::Color::White);
+    ftxui::Render(screen, body);
+    const auto& ordinary = screen.PixelAt(areas.primary.box.x_min, areas.primary.box.y_min);
+    require(ordinary.foreground_color == ftxui::Color::RGB(229, 218, 201) && ordinary.background_color == ftxui::Color::RGB(23, 20, 17),
+        "Retro surfaces must supply aged-ivory text and warm-black backgrounds independently of unusual terminal colors.");
+    require(screen.PixelAt(0, 1).foreground_color == ftxui::Color::RGB(155, 189, 146), "Healthy states must use sage rather than an active-navigation accent.");
+    require(screen.PixelAt(0, 2).foreground_color == ftxui::Color::RGB(225, 109, 96) && screen.PixelAt(0, 2).bold,
+        "Failures must use signal red and strong emphasis, distinct from ordinary vintage-red categories.");
+    require(m1tmc::tui_tone_color(m1tmc::TuiTone::Overlap) != m1tmc::tui_tone_color(m1tmc::TuiTone::Error),
+        "Non-error red relationships must remain distinct from failure styling.");
+    const ftxui::EntryState inactive{"F2 Repeater", false, false, false, 0};
+    auto buttons = ftxui::Screen::Create(ftxui::Dimension::Fixed(30), ftxui::Dimension::Fixed(1));
+    ftxui::Render(buttons, m1tmc::tui_shell(m1tmc::tui_button_label(inactive)));
+    require(buttons.PixelAt(1, 0).foreground_color == ftxui::Color::RGB(169, 154, 135) && !buttons.PixelAt(1, 0).bold,
+        "Inactive navigation must remain quiet, readable and independent of terminal-default foreground colors.");
+    ftxui::Terminal::SetQuirks(previous);
 }
 
 void test_divider_geometry() {
@@ -166,5 +281,8 @@ void test_divider_geometry() {
 int main() {
     test_preferences();
     test_packet_colors();
+    test_investigation_styles_and_fallbacks();
+    test_packet_columns_and_preview();
+    test_retro_shell_contrast();
     test_divider_geometry();
 }

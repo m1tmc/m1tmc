@@ -725,9 +725,15 @@ void test_packet_subsections() {
         "Opening a watched type must show its traffic even when hidden from Live.");
 
     click(ui, frame, "u Bytes");
+    frame = ui.render(80, 24);
+
+    require(contains(screen_lines(frame), "Bytes | Read-only snapshot | sequence 1"), "The Bytes action must open the selected watched packet.");
+
     ui.back();
 
-    require(contains(screen_lines(ui.render(80, 24)), "Watched traffic paused"), "Closing the inspector must return to the watched stream.");
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Watched traffic paused") && contains(screen_lines(frame), "#1 | c2s"),
+        "Closing the inspector must return to the watched stream and preserve the selected packet.");
 
     ui.back();
     frame = ui.render(80, 24);
@@ -1059,6 +1065,10 @@ void test_pane_dragging_and_preferences() {
     auto ui = fixture.workspace();
     ui.set_preferences_file(preferences_file);
     ui.refresh();
+    ui.key('4');
+    const auto original_catalog = pane_divider(ui.render(120, 40));
+    ui.key('1');
+    ui.refresh();
     auto frame = ui.render(120, 40);
     const auto original = pane_divider(frame);
 
@@ -1100,7 +1110,7 @@ void test_pane_dragging_and_preferences() {
     frame = ui.render(120, 40);
     const auto catalog = pane_divider(frame);
 
-    require(catalog.x == original.x, "Catalog must keep its own width rather than inherit Live's drag.");
+    require(catalog.x == original_catalog.x, "Catalog must keep its own width rather than inherit Live's drag.");
 
     drag_divider(ui, catalog, -12);
     const auto catalog_size = m1tmc::load_tui_preferences(preferences_file)->panes.at("packets.catalog");
@@ -1461,7 +1471,7 @@ void test_pane_scrolling_and_boundaries() {
     ui.mouse(mouse_at(frame, "Name:", 65));
     auto scrolled = ui.render(80, 24);
 
-    require(scrolled != frame && !contains(screen_lines(scrolled), "#2 | c2s") && contains(screen_lines(scrolled), "> 2 c2s"),
+    require(scrolled != frame && !contains(screen_lines(scrolled), "#2 | c2s") && contains(screen_lines(scrolled), ">   2 c2s"),
         "Wheeling over details must scroll their text and preserve packet selection.");
 
     for (int step = 0; step < 40; ++step) {
@@ -1473,7 +1483,7 @@ void test_pane_scrolling_and_boundaries() {
 
     require(frame != scrolled, "Scrolling back from the bottom must respond immediately without accumulated overscroll.");
 
-    const auto wheel = mouse_at(frame, "> 2 c2s", 65);
+    const auto wheel = mouse_at(frame, ">   2 c2s", 65);
     auto release = wheel;
     release.back() = 'm';
     ui.mouse(release);
@@ -1579,6 +1589,34 @@ void test_script_mouse_caret() {
         "Double-click file opening must still work after script caret editing.");
 }
 
+void test_packet_byte_mouse_navigation() {
+    Fixture fixture;
+    fixture.history.record(packet(2, 5));
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('u');
+    auto frame = ui.render(120, 40, 2);
+    const auto byte_click = mouse_at("\n\n" + frame, "05]", 0);
+    ui.mouse(byte_click, 2);
+    frame = ui.render(120, 40, 2);
+
+    require(contains(screen_lines(frame), "Payload offset 1") && contains(screen_lines(frame), "selected 1/1"),
+        "Mouse byte selection must account for the application header and select the clicked payload byte.");
+
+    fixture.history.record(packet(3, 9));
+    ui.refresh();
+    ui.key(m1tmc::TERMINAL_KEY_ESCAPE);
+    frame = ui.render(120, 40);
+
+    require(contains(screen_lines(frame), "#2 | c2s") && contains(screen_lines(frame), "View paused"),
+        "Leaving byte inspection must preserve the selected occurrence and paused packet context while traffic continues.");
+    ui.key(' ');
+    ui.refresh();
+
+    require(contains(screen_lines(ui.render(120, 40)), "#3 | c2s") && fixture.sends == 0 && fixture.drafts.snapshot().empty(),
+        "Following live traffic must resume explicitly after byte inspection without creating or sending data.");
+}
+
 void test_document_mouse_caret() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -1664,6 +1702,7 @@ int main() {
     test_campaign_file_mouse_opening();
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();
+    test_packet_byte_mouse_navigation();
     test_document_mouse_caret();
     test_script_mouse_caret();
     test_filter_cancellation();

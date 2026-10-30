@@ -19,6 +19,7 @@ using ftxui::Button;
 using ftxui::Element;
 using ftxui::Event;
 using ftxui::flex;
+using ftxui::dim;
 using ftxui::Mouse;
 using ftxui::Render;
 using ftxui::Renderer;
@@ -1084,6 +1085,9 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         if (page == Page::Scripts || page == Page::Intercept || page == Page::Entities) {
             const auto connection = model.connection_status();
             result.status.insert(result.status.begin(), connection.begin(), connection.end());
+            if (!result.status_tones.empty()) {
+                result.status_tones.insert(result.status_tones.begin(), connection.size(), TuiTone::Muted);
+            }
         }
     }
     if (filter_kind) {
@@ -1115,7 +1119,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result.actions = {{"r Reset pane sizes", 'r', result.resizable && !result.secondary.title.empty()},
             {packet_colors_enabled() ? "c Packet colors: on" : "c Packet colors: off", 'c'}, {"Ctrl+L Done", TERMINAL_KEY_LAYOUT}};
         result.shortcuts = {"Drag the pane border | Release saves | Esc cancels an active drag",
-            "Movement cyan | Entities magenta | Inventory green | Chat yellow | World blue",
+            "Movement faded cyan | Entities vintage red | Inventory sage | Chat brass | World mauve",
             "Connection gray | NO_COLOR disables packet colors | Esc closes controls"};
     }
     if (!notice.empty()) {
@@ -1124,6 +1128,9 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     const auto held = intercept.summary();
     if (page != Page::Intercept && !held.empty()) {
         result.status.insert(result.status.begin(), held);
+        if (!result.status_tones.empty()) {
+            result.status_tones.insert(result.status_tones.begin(), TuiTone::Modified);
+        }
     }
     if (!help && !input_active() && page != Page::Status) {
         result.actions.push_back({"? Help", '?'});
@@ -1205,8 +1212,8 @@ Element TuiWorkspace::screen_view() {
     const size_t action_rows = action_bar.rows(render_columns) + 1;
     const size_t reserved = navigation_rows + action_rows;
     const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
-    return vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator(), section_bar.render(render_columns),
-        tui_page_body(displayed, render_columns, content_rows, &areas) | flex, separator(), action_bar.render(render_columns)});
+    return tui_shell(vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator() | dim, section_bar.render(render_columns),
+        tui_page_body(displayed, render_columns, content_rows, &areas) | flex, separator() | dim, action_bar.render(render_columns)}));
 }
 
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
@@ -1361,6 +1368,11 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
                 navigate(amount);
             }
         }
+        return;
+    }
+    if (inspector.visible && !view_dirty && mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->meta && !mouse->control &&
+        inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) {
+        view_dirty = true;
         return;
     }
     const bool pending_file_selection = file_click && displayed.primary.double_click_opens;

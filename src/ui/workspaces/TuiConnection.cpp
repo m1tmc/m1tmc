@@ -65,7 +65,6 @@ constexpr int LABEL_COLUMNS = 20;
 constexpr size_t MINIMUM_CONNECTION_COLUMNS = 60;
 constexpr size_t MINIMUM_CONNECTION_ROWS = 18;
 constexpr size_t MAXIMUM_INPUT_CHARACTERS = 4096;
-const auto ACCENT = Color::CyanLight;
 
 Element field(string label, const Component& component) {
     auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | dim;
@@ -246,10 +245,16 @@ Element TuiConnection::navigation_view() {
     } else if (current.state == ProxyConnectionState::Listening) {
         state = "LISTENING | Minecraft: " + current.listen;
     }
-    auto brand = text(" m1tmc ") | bold | color(ACCENT);
-    auto status = text(state + " ") | color(ACCENT);
+    auto brand = text(" m1tmc ") | bold | color(tui_tone_color(TuiTone::Accent));
+    TuiTone status_tone = TuiTone::Muted;
+    if (current.state == ProxyConnectionState::Listening) {
+        status_tone = TuiTone::Value;
+    } else if (current.state == ProxyConnectionState::Starting) {
+        status_tone = TuiTone::Modified;
+    }
+    auto status = text(state + " ") | color(tui_tone_color(status_tone));
     auto bar = hbox({brand, navigation->Render(), filler(), status});
-    return vbox({bar, separator()});
+    return tui_shell(vbox({bar, separator() | dim}));
 }
 
 Element TuiConnection::screen_view() {
@@ -265,15 +270,18 @@ Element TuiConnection::screen_view() {
     if (message.empty() && !workbench_available()) {
         message = "Start the proxy, then join Minecraft through it to inspect traffic.";
     }
-    auto message_color = Color(Color::Default);
+    auto message_color = tui_tone_color(TuiTone::Data);
     if (notice_error) {
-        message_color = Color::RedLight;
+        message_color = tui_tone_color(TuiTone::Error);
     }
     auto message_view = paragraph(terminal_text(message, MAXIMUM_INPUT_CHARACTERS)) | color(message_color);
+    if (notice_error) {
+        message_view = message_view | bold;
+    }
     auto shortcuts = paragraph(page == Page::Home || page == Page::Help
             ? " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select | ? Setup help"
             : " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select  Esc back") | dim;
-    return vbox({navigation_view(), body | borderRounded | flex, separator(), message_view, shortcuts});
+    return tui_shell(vbox({navigation_view(), body | borderRounded | flex, separator() | dim, message_view, shortcuts}));
 }
 
 Element TuiConnection::home_view() {
@@ -299,7 +307,7 @@ Element TuiConnection::home_view() {
     }
 
     Elements lines;
-    lines.push_back(text(" Home") | bold | color(ACCENT));
+    lines.push_back(text(" Home") | bold | color(tui_tone_color(TuiTone::Accent)));
     lines.push_back(separator());
     lines.push_back(value("Server", server));
     lines.push_back(value("Minecraft address", listen));
@@ -326,7 +334,7 @@ Element TuiConnection::home_view() {
 
 Element TuiConnection::help_view() {
     const auto listen = terminal_text(current.listen.empty() ? settings.listen_address + ':' + settings.listen_port : current.listen, MAXIMUM_INPUT_CHARACTERS);
-    Elements lines{text(" First connection") | bold | color(ACCENT), separator(),
+    Elements lines{text(" First connection") | bold | color(tui_tone_color(TuiTone::Accent)), separator(),
         paragraph("1. F11 Settings: enter the server host and port separately. Keep local defaults unless the port is in use."),
         paragraph("2. Online inspection: find share/m1tmc/m1tmc-agent.jar in the download. Add to Minecraft's JVM arguments, using its absolute path:"),
         text("   \"-javaagent:ABSOLUTE_PATH_TO/m1tmc-agent.jar\""),
@@ -344,7 +352,7 @@ Element TuiConnection::help_view() {
 
 Element TuiConnection::settings_view() {
     Elements lines;
-    lines.push_back(text(" Settings") | bold | color(ACCENT));
+    lines.push_back(text(" Settings") | bold | color(tui_tone_color(TuiTone::Accent)));
     lines.push_back(separator());
     lines.push_back(field("Server address", server_input));
     lines.push_back(field("Server port", server_port_input));

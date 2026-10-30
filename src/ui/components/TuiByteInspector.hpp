@@ -8,6 +8,8 @@
 #include "ui/components/TuiTextInput.hpp"
 
 #include <string_view>
+#include <span>
+#include <utility>
 
 namespace m1tmc {
 
@@ -23,6 +25,7 @@ public:
     void key(unsigned char value);
     void escape(std::string_view sequence);
     void scroll_to(std::size_t offset);
+    bool select_at(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend = false);
     TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
     std::uint64_t session = 0;
@@ -42,9 +45,9 @@ private:
     std::expected<std::vector<std::byte>, std::string> edited_payload(std::vector<std::byte> replacement) const;
     unsigned int selection_mask(std::size_t index, std::size_t selected_bytes) const;
     void render_header(TuiPage& page) const;
-    std::vector<std::string> detail_panel(
-        const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t width, std::size_t screen_rows) const;
-    std::string hex_row(std::size_t start, std::size_t selected_bytes, std::vector<TuiTextRange>& highlights) const;
+    TuiPanel detail_panel(const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t screen_rows);
+    std::string hex_row(std::size_t start, std::size_t selected_bytes, std::vector<TuiTextRange>& highlights,
+        std::vector<TuiStyledRange>& styles, std::span<const TuiTone> tones, std::size_t row, std::size_t padding);
     void render_footer(TuiPage& page, std::size_t width, std::size_t selected_bytes) const;
     std::size_t payload_extent() const;
     std::size_t selection_size() const;
@@ -65,6 +68,14 @@ private:
     std::size_t cursor = 0;
     std::size_t row_bytes = 8;
     std::size_t detail_offset = 0;
+    struct ByteCell {
+        std::size_t row;
+        std::size_t column;
+        std::size_t length;
+        std::size_t offset;
+    };
+    std::vector<ByteCell> byte_cells;
+    std::vector<std::pair<std::size_t, std::size_t>> field_rows;
 };
 
 }

@@ -51,10 +51,11 @@ void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, 
         }
         vector<bool> expected(line.size(), false);
         const size_t digits = comparing ? 6 : 8;
+        const size_t padding = std::min(line.find_first_not_of(' '), line.size());
         size_t start = 0;
-        const auto parsed = std::from_chars(line.data(), line.data() + std::min(digits, line.size()), start, 16);
-        const bool hex = line.size() > digits + 2 && parsed.ec == std::errc{} && parsed.ptr == line.data() + digits &&
-            line.substr(digits, comparing ? 3 : 2) == (comparing ? " O " : "  ");
+        const auto parsed = std::from_chars(line.data() + padding, line.data() + padding + std::min(digits, line.size() - padding), start, 16);
+        const bool hex = line.size() > padding + digits + 2 && parsed.ec == std::errc{} && parsed.ptr == line.data() + padding + digits &&
+            line.substr(padding + digits, comparing ? 3 : 2) == (comparing ? " O " : "  ");
         auto mark = [&](size_t column, size_t length) {
             for (size_t index = column; index < expected.size() && index - column < length; ++index) {
                 expected[index] = true;
@@ -67,8 +68,11 @@ void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, 
             require(marker != string::npos, "A visible hex row must retain its column separator.");
 
             const size_t stride = comparing ? 3 : draft ? 5 : 4;
-            const size_t prefix = comparing ? 9 : 10;
-            const size_t count = (marker - prefix) / stride;
+            const size_t prefix = padding + (comparing ? 9 : 10);
+            size_t count = 0;
+            while (count < 16 && prefix + count * stride + (count ? (count - 1) / 4 : 0) < marker) {
+                ++count;
+            }
             for (size_t index = 0; index < count; ++index) {
                 const size_t position = start + index;
                 if (!selected(position)) {
@@ -76,13 +80,13 @@ void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, 
                 }
                 if (comparing) {
                     if (position < original_bytes) {
-                        mark(prefix + index * 3 + 1, 2);
+                        mark(prefix + index * 3 + index / 4 + 1, 2);
                     }
                     if (position < edited_bytes) {
-                        mark(marker + 5 + index * 5 + 2, 2);
+                        mark(marker + 5 + index * 5 + index / 4 + 2, 2);
                     }
                 } else if (position < edited_bytes) {
-                    mark(prefix + index * stride + (draft ? 2 : 1), 2);
+                    mark(prefix + index * stride + index / 4 + (draft ? 2 : 1), 2);
                     mark(marker + 2 + index, 1);
                 }
             }
@@ -91,8 +95,8 @@ void check_highlights(TuiByteInspector& inspector, size_t rows, size_t columns, 
             const auto& pixel = screen.PixelAt(x, y);
             const auto column = static_cast<size_t>(x - areas.primary.box.x_min);
 
-            require(pixel.inverted == expected[column],
-                "Only selected byte digits and matching ASCII cells may be inverted; offsets, markers, gaps and details stay plain.");
+            require(!pixel.inverted && (!hex || pixel.bold == expected[column]),
+                "Only selected byte digits and matching ASCII cells use emphasis; semantic colors, offsets, markers and gaps stay intact.");
             require(!expected[column] || pixel.bold, "Selected byte cells must remain high contrast without relying on packet colors.");
         }
     }
@@ -155,6 +159,15 @@ void test_packed_fields() {
     }
 
     require(entry.packet.payload[4] == byte{0xc0}, "Highlighting shared-bit fields must not modify any packet bytes.");
+    require(inspector.render(40, 120).status_tones.back() == m1tmc::TuiTone::Value, "A complete layout must use the success status tone.");
+
+    entry.packet.payload = {byte{0}, byte{1}};
+    inspector.open(1, entry, "malformed");
+    inspector.key('$');
+    const auto malformed = inspector.render(40, 120);
+    require(malformed.status_tones.back() == m1tmc::TuiTone::Error &&
+            std::any_of(malformed.secondary.lines.begin(), malformed.secondary.lines.end(), [](const string& line) { return line.contains("No mapped field"); }),
+        "Malformed layouts must use an error status while leaving unmapped bytes opaque.");
 }
 
 void test_draft_comparison() {
@@ -225,6 +238,180 @@ void test_wrapped_spans_and_clipping() {
         "A span beyond the clipped line must be bounded without integer overflow or full-row inversion.");
 }
 
+void test_mouse_selection() {
+    for (const size_t columns : {80, 120, 160}) {
+        TuiByteInspector inspector;
+        const auto entry = packet(97);
+        inspector.open(1, entry, "mouse");
+        auto page = inspector.render(40, columns);
+        TuiPageAreas areas;
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        const int padding = static_cast<int>(page.primary.lines.front().find_first_not_of(' '));
+        const int first = areas.primary.box.x_min + padding;
+        const int top = areas.primary.box.y_min;
+
+        require(inspector.select_at(page, areas, first + 11 + 3 * 4, top) && inspector.offset == 3 && inspector.length == 1,
+            "Clicking hexadecimal digits must select that exact byte.");
+
+        page = inspector.render(40, columns);
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        const auto ascii = page.primary.lines.front().find(" |") + 2;
+
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(ascii + 5), areas.primary.box.y_min) && inspector.offset == 5,
+            "Clicking ASCII must select the corresponding hexadecimal byte.");
+
+        page = inspector.render(40, columns);
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + padding + 15, areas.primary.box.y_min, true) && inspector.offset == 1 && inspector.length == 5,
+            "Shift-click must extend a byte range from the existing selection.");
+        require(!inspector.select_at(page, areas, areas.primary.box.x_min + padding + 10, areas.primary.box.y_min),
+            "Offsets, brackets and gaps must not be mistaken for byte cells.");
+
+        inspector.key('f');
+        require(!inspector.field_mode && entry.packet.payload == packet(97).packet.payload,
+            "Opaque data must remain unmodified and must never gain invented fields.");
+        const auto fields = std::find_if(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'f'; });
+        require(fields != page.actions.end() && !fields->enabled, "Field controls must be visibly disabled when no mapping exists.");
+    }
+}
+
+void test_field_mouse_selection() {
+    auto entry = packet(0);
+    entry.packet.identifier = m1tmc::test::play_packet_identifier(772, PacketDirection::ClientToServer, "block_dig");
+    entry.packet.payload = {byte{0}, byte{0}, byte{0}, byte{0xe4}, byte{0xc0}, byte{0}, byte{0x1a}, byte{0x30}, byte{0x72}, byte{1}, byte{1}};
+    for (const size_t columns : {80, 120, 160}) {
+        TuiByteInspector inspector;
+        inspector.open(1, entry, "mapped mouse");
+        inspector.key('f');
+        auto page = inspector.render(40, columns);
+        TuiPageAreas areas;
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        size_t row = 0;
+        bool found = false;
+        const size_t width = static_cast<size_t>(areas.secondary.box.x_max - areas.secondary.box.x_min + 1);
+        for (const auto& line : page.secondary.lines) {
+            if (line.contains("location.z =")) {
+                found = true;
+                break;
+            }
+            row += std::max(size_t{1}, m1tmc::wrap_terminal_lines(line, width).size());
+        }
+        require(found && inspector.select_at(page, areas, areas.secondary.box.x_min + 2, areas.secondary.box.y_min + static_cast<int>(row)) &&
+                inspector.field_mode && inspector.offset == 4 && inspector.length == 4,
+            "Clicking a decoded field must select its exact payload range in stacked and split layouts.");
+
+        page = inspector.render(40, columns);
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        const int padding = static_cast<int>(page.primary.lines.front().find_first_not_of(' '));
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + padding + 28, areas.primary.box.y_min) && !inspector.field_mode && inspector.offset == 4 &&
+                inspector.length == 1,
+            "Clicking a shared byte must return from field navigation to byte selection.");
+        page = inspector.render(40, columns);
+        require(std::any_of(page.secondary.lines.begin(), page.secondary.lines.end(), [](const string& line) { return line.contains("[partial]"); }),
+            "A shared byte must expose the fields only partially covered by the selection.");
+        check_highlights(inspector, 40, columns, entry.packet.payload.size(), [](size_t index) { return index == 4; });
+    }
+}
+
+void test_large_payload_rendering() {
+    TuiByteInspector inspector;
+    inspector.open(1, packet(65536), "large");
+    inspector.key('$');
+    for (const size_t columns : {80, 120, 160}) {
+        const auto page = inspector.render(40, columns);
+        require(inspector.offset == 65535 && page.primary.lines.size() <= 40 && page.primary.styles.size() <= 40,
+            "Full-payload navigation must only prepare visible byte rows and their styles.");
+        check_highlights(inspector, 40, columns, 65536, [](size_t index) { return index == 65535; });
+    }
+    const auto page = inspector.render(70, 120);
+    TuiPageAreas areas;
+    m1tmc::render_tui_page(page, 119, 70, &areas);
+    size_t first = 0;
+    const auto& line = page.primary.lines.front();
+    const size_t padding = line.find_first_not_of(' ');
+    const auto parsed = std::from_chars(line.data() + padding, line.data() + padding + 8, first, 16);
+    require(parsed.ec == std::errc{} && 65535 - first >= 64, "The bounded viewport must expose a distant byte for range selection.");
+    require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(padding) + 11, areas.primary.box.y_min, true) && inspector.offset == first && inspector.length == 64,
+        "Long Shift-click selections must include the clicked byte while retaining the existing 64-byte range limit.");
+    require(inspector.render(70, 120).message.contains("64 bytes"), "A clipped range must make its selection limit visible.");
+}
+
+void test_centered_grid_geometry() {
+    for (const size_t count : {1, 2, 4, 7, 8, 11, 97, 65536}) {
+        for (const size_t columns : {80, 120, 160}) {
+            for (const size_t rows : {24, 40}) {
+                TuiByteInspector inspector;
+                inspector.open(1, packet(count), "alignment");
+                const auto page = inspector.render(rows, columns - 1);
+                TuiPageAreas areas;
+                auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(static_cast<int>(columns - 1)), ftxui::Dimension::Fixed(static_cast<int>(rows)));
+                ftxui::Render(screen, m1tmc::tui_page_body(page, columns - 1, rows, &areas));
+                const auto& first = page.primary.lines.front();
+                const size_t padding = first.find_first_not_of(' ');
+                const size_t width = static_cast<size_t>(areas.primary.box.x_max - areas.primary.box.x_min + 1);
+
+                require(first.size() <= width && padding <= width - first.size() + 1 && width - first.size() <= padding + 1,
+                    "The complete byte grid must be horizontally centered inside the actual panel, including narrow terminals.");
+                require(page.primary.heading.find("OFFSET") == padding && page.primary.heading.size() == first.size(),
+                    "Column headings must align with the entire grid rather than centering individual columns.");
+                require(screen.PixelAt(areas.primary.box.x_min + static_cast<int>(padding) + 11, areas.primary.box.y_min).character == "4",
+                    "The visible grid must begin directly below its column heading without vertical padding.");
+                if (count <= 8) {
+                    require(page.stacked || page.secondary.title.empty(), "Small payloads must use a shallow grid above their details.");
+                    require(page.primary_rows <= 3, "Small payloads must not leave a tall empty byte pane.");
+                }
+                for (size_t row = 0; row < page.primary.lines.size(); ++row) {
+                    const auto& line = page.primary.lines[row];
+                    if (line.find_first_not_of(' ') == padding && line.substr(padding, 8).find_first_not_of("0123456789abcdef") == string::npos) {
+                        require(line.size() == first.size(), "Partial final rows must retain the same offsets, hex groups and ASCII columns.");
+                    }
+                }
+                require(!inspector.select_at(page, areas, areas.primary.box.x_min, areas.primary.box.y_min),
+                    "Centering margins must not become clickable payload bytes.");
+                const size_t original_offset = inspector.offset;
+                const auto ascii = first.find(" |") + 2;
+                require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(ascii), areas.primary.box.y_min) && inspector.length == 1,
+                    "ASCII selection must follow the centered grid at every supported terminal width.");
+                require(inspector.offset == original_offset, "Hex and ASCII must identify the same first payload byte.");
+                inspector.key('l');
+                const auto moved = inspector.render(rows, columns - 1);
+                require(moved.primary.lines.front().size() == first.size() && moved.primary.lines.front().find_first_not_of(' ') == padding,
+                    "Moving the selection must not shift the grid or its columns.");
+            }
+        }
+    }
+}
+
+void test_comparison_mouse_geometry() {
+    const auto entry = packet(23);
+    m1tmc::PacketDraft draft;
+    draft.id = 1;
+    draft.context = entry.context;
+    draft.packet = entry.packet;
+    draft.original_payload = entry.packet.payload;
+    draft.packet.payload[3] = byte{0};
+    for (const size_t columns : {80, 120, 160}) {
+        TuiByteInspector inspector;
+        inspector.open_draft(1, draft, {});
+        inspector.key('c');
+        auto page = inspector.render(40, columns - 1);
+        TuiPageAreas areas;
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        const auto& line = page.primary.lines.front();
+        const size_t padding = line.find_first_not_of(' ');
+        require(page.primary.heading.contains("ORIGINAL") && page.primary.heading.contains("EDITED"),
+            "Comparison columns must identify the original and edited payloads directly.");
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(padding) + 16, areas.primary.box.y_min) && inspector.offset == 2,
+            "Original-byte hit-testing must include the comparison grid's centering offset.");
+        page = inspector.render(40, columns - 1);
+        m1tmc::render_tui_page(page, columns - 1, 40, &areas);
+        const size_t edited = page.primary.lines.front().find(" | E ") + 5;
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(edited) + 17, areas.primary.box.y_min) && inspector.offset == 3,
+            "Edited-byte hit-testing must use the same centered comparison and grouping geometry.");
+        require(draft.original_payload[3] != draft.packet.payload[3], "Inspecting comparison geometry must preserve original and modified bytes.");
+    }
+}
+
 }
 
 int main() {
@@ -232,5 +419,10 @@ int main() {
     test_packed_fields();
     test_draft_comparison();
     test_wrapped_spans_and_clipping();
+    test_mouse_selection();
+    test_field_mouse_selection();
+    test_large_payload_rendering();
+    test_centered_grid_geometry();
+    test_comparison_mouse_geometry();
     std::cout << "Byte highlight tests passed.\n";
 }

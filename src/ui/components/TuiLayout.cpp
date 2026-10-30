@@ -7,6 +7,7 @@
 #include <ftxui/component/component.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,8 @@
 namespace m1tmc {
 
 using ftxui::bold;
+using ftxui::bgcolor;
+using ftxui::underlined;
 using ftxui::Button;
 using ftxui::ButtonOption;
 using ftxui::Color;
@@ -63,53 +66,97 @@ constexpr int MOUSE_CONTROL_FLAG = 0x10;
 constexpr int MOUSE_MOTION_FLAG = 0x20;
 constexpr int MOUSE_WHEEL_FLAG = 0x40;
 constexpr int MOUSE_WHEEL_DIRECTION_FLAG = 0x01;
-const auto ACCENT = Color::CyanLight;
+struct TuiColors {
+    ftxui::Terminal::Color support;
+    Color background;
+    Color surface;
+    Color foreground;
+    Color selection;
+    Color muted;
+    Color accent;
+    Color field;
+    Color type;
+    Color value;
+    Color error;
+    Color secondary;
+};
 
-Color packet_color(TuiPacketFamily family) {
+const TuiColors& tui_colors() {
+    static optional<TuiColors> colors;
+    const auto support = ftxui::Terminal::ColorSupport();
+    if (!colors || colors->support != support) {
+        colors = TuiColors{support, Color::RGB(23, 20, 17), Color::RGB(41, 35, 29), Color::RGB(229, 218, 201), Color::RGB(57, 48, 39),
+            Color::RGB(169, 154, 135), Color::RGB(221, 179, 110), Color::RGB(134, 191, 192), Color::RGB(187, 161, 188),
+            Color::RGB(155, 189, 146), Color::RGB(225, 109, 96), Color::RGB(190, 102, 87)};
+    }
+    return *colors;
+}
+
+TuiTone packet_tone(TuiPacketFamily family) {
     switch (family) {
         case TuiPacketFamily::Movement:
-            return Color::CyanLight;
+            return TuiTone::Field;
         case TuiPacketFamily::Entity:
-            return Color::MagentaLight;
+            return TuiTone::Overlap;
         case TuiPacketFamily::Inventory:
-            return Color::GreenLight;
+            return TuiTone::Value;
         case TuiPacketFamily::Chat:
-            return Color::YellowLight;
+            return TuiTone::Modified;
         case TuiPacketFamily::World:
-            return Color::BlueLight;
-        case TuiPacketFamily::Connection:
-            return Color::GrayLight;
+            return TuiTone::Type;
         default:
-            return Color::Default;
+            return TuiTone::Muted;
     }
 }
 
-Element highlighted_line(const string& contents, vector<TuiTextRange> ranges) {
-    std::ranges::sort(ranges, {}, &TuiTextRange::offset);
-    Elements fragments;
-    size_t position = 0;
-    for (const auto& range : ranges) {
-        const size_t start = min(range.offset, contents.size());
-        const size_t end = start + min(range.length, contents.size() - start);
-        if (end <= position) {
-            continue;
-        }
-        if (start > position) {
-            fragments.push_back(text(contents.substr(position, start - position)));
-        }
-        const size_t selected = std::max(start, position);
-        fragments.push_back(text(contents.substr(selected, end - selected)) | bold | inverted);
-        position = end;
+Element styled_line(const string& contents, const vector<TuiTextRange>& ranges, const vector<TuiStyledRange>& styles, bool investigation) {
+    if (contents.empty() || (ranges.empty() && styles.empty())) {
+        return text(contents);
     }
-    fragments.push_back(text(contents.substr(position)));
+    vector<size_t> boundaries{0, contents.size()};
+    const auto add_boundary = [&](size_t offset, size_t length) {
+        const size_t start = min(offset, contents.size());
+        boundaries.push_back(start);
+        boundaries.push_back(start + min(length, contents.size() - start));
+    };
+    for (const auto& range : ranges) {
+        add_boundary(range.offset, range.length);
+    }
+    for (const auto& style : styles) {
+        add_boundary(style.offset, style.length);
+    }
+    std::ranges::sort(boundaries);
+    boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
+    Elements fragments;
+    for (size_t index = 1; index < boundaries.size(); ++index) {
+        const size_t start = boundaries[index - 1];
+        auto fragment = text(contents.substr(start, boundaries[index] - start));
+        optional<TuiTone> tone;
+        for (const auto& style : styles) {
+            if (start >= style.offset && start - style.offset < style.length) {
+                tone = style.tone;
+            }
+        }
+        if (tone) {
+            fragment = fragment | color(tui_tone_color(*tone));
+        }
+        for (const auto& range : ranges) {
+            if (start >= range.offset && start - range.offset < range.length) {
+                fragment = investigation ? fragment | bold | underlined | bgcolor(tui_colors().selection) : fragment | bold | inverted;
+                break;
+            }
+        }
+        fragments.push_back(fragment);
+    }
     return hbox(fragments);
 }
 
-Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area) {
+Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area, bool investigation) {
     const bool text_area = panel.text_area || panel.caret.has_value();
     const size_t width = text_area ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
     vector<vector<TuiTextRange>> wrapped_highlights;
+    vector<vector<TuiStyledRange>> wrapped_styles;
     if (panel.wrap) {
         for (size_t row = 0; row < panel.lines.size(); ++row) {
             const auto& line = panel.lines[row];
@@ -117,6 +164,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
             if (safe.empty()) {
                 wrapped.emplace_back();
                 wrapped_highlights.emplace_back();
+                wrapped_styles.emplace_back();
             } else {
                 const auto parts = wrap_terminal_lines(safe, width);
                 size_t first = 0;
@@ -134,6 +182,18 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
                             }
                         }
                     }
+                    auto& styles = wrapped_styles.emplace_back();
+                    if (row < panel.styles.size()) {
+                        for (const auto& style : panel.styles[row]) {
+                            const size_t start = min(style.offset, safe.size());
+                            const size_t end = start + min(style.length, safe.size() - start);
+                            const size_t selected = std::max(start, first);
+                            const size_t last = min(end, first + part.size());
+                            if (selected < last) {
+                                styles.push_back({selected - first, last - selected, style.tone});
+                            }
+                        }
+                    }
                     first += part.size();
                 }
             }
@@ -141,7 +201,9 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     }
     const auto& lines = panel.wrap ? wrapped : panel.lines;
     const auto& highlights = panel.wrap ? wrapped_highlights : panel.highlights;
-    const size_t visible = std::max(size_t{1}, rows);
+    const auto& styles = panel.wrap ? wrapped_styles : panel.styles;
+    const size_t heading_rows = !panel.heading.empty() && rows > 1 ? 1 : 0;
+    const size_t visible = rows > heading_rows ? rows - heading_rows : 1;
     size_t first = min(panel.offset, lines.size() > visible ? lines.size() - visible : 0);
     if (panel.double_click_opens && panel.selected) {
         if (*panel.selected < first) {
@@ -155,21 +217,17 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     Elements content;
     for (size_t row = first; row < lines.size() && row - first < visible; ++row) {
         const auto contents = terminal_text(lines[row], width);
-        auto line = text(contents);
-        if (panel.packet_colors && !panel.wrap && !text_area && (!panel.selected || row != *panel.selected) && row < panel.packet_labels.size() &&
-            panel.packet_labels[row]) {
+        auto row_styles = row < styles.size() ? styles[row] : vector<TuiStyledRange>{};
+        if (panel.packet_colors && !panel.wrap && !text_area && row < panel.packet_labels.size() && panel.packet_labels[row]) {
             const auto& label = *panel.packet_labels[row];
-            if (label.family != TuiPacketFamily::Other && label.offset < contents.size()) {
-                const size_t length = min(label.length, contents.size() - label.offset);
-                line = hbox({text(contents.substr(0, label.offset)), text(contents.substr(label.offset, length)) | color(packet_color(label.family)),
-                    text(contents.substr(label.offset + length))});
+            if (label.family != TuiPacketFamily::Other) {
+                row_styles.push_back({label.offset, label.length, packet_tone(label.family)});
             }
         }
-        if (row < highlights.size() && !highlights[row].empty()) {
-            line = highlighted_line(contents, highlights[row]);
-        }
+        const auto row_highlights = row < highlights.size() ? highlights[row] : vector<TuiTextRange>{};
+        auto line = styled_line(contents, row_highlights, row_styles, investigation);
         if (panel.highlight_selected_row && panel.selected && row == *panel.selected && !text_area) {
-            line = line | bold | inverted;
+            line = hbox({line, filler()}) | bold | bgcolor(tui_colors().selection);
         }
         content.push_back(line);
     }
@@ -184,13 +242,47 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
         area->maximum_offset = lines.size() > visible ? lines.size() - visible : 0;
         body = body | reflect(area->box);
     }
-    auto title = text(terminal_text(panel.title, width)) | bold | color(ACCENT);
+    if (heading_rows) {
+        body = vbox({text(terminal_text(panel.heading, width)) | color(tui_tone_color(TuiTone::Muted)), body | flex});
+    }
+    string title_text = panel.title;
+    if (investigation && panel.focused) {
+        title_text = string(ftxui::Terminal::GetQuirks().ComponentAscii() ? "> " : "▸ ") + title_text;
+    }
+    auto title = text(terminal_text(title_text, width)) | bold | color(investigation ? tui_tone_color(panel.focused ? TuiTone::Accent : TuiTone::Muted) : tui_colors().accent);
+    if (investigation && panel.focused) {
+        title = title | underlined;
+    }
     if (text_area) {
         return vbox({title, separator(), body | flex}) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
     }
-    return window(title, body) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
+    return window(title, body | color(tui_colors().foreground)) | color(tui_tone_color(TuiTone::Muted)) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
 }
 
+}
+
+Color tui_tone_color(TuiTone tone) {
+    const auto& colors = tui_colors();
+    switch (tone) {
+        case TuiTone::Data:
+            return colors.foreground;
+        case TuiTone::Muted:
+            return colors.muted;
+        case TuiTone::Accent:
+        case TuiTone::Modified:
+            return colors.accent;
+        case TuiTone::Field:
+            return colors.field;
+        case TuiTone::Type:
+            return colors.type;
+        case TuiTone::Value:
+            return colors.value;
+        case TuiTone::Error:
+            return colors.error;
+        case TuiTone::Overlap:
+            return colors.secondary;
+    }
+    return colors.foreground;
 }
 
 bool TuiPageAreas::divider_at(int x, int y) const {
@@ -325,6 +417,10 @@ size_t tui_panel_rows(const TuiPage& page, size_t rows) {
     return rows - reserved;
 }
 
+Element tui_shell(Element contents) {
+    return contents | color(tui_colors().foreground) | bgcolor(tui_colors().background);
+}
+
 Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageAreas* areas) {
     TuiPanelArea* primary_area = nullptr;
     TuiPanelArea* secondary_area = nullptr;
@@ -333,9 +429,14 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
         primary_area = &areas->primary;
         secondary_area = &areas->secondary;
     }
-    Elements content{text(terminal_text(page.title, columns)) | bold | color(ACCENT)};
-    for (const auto& line : page.status) {
-        content.push_back(text(terminal_text(line, columns)) | dim);
+    Elements content{text(terminal_text(page.title, columns)) | bold | color(tui_colors().accent)};
+    for (size_t row = 0; row < page.status.size(); ++row) {
+        auto line = text(terminal_text(page.status[row], columns));
+        line = line | color(tui_tone_color(row < page.status_tones.size() ? page.status_tones[row] : TuiTone::Muted));
+        if (row < page.status_tones.size() && page.status_tones[row] == TuiTone::Error) {
+            line = line | bold;
+        }
+        content.push_back(line);
     }
     const size_t panel_rows = tui_panel_rows(page, rows);
     const bool split = !page.secondary.title.empty() || !page.secondary.lines.empty();
@@ -349,9 +450,9 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
             primary_rows = panel_rows / 2;
         }
         primary_rows = std::clamp(primary_rows, size_t{1}, std::max(size_t{1}, panel_rows - 1));
-        auto primary = panel_view(page.primary, columns, primary_rows, primary_area) |
+        auto primary = panel_view(page.primary, columns, primary_rows, primary_area, page.investigation) |
             size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(primary_rows + PANEL_BORDER_ROWS));
-        auto secondary = panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows), secondary_area);
+        auto secondary = panel_view(page.secondary, columns, std::max(size_t{1}, panel_rows - primary_rows), secondary_area, page.investigation);
         if (areas) {
             primary = primary | reflect(areas->primary_frame);
             secondary = secondary | reflect(areas->secondary_frame);
@@ -364,26 +465,30 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
         }
         const size_t minimum_columns = min(size_t{24}, columns / 2);
         primary_columns = std::clamp(primary_columns, minimum_columns, columns - minimum_columns);
-        auto primary = panel_view(page.primary, primary_columns, panel_rows, primary_area);
-        auto secondary = panel_view(page.secondary, columns - primary_columns, panel_rows, secondary_area);
+        auto primary = panel_view(page.primary, primary_columns, panel_rows, primary_area, page.investigation);
+        auto secondary = panel_view(page.secondary, columns - primary_columns, panel_rows, secondary_area, page.investigation);
         if (areas) {
             primary = primary | reflect(areas->primary_frame);
             secondary = secondary | reflect(areas->secondary_frame);
         }
         content.push_back(hbox({primary, secondary}) | flex);
     } else {
-        content.push_back(panel_view(page.primary, columns, panel_rows, primary_area) | flex);
+        content.push_back(panel_view(page.primary, columns, panel_rows, primary_area, page.investigation) | flex);
     }
     if (!page.message.empty()) {
-        content.push_back(text(terminal_text(page.message, columns)) | color(Color::YellowLight));
+        auto message = text(terminal_text(page.message, columns)) | color(tui_tone_color(page.message_tone));
+        if (page.message_tone == TuiTone::Error) {
+            message = message | bold;
+        }
+        content.push_back(message);
     }
     if (!page.prompt.empty()) {
-        content.push_back(text(terminal_text(page.prompt, columns)) | bold | inverted);
+        content.push_back(text(terminal_text(page.prompt, columns)) | bold | color(tui_colors().foreground) | bgcolor(tui_colors().surface) | underlined);
     }
     for (const auto& line : page.shortcuts) {
-        content.push_back(text(terminal_text(line, columns)) | dim);
+        content.push_back(text(terminal_text(line, columns)) | color(tui_tone_color(TuiTone::Muted)));
     }
-    return vbox(content);
+    return tui_shell(vbox(content));
 }
 
 string render_tui_page(const TuiPage& page, size_t columns, size_t rows, TuiPageAreas* areas) {
@@ -408,12 +513,12 @@ Element tui_button_label(const EntryState& state, bool selected) {
     if (selected) {
         contents = '[' + state.label + ']';
     }
-    auto label = text(contents);
+    auto label = text(contents) | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface);
     if (state.focused) {
-        return label | bold | inverted;
+        return text(contents) | bold | underlined | color(tui_colors().accent) | bgcolor(tui_colors().selection);
     }
     if (selected) {
-        return label | bold | color(ACCENT);
+        return text(contents) | bold | color(tui_tone_color(TuiTone::Overlap)) | bgcolor(tui_colors().surface);
     }
     return label;
 }
@@ -433,7 +538,7 @@ size_t tui_button_row_count(const vector<string>& labels, size_t columns) {
     size_t count = 1;
     size_t width = 0;
     for (const auto& label : labels) {
-        const size_t button_width = label.size() + 2;
+        const size_t button_width = static_cast<size_t>(std::max(0, string_width(label))) + 2;
         if (width && width + button_width > columns) {
             ++count;
             width = 0;
@@ -448,7 +553,7 @@ Element tui_button_rows(const vector<Component>& buttons, const vector<string>& 
     Elements current;
     size_t width = 0;
     for (size_t index = 0; index < buttons.size(); ++index) {
-        const size_t button_width = labels[index].size() + 2;
+        const size_t button_width = static_cast<size_t>(std::max(0, string_width(labels[index]))) + 2;
         if (width && width + button_width > columns) {
             rows.push_back(hbox(current));
             current.clear();
@@ -460,7 +565,7 @@ Element tui_button_rows(const vector<Component>& buttons, const vector<string>& 
     if (!current.empty()) {
         rows.push_back(hbox(current));
     }
-    return vbox(rows);
+    return vbox(rows) | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface);
 }
 
 TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(move(activate)), controls(Horizontal({})) {
@@ -483,7 +588,7 @@ void TuiActionBar::set(const vector<TuiAction>& next) {
             };
             button = Button(action.label, [this, value = action.key] { activate(value); }, style);
         } else {
-            button = Renderer([label = action.label] { return text(' ' + label + ' ') | dim; });
+            button = Renderer([label = action.label] { return text(' ' + label + ' ') | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface) | dim; });
         }
         buttons.push_back(button);
         labels.push_back(action.label);

@@ -597,18 +597,20 @@ vector<string> TuiModel::status_lines() const {
     return lines;
 }
 
-string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current) const {
-    string row = current ? "> " : "  ";
-    row += to_string(entry.sequence);
-    row += is_bookmarked(entry.sequence) ? " [pin] " : " ";
-    row += entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
-    row += " " + identifier_text(entry.packet.identifier);
-    row += " " + to_string(entry.packet.payload.size()) + "B ";
-    if (entry.injected) {
-        row += "* ";
+string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current, size_t sequence_width, size_t identifier_width, size_t size_width) const {
+    ostringstream row;
+    row << (current ? "> " : "  ") << std::setw(static_cast<int>(sequence_width)) << entry.sequence << ' '
+        << (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << ' '
+        << std::left << std::setw(static_cast<int>(identifier_width)) << identifier_text(entry.packet.identifier) << ' '
+        << std::right << std::setw(static_cast<int>(size_width)) << entry.packet.payload.size() << "B "
+        << packet_name(entry.packet, entry.context);
+    if (is_bookmarked(entry.sequence)) {
+        row << " [pin]";
     }
-    row += packet_name(entry.packet, entry.context);
-    return row;
+    if (entry.injected) {
+        row << " *";
+    }
+    return row.str();
 }
 
 vector<string> TuiModel::packet_details() const {
@@ -647,7 +649,36 @@ vector<string> TuiModel::packet_details() const {
     detail.push_back(to_string(entry.packet.payload.size()) + " bytes | " + (entry.injected ? "Injected packet" : "Received traffic") + " | to " +
         (entry.context.direction == PacketDirection::ClientToServer ? "server" : "client"));
     const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), 4096);
-    detail.insert(detail.end(), fields.begin(), fields.end());
+    for (const auto& line : fields) {
+        if (!line.starts_with("Hex: ") && !line.starts_with("Ranges: ")) {
+            detail.push_back(line);
+        }
+    }
+    detail.push_back("Payload preview");
+    constexpr size_t PREVIEW_BYTES = 32;
+    for (size_t start = 0; start < min(entry.packet.payload.size(), PREVIEW_BYTES); start += 8) {
+        ostringstream preview;
+        preview << std::hex << std::setfill('0') << std::setw(8) << start << "  ";
+        string ascii;
+        for (size_t index = start; index < start + 8; ++index) {
+            if (index == start + 4) {
+                preview << ' ';
+            }
+            if (index < entry.packet.payload.size()) {
+                const auto value = std::to_integer<unsigned int>(entry.packet.payload[index]);
+                preview << std::setw(2) << value << ' ';
+                ascii += value >= ' ' && value <= '~' ? static_cast<char>(value) : '.';
+            } else {
+                preview << "   ";
+                ascii += ' ';
+            }
+        }
+        preview << " |" << ascii << '|';
+        detail.push_back(preview.str());
+    }
+    if (entry.packet.payload.size() > PREVIEW_BYTES) {
+        detail.push_back("+" + to_string(entry.packet.payload.size() - PREVIEW_BYTES) + " bytes");
+    }
     return detail;
 }
 
@@ -779,7 +810,9 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
         return render_packet_types(rows);
     }
     TuiPage page;
+    page.investigation = true;
     page.resizable = true;
+    page.primary.focused = true;
     page.sections = packet_sections();
     page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots"
         : paused                ? "Packets | View paused; traffic continues"
@@ -791,6 +824,11 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
         page.title += " | Display filters";
     }
     page.status = connection_status();
+    const auto* current = session ? find_session(*session) : nullptr;
+    page.status_tones.resize(page.status.size(), TuiTone::Muted);
+    if (current && current->ready) {
+        page.status_tones.front() = TuiTone::Value;
+    }
     const auto summary = filter_summary();
     if (watch_traffic) {
         page.title = paused ? "Packets | Watched traffic paused" : "Packets | Following watched traffic";
@@ -803,27 +841,73 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
+    size_t sequence_width = 3;
+    size_t identifier_width = 4;
+    size_t size_width = 3;
+    for (const auto& entry : history.entries) {
+        sequence_width = std::max(sequence_width, to_string(entry.sequence).size());
+        identifier_width = std::max(identifier_width, identifier_text(entry.packet.identifier).size());
+        size_width = std::max(size_width, to_string(entry.packet.payload.size()).size());
+    }
+    ostringstream heading;
+    heading << "  " << std::setw(static_cast<int>(sequence_width)) << '#' << " DIR " << std::left
+        << std::setw(static_cast<int>(identifier_width)) << "ID" << ' ' << std::right << std::setw(static_cast<int>(size_width + 1)) << "SIZE" << " PACKET";
+    page.primary.heading = heading.str();
     for (size_t index = 0; index < history.entries.size(); ++index) {
-        page.primary.lines.push_back(packet_row(history.entries[index], index == selected));
+        page.primary.lines.push_back(packet_row(history.entries[index], index == selected, sequence_width, identifier_width, size_width));
+        const size_t direction_column = sequence_width + 3;
+        const auto direction_tone = history.entries[index].context.direction == PacketDirection::ClientToServer ? TuiTone::Field : TuiTone::Type;
+        page.primary.styles.push_back({{0, direction_column, TuiTone::Muted}, {direction_column, 3, direction_tone},
+            {direction_column + 4, identifier_width, TuiTone::Muted}, {direction_column + identifier_width + 5, size_width + 1, TuiTone::Value}});
+        if (index == selected) {
+            page.primary.styles.back().push_back({0, 2, TuiTone::Accent});
+        }
         tui_highlight_packet(page.primary, index, packet_name(history.entries[index].packet, history.entries[index].context));
     }
     if (history.entries.empty()) {
-        page.primary.lines = {bookmarks_only ? "No matching pins." : "No packets in this view."};
+        page.primary.lines = {bookmarks_only ? "No matching pins." : "No packets in this view. (._.)"};
         page.primary.selected.reset();
         page.primary.selectable = false;
     }
     if (!session && sessions.size() > 1) {
         page.primary.title = "Available connections | Tab to choose";
         page.primary.lines.clear();
+        page.primary.heading.clear();
         for (size_t index = 0; index < sessions.size(); ++index) {
             page.primary.lines.push_back(to_string(index + 1) + ". " + sessions[index].connection_label());
         }
     }
     page.stacked = columns < 110;
-    page.primary_columns = columns * 45 / 100;
+    page.primary_columns = columns * 55 / 100;
     page.secondary.title = filters_visible ? "Display filters" : "Packet details";
     page.secondary.lines = filters_visible ? filter_details() : packet_details();
     page.secondary.offset = detail_offset;
+    page.secondary.styles.resize(page.secondary.lines.size());
+    if (!filters_visible) {
+        for (size_t row = 0; row < page.secondary.lines.size(); ++row) {
+            auto& line = page.secondary.lines[row];
+            line = terminal_text(line, 4096);
+            auto& styles = page.secondary.styles[row];
+            const auto type = line.rfind(" [");
+            const auto value = line.find(": ");
+            if (type != string::npos && value != string::npos && value < type) {
+                styles.push_back({0, value, TuiTone::Field});
+                styles.push_back({value + 2, type - value - 2, TuiTone::Value});
+                styles.push_back({type, line.size() - type, TuiTone::Type});
+            } else if (line.starts_with("Name: ")) {
+                styles.push_back({6, line.size() - 6, TuiTone::Accent});
+            } else if (line.starts_with("Structure: ")) {
+                const auto tone = line.find("malformed") != string::npos ? TuiTone::Error
+                    : line.find("fully decoded") != string::npos ? TuiTone::Value : TuiTone::Modified;
+                styles.push_back({0, line.size(), tone});
+            } else if (line.size() >= 10 && line.substr(0, 8).find_first_not_of("0123456789abcdef") == string::npos && line.substr(8, 2) == "  ") {
+                styles.push_back({0, 10, TuiTone::Muted});
+                styles.push_back({10, line.size() - 10, TuiTone::Data});
+            } else if (line.starts_with("Payload preview") || line.starts_with("Undecoded bytes:")) {
+                styles.push_back({0, line.size(), TuiTone::Muted});
+            }
+        }
+    }
     page.message = message;
     page.shortcuts = {bookmarks_only ? "Pins expire on disconnect | Arrows select | { } details" : "Arrows select | { } scroll details | Esc back"};
     page.actions = {{paused ? "Space Follow live" : "Space Pause", ' '}, {"n New draft", 'n'}, {"u Bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS},
@@ -858,7 +942,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
             {"h Hide selected type", 'h', !history.entries.empty()}, {"a Clear filters", 'a'}, {"Ctrl+F Done", TERMINAL_KEY_FILTERS}};
     }
     const size_t panel_rows = tui_panel_rows(page, rows);
-    page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size()), size_t{8}, std::max(size_t{1}, panel_rows / 2)});
+    page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size() + 1), size_t{8}, std::max(size_t{1}, panel_rows / 2)});
     return page;
 }
 

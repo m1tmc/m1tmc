@@ -34,11 +34,17 @@ constexpr size_t MAXIMUM_INSPECTOR_PAYLOAD_BYTES = 64 * 1024;
 constexpr size_t MAXIMUM_INSPECTOR_INPUT_CHARACTERS = 256 * 1024;
 constexpr size_t MAXIMUM_SELECTED_BYTES = 64;
 constexpr int INSPECTOR_PAGE_BYTES = 256;
-constexpr size_t WIDE_DRAFT_COLUMNS = 120;
-constexpr size_t WIDE_PACKET_COLUMNS = 100;
 constexpr size_t MINIMUM_HEX_ROWS = 2;
 constexpr size_t COMPACT_INSPECTOR_ROWS = 28;
-constexpr size_t WIDE_COMPARISON_COLUMNS = 80;
+constexpr TuiTone FIELD_TONES[]{TuiTone::Field, TuiTone::Type, TuiTone::Value};
+
+size_t byte_grid_columns(size_t bytes, bool draft, bool comparing) {
+    const size_t groups = (bytes - 1) / 4;
+    if (comparing) {
+        return 9 + bytes * 3 + groups + 5 + bytes * 5 + groups;
+    }
+    return 10 + bytes * (draft ? 5 : 4) + groups + 2 + bytes + 1;
+}
 
 string hex_byte(unsigned int value) {
     constexpr char digits[] = "0123456789abcdef";
@@ -128,6 +134,8 @@ void TuiByteInspector::close() {
     draft.reset();
     entry = {};
     fields = {};
+    byte_cells.clear();
+    field_rows.clear();
     message.clear();
 }
 
@@ -443,9 +451,9 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
     vector<string> lines{
         "Field: " + field.path + " [" + field.type + ", @" + to_string(field.offset) + "+" + to_string(field.length) + "]", "Value: " + field.value};
     if (!field.encoding || !field.encoding->bits) {
-        lines.push_back("Range: full bytes; offsets exclude packet ID, compression and framing.");
+        lines.push_back("Range: payload bytes");
         if (!field.encoding) {
-            lines.push_back("This range is structural or opaque; it has no scalar editor.");
+            lines.push_back("Structural range | read-only");
         }
         return lines;
     }
@@ -465,7 +473,6 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
     if (bits != "Bits:") {
         lines.push_back(move(bits));
     }
-    lines.push_back("Brackets in Bits mark this field's bits, including boundaries shared with other fields.");
     return lines;
 }
 
@@ -514,15 +521,19 @@ void TuiByteInspector::render_header(TuiPage& page) const {
     page.status.push_back("Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " +
         (little_endian ? "little-endian" : "big-endian") + " candidates");
     string status = "unknown";
+    TuiTone layout_tone = TuiTone::Muted;
     switch (fields.status) {
         case StructuredDecodeStatus::Complete:
             status = "complete";
+            layout_tone = TuiTone::Value;
             break;
         case StructuredDecodeStatus::Partial:
             status = "partial";
+            layout_tone = TuiTone::Modified;
             break;
         case StructuredDecodeStatus::Malformed:
             status = "malformed";
+            layout_tone = TuiTone::Error;
             break;
         default:
             break;
@@ -539,48 +550,76 @@ void TuiByteInspector::render_header(TuiPage& page) const {
         layout += " | " + to_string(changes) + " changed";
     }
     page.status.push_back(layout);
+    page.status_tones = {TuiTone::Muted, TuiTone::Accent, layout_tone};
 }
 
-vector<string> TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t selected, size_t width, size_t screen_rows) const {
+TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t selected, size_t screen_rows) {
+    TuiPanel panel;
+    panel.title = field_mode ? "Decoded fields" : "Selection details";
+    panel.offset = detail_offset;
+    panel.focused = field_mode;
+    field_rows.clear();
     const auto& bytes = entry.packet.payload;
     const bool show_candidates = candidates || (!field_mode && overlaps.empty());
-    vector<string> panel;
     if (show_candidates) {
         if (overlaps.empty()) {
-            panel.push_back("No mapped field at selection; remaining bytes stay opaque.");
+            panel.lines.push_back("No mapped field | opaque bytes");
         }
-        for (const auto& line : interpret_packet_bytes(span<const byte>(bytes).subspan(min(offset, bytes.size()), selected), little_endian)) {
-            for (size_t start = 0; start < line.size(); start += width) {
-                panel.push_back(line.substr(start, width));
-            }
-        }
+        auto interpretations = interpret_packet_bytes(span<const byte>(bytes).subspan(min(offset, bytes.size()), selected), little_endian);
+        interpretations.front() = "Candidate interpretations | prefixes";
+        panel.lines.insert(panel.lines.end(), interpretations.begin(), interpretations.end());
     } else {
-        if (field_mode && selected_field < fields.fields.size()) {
-            const auto& field = fields.fields[selected_field];
-            panel.push_back("Fields: " + to_string(selected_field + 1) + '/' + to_string(fields.fields.size()) + " | arrows/jk select; hex follows the field");
-            panel.push_back("> " + field.path + " = " + field.value + " [@" + to_string(field.offset) + '+' + to_string(field.length) + ']');
-            const auto details = field_details(field);
-            panel.insert(panel.end(), details.begin(), details.end());
-            return panel;
-        }
-        const auto rows = min(size_t{5}, (screen_rows - 10) / 3);
-        const auto& indices = overlaps;
-        panel.push_back("Fields overlapping selection: " + to_string(overlaps.size()) + " | n/p choose overlap; f follows its bytes");
-        const auto current = static_cast<size_t>(std::find(indices.begin(), indices.end(), selected_field) - indices.begin());
-        const auto count = indices.size();
-        const auto first = current >= rows ? current - rows + 1 : 0;
-        for (size_t row = 0; row < rows && first + row < count; ++row) {
-            const auto index = indices[first + row];
+        const size_t rows = screen_rows < COMPACT_INSPECTOR_ROWS && field_mode ? 1 : 5;
+        const size_t count = field_mode ? fields.fields.size() : overlaps.size();
+        const auto found = std::find(overlaps.begin(), overlaps.end(), selected_field);
+        const size_t current = field_mode ? selected_field : static_cast<size_t>(found - overlaps.begin());
+        const size_t first = current >= rows ? current - rows + 1 : 0;
+        panel.lines.push_back(field_mode ? "Fields: " + to_string(selected_field + 1) + '/' + to_string(count)
+                                        : "Fields overlapping selection: " + to_string(count));
+        for (size_t row = first; row < count && row - first < rows; ++row) {
+            const size_t index = field_mode ? row : overlaps[row];
             const auto& field = fields.fields[index];
-            panel.push_back(string(index == selected_field ? "> " : "  ") + field.path + " = " + field.value + " [@" + to_string(field.offset) + "+" +
-                to_string(field.length) + "]");
-        }
-        if (first || first + rows < count) {
-            panel.push_back("More fields available; use n/p to cycle all overlaps.");
+            field_rows.emplace_back(panel.lines.size(), index);
+            string line = string(index == selected_field ? "> " : "  ") + terminal_text(field.path, 1024) + " = " + terminal_text(field.value, 1024);
+            line += " [@" + to_string(field.offset) + '+' + to_string(field.length) + ']';
+            if (!field_mode && (field.offset < offset || field.offset + field.length > offset + selected)) {
+                line += " [partial]";
+            }
+            panel.lines.push_back(move(line));
         }
         if (selected_field < fields.fields.size()) {
-            auto details = field_details(fields.fields[selected_field]);
-            panel.insert(panel.end(), details.begin(), details.end());
+            const auto details = field_details(fields.fields[selected_field]);
+            panel.lines.insert(panel.lines.end(), details.begin(), details.end());
+        }
+    }
+    panel.styles.resize(panel.lines.size());
+    for (size_t row = 0; row < panel.lines.size(); ++row) {
+        auto& line = panel.lines[row];
+        line = terminal_text(line, 4096);
+        auto& styles = panel.styles[row];
+        const auto value = line.find(" = ");
+        const auto range = line.rfind(" [@");
+        if (value != string::npos && range != string::npos && value < range) {
+            styles.push_back({0, value, TuiTone::Field});
+            styles.push_back({value + 3, range - value - 3, TuiTone::Value});
+            styles.push_back({range, line.size() - range, line.ends_with("[partial]") ? TuiTone::Overlap : TuiTone::Muted});
+        } else if (line.starts_with("Value: ")) {
+            styles.push_back({7, line.size() - 7, TuiTone::Value});
+        } else if (line.starts_with("Field: ")) {
+            const auto type = line.find(" [");
+            styles.push_back({7, type == string::npos ? line.size() - 7 : type - 7, TuiTone::Field});
+            if (type != string::npos) {
+                styles.push_back({type, line.size() - type, TuiTone::Type});
+            }
+        } else {
+            styles.push_back({0, line.size(), TuiTone::Muted});
+        }
+    }
+    for (const auto& [row, index] : field_rows) {
+        panel.styles[row].front().tone = FIELD_TONES[index % 3];
+        if (index == selected_field) {
+            panel.highlights.resize(row + 1);
+            panel.highlights[row].push_back({0, panel.lines[row].size()});
         }
     }
     return panel;
@@ -596,13 +635,18 @@ unsigned int TuiByteInspector::selection_mask(size_t index, size_t selected_byte
     return 0;
 }
 
-string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<TuiTextRange>& highlights) const {
+string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<TuiTextRange>& highlights,
+    vector<TuiStyledRange>& styles, span<const TuiTone> tones, size_t row, size_t padding) {
     const auto& bytes = entry.packet.payload;
     ostringstream line;
-    line << std::hex << std::setfill('0') << std::setw(comparing ? 6 : 8) << start << (comparing ? " O " : "  ");
+    line << string(padding, ' ') << std::hex << std::setfill('0') << std::setw(comparing ? 6 : 8) << start << (comparing ? " O " : "  ");
+    styles.push_back({0, padding + (comparing ? 9U : 10U), TuiTone::Muted});
     if (comparing) {
         const auto& original = draft->original_payload;
         for (size_t index = start; index < start + row_bytes; ++index) {
+            if (index > start && (index - start) % 4 == 0) {
+                line << ' ';
+            }
             if (index >= payload_extent()) {
                 line << "   ";
                 continue;
@@ -610,11 +654,15 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<Tui
             const bool changed = index >= original.size() || index >= bytes.size() || original[index] != bytes[index];
             line << (changed ? '*' : ' ');
             if (index < original.size()) {
+                const auto column = static_cast<size_t>(line.tellp());
+                byte_cells.push_back({row, column, 2, index});
+                styles.push_back({column - 1, 3, changed ? TuiTone::Modified : TuiTone::Muted});
                 if (selection_mask(index, selected_bytes)) {
-                    highlights.push_back({static_cast<size_t>(line.tellp()), 2});
+                    highlights.push_back({column, 2});
                 }
                 line << std::setw(2) << to_integer<unsigned int>(original[index]);
             } else {
+                styles.push_back({static_cast<size_t>(line.tellp()) - 1, 3, TuiTone::Modified});
                 line << "--";
             }
         }
@@ -622,8 +670,12 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<Tui
     }
     string ascii;
     for (size_t index = start; index < start + row_bytes; ++index) {
+        if (index > start && (index - start) % 4 == 0) {
+            line << ' ';
+        }
         if (index >= bytes.size()) {
             if (comparing && index < payload_extent()) {
+                styles.push_back({static_cast<size_t>(line.tellp()), 5, TuiTone::Modified});
                 line << "* -- ";
             } else {
                 line << (draft ? "     " : "    ");
@@ -646,6 +698,17 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<Tui
             closing = '}';
         }
         line << opening;
+        const auto column = static_cast<size_t>(line.tellp());
+        const bool changed = draft && (index >= draft->original_payload.size() || bytes[index] != draft->original_payload[index]);
+        auto tone = tones[index - start];
+        if (mask && mask != 255) {
+            tone = TuiTone::Overlap;
+        }
+        if (changed) {
+            tone = TuiTone::Modified;
+        }
+        styles.push_back({column - (draft ? 2U : 1U), draft ? 5U : 4U, tone});
+        byte_cells.push_back({row, column, 2, index});
         if (mask) {
             highlights.push_back({static_cast<size_t>(line.tellp()), 2});
         }
@@ -656,21 +719,38 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<Tui
         line << " |";
         const auto first_ascii = static_cast<size_t>(line.tellp());
         for (size_t index = 0; index < ascii.size(); ++index) {
+            const size_t position = start + index;
+            const bool changed = draft && (position >= draft->original_payload.size() || bytes[position] != draft->original_payload[position]);
+            const auto mask = selection_mask(position, selected_bytes);
+            auto tone = tones[index];
+            if (mask && mask != 255) {
+                tone = TuiTone::Overlap;
+            }
+            if (changed) {
+                tone = TuiTone::Modified;
+            }
+            styles.push_back({first_ascii + index, 1, tone});
+            byte_cells.push_back({row, first_ascii + index, 1, position});
             if (selection_mask(start + index, selected_bytes)) {
                 highlights.push_back({first_ascii + index, 1});
             }
         }
-        line << ascii << '|';
+        line << ascii << string(row_bytes - ascii.size(), ' ') << '|';
     }
     return line.str();
 }
 
 void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selected) const {
     page.message = message;
+    page.message_tone = editing && !message.empty() ? TuiTone::Error : TuiTone::Modified;
     page.shortcuts = {field_mode ? "j/k fields | h/l bytes | PgUp/Dn fields | n/p overlaps" : "Arrows/hjkl bytes | +/- length | n/p overlaps | 0/$ start/end"};
-    page.actions = {{"f Fields/bytes", 'f'}, {"i Candidates", 'i'}, {"t Endian", 't'}, {"u Back", 'u'}};
+    page.actions = {{field_mode ? "f Bytes" : "f Fields", 'f', !fields.fields.empty(), field_mode},
+        {"i Candidates", 'i', true, candidates}, {little_endian ? "t Little-endian" : "t Big-endian", 't'}, {"u Back", 'u'}};
     if (draft) {
-        page.actions.insert(page.actions.begin(), {{"e Edit", 'e'}, {"c Compare", 'c'}});
+        const bool scalar = fields.status == StructuredDecodeStatus::Complete && selected_field < fields.fields.size() &&
+            fields.fields[selected_field].encoding.has_value();
+        const bool editable = access.change && access.snapshot && (offset == 0 || offset < entry.packet.payload.size()) && (!field_mode || scalar);
+        page.actions.insert(page.actions.begin(), {{"e Edit", 'e', editable}, {"c Compare", 'c', true, comparing}});
     }
     if (comparing) {
         page.shortcuts = {"O original | E edited | * differs at same offset | -- missing | c back"};
@@ -703,38 +783,147 @@ void TuiByteInspector::scroll_to(size_t offset) {
     detail_offset = offset;
 }
 
+bool TuiByteInspector::select_at(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend) {
+    if (!visible || editing) {
+        return false;
+    }
+    const bool primary = areas.primary.box.Contain(x, y);
+    const auto& panel = primary ? page.primary : page.secondary;
+    const auto& area = primary ? areas.primary : areas.secondary;
+    const auto visible_row = area.row_at(x, y);
+    if (!visible_row) {
+        return false;
+    }
+    size_t row = *visible_row;
+    size_t column = static_cast<size_t>(x - area.box.x_min);
+    if (panel.wrap) {
+        size_t first = 0;
+        const size_t width = static_cast<size_t>(std::max(1, area.box.x_max - area.box.x_min + 1));
+        bool found = false;
+        for (size_t index = 0; index < panel.lines.size(); ++index) {
+            const auto safe = terminal_text(panel.lines[index], 4096);
+            auto parts = wrap_terminal_lines(safe, width);
+            if (parts.empty()) {
+                parts.emplace_back();
+            }
+            if (row >= first && row - first < parts.size()) {
+                const size_t part = row - first;
+                column = tui_character_at_column(parts[part], column);
+                for (size_t previous = 0; previous < part; ++previous) {
+                    column += parts[previous].size();
+                }
+                row = index;
+                found = true;
+                break;
+            }
+            first += parts.size();
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    if (primary) {
+        for (const auto& cell : byte_cells) {
+            if (cell.row != row || column < cell.column || column - cell.column >= cell.length) {
+                continue;
+            }
+            const size_t anchor = offset;
+            offset = extend ? min(anchor, cell.offset) : cell.offset;
+            const size_t requested = extend ? max(anchor, cell.offset) - offset + 1 : 1;
+            length = min(MAXIMUM_SELECTED_BYTES, requested);
+            message.clear();
+            if (requested > MAXIMUM_SELECTED_BYTES) {
+                offset = cell.offset >= anchor ? cell.offset - length + 1 : cell.offset;
+                message = "Selection limited to " + to_string(MAXIMUM_SELECTED_BYTES) + " bytes.";
+            }
+            field_mode = false;
+            candidates = false;
+            detail_offset = 0;
+            follow_bytes();
+            return true;
+        }
+    }
+    if (primary && !page.secondary.title.empty()) {
+        return false;
+    }
+    for (const auto& [field_row, index] : field_rows) {
+        if (field_row == row) {
+            field_mode = true;
+            candidates = false;
+            detail_offset = 0;
+            select_field(index);
+            return true;
+        }
+    }
+    return false;
+}
+
 TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
     TuiPage page;
+    page.investigation = true;
+    byte_cells.clear();
     const size_t extent = payload_extent();
     offset = extent > 0 ? min(offset, extent - 1) : 0;
     const size_t selected_bytes = selection_size();
     const auto overlaps = packet_fields_overlapping(fields, offset, selected_bytes);
     render_header(page);
     render_footer(page, columns, selected_bytes);
-    constexpr size_t HORIZONTAL_INSPECTOR_COLUMNS = 140;
-    page.stacked = columns < HORIZONTAL_INSPECTOR_COLUMNS;
-    const bool compact = page.stacked && rows < COMPACT_INSPECTOR_ROWS;
-    const size_t hex_columns = page.stacked ? columns : columns / 2;
-    const size_t wide_columns = draft ? WIDE_DRAFT_COLUMNS : WIDE_PACKET_COLUMNS;
-    row_bytes = hex_columns >= wide_columns && !comparing ? 16 : 8;
-    if (comparing && hex_columns < WIDE_COMPARISON_COLUMNS) {
-        row_bytes = 4;
+    for (auto& action : page.actions) {
+        if (action.key == 'i') {
+            action.active = candidates || (!field_mode && overlaps.empty());
+        }
     }
+    constexpr size_t HORIZONTAL_INSPECTOR_COLUMNS = 140;
+    page.stacked = columns < HORIZONTAL_INSPECTOR_COLUMNS || extent <= 16;
+    const bool compact = page.stacked && rows < COMPACT_INSPECTOR_ROWS;
+    const size_t desired_columns = byte_grid_columns(comparing ? 8 : 16, draft.has_value(), comparing) + 4;
+    const size_t maximum_primary = columns > 40 ? columns - 40 : columns;
+    page.primary_columns = min(maximum_primary, max(desired_columns, columns * 3 / 5));
+    const size_t hex_columns = page.stacked ? columns : page.primary_columns;
+    row_bytes = byte_grid_columns(16, draft.has_value(), false) + 2 <= hex_columns ? 16 : 8;
+    if (comparing) {
+        row_bytes = byte_grid_columns(8, true, true) + 2 <= hex_columns ? 8 : 4;
+    }
+    if (extent <= 4) {
+        row_bytes = min(row_bytes, size_t{4});
+    } else if (extent <= 8) {
+        row_bytes = min(row_bytes, size_t{8});
+    }
+    const size_t grid_columns = byte_grid_columns(row_bytes, draft.has_value(), comparing);
+    const size_t inner_columns = hex_columns > 2 ? hex_columns - 2 : 1;
+    const size_t padding = inner_columns > grid_columns ? (inner_columns - grid_columns) / 2 : 0;
     page.primary.title = comparing ? "Original and edited bytes" : "Hex and ASCII";
     page.primary.wrap = false;
     page.primary.highlight_selected_row = false;
-    page.secondary.title = field_mode ? "Decoded field" : "Selection details";
-    page.secondary.offset = detail_offset;
-    page.primary_columns = columns / 2;
-    const size_t detail_columns = page.stacked ? columns : columns - page.primary_columns;
-    page.secondary.lines = detail_panel(overlaps, selected_bytes, detail_columns > 2 ? detail_columns - 2 : 1, std::max(rows, size_t{MINIMUM_TERMINAL_ROWS}));
+    page.primary.focused = !field_mode;
+    if (extent > 0) {
+        auto& heading = page.primary.heading;
+        heading = string(padding + grid_columns, ' ');
+        heading.replace(padding, 6, "OFFSET");
+        if (comparing) {
+            heading.replace(padding + 10, 8, "ORIGINAL");
+            const size_t edited = padding + 9 + row_bytes * 3 + (row_bytes - 1) / 4 + 5;
+            heading.replace(edited + 2, 6, "EDITED");
+        } else {
+            const size_t stride = draft ? 5 : 4;
+            for (size_t index = 0; index < row_bytes; ++index) {
+                const size_t column = padding + 10 + index * stride + index / 4 + (draft ? 2 : 1);
+                heading.replace(column, 2, hex_byte(static_cast<unsigned int>(index)));
+            }
+            const size_t ascii = padding + 10 + row_bytes * stride + (row_bytes - 1) / 4 + 2;
+            heading.replace(ascii, 5, "ASCII");
+        }
+    }
+    page.secondary = detail_panel(overlaps, selected_bytes, rows);
     if (compact) {
         page.stacked = false;
     }
     const size_t content_rows = tui_panel_rows(page, rows);
-    size_t hex_rows = content_rows;
+    const size_t heading_rows = page.primary.heading.empty() ? 0 : 1;
+    size_t hex_rows = content_rows > heading_rows ? content_rows - heading_rows : 1;
     if (page.stacked || compact) {
         size_t detail_rows = 0;
+        const size_t detail_columns = page.stacked || compact ? columns : columns - page.primary_columns;
         const size_t detail_width = detail_columns > 2 ? detail_columns - 2 : 1;
         for (const auto& line : page.secondary.lines) {
             detail_rows += std::max(size_t{1}, wrap_terminal_lines(line, detail_width).size());
@@ -742,8 +931,8 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
         const size_t payload_rows = (extent + row_bytes - 1) / row_bytes;
         const size_t minimum_rows = min(payload_rows, MINIMUM_HEX_ROWS);
         const size_t remaining = std::max(minimum_rows, content_rows > detail_rows ? content_rows - detail_rows : 1);
-        page.primary_rows = std::max(size_t{1}, min({remaining, payload_rows, content_rows / 2}));
-        hex_rows = page.primary_rows;
+        hex_rows = std::max(size_t{1}, min({remaining, payload_rows, content_rows / 2}));
+        page.primary_rows = hex_rows + heading_rows;
     }
     const size_t current_row = offset / row_bytes;
     size_t last_row = current_row;
@@ -751,20 +940,39 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
         last_row = min((offset + selected_bytes - 1) / row_bytes, current_row + hex_rows - 1);
     }
     const size_t first_row = last_row >= hex_rows ? last_row - hex_rows + 1 : 0;
+    const size_t first_byte = first_row * row_bytes;
+    vector<TuiTone> tones(hex_rows * row_bytes, TuiTone::Data);
+    for (const auto index : packet_fields_overlapping(fields, first_byte, tones.size())) {
+        const auto& field = fields.fields[index];
+        const size_t end = min(field.offset + field.length, first_byte + tones.size());
+        for (size_t position = max(field.offset, first_byte); position < end; ++position) {
+            if (packet_field_byte_mask(field, position)) {
+                auto& tone = tones[position - first_byte];
+                tone = tone == TuiTone::Data ? FIELD_TONES[index % 3] : TuiTone::Overlap;
+            }
+        }
+    }
     for (size_t row = 0; row < hex_rows; ++row) {
         const size_t start = (first_row + row) * row_bytes;
         if (start >= extent) {
             break;
         }
         auto& highlights = page.primary.highlights.emplace_back();
-        page.primary.lines.push_back(hex_row(start, selected_bytes, highlights));
+        auto& styles = page.primary.styles.emplace_back();
+        page.primary.lines.push_back(hex_row(start, selected_bytes, highlights, styles, span<const TuiTone>(tones).subspan(row * row_bytes, row_bytes), row, padding));
     }
     if (!page.primary.lines.empty()) {
         page.primary.selected = current_row - first_row;
     }
     if (compact) {
         page.primary.title += " | " + page.secondary.title;
+        page.primary.focused = true;
+        for (auto& [row, field] : field_rows) {
+            row += page.primary.lines.size();
+        }
         page.primary.lines.insert(page.primary.lines.end(), page.secondary.lines.begin(), page.secondary.lines.end());
+        page.primary.styles.insert(page.primary.styles.end(), page.secondary.styles.begin(), page.secondary.styles.end());
+        page.primary.highlights.insert(page.primary.highlights.end(), page.secondary.highlights.begin(), page.secondary.highlights.end());
         page.primary.offset = detail_offset;
         page.primary.wrap = true;
         page.secondary = {};
