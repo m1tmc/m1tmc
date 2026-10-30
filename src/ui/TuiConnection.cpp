@@ -400,7 +400,7 @@ void TuiConnection::refresh() {
     const auto snapshot = access.snapshot();
     if (snapshot.message != current.message && !snapshot.message.empty()) {
         notice = snapshot.message;
-        notice_error = snapshot.state == ProxyConnectionState::Stopped;
+        notice_error = snapshot.state == ProxyConnectionState::Stopped && snapshot.message != "Proxy stopped.";
     }
     current = snapshot;
     if (open_when_ready && workbench_available()) {

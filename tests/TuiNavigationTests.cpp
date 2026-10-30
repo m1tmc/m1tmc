@@ -207,6 +207,15 @@ void test_navigation_and_help() {
         if (index == 5) {
             require(contains(help, "No probes are sent"), "Server help must state its passive behavior.");
         }
+        if (index == 0) {
+            ui.navigate(1000);
+            help = screen_lines(ui.render(80, 24));
+            assert_layout(help, 24, 80);
+
+            require(contains(help, "Ctrl+C or Ctrl+D exits") && contains(help, "F12 stops the proxy"),
+                "Help must distinguish exiting from stopping the proxy.");
+            require(contains(help, "q stops to Home") && contains(help, "q exits"), "Help must explain both workbench quit contexts.");
+        }
         ui.key('?');
 
         require(!contains(screen_lines(ui.render(80, 24)), "Help | current workspace"), "Closing help must restore its source page.");

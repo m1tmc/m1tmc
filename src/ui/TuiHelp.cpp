@@ -132,7 +132,9 @@ vector<string> TuiWorkspace::help_lines() const {
     lines.insert(lines.end(),
         {"", "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Scripts, F5 Entities,",
             "F6 Server, F7 Logs, F8 Status, F9 Runs. F10 Home; F11 Settings; F12 Stop proxy.", "Tab changes the live connection only when a choice is needed.",
-            "Paste into editors: use the terminal paste command (bracketed paste supported).", "q or Ctrl+D quits; Ctrl+C stops the proxy.",
+            "Paste into editors: use the terminal paste command (bracketed paste supported).",
+            "Ctrl+C or Ctrl+D exits. F12 stops the proxy and returns Home.",
+            "Outside editors, q stops to Home; without Home navigation, q exits.",
             "Ctrl+L: layout controls, reset pane sizes, and toggle packet-family colors.", "Release a divider to save this view's width or height proportion.",
             "Esc, keys, workspace switches and terminal resize cancel an active drag.",
             "NO_COLOR disables packet-family colors; names and directions remain explicit."});

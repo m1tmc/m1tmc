@@ -3,6 +3,7 @@
 #include "ui/TuiConnection.hpp"
 
 #include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -170,6 +171,7 @@ void test_connection_keyboard_and_paste() {
     access.stop = [&snapshot, &stops] {
         ++stops;
         snapshot = {};
+        snapshot.message = "Proxy stopped.";
     };
     access.save = [](const ProxySettings&) -> expected<void, string> {
         return {};
@@ -197,6 +199,20 @@ void test_connection_keyboard_and_paste() {
     connection.stop();
 
     require(stops == 1 && !connection.workspace_visible(), "Stopping must return to Home without quitting the application.");
+
+    const auto stopped = connection.render(100, 28);
+
+    require(stopped.contains("Proxy stopped.") && !stopped.contains("\x1b[91m"), "Normal shutdown must not be displayed as an error.");
+
+    snapshot.message = "Could not listen: address already in use.";
+    connection.refresh();
+    const auto failed = connection.render(100, 28);
+
+    require(failed.contains(snapshot.message) && failed.contains("\x1b[91m"), "Stopped proxy failures must retain their message and error styling.");
+
+    connection.stop();
+
+    require(!connection.render(100, 28).contains("\x1b[91m"), "A normal stop must clear previous error styling.");
 
     connection.configure();
     const auto compact = connection.render(59, 18);
@@ -318,6 +334,7 @@ void test_navigation_and_mouse() {
 }
 
 int main() {
+    ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
     test_settings_validation();
     test_settings_files();
     test_connection_keyboard_and_paste();
