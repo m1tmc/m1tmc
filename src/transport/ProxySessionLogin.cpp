@@ -147,7 +147,7 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
 
     auto agent_key = agent_key_store->take(*fingerprint);
     if (!agent_key) {
-        osyncstream(cout) << "No matching agent secret for this login. Check that the M1K2 Java agent is loaded and connected to this proxy.\n";
+        osyncstream(cout) << "No matching Java-agent key for this login. Check the -javaagent JVM argument and agent socket path in this Minecraft profile, restart Minecraft, then reconnect.\n";
         close_connection();
         return;
     }

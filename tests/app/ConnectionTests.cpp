@@ -7,6 +7,7 @@
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -78,10 +79,29 @@ void test_settings_validation() {
     require(!parse_proxy_settings(settings), "The local listener must use a numeric IP address.");
 
     settings.listen_address = "127.0.0.1";
+    for (const auto* host : {"mc.example.net:25570", "https://mc.example.net", "mc.example.net/path", "mc.example.net ", "[::1]"}) {
+        settings.server_address = host;
+        const auto invalid = parse_proxy_settings(settings);
+
+        require(!invalid && invalid.error().contains("separately"), "Pasted URLs and host:port values must explain the separate server fields before DNS lookup.");
+    }
+    settings.server_address = "2001:db8::1";
+    const auto ipv6 = parse_proxy_settings(settings);
+
+    require(ipv6 && ipv6->target_host == settings.server_address, "An unbracketed IPv6 destination must remain valid.");
+
+    settings.server_address = "localhost";
     settings.mode = "agent-intercept";
     settings.agent_socket.clear();
 
-    require(!parse_proxy_settings(settings), "Agent settings must require a socket path.");
+    const auto missing_agent = parse_proxy_settings(settings);
+
+    require(!missing_agent && missing_agent.error().contains("-Dm1tmc.agent.socket"), "A missing agent socket must explain the matching Minecraft JVM argument.");
+
+    const std::array<string_view, 6> cli{"--mode", "relay", "127.0.0.1", "25565", "mc.example.net:25570", "25565"};
+    const auto invalid_cli = m1tmc::parse_proxy_options(cli);
+
+    require(!invalid_cli && invalid_cli.error().contains("separately"), "CLI and interactive setup must share the host/port diagnostic.");
 
     settings.mode = "relay";
     settings.capture_enabled = true;
@@ -220,8 +240,53 @@ void test_connection_keyboard_and_paste() {
     const auto compact = connection.render(59, 18);
 
     require(
-        compact.contains("Settings") && compact.contains("Listen port"), "The listener port must be visible in basic settings even in a 60-column terminal.");
+        compact.contains("Settings") && compact.contains("Minecraft port"), "The local Minecraft port must be visible in basic settings even in a 60-column terminal.");
     require(connection.render(40, 10).contains("Resize"), "Undersized terminals must show an actionable size message.");
+}
+
+void test_first_connection_help() {
+    ProxyConnectionSnapshot snapshot;
+    unsigned starts = 0;
+    ProxyConnectionAccess access;
+    access.settings = default_proxy_settings();
+    access.snapshot = [&snapshot] {
+        return snapshot;
+    };
+    access.start = [&starts](const ProxySettings&) -> expected<void, string> {
+        ++starts;
+        return {};
+    };
+    access.stop = [] {};
+    access.save = [](const ProxySettings&) -> expected<void, string> {
+        return {};
+    };
+    TuiConnection connection(access);
+    const auto home = connection.render(79, 24);
+
+    require(home.contains("First connection") && home.contains("Setup help"), "A fresh Home must make setup and its help discoverable at 80x24.");
+
+    connection.key('?');
+    const auto help = connection.render(79, 24);
+
+    require(help.contains("-javaagent:") && help.contains("Direct Connection") && help.contains("127.0.0.1:25565"),
+        "Setup help must show the agent argument and the actual Minecraft connection address.");
+    require(help.contains("README.md") && help.contains("Recording is optional"), "The complete basic guide must fit the supported terminal size.");
+    require(starts == 0, "Reading setup help must never start networking.");
+
+    connection.key(27);
+
+    require(connection.render(79, 24).contains("Start proxy"), "Escape must return from setup help to Home.");
+
+    snapshot.state = ProxyConnectionState::Listening;
+    snapshot.listen = "127.0.0.1:25566";
+    connection.refresh();
+    const auto navigation = connection.render_navigation(79);
+
+    require(navigation.contains("LISTENING") && navigation.contains(snapshot.listen), "The Minecraft address must stay visible above the workbench after startup.");
+
+    connection.key('?');
+
+    require(connection.render(79, 24).contains(snapshot.listen), "Setup help must follow a custom active listener instead of repeating the default port.");
 }
 
 string mouse_at(const string& frame, string_view label, int flags) {
@@ -340,5 +405,6 @@ int main() {
     test_settings_validation();
     test_settings_files();
     test_connection_keyboard_and_paste();
+    test_first_connection_help();
     test_navigation_and_mouse();
 }

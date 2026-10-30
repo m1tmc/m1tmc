@@ -188,6 +188,7 @@ void TuiConnection::build_home() {
     start_button = Button("Start proxy", [this] { start(); }, tui_button_style());
     stop_button = Button("Stop proxy", [this] { stop(); }, tui_button_style());
     settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
+    help_button = Button("Setup help", [this] { select_page(Page::Help); }, tui_button_style());
     capture_button = Button(
         "Open capture",
         [this] {
@@ -198,11 +199,11 @@ void TuiConnection::build_home() {
     quit_button = Button("Quit", [this] { quit = true; }, tui_button_style());
     auto start_control = Maybe(start_button, [this] { return current.state == ProxyConnectionState::Stopped; });
     auto stop_control = Maybe(stop_button, [this] { return current.state != ProxyConnectionState::Stopped; });
-    home_controls = Horizontal({start_control, stop_control, settings_button, capture_button, quit_button});
+    home_controls = Horizontal({start_control, stop_control, settings_button, capture_button, help_button, quit_button});
 }
 
 void TuiConnection::build_settings() {
-    server_input = input(settings.server_address, "Minecraft server address");
+    server_input = input(settings.server_address, "Server host, e.g. mc.example.net (no port)");
     server_port_input = input(settings.server_port, "Server port");
     listen_input = input(settings.listen_address, "Local IP address");
     listen_port_input = input(settings.listen_port, "Local port");
@@ -243,7 +244,7 @@ Element TuiConnection::navigation_view() {
     if (current.state == ProxyConnectionState::Starting) {
         state = "STARTING";
     } else if (current.state == ProxyConnectionState::Listening) {
-        state = "LISTENING";
+        state = "LISTENING | Minecraft: " + current.listen;
     }
     auto brand = text(" m1tmc ") | bold | color(ACCENT);
     auto status = text(state + " ") | color(ACCENT);
@@ -255,6 +256,8 @@ Element TuiConnection::screen_view() {
     Element body;
     if (page == Page::Settings) {
         body = settings_view();
+    } else if (page == Page::Help) {
+        body = help_view();
     } else {
         body = home_view();
     }
@@ -267,7 +270,9 @@ Element TuiConnection::screen_view() {
         message_color = Color::RedLight;
     }
     auto message_view = paragraph(terminal_text(message, MAXIMUM_INPUT_CHARACTERS)) | color(message_color);
-    auto shortcuts = paragraph(" F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select  Esc back") | dim;
+    auto shortcuts = paragraph(page == Page::Home || page == Page::Help
+            ? " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select | ? Setup help"
+            : " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select  Esc back") | dim;
     return vbox({navigation_view(), body | borderRounded | flex, separator(), message_view, shortcuts});
 }
 
@@ -297,12 +302,15 @@ Element TuiConnection::home_view() {
     lines.push_back(text(" Home") | bold | color(ACCENT));
     lines.push_back(separator());
     lines.push_back(value("Server", server));
-    lines.push_back(value("Local proxy", listen));
+    lines.push_back(value("Minecraft address", listen));
     lines.push_back(value("Mode", mode_label(active_mode)));
     lines.push_back(value("Capture", capture));
     lines.push_back(separator());
+    if (settings.server_address.empty() && current.state == ProxyConnectionState::Stopped) {
+        lines.push_back(paragraph("First connection: Configure (F11), enter your server host and port, then Start proxy."));
+    }
     if (active_mode == "agent-intercept") {
-        lines.push_back(paragraph("For online inspection, launch Minecraft with the m1tmc Java agent."));
+        lines.push_back(paragraph("Online inspection needs the Java agent in Minecraft's JVM arguments. Setup help (?) shows how."));
     } else if (active_mode == "relay") {
         lines.push_back(paragraph("Relay forwards traffic unchanged. Encrypted Play traffic remains opaque."));
     } else {
@@ -316,13 +324,31 @@ Element TuiConnection::home_view() {
     return vbox(move(lines)) | yframe | flex;
 }
 
+Element TuiConnection::help_view() {
+    const auto listen = terminal_text(current.listen.empty() ? settings.listen_address + ':' + settings.listen_port : current.listen, MAXIMUM_INPUT_CHARACTERS);
+    Elements lines{text(" First connection") | bold | color(ACCENT), separator(),
+        paragraph("1. F11 Settings: enter the server host and port separately. Keep local defaults unless the port is in use."),
+        paragraph("2. Online inspection: find share/m1tmc/m1tmc-agent.jar in the download. Add to Minecraft's JVM arguments, using its absolute path:"),
+        text("   \"-javaagent:ABSOLUTE_PATH_TO/m1tmc-agent.jar\""),
+        paragraph("Restart Minecraft; run it and m1tmc as the same user."),
+        paragraph("3. Start proxy, then Minecraft > Multiplayer > Direct Connection:"), text("   " + listen),
+        paragraph("Listening waits for Minecraft; Play means server login finished."),
+        paragraph("Workbench: F1 packets | F7 Logs for failures | F8 Status"),
+        paragraph("Relay: no agent; encrypted packets unreadable. Recording is optional."),
+        paragraph("README.md: launcher examples and custom socket steps. Esc or ? returns Home.")};
+    if (settings.agent_socket.empty() && mode == AgentIntercept) {
+        lines.push_back(paragraph("Agent socket is unset: open F11 > Show advanced settings and follow the custom socket instructions in README.md."));
+    }
+    return vbox(move(lines)) | yframe | flex;
+}
+
 Element TuiConnection::settings_view() {
     Elements lines;
     lines.push_back(text(" Settings") | bold | color(ACCENT));
     lines.push_back(separator());
     lines.push_back(field("Server address", server_input));
     lines.push_back(field("Server port", server_port_input));
-    lines.push_back(field("Listen port", listen_port_input));
+    lines.push_back(field("Minecraft port", listen_port_input));
     lines.push_back(field("Mode", mode_input));
     lines.push_back(separator());
     lines.push_back(capture_input->Render());
@@ -334,7 +360,7 @@ Element TuiConnection::settings_view() {
     lines.push_back(separator());
     lines.push_back(advanced_input->Render());
     if (advanced) {
-        lines.push_back(field("Listen address", listen_input));
+        lines.push_back(field("Minecraft address", listen_input));
         if (mode == AgentIntercept) {
             lines.push_back(field("Agent socket", agent_input));
         }
@@ -433,7 +459,7 @@ void TuiConnection::select_page(Page destination) {
     open_when_ready = false;
     if (page == Page::Settings) {
         server_input->TakeFocus();
-    } else if (page == Page::Home) {
+    } else if (page == Page::Home || page == Page::Help) {
         home_button->TakeFocus();
     }
 }
@@ -455,6 +481,10 @@ void TuiConnection::stop() {
 }
 
 bool TuiConnection::key(unsigned char value) {
+    if (value == '?' && (page == Page::Home || page == Page::Help)) {
+        select_page(page == Page::Home ? Page::Help : Page::Home);
+        return quit;
+    }
     if (page == Page::Capture) {
         if (value == TERMINAL_KEY_QUIT) {
             captures->cancel_loading();
@@ -511,7 +541,7 @@ void TuiConnection::move_focus(bool reverse) {
         } else {
             controls.push_back(stop_button);
         }
-        controls.insert(controls.end(), {settings_button, capture_button, quit_button});
+        controls.insert(controls.end(), {settings_button, capture_button, help_button, quit_button});
     }
     size_t index = 0;
     for (size_t candidate = 0; candidate < controls.size(); ++candidate) {

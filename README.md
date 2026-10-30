@@ -94,27 +94,31 @@ cd m1tmc-community-linux-x86_64-ubuntu-24.04
 
 Use a terminal window of at least 80×24 characters.
 
+Community itself does not need Java. Use Minecraft **Java Edition**; Bedrock Edition is not supported. Online packet inspection also needs the bundled Java agent in the Minecraft profile you launch, as described below. Relay mode can forward traffic without it.
+
 ## Quick start
 
 ### 1. Configure your connection
 
-Launch m1tmc and press **F11** to open Settings.
+Launch m1tmc and press **F11** to open Settings. **Home → Setup help** (or **?** on Home) also explains these steps. Use **Tab** or **Shift+Tab** to move between controls and **Enter** to select.
 
-Enter the Minecraft server address and port you want to connect to. By default, m1tmc listens locally on `127.0.0.1:25565`.
+Enter the Minecraft server hostname or IP address in **Server address**, without  port. Put the server's port in **Server port**; `25565` is the default. For example, split `mc.example.net:25570` into `mc.example.net` and `25570`. IPv6 addresses go in the address field without brackets.
+
+The separate **Minecraft port** is the local port your game connects to. Keep its default `25565` unless it is already in use. The default local address is `127.0.0.1`; it is shown under **Minecraft address** on Home.
 
 Choose a connection mode:
 
 - **Agent intercept** - Inspect encrypted online-mode connections using the included Java agent.
 - **Relay** - Forward traffic without the Java agent. Encrypted packet contents remain unreadable.
-- **Offline intercept** - Inspect connections that don't negotiate online-mode encryption (Cracked servers).
+- **Offline intercept** - Inspect servers configured without online-mode encryption. No agent is needed for these connections.
 
 For most online-mode servers, use **Agent intercept** and follow the Java agent instructions below.
 
 ### 2. Start m1tmc
 
-Save your settings, press **F10** to return Home, and select **Start proxy**.
+Press **F10** to return Home and select **Start proxy**. **Save settings** is optional: it remembers your configuration for the next launch, without starting a connection.
 
-Wait until m1tmc is listening for connections.
+Wait until m1tmc is listening for connections. The workbench opens automatically and keeps the Minecraft connection address at the top. Listening means m1tmc is waiting for your game; it does not yet mean that you have joined the server. Saved settings never start the proxy automatically.
 
 ### 3. Connect Minecraft
 
@@ -142,6 +146,8 @@ Once connected, you can:
 - Open **F6 Server** for server observations and protocol findings.
 - Open **F8 Status** for connection and capture information.
 
+The connection reaches **Play** after server login and configuration finish. Live packets should then appear in an inspection mode. Relay keeps encrypted Play packets unreadable. A server-list ping may briefly show **Status** without joining a game. Protocol versions are detected automatically; there is no protocol number to configure for a normal connection.
+
 To record a session, enable **Record Play packets to a file** in Settings and choose a new filename. After stopping the connection, open the recording through **Home → Open capture**.
 
 **F10** returns Home, **F12** stops the connection, and **Ctrl+C** or **Ctrl+D** exits m1tmc.
@@ -149,6 +155,8 @@ To record a session, enable **Record Play packets to a file** in Settings and ch
 ## Java agent
 
 Minecraft online-mode connections use encryption. To inspect their packet contents, m1tmc includes a Java agent that integrates with Minecraft's Java runtime.
+
+The Minecraft profile must use Java 17 or newer, as well as a runtime compatible with that Minecraft release. Check the runtime selected by your launcher, it may differ from your system Java. Prebuilt downloads do not require a JDK or an agent build.
 
 The agent is included with every Community download:
 
@@ -194,7 +202,7 @@ Replace the placeholder with the same absolute path configured in m1tmc.
 
 JVM arguments don't expand environment variables in these paths. Use the expanded path shown in Settings.
 
-On Linux systems without `XDG_RUNTIME_DIR`, configure a custom socket in a private directory owned by your user.
+On Linux systems without `XDG_RUNTIME_DIR`, create a private directory owned by your user, then configure a socket path inside it. The directory must exist before starting the proxy.
 
 </details>
 
@@ -203,12 +211,18 @@ On Linux systems without `XDG_RUNTIME_DIR`, configure a custom socket in a priva
 | Problem | Solution |
 | --- | --- |
 | Address already in use | Select another local listen port and update Minecraft's connection address. |
-| Cannot connect to the server | Check the configured server address, port and availability. |
-| Java agent not detected | Verify the JVM argument, JAR path and agent socket settings. Restart Minecraft. |
+| Server address does not resolve | Enter only the hostname or IP in Server address, with the port in Server port. Check the spelling and your network connection. |
+| Minecraft cannot join or disconnects immediately | Open **F7 Logs**. Check that the destination server is running and that its address and port are correct. Start m1tmc before joining its local Minecraft address. |
+| No matching Java-agent key | Add the JVM argument to the Minecraft profile you actually launch, verify the absolute JAR path, and restart Minecraft. Run both programs as the same user; custom agent socket paths must match. |
+| Agent socket is unset | Open **F11 → Show advanced settings → Agent socket** and follow the custom socket instructions above. |
+| Minecraft fails to launch after adding the agent | Check the JAR path and quotes, and the Java runtime selected by the launcher. The agent needs Java 17 or newer. |
 | Encrypted packets are unreadable | Use Agent intercept with the included Java agent. |
+| Minecraft version is unsupported for inspection | Run `m1tmc protocol-coverage --list-protocols` to see supported Minecraft releases. Use a listed client release compatible with the server, or choose Relay for forwarding without encrypted packet inspection. |
 | Capture already exists | Select another filename. Existing captures aren't overwritten. |
 | Terminal doesn't display correctly | Use a modern terminal with a window of at least 80×24. |
 | Missing Linux libraries | Check the platform requirements below. |
+
+To change connection settings after a failure, stop with **F12**, open **F11 Settings**, then return Home and start again. Reconnect Minecraft to the local address shown by m1tmc. Recording and scripts are optional. Most setups need no advanced settings.
 
 For additional CLI commands, run:
 

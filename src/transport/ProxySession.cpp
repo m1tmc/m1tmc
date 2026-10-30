@@ -73,7 +73,7 @@ void ProxySession::handle_server_connect(const error_code& error) {
         return;
     }
     if (error) {
-        osyncstream(cout) << "Server connection failed: " << error.message() << '\n';
+        osyncstream(cout) << "Could not connect to Minecraft server '" << upstream_target.host << "' on port " << upstream_target.port << ": " << error.message() << ". Check the server address, port and availability, then reconnect Minecraft.\n";
         close_connection();
         return;
     }

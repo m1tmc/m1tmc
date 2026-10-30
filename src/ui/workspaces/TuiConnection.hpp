@@ -35,7 +35,7 @@ public:
     std::string render_navigation(std::size_t columns);
 
 private:
-    enum class Page { Home, Settings, Workbench, Capture };
+    enum class Page { Home, Settings, Workbench, Capture, Help };
     enum Mode { AgentIntercept, Relay, OfflineIntercept };
     enum Payload { FullPayload, MetadataOnly };
     enum Direction { BothDirections, ClientToServer, ServerToClient };
@@ -50,6 +50,7 @@ private:
     ftxui::Component input(std::string& value, std::string placeholder);
     ftxui::Element navigation_view();
     ftxui::Element home_view();
+    ftxui::Element help_view();
     ftxui::Element settings_view();
     ftxui::Element screen_view();
     void select_page(Page destination);
@@ -86,6 +87,7 @@ private:
     ftxui::Component stop_button;
     ftxui::Component settings_button;
     ftxui::Component capture_button;
+    ftxui::Component help_button;
     ftxui::Component quit_button;
     ftxui::Component save_button;
     ftxui::Component back_button;

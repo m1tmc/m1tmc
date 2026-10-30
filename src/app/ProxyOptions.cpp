@@ -101,13 +101,26 @@ expected<void, string> validate_proxy_options(const ProxyOptions& options, bool 
 expected<void, string> set_proxy_endpoints(ProxyOptions& options, span<const string_view> endpoints) {
     const auto listen_port = parse_port(endpoints[1]);
     const auto target_port = parse_port(endpoints[3]);
-    if (!listen_port || !target_port) {
-        return unexpected("Ports must be integers between 1 and 65535.");
+    if (!listen_port) {
+        return unexpected("Minecraft port (local listen port) must be an integer between 1 and 65535.");
+    }
+    if (!target_port) {
+        return unexpected("Server port must be an integer between 1 and 65535.");
     }
     boost::system::error_code error;
     const auto address = boost::asio::ip::make_address(endpoints[0], error);
     if (error) {
-        return unexpected("Listen address must be a valid IP address.");
+        return unexpected("Minecraft address (local listen address) must be an IP address, such as 127.0.0.1.");
+    }
+    const auto host = endpoints[2];
+    if (host.empty() || host.find_first_of(" /\\\t\r\n") != string_view::npos) {
+        return unexpected("Enter only the Minecraft server hostname or IP address, without a URL, path or spaces. Set its port separately.");
+    }
+    if (host.find(':') != string_view::npos) {
+        const auto target_address = boost::asio::ip::make_address(host, error);
+        if (error || !target_address.is_v6()) {
+            return unexpected("Enter the server address and Server port separately. For IPv6, enter the address without brackets.");
+        }
     }
     options.listen = {address, *listen_port};
     options.target_host = endpoints[2];
@@ -161,6 +174,8 @@ string_view proxy_usage() {
            "[--script <javascript-file>] [--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
            "<listen-address> <listen-port> <target-address> <target-port>\n"
+           "First connection: F11 Settings, enter the server host and port, then Home > Start proxy.\n"
+           "Connect Minecraft to the Minecraft address shown in m1tmc. Home > Setup help explains the Java agent.\n"
            "Mutation inspection: m1tmc inspect-mutations <path> [case-index]\nScript validation: m1tmc script-check <path>\n"
            "Saved campaigns: m1tmc inspect-campaign --help | m1tmc compare-campaigns --help | m1tmc inspect-campaign-settings --help\n"
            "Schema coverage: m1tmc protocol-coverage --help\nOffline inspection: m1tmc inspect-capture --help\n"

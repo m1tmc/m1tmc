@@ -59,7 +59,7 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
         return unexpected("Settings must contain at most 4096 characters per field and no control characters.");
     }
     if (settings.mode == "agent-intercept" && settings.agent_socket.empty()) {
-        return unexpected("Set the Java agent socket path in Settings, or choose another mode.");
+        return unexpected("Set an Agent socket path in a private directory and use the same -Dm1tmc.agent.socket JVM argument in Minecraft. Restart Minecraft after changing JVM arguments.");
     }
     if (settings.capture_enabled && settings.capture_path.empty()) {
         return unexpected("Choose a capture file path in Settings.");
