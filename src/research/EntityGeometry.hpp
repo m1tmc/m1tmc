@@ -16,6 +16,6 @@ struct ObservedEntityGeometry {
 };
 
 std::optional<double> observed_entity_scale(const EntityRecord& entity);
-std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecord& entity);
+std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecord& entity, std::string_view release = {});
 
 }

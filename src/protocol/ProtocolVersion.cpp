@@ -60,6 +60,23 @@ const LoginPacketIdentifiers* get_login_packet_identifiers(const PacketContext& 
     return &definition->login;
 }
 
+bool supports_observed_world(int32_t protocol_version) {
+    const auto* definition = get_protocol_definition(protocol_version);
+    return definition && definition->chunks.has_value();
+}
+
+bool supports_observed_viewpoints(int32_t protocol_version) {
+    const auto* definition = get_protocol_definition(protocol_version);
+    return definition && definition->observed_viewpoints;
+}
+
+bool GeometryDatasetVersion::matches(int32_t protocol_version, string_view minecraft_release) const {
+    const auto* definition = get_protocol_definition(protocol);
+    return definition && protocol == protocol_version && !release.empty() &&
+        std::find(definition->minecraft_releases.begin(), definition->minecraft_releases.end(), release) != definition->minecraft_releases.end() &&
+        (minecraft_release.empty() || minecraft_release == release);
+}
+
 bool is_supported_interception_protocol(int32_t protocol_version) {
     return get_protocol_definition(protocol_version) != nullptr;
 }

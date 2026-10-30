@@ -156,6 +156,14 @@ void check_remote(int protocol) {
 
 int main() {
     try {
+        for (const auto protocol : {-1, 768, 773, 999999}) {
+            require(!observed_player_viewpoint(protocol, {}, {}).available,
+                "Unsupported protocols must not produce a local-player viewpoint.");
+            m1tmc::EntityRecord remote;
+            remote.protocol = protocol;
+            require(!observed_entity_viewpoint(remote).available,
+                "Unsupported protocols must not produce a remote entity viewpoint.");
+        }
         for (const int protocol : {769, 770, 771, 772}) {
             check_narrow_viewpoint(protocol);
             check_local(protocol);

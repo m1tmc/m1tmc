@@ -2,6 +2,7 @@
 
 #include "research/WorldTarget.hpp"
 #include "protocol/BlockGeometry.hpp"
+#include "protocol/EntityType.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -73,8 +74,8 @@ std::optional<double> box_intersection(const Point& origin, const Point& directi
     return enter;
 }
 
-std::optional<Point> approximate_dimensions(const TargetEntity& entity) {
-    if (entity.dimensions) {
+std::optional<Point> approximate_dimensions(const TargetEntity& entity, bool reference_geometry) {
+    if (reference_geometry && entity.dimensions) {
         return Point{(*entity.dimensions)[0], (*entity.dimensions)[1], (*entity.dimensions)[0]};
     }
     if (entity.type == "player") {
@@ -143,7 +144,7 @@ WorldTargetResult target_observed_world(
     }
     const auto* definition = get_protocol_definition(input.observed.protocol);
     if (!definition || !definition->chunks) {
-        result.message = "Decoded block geometry is unsupported for this protocol";
+        result.message = "Observed-world targeting is unsupported for this protocol";
         return finish();
     }
     const auto viewpoint = observed_player_viewpoint(input.observed.protocol, result.player, result.orientation, now);
@@ -212,7 +213,7 @@ WorldTargetResult target_observed_world(
             const auto hit = intersect_block_outline(geometry.get(), state, cell, result.origin, result.direction, maximum_distance);
             if (hit && (!block_hit || hit->distance < block_hit->distance)) {
                 block_hit = WorldRayHit{hit->distance, ray_point(result.origin, result.direction, hit->distance), cell, state, chunk->loaded_sequence, {},
-                    hit->verified ? "Vanilla 1.21.8 outline shape at the observed block state; empty targeting context. Visual and collision shapes are separate."
+                    hit->verified ? "Vanilla " + geometry->version.release + " outline shape at the observed block state; empty targeting context. Visual and collision shapes are separate."
                         : hit->fluid ? "Observed fluid-level volume approximation; neighbor-dependent fluid surface interpolation unavailable."
                                      : "Full-voxel fallback: version-specific or context-dependent outline unavailable."};
             }
@@ -245,7 +246,7 @@ WorldTargetResult target_observed_world(
                             block_hit ? block_hit->distance : maximum_distance);
                         if (hit && hit->verified && (!block_hit || hit->distance < block_hit->distance)) {
                             block_hit = WorldRayHit{hit->distance, ray_point(result.origin, result.direction, hit->distance), position, adjacent_state,
-                                neighbor->loaded_sequence, {}, "Vanilla 1.21.8 outline with position offset or extended bounds; empty targeting context."};
+                                neighbor->loaded_sequence, {}, "Vanilla " + geometry->version.release + " outline with position offset or extended bounds; empty targeting context."};
                         }
                     }
                 }
@@ -266,6 +267,8 @@ WorldTargetResult target_observed_world(
     std::optional<WorldRayHit> entity_hit;
     bool ambiguous = false;
     const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
+    const auto* entity_geometry = builtin_entity_geometry_version();
+    const bool reference_geometry = entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
     for (const auto& entity : input.observed.entities) {
         if (stop.stop_requested()) {
             result.cancelled = true;
@@ -275,7 +278,7 @@ WorldTargetResult target_observed_world(
             ++result.entities_unavailable;
             continue;
         }
-        const auto dimensions = approximate_dimensions(entity);
+        const auto dimensions = approximate_dimensions(entity, reference_geometry);
         if (!dimensions) {
             ++result.entities_unavailable;
             continue;
@@ -295,7 +298,7 @@ WorldTargetResult target_observed_world(
         }
         if (!entity_hit || *intersection < entity_hit->distance) {
             entity_hit = WorldRayHit{*intersection, ray_point(result.origin, result.direction, *intersection), {}, {}, 0, entity,
-                !entity.geometry.empty() ? entity.geometry : entity.type == "player"
+                reference_geometry && !entity.geometry.empty() ? entity.geometry : entity.type == "player"
                     ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
                     : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable."};
         }

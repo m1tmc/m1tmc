@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "research/EntityTracker.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include "protocol/EntityType.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -810,7 +811,7 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
 
 void EntityTracker::record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet) {
     const auto protocol = event.original.context.protocol_version;
-    if (!spatial || protocol < 769 || protocol > 772 || event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id ||
+    if (!spatial || !supports_observed_world(protocol) || event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id ||
         event.original.context.direction != PacketDirection::ClientToServer) {
         return;
     }

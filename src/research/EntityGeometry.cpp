@@ -12,7 +12,8 @@ namespace m1tmc {
 
 std::optional<double> observed_entity_scale(const EntityRecord& entity) {
     const auto found = entity.observations.find("Scale");
-    if (entity.protocol != 772 || found == entity.observations.end() || found->second.stale) {
+    const auto* definition = get_protocol_definition(entity.protocol);
+    if (!definition || !definition->entity_dimensions || found == entity.observations.end() || found->second.stale) {
         return {};
     }
     const auto& text = found->second.value;
@@ -24,16 +25,17 @@ std::optional<double> observed_entity_scale(const EntityRecord& entity) {
     return scale;
 }
 
-std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecord& entity) {
-    if (entity.protocol != 772 || !entity.type_name) {
+std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecord& entity, std::string_view release) {
+    if (!entity.type_name) {
         return {};
     }
-    const auto dimensions = get_entity_type_dimensions(entity.protocol, *entity.type_name);
+    const auto dimensions = get_entity_type_dimensions(entity.protocol, *entity.type_name, release);
     if (!dimensions) {
         return {};
     }
+    const auto* version = builtin_entity_geometry_version();
     ObservedEntityGeometry result{(*dimensions)[0], (*dimensions)[1], false,
-        "Vanilla 1.21.8 type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"};
+        "Vanilla " + version->release + " type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"};
     const auto value = [&](const std::string& key) -> std::optional<double> {
         const auto entry = entity.observations.find(key);
         if (entry == entity.observations.end() || entry->second.stale) {

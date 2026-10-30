@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "protocol/EntityType.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
 
@@ -171,6 +172,8 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
     if (event.original.context.direction != PacketDirection::ServerToClient) {
         return {};
     }
+    const auto* definition = get_protocol_definition(entity.protocol);
+    const auto* dimension_layout = definition && definition->entity_dimensions ? &*definition->entity_dimensions : nullptr;
     string summary;
     auto save = [&](string key, string value) {
         if (value.size() > MAXIMUM_OBSERVATION_VALUE) {
@@ -198,12 +201,12 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Food", to_string(*food->integer));
         save("Food saturation", decimal(*saturation));
     }
-    if (packet_name == "entity_update_attributes" && entity.protocol == 772) {
+    if (packet_name == "entity_update_attributes" && dimension_layout) {
         const auto properties = field(packet.fields, "properties");
         if (properties) {
             for (const auto& property : properties->children) {
                 const auto* key = field(property.children, "key");
-                if (!key || key->integer != 25) {
+                if (!key || key->integer != dimension_layout->scale_attribute) {
                     continue;
                 }
                 const auto base = number(field(property.children, "value"), event.original.payload, true);
@@ -245,7 +248,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         for (const auto& entry : metadata->children) {
             const auto index = integer(field(entry.children, "key"));
             const auto name = index && entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
-            if (entity.protocol == 772 && name) {
+            if (dimension_layout && name) {
                 const std::string_view expected = *name == "width" || *name == "height" || *name == "radius" ? "f32"
                     : *name == "baby" ? "bool" : *name == "client_flags" ? "i8" : *name == "size" ? "varint" : "";
                 const auto* value = field(entry.children, "value");
@@ -269,7 +272,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 continue;
             }
             const auto name = entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
-            if (name == "pose" && entity.protocol >= 769 && entity.protocol <= 772) {
+            if (name == "pose" && supports_observed_viewpoints(entity.protocol)) {
                 const auto* serializer = field(entry.children, "type");
                 bool pose_encoding = false;
                 if (serializer && serializer->encoding && serializer->integer) {

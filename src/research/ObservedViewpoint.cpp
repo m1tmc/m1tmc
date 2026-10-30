@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "research/WorldTarget.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "research/EntityGeometry.hpp"
 
 #include <algorithm>
@@ -58,8 +59,8 @@ ObservedViewpoint observed_player_viewpoint(
     }
     ObservedViewpoint result;
     result.local = true;
-    if (protocol < 769 || protocol > 772) {
-        result.issue = "Player viewpoint decoding is supported on protocols 769–772";
+    if (!supports_observed_viewpoints(protocol)) {
+        result.issue = "Player viewpoint decoding is unavailable for this protocol";
     } else if (!player || !valid_position(player->position)) {
         result.issue = "No trustworthy local-player position is available";
     } else if (player->position->sequence != orientation.position.sequence) {
@@ -115,8 +116,8 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
     const auto& rotation = entity.rotation;
     const bool head = rotation.head_yaw && !rotation.head_stale;
     const auto yaw = head ? rotation.head_yaw : rotation.body_yaw;
-    if (entity.protocol < 769 || entity.protocol > 772 || entity.local_player) {
-        result.issue = "Remote POV rotation decoding requires protocol 769–772 and a remote entity";
+    if (!supports_observed_viewpoints(entity.protocol) || entity.local_player) {
+        result.issue = "Remote viewpoint observation requires a supported protocol and a remote entity";
     } else if (entity.state != EntityState::Spawned || entity.observation_gaps.contains("lifetime") || !entity.position_issue.empty() ||
         !valid_position(entity.position)) {
         result.issue = "Entity lifetime or position is unavailable; use position-only Follow when available";

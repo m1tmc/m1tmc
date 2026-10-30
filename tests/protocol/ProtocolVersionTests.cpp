@@ -325,7 +325,27 @@ void test_named_nbt_and_channels() {
 
 }
 
+void test_observation_capabilities() {
+    for (const auto& definition : supported_protocols()) {
+        const bool observed = definition.version == 769 || definition.version == 770 || definition.version == 771 || definition.version == 772;
+        require(m1tmc::supports_observed_world(definition.version) == observed,
+            "World observation must remain limited to protocols with an implemented chunk layout.");
+        require(m1tmc::supports_observed_viewpoints(definition.version) == observed,
+            "Supported interception alone must not enable unimplemented viewpoint decoding.");
+        require(definition.entity_dimensions.has_value() == (definition.version == 772),
+            "Dimension observations require their own verified packet layout.");
+        if (definition.entity_dimensions) {
+            require(definition.entity_dimensions->scale_attribute == 25, "The supported scale attribute must retain its registry identity.");
+        }
+    }
+    for (const auto protocol : {-1, 0, 768, 773, 999999}) {
+        require(!m1tmc::supports_observed_world(protocol) && !m1tmc::supports_observed_viewpoints(protocol),
+            "Unknown and neighboring unsupported protocols must not acquire observation capabilities.");
+    }
+}
+
 int main() {
+    test_observation_capabilities();
     test_bulk_catalog_and_workbench();
     test_named_nbt_and_channels();
     test_registered_version();

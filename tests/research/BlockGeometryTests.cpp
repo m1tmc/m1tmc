@@ -2,6 +2,7 @@
 
 #include "TestSupport.hpp"
 #include "protocol/BlockGeometry.hpp"
+#include "protocol/EntityType.hpp"
 #include "protocol/BlockState.hpp"
 #include "research/EntityGeometry.hpp"
 
@@ -71,6 +72,31 @@ void shapes() {
         "Observed fence connections and their taller collision boundary must be retained.");
 }
 
+void dataset_versions() {
+    const auto blocks = m1tmc::builtin_block_geometry();
+    const auto* entities = m1tmc::builtin_entity_geometry_version();
+    require(blocks && entities && blocks->version.protocol == 772 && blocks->version.release == "1.21.8" && entities->protocol == 772 &&
+            entities->release == "1.21.8",
+        "Geometry availability must identify the exact recorded dataset release.");
+    require(m1tmc::builtin_block_geometry(772, "1.21.8") == blocks && m1tmc::get_entity_type_dimensions(772, "player", "1.21.8"),
+        "Both geometry datasets must accept their recorded protocol and release.");
+    require(m1tmc::builtin_block_geometry(772) == blocks && m1tmc::get_entity_type_dimensions(772, "player"),
+        "An unknown release must preserve the existing explicit reference-dataset fallback.");
+    for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
+        require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
+            "Sharing a protocol number must not grant geometry for a different or unverified release.");
+    }
+    for (const auto protocol : {-1, 768, 769, 770, 771, 773, 999999}) {
+        require(!m1tmc::builtin_block_geometry(protocol) && !m1tmc::get_entity_type_dimensions(protocol, "player"),
+            "Observation support must not imply that a matching geometry dataset exists.");
+    }
+    m1tmc::EntityRecord entity;
+    entity.protocol = 772;
+    entity.type_name = "player";
+    require(!m1tmc::observed_entity_geometry(entity, "1.21.7") && m1tmc::observed_entity_geometry(entity, "1.21.8"),
+        "Reference entity bounds must reject an explicitly different Minecraft release.");
+}
+
 void entities() {
     m1tmc::EntityRecord entity;
     entity.protocol = 772;
@@ -107,5 +133,6 @@ int main() {
     require(cold_bounds && cold_bounds->height == 3.6 && m1tmc::observed_entity_scale(cold) == 2,
         "Entity dimensions and observed scale must be available independently before the large block catalog is initialized.");
     shapes();
+    dataset_versions();
     entities();
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "research/WorldActivity.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include "protocol/play/PlayPacketName.hpp"
 #include "research/WorldTarget.hpp"
@@ -32,9 +33,9 @@ WorldActivity::WorldActivity(WorldActivityLimits configured) : limits(configured
 
 std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
     lock_guard lock(mutex);
-    if (!binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation || binding.protocol < 769 ||
-        binding.protocol > 772 || binding.dimension.empty() || !binding.world_sequence || !limits.sessions || !limits.discrete) {
-        return std::unexpected("Picking requires a current observed world on protocol 769–772 and a fresh request");
+    if (!binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation ||
+        !supports_observed_world(binding.protocol) || binding.dimension.empty() || !binding.world_sequence || !limits.sessions || !limits.discrete) {
+        return std::unexpected("Picking requires a supported observed-world protocol, current dimension data and a fresh request");
     }
     pick = {move(binding), WorldPickPhase::Waiting, {}, "Waiting for a block interaction, dig start or entity interaction in Minecraft"};
     last_region_attempt.reset();

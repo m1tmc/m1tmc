@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/EntityGeometry.hpp"
 #include "research/ObservedViewpoint.hpp"
@@ -79,7 +80,7 @@ void EntityTracker::invalidate_viewpoint(std::string_view name) {
 
 void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_view name, const StructuredPacket& packet) {
     if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id ||
-        event.original.context.protocol_version < 769 || event.original.context.protocol_version > 772 || !local_id) {
+        !supports_observed_viewpoints(event.original.context.protocol_version) || !local_id) {
         return;
     }
     const auto* player = find_current(*local_id);
@@ -193,7 +194,7 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
 
 void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent& event, std::string_view name, const StructuredPacket& packet) {
     if (entity.local_player || entity.state != EntityState::Spawned || event.original.context.direction != PacketDirection::ServerToClient ||
-        entity.protocol < 769 || entity.protocol > 772) {
+        !supports_observed_viewpoints(entity.protocol)) {
         return;
     }
     const bool head = name == "entity_head_rotation";

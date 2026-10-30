@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "protocol/ProtocolVersion.hpp"
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -33,9 +35,11 @@ struct BlockGeometryState {
 struct BlockGeometryTable {
     std::vector<std::vector<GeometryBox>> shapes;
     std::vector<BlockGeometryState> states;
+    GeometryDatasetVersion version;
     std::span<const GeometryBox> boxes(std::int32_t index) const;
 };
 
+std::shared_ptr<const BlockGeometryTable> builtin_block_geometry();
 std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t protocol, std::string_view release = {});
 std::array<double, 3> block_geometry_offset(const BlockGeometryState& state, const std::array<std::int32_t, 3>& position);
 std::optional<double> intersect_geometry_box(const GeometryBox& box, const std::array<double, 3>& origin,

@@ -7976,6 +7976,7 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{true, true, 7, 27865, 13971, 13972, 14, 7},
         .minecraft_releases = RELEASES_769,
+        .observed_viewpoints = true,
     },
     ProtocolDefinition{
         .version = 770,
@@ -8009,6 +8010,7 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 27913, 13981, 13982, 14, 7},
         .minecraft_releases = RELEASES_770,
+        .observed_viewpoints = true,
     },
     ProtocolDefinition{
         .version = 771,
@@ -8042,6 +8044,7 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7},
         .minecraft_releases = RELEASES_771,
+        .observed_viewpoints = true,
     },
     ProtocolDefinition{
         .version = 772,
@@ -8075,6 +8078,8 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7},
         .minecraft_releases = RELEASES_772,
+        .observed_viewpoints = true,
+        .entity_dimensions = EntityDimensionObservationLayout{25},
     },
     ProtocolDefinition{
         .version = 773,

@@ -25,6 +25,11 @@ const json& entity_data() {
     return data;
 }
 
+const json& entity_geometry_data() {
+    static const auto data = json::parse(protocol_data::ENTITY_GEOMETRY);
+    return data;
+}
+
 optional<string_view> registry_name(int32_t protocol, int32_t identifier, string_view kind) {
     if (identifier < 0 || !get_protocol_definition(protocol)) {
         return {};
@@ -42,14 +47,27 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 
 }
 
-optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type) {
-    if (protocol != 772) {
+const GeometryDatasetVersion* builtin_entity_geometry_version() {
+    static const auto version = []() -> optional<GeometryDatasetVersion> {
+        const auto& reference = entity_geometry_data();
+        if (reference.at("format") != 1) {
+            return {};
+        }
+        GeometryDatasetVersion result{reference.at("protocol").get<int32_t>(), reference.at("release").get<string>()};
+        if (reference.at("protocol") != result.protocol || !result.matches(result.protocol)) {
+            return {};
+        }
+        return result;
+    }();
+    return version ? &*version : nullptr;
+}
+
+optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
+    const auto* version = builtin_entity_geometry_version();
+    if (!version || !version->matches(protocol, release)) {
         return {};
     }
-    static const auto reference = json::parse(protocol_data::ENTITY_GEOMETRY);
-    if (reference.at("format") != 1 || reference.at("protocol") != 772 || reference.at("release") != "1.21.8") {
-        return {};
-    }
+    const auto& reference = entity_geometry_data();
     const auto& dimensions = reference.at("dimensions");
     const auto found = dimensions.find(type);
     return found == dimensions.end() ? optional<std::array<double, 2>>{} : found->get<std::array<double, 2>>();

@@ -134,6 +134,19 @@ void check_coverage_and_entities() {
     const auto generic = target_observed_world(input, 32);
     require(generic.intersections.front().entity && generic.intersections.front().geometry.find("not its hitbox") != std::string::npos,
         "An entity without dimensions must be labelled as a position proxy, never a known hitbox.");
+    player.dimensions = std::array<double, 2>{0.6, 1.95};
+    player.geometry = "Reference dataset dimensions";
+    input.observed.entities = {player};
+    terrain->release = "1.21.8";
+    require(target_observed_world(input, 32).intersections.front().geometry == player.geometry,
+        "A matching release must retain the reference entity dimensions during targeting.");
+    terrain->release = "1.21.7";
+    require(target_observed_world(input, 32).intersections.front().geometry.find("not its hitbox") != std::string::npos,
+        "A different release sharing the protocol must use the explicit position proxy instead of unverified reference dimensions.");
+    player.dimensions.reset();
+    player.geometry.clear();
+    terrain->release.clear();
+    input.observed.entities = {player};
     auto duplicate = player;
     duplicate.id = 44;
     duplicate.lifetime = 3;
@@ -256,7 +269,9 @@ void check_reconnect() {
     require(!target_observed_world(replacement).selectable, "Mixed protocol generations must reject a viewpoint/terrain pairing.");
     replacement = input(first);
     replacement.observed.protocol = 768;
-    require(target_observed_world(replacement).message.find("769") != std::string::npos, "Unverified viewpoint layouts must report supported protocols.");
+    const auto unsupported = target_observed_world(replacement);
+    require(!unsupported.selectable && unsupported.message.find("viewpoint decoding is unavailable") != std::string::npos,
+        "Unverified viewpoint layouts must report that viewpoint decoding is unavailable.");
 }
 
 void check_performance() {

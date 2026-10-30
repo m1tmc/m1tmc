@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace m1tmc {
@@ -48,6 +49,16 @@ struct ChunkPacketLayout {
     std::int32_t known_pack_reply;
 };
 
+struct EntityDimensionObservationLayout {
+    std::int32_t scale_attribute;
+};
+
+struct GeometryDatasetVersion {
+    std::int32_t protocol = 0;
+    std::string release;
+    bool matches(std::int32_t protocol_version, std::string_view minecraft_release = {}) const;
+};
+
 struct ProtocolDefinition {
     std::int32_t version;
     std::string_view releases;
@@ -64,11 +75,15 @@ struct ProtocolDefinition {
     bool short_custom_payload;
     std::optional<ChunkPacketLayout> chunks = {};
     std::span<const std::string_view> minecraft_releases = {};
+    bool observed_viewpoints = false;
+    std::optional<EntityDimensionObservationLayout> entity_dimensions = {};
 };
 
 std::span<const ProtocolDefinition> supported_protocols();
 std::int32_t default_protocol_version();
 const ProtocolDefinition* get_protocol_definition(std::int32_t protocol_version);
+bool supports_observed_world(std::int32_t protocol_version);
+bool supports_observed_viewpoints(std::int32_t protocol_version);
 const LoginPacketIdentifiers* get_login_packet_identifiers(const PacketContext& context);
 bool is_supported_interception_protocol(std::int32_t protocol_version);
 bool supports_play_context(const PacketContext& context);

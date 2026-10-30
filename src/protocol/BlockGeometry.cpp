@@ -19,10 +19,7 @@ std::span<const GeometryBox> BlockGeometryTable::boxes(std::int32_t index) const
     return index >= 0 && static_cast<std::size_t>(index) < shapes.size() ? std::span<const GeometryBox>(shapes[index]) : std::span<const GeometryBox>{};
 }
 
-std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t protocol, std::string_view release) {
-    if (protocol != 772 || (!release.empty() && release != "1.21.8")) {
-        return {};
-    }
+std::shared_ptr<const BlockGeometryTable> builtin_block_geometry() {
     static const auto table = []() -> std::shared_ptr<const BlockGeometryTable> {
         const auto& data = protocol_data::BLOCK_GEOMETRY;
         std::string text(8 * 1024 * 1024, '\0');
@@ -45,9 +42,11 @@ std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t pr
         try {
             const auto document = nlohmann::json::parse(text);
             auto result = std::make_shared<BlockGeometryTable>();
+            result->version = {document.at("protocol").get<std::int32_t>(), document.at("release").get<std::string>()};
             const auto mapping = builtin_block_states();
-            const auto* identities = mapping ? mapping->states(772, "1.21.8") : nullptr;
-            if (!identities || document.at("format") != 2 || document.at("protocol") != 772 || document.at("release") != "1.21.8" ||
+            const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
+            if (!identities || document.at("format") != 2 || document.at("protocol") != result->version.protocol ||
+                !result->version.matches(result->version.protocol) ||
                 document.at("states").size() != identities->size() || document.at("shapes").size() > 8192 ||
                 document.at("identities").size() != identities->size()) {
                 return {};
@@ -109,6 +108,11 @@ std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t pr
         }
     }();
     return table;
+}
+
+std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t protocol, std::string_view release) {
+    const auto table = builtin_block_geometry();
+    return table && table->version.matches(protocol, release) ? table : nullptr;
 }
 
 std::array<double, 3> block_geometry_offset(const BlockGeometryState& state, const std::array<std::int32_t, 3>& position) {
