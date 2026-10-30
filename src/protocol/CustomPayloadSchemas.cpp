@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/CustomPayloadSchemas.hpp"
 
 #include "protocol/ProtocolVersion.hpp"

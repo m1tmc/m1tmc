@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TerminalLog.hpp"
 
 #include "ui/TuiLayout.hpp"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TuiLayout.hpp"
 
 #include "ui/TuiTextInput.hpp"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/StructuredPacketDecoder.hpp"
 
 #include "protocol/CustomPayloadSchemas.hpp"

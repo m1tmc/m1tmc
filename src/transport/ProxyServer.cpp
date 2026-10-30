@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "transport/ProxyServer.hpp"
 
 #include "transport/ProxySession.hpp"

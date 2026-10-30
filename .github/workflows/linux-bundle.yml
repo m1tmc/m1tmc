@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+
 name: Community bundles (internal)
 
 on:
@@ -66,6 +68,19 @@ jobs:
           cmake --install build-linux --prefix "$bundle" --strip
           install -m644 README.md "$bundle/README.md"
           install -Dm644 agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
+          revision=$(git rev-parse HEAD)
+          test "$revision" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          printf '%s\n' \
+            'm1tmc Community source availability' \
+            'The Community binaries and Java agent in this bundle were built from:' \
+            "Commit: $revision" \
+            "Source: $repository/tree/$revision" \
+            "Download: $repository/archive/$revision.tar.gz" \
+            'Original Community source is available under MPL 2.0; see LICENSE.' \
+            'Third-party material retains its terms; see THIRD_PARTY_NOTICES.md.' \
+            > "$bundle/SOURCE.txt"
           notices="$bundle/share/licenses/m1tmc"
           for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
             install -Dm644 "/usr/share/doc/$package/copyright" "$notices/$package/copyright"
@@ -87,9 +102,16 @@ jobs:
           cd "$RUNNER_TEMP/m1tmc-extracted/$BUNDLE_NAME"
           test -x bin/m1tmc
           test -s README.md
+          test -s LICENSE
+          test -s THIRD_PARTY_NOTICES.md
+          test -s SOURCE.txt
+          cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
+          grep -Fx "Commit: $GITHUB_SHA" SOURCE.txt
+          grep -Fx "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" SOURCE.txt
+          grep -Fx "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" SOURCE.txt
           while IFS= read -r -d '' file; do
             case "$file" in
-              ./README.md|./bin/m1tmc|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
+              ./README.md|./LICENSE|./THIRD_PARTY_NOTICES.md|./SOURCE.txt|./bin/m1tmc|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
               *) printf 'Unexpected bundle file: %s\n' "$file"; exit 1 ;;
             esac
             if [[ -L "$file" ]]; then
@@ -100,6 +122,7 @@ jobs:
           test -s share/licenses/m1tmc/ftxui/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/UNICODE-LICENSE
+          test -s share/licenses/m1tmc/minecraft-data/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/NOTICE
           for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
@@ -122,6 +145,7 @@ jobs:
           unzip -p share/m1tmc/m1tmc-agent.jar META-INF/MANIFEST.MF
           unzip -p share/m1tmc/m1tmc-agent.jar dev/m1tmc/agent/M1tmcAgent.class > /dev/null
           unzip -p share/m1tmc/m1tmc-agent.jar net/bytebuddy/agent/builder/AgentBuilder.class > /dev/null
+          unzip -p share/m1tmc/m1tmc-agent.jar META-INF/m1tmc/LICENSE | cmp - LICENSE
           java -javaagent:share/m1tmc/m1tmc-agent.jar -version
 
       - name: Upload the internal Linux bundle
@@ -213,6 +237,21 @@ jobs:
           Copy-Item README.md "$bundle/README.md"
           New-Item -ItemType Directory -Force "$bundle/share/m1tmc" | Out-Null
           Copy-Item agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
+          $revision = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($revision -ne $env:GITHUB_SHA) { throw 'Community source revision does not match the workflow commit' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          @"
+          m1tmc Community source availability
+          The Community binaries and Java agent in this bundle were built from:
+          Commit: $revision
+          Source: $repository/tree/$revision
+          Download: $repository/archive/$revision.tar.gz
+          Original Community source is available under MPL 2.0; see LICENSE.
+          Third-party material retains its terms; see THIRD_PARTY_NOTICES.md.
+          "@ | Set-Content "$bundle/SOURCE.txt" -Encoding utf8
           Get-ChildItem build-dependencies/vcpkg/installed/x64-windows-static/share -Directory | ForEach-Object {
             $copyright = Join-Path $_.FullName copyright
             if (Test-Path $copyright) {
@@ -242,7 +281,7 @@ jobs:
           $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
           foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
             $relative = [System.IO.Path]::GetRelativePath($bundle, $file.FullName).Replace('\', '/')
-            if ($relative -notin @('README.md', 'bin/m1tmc.exe', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
+            if ($relative -notin @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt', 'bin/m1tmc.exe', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
               throw "Unexpected bundle file: $relative"
             }
             if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
@@ -251,10 +290,18 @@ jobs:
           }
           Push-Location $bundle
           if (!(Test-Path README.md) -or !(Test-Path share/m1tmc/m1tmc-agent.jar)) { throw 'Missing bundle instructions or agent' }
+          foreach ($notice in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt')) {
+            if (!(Test-Path $notice) -or (Get-Item $notice).Length -eq 0) { throw "Missing or empty notice: $notice" }
+          }
+          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/LICENSE").Hash) { throw 'Community license differs from source' }
+          $sourceNotice = Get-Content SOURCE.txt
+          foreach ($line in @("Commit: $env:GITHUB_SHA", "Source: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA", "Download: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/archive/$env:GITHUB_SHA.tar.gz")) {
+            if ($sourceNotice -notcontains $line) { throw "Missing source identity: $line" }
+          }
           $java = "$env:JAVA_HOME/bin/java.exe"
           $entries = & "$env:JAVA_HOME/bin/jar.exe" tf share/m1tmc/m1tmc-agent.jar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($entry in @('META-INF/MANIFEST.MF', 'dev/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
+          foreach ($entry in @('META-INF/MANIFEST.MF', 'META-INF/m1tmc/LICENSE', 'dev/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
             if ($entries -notcontains $entry) { throw "Missing agent JAR entry: $entry" }
           }
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
@@ -264,7 +311,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $java -javaagent:share/m1tmc/m1tmc-agent.jar -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($notice in @('ftxui/LICENSE', 'quickjs-ng/LICENSE', 'quickjs-ng/UNICODE-LICENSE', 'byte-buddy/META-INF/LICENSE', 'byte-buddy/META-INF/NOTICE', 'boost-asio/copyright', 'nlohmann-json/copyright', 'openssl/copyright', 'zlib/copyright')) {
+          foreach ($notice in @('ftxui/LICENSE', 'quickjs-ng/LICENSE', 'quickjs-ng/UNICODE-LICENSE', 'minecraft-data/LICENSE', 'byte-buddy/META-INF/LICENSE', 'byte-buddy/META-INF/NOTICE', 'boost-asio/copyright', 'nlohmann-json/copyright', 'openssl/copyright', 'zlib/copyright')) {
             if (!(Test-Path "share/licenses/m1tmc/$notice") -or (Get-Item "share/licenses/m1tmc/$notice").Length -eq 0) { throw "Missing or empty notice: $notice" }
           }
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath

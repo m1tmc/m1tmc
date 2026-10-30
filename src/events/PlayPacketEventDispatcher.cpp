@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "events/PlayPacketEventDispatcher.hpp"
 
 #include "research/EntityTracker.hpp"

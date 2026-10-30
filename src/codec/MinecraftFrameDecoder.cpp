@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "codec/MinecraftFrameDecoder.hpp"
 
 #include "codec/VarInt.hpp"

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+
 from dataclasses import dataclass
 import gzip
 import json

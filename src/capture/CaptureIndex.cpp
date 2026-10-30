@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "capture/CaptureIndex.hpp"
 
 #include <array>

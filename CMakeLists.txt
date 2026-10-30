@@ -1,8 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+
 cmake_minimum_required(VERSION 3.20)
 project(m1tmc LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(cmake/EngineApi.cmake)
+
+install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION ".")
+install(FILES third_party/minecraft-data/LICENSE DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/minecraft-data")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

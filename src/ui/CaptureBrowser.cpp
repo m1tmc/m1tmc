@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/CaptureBrowser.hpp"
 
 #include "control/PacketInspection.hpp"

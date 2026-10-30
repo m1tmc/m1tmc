@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TuiConnection.hpp"
 
 #include "ui/TuiCaptureFiles.hpp"

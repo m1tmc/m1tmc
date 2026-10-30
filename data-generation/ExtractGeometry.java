@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 import com.google.gson.Gson;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;

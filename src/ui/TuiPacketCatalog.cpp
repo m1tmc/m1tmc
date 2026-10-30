@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TuiPacketCatalog.hpp"
 
 #include "protocol/ProtocolVersion.hpp"

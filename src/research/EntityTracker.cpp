@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "research/EntityTracker.hpp"
 
 #include "protocol/EntityType.hpp"

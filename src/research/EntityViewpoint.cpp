@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
 #include "research/EntityGeometry.hpp"

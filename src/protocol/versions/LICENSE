@@ -1,0 +1,19 @@
+Licensing of imported protocol tables
+=====================================
+
+v*/PlayPacketSchema.json and the packet-name and protocol tables in
+ProtocolCatalog.hpp.in and v772/PacketDefinitions.hpp derive from
+PrismarineJS minecraft-data and retain its declared MIT license.
+See ../../../third_party/minecraft-data/LICENSE for the MIT terms and
+../../../THIRD_PARTY_NOTICES.md for attribution and provenance caveats.
+The generated/imported tables are not relicensed under MPL.
+
+Original m1tmc integration code in these files is licensed under MPL-2.0:
+
+This Source Code Form is subject to the terms of the Mozilla Public License,
+v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+
+The complete MPL terms are in ../../../LICENSE. This adjacent notice is used
+for these mixed generated tables so that no MPL header is applied to the
+imported data.

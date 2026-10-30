@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "research/EntityGeometry.hpp"
 
 #include "protocol/EntityType.hpp"

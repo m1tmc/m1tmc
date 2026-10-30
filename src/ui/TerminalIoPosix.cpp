@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TerminalIo.hpp"
 
 #include <boost/asio/posix/stream_descriptor.hpp>

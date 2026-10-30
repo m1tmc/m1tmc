@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "research/FingerprintComparison.hpp"
 
 #include <nlohmann/json.hpp>

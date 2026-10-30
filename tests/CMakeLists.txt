@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+
 function(m1tmc_add_test name source library)
     if(NOT TARGET ${library})
         return()

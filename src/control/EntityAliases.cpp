@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "control/EntityAliases.hpp"
 
 #include "platform/Files.hpp"

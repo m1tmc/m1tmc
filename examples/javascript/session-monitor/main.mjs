@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 import {SessionAnalysis, slotValue} from './packet-analysis.js';
 
 async function watch(packet, state, slot) {

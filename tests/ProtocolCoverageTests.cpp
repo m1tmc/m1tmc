@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "TestSupport.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "protocol/ProtocolVersion.hpp"

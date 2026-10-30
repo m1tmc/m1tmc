@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TuiFingerprint.hpp"
 
 #include "control/FingerprintInspection.hpp"

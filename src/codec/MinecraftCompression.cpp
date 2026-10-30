@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "codec/MinecraftCompression.hpp"
 
 #include "codec/MinecraftFrame.hpp"

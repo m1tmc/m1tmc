@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "control/ExperimentScript.hpp"
 
 #include "control/ExperimentFlow.hpp"

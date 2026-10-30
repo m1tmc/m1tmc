@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ui/TuiInterception.hpp"
 
 #include "control/PacketHex.hpp"

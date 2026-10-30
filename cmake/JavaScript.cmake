@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+
 set(M1TMC_QUICKJS_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../third_party/quickjs-ng")
 
 function(m1tmc_add_quickjs)

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/ProtocolVersion.hpp"
 #include "transport/ProxyMode.hpp"
 #include "transport/ProxyPolicy.hpp"

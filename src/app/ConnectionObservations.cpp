@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "app/ConnectionObservations.hpp"
 
 #include <boost/asio/post.hpp>

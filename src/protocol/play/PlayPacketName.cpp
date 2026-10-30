@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/play/PlayPacketName.hpp"
 
 #include "protocol/ProtocolVersion.hpp"

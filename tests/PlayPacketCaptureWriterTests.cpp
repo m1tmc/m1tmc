@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "TestSupport.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"

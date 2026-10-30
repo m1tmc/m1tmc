@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/PacketJsonEditor.hpp"
 
 #include "protocol/PacketFieldEditor.hpp"

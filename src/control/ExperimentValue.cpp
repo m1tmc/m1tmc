@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "control/ExperimentValue.hpp"
 
 #include "capture/CaptureReader.hpp"

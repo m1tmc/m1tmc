@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 plugins {
     java
 }
@@ -36,6 +38,10 @@ tasks.jar {
     }
 
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    from(rootProject.file("../LICENSE")) {
+        into("META-INF/m1tmc")
+    }
 
     from(configurations.runtimeClasspath.get().map { dependency ->
         if (dependency.isDirectory) dependency else zipTree(dependency)

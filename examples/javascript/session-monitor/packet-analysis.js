@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 export function slotValue(packet) {
     if (packet.origin !== 'received' || packet.injected || packet.delivery || packet.interception || packet.decodeError !== null ||
         packet.name !== 'held_item_slot' || packet.decoded?.status !== 'complete') {

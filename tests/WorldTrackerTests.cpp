@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "WorldFixtureSupport.hpp"
 #include "codec/MinecraftCompression.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"

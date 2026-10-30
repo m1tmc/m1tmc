@@ -1,0 +1,15 @@
+Licensing of protocol data
+==========================
+
+EntityTypes.json, BlockStates.json.gz and versions/v*/PlayPacketSchema.json
+contain PrismarineJS minecraft-data, declared MIT by upstream. Their embedded
+source URLs, hashes, attribution and source caveat remain authoritative.
+The MIT terms are in ../../third_party/minecraft-data/LICENSE.
+
+WorldGeometry772.json.gz and EntityGeometry772.json are extracted Minecraft
+runtime data, with no redistribution permission recorded in this repository.
+They are not covered by the project's MPL grant. See
+../../THIRD_PARTY_NOTICES.md for the unresolved review items.
+
+Original source and integration templates in this directory have MPL-2.0
+headers; those notices do not relicense the external data they embed.

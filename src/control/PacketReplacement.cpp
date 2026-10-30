@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "control/PacketReplacement.hpp"
 
 #include "control/ExperimentValue.hpp"

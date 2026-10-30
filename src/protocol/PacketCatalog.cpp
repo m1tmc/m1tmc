@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/PacketCatalog.hpp"
 
 #include "protocol/HandshakePacket.hpp"

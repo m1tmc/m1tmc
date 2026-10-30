@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "events/PlayPacketEventSource.hpp"
 
 #include "protocol/HandshakePacketDecoder.hpp"

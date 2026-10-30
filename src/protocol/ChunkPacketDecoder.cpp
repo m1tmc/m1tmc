@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/ChunkPacketDecoder.hpp"
 
 #include "codec/PacketReader.hpp"

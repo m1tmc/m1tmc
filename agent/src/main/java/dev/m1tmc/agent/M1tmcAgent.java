@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 package dev.m1tmc.agent;
 
 import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
