@@ -41,6 +41,7 @@ struct TuiAction {
     unsigned char key = 0;
     bool enabled = true;
     bool active = false;
+    bool dangerous = false;
     bool operator==(const TuiAction&) const = default;
 };
 
@@ -94,6 +95,7 @@ struct TuiPanel {
     std::vector<std::vector<TuiStyledRange>> styles;
     bool highlight_selected_row = true;
     bool focused = false;
+    bool compact = false;
 };
 
 struct TuiPanelArea {
@@ -154,6 +156,11 @@ private:
 
 void tui_highlight_packet(TuiPanel& panel, std::size_t row, std::string_view name);
 
+struct MinecraftPacket;
+struct PacketContext;
+TuiPanel tui_packet_details(const MinecraftPacket& packet, const PacketContext& context);
+TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftPacket& edited, const PacketContext& context);
+
 std::string terminal_text(std::string_view text, std::size_t maximum);
 std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);
 TuiTextCursor tui_editor_panel(TuiPanel& panel, std::string_view text, std::size_t cursor, std::size_t columns, std::size_t& first_column, bool show_caret);
@@ -164,7 +171,7 @@ ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size
 std::string render_tui_page(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
 std::size_t tui_button_row_count(const std::vector<std::string>& labels, std::size_t columns);
 ftxui::Element tui_button_rows(const std::vector<ftxui::Component>& buttons, const std::vector<std::string>& labels, std::size_t columns);
-ftxui::Element tui_button_label(const ftxui::EntryState& state, bool selected = false);
+ftxui::Element tui_button_label(const ftxui::EntryState& state, bool selected = false, bool dangerous = false);
 ftxui::ButtonOption tui_button_style();
 std::optional<int> terminal_vertical_step(std::string_view sequence);
 std::optional<ftxui::Mouse> decode_terminal_mouse(std::string_view sequence, std::size_t columns, std::size_t rows, std::size_t top_rows = 0);

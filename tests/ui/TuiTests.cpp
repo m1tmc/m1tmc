@@ -687,6 +687,28 @@ void test_repeater() {
     require(!statuses.back().written.has_value(), "An evicted completion must not update another send.");
 }
 
+void test_repeater_reviewed_payload_guards() {
+    DraftFixture fixture;
+    m1tmc::TuiRepeater repeater(fixture.access());
+    repeater.refresh(1);
+    repeater.create({7, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
+    repeater.key('s');
+    require(fixture.store.edit(1, {byte{0}, byte{5}}).has_value(), "External edit fixture must be valid.");
+    repeater.key('\r');
+    require(fixture.sent == 0 && !repeater.input_active() && repeater.message.contains("Draft changed"),
+        "A changed payload must invalidate its pending send confirmation before the backend is called.");
+    repeater.key('e');
+    repeater.key(21);
+    for (const auto value : string("0003")) {
+        repeater.paste_character(value);
+    }
+    require(fixture.store.edit(1, {byte{0}, byte{2}}).has_value(), "A second external edit fixture must be valid.");
+    repeater.key('\r');
+    require(fixture.store.find(1)->packet.payload[1] == byte{2} && fixture.sent == 0 && repeater.input_active(),
+        "A stale hex editor must not overwrite a newer draft value or send traffic.");
+    repeater.key(27);
+}
+
 void test_rejected_unchanged_edits() {
     DraftFixture fixture;
     DraftWorkspaceAccess access = fixture.access();
@@ -1920,6 +1942,7 @@ int main(int count, char** arguments) {
         test_script_page_navigation();
         test_model();
         test_repeater();
+    test_repeater_reviewed_payload_guards();
         test_analysis_filters_and_bookmarks();
         test_packet_status_and_pane_layout();
         test_log_view();

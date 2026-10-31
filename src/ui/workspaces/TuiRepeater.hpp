@@ -26,6 +26,8 @@ public:
     void cancel_input();
     void paste_character(unsigned char value);
     void escape(std::string_view sequence);
+    bool select_field_row(std::size_t row);
+    bool comparison_visible() const;
     bool place_document_cursor(std::size_t line, std::size_t column);
     void close();
 
@@ -41,7 +43,7 @@ private:
     void send_selected();
     void apply_document();
     void edit_key(unsigned char value);
-    std::string describe_draft(const PacketDraft& draft) const;
+    bool reviewed_draft_matches() const;
     std::string describe_send(std::uint64_t id) const;
     void reload();
 
@@ -56,7 +58,7 @@ private:
     std::string input;
     PacketFieldMap fields;
     std::size_t selected_field = 0;
-    std::optional<PacketDraft> field_source;
+    std::optional<PacketDraft> input_source;
 };
 
 std::expected<std::vector<std::byte>, std::string> parse_draft_hex(std::string_view text);

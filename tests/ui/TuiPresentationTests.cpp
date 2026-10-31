@@ -232,6 +232,34 @@ void test_retro_shell_contrast() {
     ftxui::Terminal::SetQuirks(previous);
 }
 
+void test_packet_change_summary() {
+    const m1tmc::PacketContext context{772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer};
+    const auto identifier = m1tmc::test::play_packet_identifier(772, context.direction, "held_item_slot");
+    const m1tmc::MinecraftPacket original{identifier, {std::byte{0}, std::byte{7}}};
+    auto edited = original;
+    edited.payload[1] = std::byte{5};
+    auto panel = m1tmc::tui_packet_comparison(original, edited, context);
+    require(std::any_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line == "slotId: 7 -> 5"; }) &&
+            std::any_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line == "offset 1: 07 -> 05"; }),
+        "Comparison must pair reliable semantic changes with the actual changed byte positions.");
+    const auto unchanged = m1tmc::tui_packet_comparison(original, original, context);
+    require(unchanged.lines.size() == 1 && unchanged.lines.front().contains("Unchanged payload"), "Unchanged drafts must not repeat two full descriptions.");
+    const m1tmc::MinecraftPacket opaque{32767, {std::byte{0}, std::byte{7}}};
+    panel = m1tmc::tui_packet_comparison(opaque, {32767, {std::byte{0}}}, context);
+    require(std::any_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line == "offset 1: 07 -> --"; }) &&
+            std::none_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line == "Changed fields"; }),
+        "Opaque or length-changing layouts must preserve accurate byte differences without inventing fields.");
+    const auto block = m1tmc::test::play_packet_identifier(772, context.direction, "block_dig");
+    const m1tmc::MinecraftPacket packed{block, {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0xe4}, std::byte{0xc0}, std::byte{0}, std::byte{0x1a},
+        std::byte{0x30}, std::byte{0x72}, std::byte{1}, std::byte{1}}};
+    edited = packed;
+    edited.payload[4] = std::byte{0xc1};
+    panel = m1tmc::tui_packet_comparison(packed, edited, context);
+    require(std::any_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line.starts_with("location.z:"); }) &&
+            std::none_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line.starts_with("location.x:"); }),
+        "A shared byte must only report packed fields whose decoded values actually changed.");
+}
+
 void test_divider_geometry() {
     const auto wrapped = m1tmc::wrap_terminal_lines("Select a packet and inspect its fields", 20);
     require(wrapped.size() == 2 && wrapped.front() == "Select a packet and " && wrapped.back() == "inspect its fields",
@@ -284,5 +312,6 @@ int main() {
     test_investigation_styles_and_fallbacks();
     test_packet_columns_and_preview();
     test_retro_shell_contrast();
+    test_packet_change_summary();
     test_divider_geometry();
 }

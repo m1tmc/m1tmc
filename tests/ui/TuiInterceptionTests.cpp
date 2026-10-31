@@ -90,6 +90,10 @@ struct Fixture {
         require(number == 2 && active, "TUI must target only the active session.");
 
         commands.push_back(command);
+        if (command.expected_revision &&
+            (!queue.head() || queue.head()->sequence != command.sequence || queue.revision() != *command.expected_revision)) {
+            return "Held packet changed; nothing applied.";
+        }
         if (command.action == InterceptionAction::Arm) {
             const auto result = queue.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
             return result ? "Armed" : result.error();
@@ -198,6 +202,7 @@ void test_confirmations() {
 
         require(fixture.commands.size() == 1 && !fixture.queue.head(), "Enter must execute exactly one action.");
         require(fixture.commands.front().sequence == 42, "Release must use the displayed held sequence automatically.");
+        require(fixture.commands.front().expected_revision.has_value(), "Held decisions must pass the reviewed edit revision to the engine.");
         require(fixture.output == (key == 'd' ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}),
             "Drop must remove only the head; forwarding and disable must preserve all frames.");
     }
@@ -339,8 +344,8 @@ void test_held_editing() {
 
     view.key('c');
 
-    require(contains(render_test_page(view.render(40, 120), 120, 40), "Original held packet:") &&
-            contains(render_test_page(view.render(40, 120), 120, 40), "Working copy:"),
+    require(contains(render_test_page(view.render(40, 120), 120, 40), "slotId: 7 -> 5") &&
+            contains(render_test_page(view.render(40, 120), 120, 40), "offset 1: 07 -> 05"),
         "Compare must show original and edited values.");
 
     view.key('r');
@@ -424,6 +429,100 @@ void test_rule_input_and_missing_sessions() {
     require(render_test_page(view.render(10, 40), 40, 10).size() == 1, "Small terminals must show the shared resize message.");
 }
 
+void test_structured_rule_setup() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open(&SELECTED);
+    view.key('R');
+    auto page = view.render(24, 80);
+
+    require(view.input_active() && page.primary.compact && page.primary.lines.size() == 3 && fixture.commands.empty(),
+        "Opening rule controls must show focused local settings without arming.");
+    require(contains(page.primary.lines, "0x34") && contains(page.primary.lines, "30000 ms"), "Structured settings must preserve the selected packet and timeout.");
+    view.key('d');
+    view.key('I');
+    view.key(21);
+    for (const auto value : string("0x0a")) {
+        view.paste_character(value);
+    }
+    view.paste_character('\n');
+    require(fixture.commands.empty(), "Pasted rule fields must never arm a rule.");
+    view.key('\r');
+    view.key('T');
+    view.key(21);
+    view.paste_character('9');
+    view.paste_character('9');
+    view.key('\r');
+    require(view.input_active() && fixture.commands.empty() && !fixture.queue.armed(), "Invalid timeouts must stay editable without backend calls.");
+    view.key(21);
+    for (const auto value : string("5000")) {
+        view.paste_character(value);
+    }
+    view.key('\r');
+    view.paste_character('a');
+    require(fixture.commands.empty(), "Saving settings and pasting an action key must not arm interception.");
+    view.key('a');
+    require(fixture.commands.size() == 1 && fixture.commands.front().direction == PacketDirection::ServerToClient &&
+            fixture.commands.front().identifier == 10 && fixture.commands.front().timeout_ms == 5000 && fixture.queue.armed(),
+        "Arm once must submit the reviewed direction, identifier and timeout through the existing parser.");
+    view.key('R');
+    view.key('I');
+    view.key(27);
+    require(view.input_active(), "Esc from one setting must return to the rule controls.");
+    view.key(27);
+    require(!view.input_active() && fixture.queue.armed() && fixture.commands.size() == 1, "Cancelling local rule controls must leave an existing rule untouched.");
+}
+
+void test_rule_controls_cancel_when_state_changes() {
+    for (const bool disconnect : {false, true}) {
+        Fixture fixture;
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        view.open(&SELECTED);
+        view.key('R');
+        if (disconnect) {
+            fixture.active = false;
+        } else {
+            fixture.hold(42);
+        }
+        view.key('a');
+        require(!view.input_active() && fixture.commands.empty(), "A hold or disconnect during setup must cancel pending rule configuration without a command.");
+        require(disconnect || fixture.queue.head()->sequence == 42, "Rule configuration must not resolve a packet that arrived while settings were open.");
+    }
+}
+
+void test_rule_controls_require_explicit_values() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open();
+    view.key('R');
+    view.key('a');
+    require(fixture.commands.empty() && !fixture.queue.armed(), "A missing packet ID must not reinterpret the timeout as a packet selector.");
+    view.key('I');
+    view.key('\r');
+    require(view.input_active() && fixture.commands.empty(), "An empty packet ID must remain a focused setting.");
+    for (const auto value : string("0x34 5000")) {
+        view.paste_character(value);
+    }
+    view.key('\r');
+    require(fixture.commands.empty() && !fixture.queue.armed(), "A single setting must not accept extra rule arguments.");
+    view.key(21);
+    for (const auto value : string("0x34")) {
+        view.paste_character(value);
+    }
+    view.key('\r');
+    view.key('T');
+    view.key(21);
+    view.key('\r');
+    require(view.input_active() && fixture.commands.empty(), "An empty timeout must not silently save an invisible default.");
+    view.key(27);
+    view.key('a');
+    require(fixture.commands.size() == 1 && fixture.commands.front().identifier == 52 && fixture.commands.front().timeout_ms == 5000,
+        "Cancelling an empty timeout edit must preserve the last visible default for explicit arming.");
+}
+
 }
 
 int main() {
@@ -443,4 +542,7 @@ int main() {
     test_stale_confirmations();
     test_disable_confirmation_during_match();
     test_rule_input_and_missing_sessions();
+    test_structured_rule_setup();
+    test_rule_controls_cancel_when_state_changes();
+    test_rule_controls_require_explicit_values();
 }

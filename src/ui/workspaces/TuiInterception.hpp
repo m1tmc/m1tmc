@@ -15,6 +15,8 @@ public:
     void open(const PacketHistoryEntry* selected = nullptr);
     void key(unsigned char value);
     void paste_character(unsigned char value);
+    void escape(std::string_view sequence);
+    bool select_rule_row(std::size_t row);
     void scroll(int offset);
     void cancel_input();
     void close();
@@ -35,6 +37,9 @@ private:
     void apply_edit();
     void edit_key(unsigned char value);
     void held_packet_key(unsigned char value);
+    void configure_rule();
+    void rule_key(unsigned char value);
+    std::string configured_rule() const;
     std::string state_label() const;
     std::string input_label() const;
     std::string confirmation_label() const;
@@ -50,12 +55,19 @@ private:
     std::uint64_t input_revision = 0;
     bool comparing = false;
     bool described_comparing = false;
-    std::string description;
+    TuiPanel description;
     std::string rule = "c2s ";
     std::string input;
     std::size_t detail_offset = 0;
     std::optional<InterceptionAction> editing;
     bool input_overflow = false;
+    enum class RuleField { None, Identifier, Timeout };
+    bool rule_form = false;
+    RuleField rule_field = RuleField::None;
+    std::size_t selected_rule_row = 0;
+    PacketDirection rule_direction = PacketDirection::ClientToServer;
+    std::string rule_identifier;
+    std::string rule_timeout;
 };
 
 }

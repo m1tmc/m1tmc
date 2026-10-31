@@ -472,6 +472,15 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
             secondary = secondary | reflect(areas->secondary_frame);
         }
         content.push_back(hbox({primary, secondary}) | flex);
+    } else if (page.primary.compact) {
+        size_t lines = page.primary.heading.empty() ? 0 : 1;
+        for (const auto& line : page.primary.lines) {
+            lines += page.primary.wrap ? std::max(size_t{1}, wrap_terminal_lines(line, columns > 2 ? columns - 2 : 1).size()) : 1;
+        }
+        const size_t height = min(panel_rows, std::max(size_t{1}, lines));
+        content.push_back(panel_view(page.primary, columns, height, primary_area, page.investigation) |
+            size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(height + PANEL_BORDER_ROWS)));
+        content.push_back(filler());
     } else {
         content.push_back(panel_view(page.primary, columns, panel_rows, primary_area, page.investigation) | flex);
     }
@@ -508,10 +517,14 @@ string render_tui_page(const TuiPage& page, size_t columns, size_t rows, TuiPage
     return screen.ToString();
 }
 
-Element tui_button_label(const EntryState& state, bool selected) {
+Element tui_button_label(const EntryState& state, bool selected, bool dangerous) {
     string contents = " " + state.label + " ";
     if (selected) {
         contents = '[' + state.label + ']';
+    }
+    if (dangerous) {
+        auto label = text(contents) | bold | color(tui_tone_color(TuiTone::Error)) | bgcolor(tui_colors().surface);
+        return state.focused ? label | underlined : label;
     }
     auto label = text(contents) | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface);
     if (state.focused) {
@@ -583,8 +596,8 @@ void TuiActionBar::set(const vector<TuiAction>& next) {
         Component button;
         if (action.enabled) {
             auto style = tui_button_style();
-            style.transform = [active = action.active](const EntryState& state) {
-                return tui_button_label(state, active);
+            style.transform = [active = action.active, dangerous = action.dangerous](const EntryState& state) {
+                return tui_button_label(state, active, dangerous);
             };
             button = Button(action.label, [this, value = action.key] { activate(value); }, style);
         } else {

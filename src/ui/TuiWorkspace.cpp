@@ -340,8 +340,7 @@ void TuiWorkspace::back() {
         return;
     }
     if (page == Page::Intercept && intercept.input_active()) {
-        intercept.cancel_input();
-        intercept.message = "Cancelled. Interception unchanged.";
+        intercept.key(TERMINAL_KEY_ESCAPE);
         return;
     }
     if (page == Page::Scripts && scripts.input_active()) {
@@ -364,8 +363,8 @@ void TuiWorkspace::back() {
         help = false;
         return;
     }
-    if (page == Page::Packets && inspector.visible) {
-        inspector.close();
+    if (inspector.visible) {
+        close_inspector();
         return;
     }
     if (page == Page::Packets && model.filters_visible) {
@@ -472,6 +471,12 @@ void TuiWorkspace::escape(string_view sequence) {
         case Page::Campaigns:
             campaigns.escape(sequence);
             return;
+        case Page::Intercept:
+            if (intercept.input_active()) {
+                intercept.escape(sequence);
+                return;
+            }
+            break;
         case Page::Repeater:
             if (repeater.input_active()) {
                 repeater.escape(sequence);
@@ -669,6 +674,9 @@ void TuiWorkspace::open_inspector() {
         const auto draft = repeater.inspection_draft();
         if (draft) {
             inspector.open_draft(*model.session, *draft, drafts);
+            if (repeater.comparison_visible()) {
+                inspector.key('c');
+            }
         }
     } else if (page == Page::Intercept) {
         const auto packet = intercept.inspection_packet();
@@ -679,6 +687,15 @@ void TuiWorkspace::open_inspector() {
         const auto& packet = model.history.entries[model.selected];
         inspector.open(*model.session, packet, "sequence " + to_string(packet.sequence));
         model.paused = true;
+    }
+}
+
+void TuiWorkspace::close_inspector() {
+    inspector.close();
+    if (page == Page::Repeater) {
+        repeater.refresh(model.session);
+    } else if (page == Page::Intercept) {
+        intercept.refresh(model.session);
     }
 }
 
@@ -810,7 +827,9 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
         return;
     }
     if (page == Page::Repeater) {
-        if (value == 'M') {
+        if (value == 'n' && !repeater.inspection_packet()) {
+            create_draft();
+        } else if (value == 'M') {
             const auto draft = repeater.inspection_draft();
             if (model.session && draft) {
                 mutations.open(*model.session, *draft);
@@ -981,7 +1000,7 @@ bool TuiWorkspace::key(unsigned char value) {
     }
     if (inspector.visible) {
         if (value == 'u') {
-            inspector.close();
+            close_inspector();
         } else {
             inspector.key(value);
         }
@@ -1060,6 +1079,9 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
                 break;
             case Page::Repeater:
                 result = repeater.render(rows, columns, model.connection_status());
+                if (!repeater.inspection_packet() && model.session && model.packet_list_visible() && !model.history.entries.empty()) {
+                    result.actions.insert(result.actions.begin(), {"n Draft selected packet", 'n'});
+                }
                 break;
             case Page::Intercept:
                 result = intercept.render(rows, columns);
@@ -1374,6 +1396,13 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) {
         view_dirty = true;
         return;
+    }
+    if (plain_click && !view_dirty && !inspector.visible && !help) {
+        const auto row = areas.primary.row_at(mouse->x, mouse->y);
+        if (row && ((page == Page::Repeater && repeater.select_field_row(*row)) || (page == Page::Intercept && intercept.select_rule_row(*row)))) {
+            view_dirty = true;
+            return;
+        }
     }
     const bool pending_file_selection = file_click && displayed.primary.double_click_opens;
     if (plain_click && !input_active() && (!view_dirty || pending_file_selection) && displayed.primary.selectable && displayed.primary.selected) {

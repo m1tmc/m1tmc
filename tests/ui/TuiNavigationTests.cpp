@@ -1015,9 +1015,10 @@ void test_remaining_workspace_layouts() {
 
     require(contains(screen_lines(frame), "No packet is held."), "An idle Intercept view must explain how to begin rather than display a blank packet pane.");
 
-    click(ui, frame, "f Forward");
+    require(!contains(screen_lines(frame), "f Forward"), "An empty Intercept view must not offer a held-packet decision.");
+    ui.key('f');
 
-    require(fixture.interception_commands == 0, "An unavailable Forward action must not issue an interception command.");
+    require(fixture.interception_commands == 0, "An unavailable Forward shortcut must not issue an interception command.");
 
     ui.escape(keys[3]);
     frame = ui.render(80, 24);
@@ -1221,7 +1222,7 @@ void test_packet_and_repeater_responsive_layout() {
     ui.escape(keys[1]);
     auto frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Create an editable packet snapshot:") && contains(screen_lines(frame), "v Open packets"),
+    require(contains(screen_lines(frame), "No drafts in this session.") && contains(screen_lines(frame), "v Open packets"),
         "An empty Repeater must offer a readable first-draft workflow and a clickable packet-list action.");
 
     click(ui, frame, "v Open packets");
@@ -1510,7 +1511,7 @@ void test_pane_scrolling_and_boundaries() {
     frame = ui.render(80, 24);
     click(ui, frame, "s Send once");
     frame = ui.render(80, 24);
-    ui.mouse(mouse_at(frame, "1 [original]", 65));
+    ui.mouse(mouse_at(frame, "[original]", 65));
 
     require(fixture.sends == 0 && contains(screen_lines(ui.render(80, 24)), "SEND draft 1"),
         "Mouse scrolling during confirmation must not change or consume the send action.");
@@ -1587,6 +1588,61 @@ void test_script_mouse_caret() {
 
     require(contains(screen_lines(ui.render(120, 40)), "wait 2") && fixture.script_runs == 0 && fixture.sends == 0,
         "Double-click file opening must still work after script caret editing.");
+}
+
+void test_repeater_and_intercept_direct_controls() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[1]);
+    auto frame = ui.render(120, 40);
+    click(ui, frame, "n Draft selected packet");
+    require(fixture.drafts.snapshot().size() == 1 && fixture.sends == 0, "The empty Repeater must create a local draft through its existing packet action.");
+    frame = ui.render(120, 40);
+    click(ui, frame, "E Fields");
+    frame = ui.render(120, 40);
+    click(ui, frame, "slotId = 0");
+    frame = ui.render(120, 40);
+    click(ui, frame, "Enter Edit value");
+    ui.key(21);
+    type(ui, "5");
+    frame = ui.render(120, 40);
+    click(ui, frame, "Enter Apply");
+    require(fixture.drafts.find(1)->packet.payload[1] == byte{5} && fixture.sends == 0, "Mouse field selection must use the existing local editor and send nothing.");
+    ui.key('c');
+    ui.key('u');
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Original and edited bytes"), "Entering Bytes from comparison must preserve the original/edited representation.");
+    ui.key('e');
+    ui.key(21);
+    type(ui, "0006");
+    ui.key('\r');
+    require(fixture.drafts.find(1)->packet.payload[1] == byte{6} && fixture.sends == 0, "The existing byte editor must update the same local draft without sending.");
+    ui.key(27);
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "[F2 Repeater]") && contains(screen_lines(frame), "slotId: 0 -> 6"),
+        "Esc from draft Bytes must restore the selected draft and its refreshed comparison without waiting for a timer tick.");
+    ui.escape(keys[2]);
+    frame = ui.render(80, 24);
+    click(ui, frame, "R Configure rule");
+    frame = ui.render(80, 24);
+    click(ui, frame, "Packet ID   ");
+    ui.key(21);
+    type(ui, "0x34");
+    frame = ui.render(80, 24);
+    click(ui, frame, "Enter Save setting");
+    require(fixture.interception_commands == 0, "Structured mouse configuration must remain local until the explicit Arm action.");
+    ui.key(27);
+    fixture.intercept.held = PacketHistoryEntry{42, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+    fixture.intercept.remaining_ms = 30000;
+    ui.refresh();
+    frame = ui.render(120, 40);
+    click(ui, frame, "u Bytes");
+    ui.render(120, 40);
+    ui.key(27);
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "[F3 Intercept]") && contains(screen_lines(frame), "Held sequence 42") && fixture.interception_commands == 0,
+        "Esc from held Bytes must preserve the interception decision without resolving or leaving it.");
 }
 
 void test_packet_byte_mouse_navigation() {
@@ -1703,6 +1759,7 @@ int main() {
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();
     test_packet_byte_mouse_navigation();
+    test_repeater_and_intercept_direct_controls();
     test_document_mouse_caret();
     test_script_mouse_caret();
     test_filter_cancellation();

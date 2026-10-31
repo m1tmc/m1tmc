@@ -4,6 +4,7 @@
 
 #include "control/PacketHex.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/PacketInjection.hpp"
 #include "ui/components/TuiLayout.hpp"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
         detail_offset = 0;
         described_sequence = 0;
         comparing = false;
-        description.clear();
+        description = {};
         message.clear();
     }
     reload();
@@ -62,6 +63,10 @@ void TuiInterception::reload() {
         confirmation.reset();
         message = "Interception changed; pending action cancelled. Review the current state.";
     }
+    if (editing == InterceptionAction::Arm && (!workspace.ready || workspace.held)) {
+        cancel_input();
+        message = "Interception changed; rule setup cancelled.";
+    }
     if (editing && *editing != InterceptionAction::Arm && (!workspace.ready || input_sequence != sequence || input_revision != workspace.edit_revision)) {
         cancel_input();
         message = "Held packet changed or expired; edit cancelled. Edits were not sent.";
@@ -71,16 +76,12 @@ void TuiInterception::reload() {
         detail_offset = 0;
         described_revision = workspace.edit_revision;
         described_comparing = comparing;
-        description.clear();
+        description = {};
         if (workspace.held) {
             const auto& original = workspace.held->packet;
             const auto& current = workspace.edited ? *workspace.edited : original;
             const auto& context = workspace.held->context;
-            description = describe_packet(current, context);
-            if (comparing) {
-                description = "Original held packet:\n" + describe_packet(original, context) + "\nWorking copy:\n" + description + "\n" +
-                    compare_packet_payloads(original.payload, current.payload);
-            }
+            description = comparing ? tui_packet_comparison(original, current, context) : tui_packet_details(current, context);
         }
     }
 }
@@ -93,7 +94,7 @@ void TuiInterception::open(const PacketHistoryEntry* selected) {
     } else if (workspace.armed || workspace.held) {
         rule = selector(workspace.direction, workspace.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
     }
-    message = "a configures a one-shot rule. Nothing armed by opening this screen.";
+    message.clear();
 }
 
 string TuiInterception::summary() const {
@@ -116,6 +117,8 @@ void TuiInterception::cancel_input() {
     input.clear();
     input_overflow = false;
     text_input.reset();
+    rule_form = false;
+    rule_field = RuleField::None;
 }
 
 void TuiInterception::close() {
@@ -141,7 +144,7 @@ void TuiInterception::paste_character(unsigned char value) {
     } else if (editing == InterceptionAction::EditField) {
         limit = MAXIMUM_FIELD_EDIT_CHARACTERS;
     }
-    if (!editing) {
+    if (!editing || (rule_form && rule_field == RuleField::None)) {
         return;
     }
     text_input.append(input, value, limit, TuiTextLines::Whitespace);
@@ -177,6 +180,9 @@ void TuiInterception::apply_confirmation() {
     }
     InterceptionCommand command{*confirmation};
     command.sequence = confirmed_sequence;
+    if (confirmed_sequence != 0) {
+        command.expected_revision = confirmed_revision;
+    }
     confirmation.reset();
     message = access.command(*session, command);
     reload();
@@ -193,6 +199,9 @@ void TuiInterception::apply_edit() {
     }
     InterceptionCommand command{*editing};
     command.sequence = input_sequence;
+    if (*editing != InterceptionAction::Arm) {
+        command.expected_revision = input_revision;
+    }
     if (*editing == InterceptionAction::Arm) {
         const auto parsed = parse_interception_rule(input);
         if (!parsed) {
@@ -212,6 +221,8 @@ void TuiInterception::apply_edit() {
         command.expression = input;
     }
     editing.reset();
+    rule_form = false;
+    rule_field = RuleField::None;
     message = access.command(*session, command);
     reload();
     const bool unchanged = workspace.held && workspace.held->sequence == input_sequence && workspace.edit_revision == input_revision;
@@ -249,6 +260,7 @@ void TuiInterception::held_packet_key(unsigned char value) {
     if (value == 'r') {
         InterceptionCommand command{InterceptionAction::Reset};
         command.sequence = workspace.held->sequence;
+        command.expected_revision = workspace.edit_revision;
         message = access.command(*session, command);
         reload();
         return;
@@ -261,18 +273,154 @@ void TuiInterception::held_packet_key(unsigned char value) {
         editing = InterceptionAction::Edit;
         const auto& packet = workspace.edited ? *workspace.edited : workspace.held->packet;
         input = encode_packet_hex(packet.payload);
-        message = "Edit payload hex. Enter saves locally; only explicit Forward sends changes.";
+        message.clear();
     } else {
         editing = InterceptionAction::EditField;
         input.clear();
-        message = "Enter path=value (e.g. slotId=5). Enter saves locally; nothing is sent.";
+        message.clear();
+    }
+}
+
+string TuiInterception::configured_rule() const {
+    return string(rule_direction == PacketDirection::ClientToServer ? "c2s " : "s2c ") + rule_identifier + " " + rule_timeout;
+}
+
+void TuiInterception::configure_rule() {
+    reload();
+    if (!session || !workspace.ready || workspace.held || !access.command) {
+        message = workspace.held ? "Resolve the held packet first." : "Interception is unavailable for this session.";
+        return;
+    }
+    const auto parsed = parse_interception_rule(rule);
+    rule_direction = parsed ? parsed->direction : PacketDirection::ClientToServer;
+    rule_identifier = parsed ? selector(parsed->direction, parsed->identifier).substr(4) : "";
+    rule_timeout = to_string(parsed ? parsed->timeout_ms : DEFAULT_INTERCEPTION_TIMEOUT_MS);
+    rule_form = true;
+    rule_field = RuleField::None;
+    selected_rule_row = rule_identifier.empty() ? 1 : 0;
+    editing = InterceptionAction::Arm;
+    input.clear();
+    input_overflow = false;
+    text_input.reset();
+    message.clear();
+}
+
+bool TuiInterception::select_rule_row(size_t row) {
+    if (!rule_form || rule_field != RuleField::None || row > 2) {
+        return false;
+    }
+    selected_rule_row = row;
+    rule_key('\r');
+    return true;
+}
+
+void TuiInterception::escape(std::string_view sequence) {
+    if (!rule_form || rule_field != RuleField::None) {
+        return;
+    }
+    if (sequence == "\x1b[Z") {
+        selected_rule_row = (selected_rule_row + 2) % 3;
+    } else if (const auto step = terminal_vertical_step(sequence)) {
+        selected_rule_row = static_cast<size_t>(clamp(static_cast<int>(selected_rule_row) + *step, 0, 2));
+    }
+}
+
+void TuiInterception::rule_key(unsigned char value) {
+    reload();
+    if (!rule_form) {
+        return;
+    }
+    if (rule_field != RuleField::None) {
+        if (value == '\r' || value == '\n') {
+            if (!text_input.ready() || input_overflow) {
+                message = text_input.error();
+                return;
+            }
+            const auto first = input.find_first_not_of(" \t\r\n");
+            if (first == string::npos) {
+                message = rule_field == RuleField::Identifier ? "Packet ID is missing." : "Timeout is missing.";
+                return;
+            }
+            const auto value = input.substr(first, input.find_last_not_of(" \t\r\n") - first + 1);
+            if (rule_field == RuleField::Identifier) {
+                const auto checked = parse_packet_selector(rule_direction == PacketDirection::ClientToServer ? "c2s" : "s2c", value);
+                if (!checked) {
+                    message = checked.error();
+                    return;
+                }
+                rule_identifier = selector(checked->direction, checked->identifier).substr(4);
+            } else {
+                const auto checked = parse_interception_rule("c2s 0 " + value);
+                if (!checked) {
+                    message = checked.error();
+                    return;
+                }
+                rule_timeout = to_string(checked->timeout_ms);
+            }
+            rule_field = RuleField::None;
+            input.clear();
+            message.clear();
+        } else {
+            if (value == TERMINAL_KEY_CLEAR) {
+                input.clear();
+                input_overflow = false;
+                text_input.reset();
+                message.clear();
+            } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
+                text_input.backspace(input);
+            } else {
+                paste_character(value);
+            }
+        }
+        return;
+    }
+    if (value == '\t') {
+        selected_rule_row = (selected_rule_row + 1) % 3;
+    } else if (value == 'j' || value == 'k') {
+        selected_rule_row = static_cast<size_t>(clamp(static_cast<int>(selected_rule_row) + (value == 'k' ? -1 : 1), 0, 2));
+    } else if (value == 'd' || ((value == '\r' || value == '\n') && selected_rule_row == 0)) {
+        rule_direction = rule_direction == PacketDirection::ClientToServer ? PacketDirection::ServerToClient : PacketDirection::ClientToServer;
+    } else if (value == 'I' || value == 'T' || value == '\r' || value == '\n') {
+        if (value == 'I') {
+            selected_rule_row = 1;
+        } else if (value == 'T') {
+            selected_rule_row = 2;
+        }
+        rule_field = selected_rule_row == 1 ? RuleField::Identifier : RuleField::Timeout;
+        input = rule_field == RuleField::Identifier ? rule_identifier : rule_timeout;
+        input_overflow = false;
+        text_input.reset();
+    } else if (value == 'a') {
+        if (rule_identifier.empty()) {
+            message = "Choose a packet ID before arming.";
+            selected_rule_row = 1;
+            return;
+        }
+        input = configured_rule();
+        apply_edit();
     }
 }
 
 void TuiInterception::key(unsigned char value) {
     if (value == TERMINAL_KEY_ESCAPE) {
+        if (rule_form && rule_field != RuleField::None) {
+            rule_field = RuleField::None;
+            input.clear();
+            input_overflow = false;
+            text_input.reset();
+            message.clear();
+            return;
+        }
         cancel_input();
         message = "Cancelled. Interception unchanged.";
+        return;
+    }
+    if (rule_form) {
+        rule_key(value);
+        return;
+    }
+    if (value == 'R' && !editing && !confirmation) {
+        configure_rule();
         return;
     }
     if (confirmation) {
@@ -300,8 +448,7 @@ void TuiInterception::key(unsigned char value) {
             text_input.reset();
             input = rule;
             editing = InterceptionAction::Arm;
-            message = "Enter direction, packet ID, and optional timeout in milliseconds (" + to_string(MINIMUM_INTERCEPTION_TIMEOUT_MS) + ".." +
-                to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS) + ").";
+            message.clear();
         }
     } else if (value == 'f') {
         confirm(InterceptionAction::Forward);
@@ -344,7 +491,7 @@ string TuiInterception::confirmation_label() const {
         return "DROP";
     }
     if (*confirmation == InterceptionAction::Disable) {
-        return "DISABLE";
+        return workspace.held ? "DISABLE | FORWARD ORIGINAL" : "DISABLE RULE";
     }
     return workspace.edited ? "FORWARD EDITED" : "FORWARD ORIGINAL";
 }
@@ -355,34 +502,38 @@ void TuiInterception::scroll_to(size_t offset) {
 
 TuiPage TuiInterception::render(size_t, size_t columns) const {
     TuiPage page;
+    page.investigation = true;
     page.title = session ? "Intercept | current connection" : "Intercept | waiting for a connection";
     string state = "State: " + state_label();
-    if (workspace.held || workspace.armed) {
+    if (workspace.held) {
+        state += " | " + selector(workspace.held->context.direction, workspace.held->packet.identifier);
+    } else if (workspace.armed) {
         state += " | " + selector(workspace.direction, workspace.identifier);
     }
     page.status.push_back(state);
+    page.status_tones.push_back(workspace.held || workspace.armed ? TuiTone::Modified : workspace.ready ? TuiTone::Value : TuiTone::Muted);
+    const bool held = workspace.ready && workspace.held.has_value();
     if (workspace.held) {
         page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms");
+        page.status_tones.push_back(TuiTone::Modified);
         page.status.push_back("Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) +
             "/" + to_string(workspace.maximum_bytes) + " bytes");
-    }
-    page.primary.title = workspace.edited ? "EDITED locally" : "Outgoing held packet";
-    page.primary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - 2));
-    if (!workspace.held) {
-        page.primary.title = "One-shot interception";
+        page.status_tones.push_back(TuiTone::Muted);
+        page.primary = description;
+        page.primary.title = comparing ? "Original vs edited" : workspace.edited ? "EDITED locally" : "Held original packet";
+    } else {
+        page.primary.title = workspace.armed ? "Waiting for matching traffic" : "One-shot interception";
+        page.primary.compact = true;
         if (!session) {
-            page.primary.lines = {"No active connection selected.", "Join Minecraft through the proxy. Tab chooses when several connections are active."};
+            page.primary.lines = {"No active connection selected."};
         } else if (!workspace.ready) {
-            page.primary.lines = {
-                "Interception is unavailable for this session.", "The session must support inspected Play traffic before a rule can be armed."};
+            page.primary.lines = {"Interception is unavailable for this session.", "Inspected Play traffic is required."};
         } else {
-            page.primary.lines = {workspace.armed ? "Rule armed; no matching packet held yet." : "No packet is held.",
-                "a sets a one-shot rule, for example: c2s 0x34 5000.", "Opening this view does not arm a rule. Esc leaves an armed rule active."};
+            page.primary.lines = {workspace.armed ? "Rule armed; no matching packet held yet." : "No packet is held."};
         }
     }
     if (workspace.last_decision) {
-        page.primary.lines.insert(page.primary.lines.begin(),
-            "Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence));
+        page.primary.lines.push_back("Last decision: " + workspace.last_decision->action + " | sequence " + to_string(workspace.last_decision->held_sequence));
     }
     if (workspace.last_write && workspace.last_write->held_sequence) {
         string result = "Last release of held #" + to_string(*workspace.last_write->held_sequence);
@@ -392,24 +543,51 @@ TuiPage TuiInterception::render(size_t, size_t columns) const {
             result += ": FAILED: " + workspace.last_write->error;
         }
         page.status.push_back(result);
+        page.status_tones.push_back(workspace.last_write->written ? TuiTone::Value : TuiTone::Error);
     }
     page.primary.offset = detail_offset;
+    page.primary.focused = true;
     page.message = message;
-    page.shortcuts = {"Timeout or Disable forwards originals | { } details | Esc leaves rule active"};
-    const bool held = workspace.ready && workspace.held.has_value();
-    page.actions = {{"a Set rule", 'a', session.has_value() && workspace.ready}, {"e Hex", 'e', held}, {"E Field", 'E', held}, {"u Bytes", 'u', held},
-        {comparing ? "c Show edited" : "c Compare", 'c', held}, {"f Forward", 'f', held}, {"d Drop", 'd', held},
-        {"x Disable", 'x', workspace.ready && (workspace.armed || held)}, {"r Reset", 'r', held}};
-    if (editing) {
+    page.message_tone = editing && !message.empty() ? TuiTone::Error : TuiTone::Modified;
+    if (workspace.held || workspace.armed) {
+        page.shortcuts = {"Timeout or Disable forwards originals | { } details | Esc leaves rule active"};
+    }
+    const bool configure = session && workspace.ready && !workspace.held;
+    page.actions = {{"f Forward", 'f', held}, {"d Drop", 'd', held, false, true}, {"E Field", 'E', held}, {"e Hex", 'e', held}, {"u Bytes", 'u', held},
+        {comparing ? "c Show edited" : "c Compare", 'c', held, comparing}, {"r Reset", 'r', held && workspace.edited.has_value()},
+        {"x Disable", 'x', workspace.ready && (workspace.armed || held)}};
+    if (!held) {
+        page.actions = {{"R Configure rule", 'R', configure}, {"a Advanced rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
+    }
+    if (rule_form) {
+        page.primary.title = "Rule settings | local";
+        page.primary.lines = {string("Direction   ") + (rule_direction == PacketDirection::ClientToServer ? "c2s | to server" : "s2c | to client"),
+            "Packet ID   " + (rule_identifier.empty() ? string("not selected") : rule_identifier), "Timeout     " + rule_timeout + " ms"};
+        page.primary.styles = {{{12, page.primary.lines[0].size() - 12, TuiTone::Field}},
+            {{12, page.primary.lines[1].size() - 12, TuiTone::Type}}, {{12, page.primary.lines[2].size() - 12, TuiTone::Modified}}};
+        page.primary.selected = selected_rule_row;
+        page.primary.wrap = false;
+        page.primary.compact = true;
+        page.shortcuts = {"Arrows select | Enter edits | Esc cancels setup"};
+        page.actions = {{"d Direction", 'd'}, {"I Packet ID", 'I'}, {"T Timeout", 'T'}, {"a Arm once", 'a', configure && !rule_identifier.empty(), false, true},
+            {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        if (rule_field != RuleField::None) {
+            const string label = rule_field == RuleField::Identifier ? "Packet ID: " : "Timeout ms: ";
+            const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
+            page.prompt = label + tui_text_tail(input, available) + '_';
+            page.shortcuts = {"Enter saves setting | Ctrl+U clear | Esc back"};
+            page.actions = {{"Enter Save setting", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
+        }
+    } else if (editing) {
         const string label = input_label();
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
         page.prompt = label + tui_text_tail(input, available) + '_';
-        page.shortcuts = {"Enter applies locally | Ctrl+U clear | Esc cancel"};
-        page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {*editing == InterceptionAction::Arm ? "Enter arms once | Ctrl+U clear | Esc cancel" : "Enter saves locally | Ctrl+U clear | Esc cancel"};
+        page.actions = {{*editing == InterceptionAction::Arm ? "Enter Arm once" : "Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (confirmation) {
         page.prompt = "Enter: " + confirmation_label() + " | reviewed packet sequence " + to_string(confirmed_sequence);
         page.shortcuts = {"Enter confirm | Esc cancel | Minecraft acceptance is not confirmed"};
-        page.actions = {{"Enter Confirm", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{"Enter Confirm", '\r', true, false, *confirmation == InterceptionAction::Drop}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     return page;
 }

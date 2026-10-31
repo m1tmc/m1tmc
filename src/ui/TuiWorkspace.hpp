@@ -74,6 +74,7 @@ private:
     void create_draft();
     void create_catalog_draft(bool from_template);
     void open_inspector();
+    void close_inspector();
     void begin_filter(unsigned char kind);
     void edit_filter(unsigned char value);
     void edit_active_input(unsigned char value);
