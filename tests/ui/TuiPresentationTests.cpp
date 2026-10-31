@@ -242,6 +242,15 @@ void test_packet_change_summary() {
     require(std::any_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line == "slotId: 7 -> 5"; }) &&
             std::any_of(panel.lines.begin(), panel.lines.end(), [](const string& line) { return line == "offset 1: 07 -> 05"; }),
         "Comparison must pair reliable semantic changes with the actual changed byte positions.");
+    require(panel.field_paths.size() > 2 && panel.field_paths[2] == "slotId", "Changed fields must retain their reliable mapping for direct byte navigation.");
+    m1tmc::TuiPage page;
+    page.title = "Wrapped comparison";
+    page.primary = panel;
+    page.primary.lines[2] = string(180, 'x');
+    m1tmc::TuiPageAreas areas;
+    m1tmc::render_tui_page(page, 79, 24, &areas);
+    require(areas.primary.source_rows.size() >= 5 && areas.primary.source_rows[2] == 2 && areas.primary.source_rows[3] == 2 && areas.primary.source_rows[4] == 2,
+        "Every wrapped continuation must retain the original field row for accurate mouse targeting.");
     const auto unchanged = m1tmc::tui_packet_comparison(original, original, context);
     require(unchanged.lines.size() == 1 && unchanged.lines.front().contains("Unchanged payload"), "Unchanged drafts must not repeat two full descriptions.");
     const m1tmc::MinecraftPacket opaque{32767, {std::byte{0}, std::byte{7}}};

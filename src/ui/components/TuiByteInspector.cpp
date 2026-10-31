@@ -124,6 +124,21 @@ bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& sourc
     return true;
 }
 
+bool TuiByteInspector::focus_field(std::string_view path) {
+    if (!visible || fields.status != StructuredDecodeStatus::Complete) {
+        return false;
+    }
+    for (size_t index = 0; index < fields.fields.size(); ++index) {
+        if (fields.fields[index].path == path) {
+            select_field(index);
+            field_mode = true;
+            detail_offset = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 void TuiByteInspector::close() {
     detail_offset = 0;
     visible = false;

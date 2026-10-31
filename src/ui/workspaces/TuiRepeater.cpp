@@ -118,6 +118,13 @@ bool TuiRepeater::select_field_row(size_t row) {
     return true;
 }
 
+optional<string> TuiRepeater::inspection_field() const {
+    if (input_mode == InputMode::FieldSelection && selected_field < fields.fields.size()) {
+        return fields.fields[selected_field].path;
+    }
+    return {};
+}
+
 bool TuiRepeater::comparison_visible() const {
     return comparing;
 }
@@ -247,7 +254,7 @@ void TuiRepeater::send_selected() {
     if (!sent) {
         message = sent.error();
     } else {
-        message = "Send " + to_string(*sent) + " queued. Minecraft acceptance is not confirmed.";
+        message.clear();
     }
     reload();
 }
@@ -537,7 +544,9 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.status.push_back(source.str());
         const auto send = describe_send(draft->id);
         if (!send.empty()) {
+            page.status_tones.resize(page.status.size(), TuiTone::Muted);
             page.status.push_back(send);
+            page.status_tones.push_back(send.find(": failed:") != string::npos ? TuiTone::Error : TuiTone::Value);
         }
     } else {
         page.primary.title = "Create a local draft";
@@ -584,7 +593,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
             }
         }
         const bool writable = field.encoding && !packet_field_value_type(*field.encoding).empty();
-        page.actions = {{"Enter Edit value", '\r', writable}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{"Enter Edit value", '\r', writable}, {"u Bytes", 'u'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
         page.shortcuts = {"Arrows select a field | Enter edits its value | Strings do not require quotes"};
     }
     if (input_mode == InputMode::HexEdit || input_mode == InputMode::FieldEdit) {

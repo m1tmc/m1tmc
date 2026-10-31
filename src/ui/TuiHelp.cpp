@@ -63,6 +63,10 @@ vector<string> TuiWorkspace::help_lines() const {
                         "e/E: hex/field edit. c: compare. r: reset. u: inspect bytes.", "Saving an edit stays local; f then Enter forwards edited bytes.",
                         "x then Enter disables and releases original buffered traffic.", "A hold blocks its direction, including later nonmatching packets.",
                         "Timeout/overflow/disable forwards originals and discards edits.", "Esc changes the UI only; an armed rule or hold remains active."});
+                if (!intercept.message.empty()) {
+                    lines.push_back("");
+                    lines.push_back(intercept.message);
+                }
                 break;
             case Page::Scripts:
                 lines.insert(lines.end(),

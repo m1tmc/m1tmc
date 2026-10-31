@@ -687,6 +687,44 @@ void test_repeater() {
     require(!statuses.back().written.has_value(), "An evicted completion must not update another send.");
 }
 
+void test_repeater_send_feedback() {
+    DraftFixture fixture;
+    auto access = fixture.access();
+    const auto send = access.send;
+    access.send = [&](uint64_t session, uint64_t id) {
+        const auto result = send(session, id);
+        fixture.sends.back().written.reset();
+        return result;
+    };
+    m1tmc::TuiRepeater repeater(access);
+    repeater.refresh(1);
+    repeater.create({7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false});
+    repeater.key('s');
+    require(fixture.sent == 0, "Requesting a send must still require confirmation.");
+    repeater.key('\r');
+    auto page = repeater.render(24, 120);
+    require(page.message.empty() && contains_line(page.status, "Last send #101: queued | acceptance unknown"),
+        "A queued send must have one authoritative progress display.");
+    PlayPacketEvent delivered;
+    delivered.delivery = m1tmc::PlayPacketDelivery{101, true, {}};
+    m1tmc::track_draft_send(fixture.sends, delivered);
+    repeater.refresh(1);
+    page = repeater.render(24, 120);
+    require(page.message.empty() && contains_line(page.status, "written to socket | acceptance unknown") && !contains_line(page.status, "queued"),
+        "Socket completion must replace queued feedback without implying Minecraft acceptance.");
+    repeater.key('s');
+    repeater.key('\r');
+    page = repeater.render(24, 120);
+    require(contains_line(page.status, "Last send #102: queued") && !contains_line(page.status, "written to socket"),
+        "The newest send must supersede a prior socket write.");
+    delivered.delivery = m1tmc::PlayPacketDelivery{102, false, "Operation cancelled"};
+    m1tmc::track_draft_send(fixture.sends, delivered);
+    repeater.refresh(1);
+    page = repeater.render(24, 120);
+    require(page.message.empty() && contains_line(page.status, "failed: Operation cancelled") && page.status_tones.back() == m1tmc::TuiTone::Error,
+        "A failed or cancelled write must replace queued feedback and remain visibly unsuccessful.");
+}
+
 void test_repeater_reviewed_payload_guards() {
     DraftFixture fixture;
     m1tmc::TuiRepeater repeater(fixture.access());
@@ -1942,6 +1980,7 @@ int main(int count, char** arguments) {
         test_script_page_navigation();
         test_model();
         test_repeater();
+    test_repeater_send_feedback();
     test_repeater_reviewed_payload_guards();
         test_analysis_filters_and_bookmarks();
         test_packet_status_and_pane_layout();

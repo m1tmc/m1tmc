@@ -1610,7 +1610,12 @@ void test_repeater_and_intercept_direct_controls() {
     click(ui, frame, "Enter Apply");
     require(fixture.drafts.find(1)->packet.payload[1] == byte{5} && fixture.sends == 0, "Mouse field selection must use the existing local editor and send nothing.");
     ui.key('c');
-    ui.key('u');
+    frame = ui.render(120, 40);
+    click(ui, frame, "slotId: 0 -> 5");
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Field: slotId") && contains(screen_lines(frame), "Payload offset 0"),
+        "A changed field must open its mapped bytes in the existing inspector.");
+    ui.key('f');
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "Original and edited bytes"), "Entering Bytes from comparison must preserve the original/edited representation.");
     ui.key('e');
@@ -1622,6 +1627,15 @@ void test_repeater_and_intercept_direct_controls() {
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "[F2 Repeater]") && contains(screen_lines(frame), "slotId: 0 -> 6"),
         "Esc from draft Bytes must restore the selected draft and its refreshed comparison without waiting for a timer tick.");
+    ui.key('E');
+    ui.key('u');
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Field: slotId"), "Keyboard field selection must open the same mapped bytes.");
+    ui.key(27);
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Packet fields") && contains(screen_lines(frame), "Enter Edit value"),
+        "Leaving mapped Bytes must restore the field-selection context.");
+    ui.key(27);
     ui.escape(keys[2]);
     frame = ui.render(80, 24);
     click(ui, frame, "R Configure rule");
@@ -1643,6 +1657,49 @@ void test_repeater_and_intercept_direct_controls() {
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "[F3 Intercept]") && contains(screen_lines(frame), "Held sequence 42") && fixture.interception_commands == 0,
         "Esc from held Bytes must preserve the interception decision without resolving or leaving it.");
+}
+
+void test_held_packet_action_strip() {
+    for (const size_t width : {80, 120, 160}) {
+        Fixture fixture;
+        fixture.intercept.held = PacketHistoryEntry{42, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+        auto ui = fixture.workspace();
+        ui.refresh();
+        ui.escape(keys[2]);
+        auto frame = ui.render(width, 24);
+        require(frame.find("auto-forward in") < frame.find("f Forward") && frame.find("d Drop") < frame.find("Held original packet"),
+            "Held decisions must appear beside the deadline, above packet details.");
+        click(ui, frame, "f Forward");
+        frame = ui.render(width, 24);
+        require(contains(screen_lines(frame), "Enter: FORWARD ORIGINAL") && fixture.interception_commands == 0,
+            "Mouse Forward must open the existing explicit confirmation and send nothing.");
+        click(ui, frame, "d Drop");
+        frame = ui.render(width, 24);
+        require(contains(screen_lines(frame), "Enter: FORWARD ORIGINAL") && fixture.interception_commands == 0,
+            "Decision controls must be disabled while another decision is being confirmed.");
+        ui.key(27);
+        frame = ui.render(width, 24);
+        click(ui, frame, "e Edit hex");
+        frame = ui.render(width, 24);
+        require(contains(screen_lines(frame), "Hex: 0007") && fixture.interception_commands == 0,
+            "Mouse Edit must open the existing local editor without sending.");
+        ui.key(27);
+        frame = ui.render(width, 24);
+        click(ui, frame, "d Drop");
+        fixture.intercept.held.reset();
+        ui.refresh();
+        ui.key('\r');
+        frame = ui.render(width, 24);
+        require(fixture.interception_commands == 0 && !contains(screen_lines(frame), "f Forward"),
+            "Expiry must remove held decisions and invalidate their pending confirmation.");
+        fixture.intercept.held = PacketHistoryEntry{43, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+        ui.refresh();
+        frame = ui.render(width, 24);
+        click(ui, frame, "d Drop");
+        frame = ui.render(width, 24);
+        click(ui, frame, "Enter Confirm");
+        require(fixture.interception_commands == 1 && !fixture.intercept.held, "Only explicit confirmation may dispatch the held decision.");
+    }
 }
 
 void test_packet_byte_mouse_navigation() {
@@ -1760,6 +1817,7 @@ int main() {
     test_pane_scrolling_and_boundaries();
     test_packet_byte_mouse_navigation();
     test_repeater_and_intercept_direct_controls();
+    test_held_packet_action_strip();
     test_document_mouse_caret();
     test_script_mouse_caret();
     test_filter_cancellation();

@@ -28,6 +28,7 @@ public:
     void escape(std::string_view sequence);
     bool select_field_row(std::size_t row);
     bool comparison_visible() const;
+    std::optional<std::string> inspection_field() const;
     bool place_document_cursor(std::size_t line, std::size_t column);
     void close();
 

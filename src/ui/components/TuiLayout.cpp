@@ -155,6 +155,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     const bool text_area = panel.text_area || panel.caret.has_value();
     const size_t width = text_area ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
+    vector<size_t> source_rows;
     vector<vector<TuiTextRange>> wrapped_highlights;
     vector<vector<TuiStyledRange>> wrapped_styles;
     if (panel.wrap) {
@@ -162,6 +163,9 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
             const auto& line = panel.lines[row];
             const auto safe = terminal_text(line, MAXIMUM_PANEL_LINE_CHARACTERS);
             if (safe.empty()) {
+                if (!panel.field_paths.empty()) {
+                    source_rows.push_back(row);
+                }
                 wrapped.emplace_back();
                 wrapped_highlights.emplace_back();
                 wrapped_styles.emplace_back();
@@ -169,6 +173,9 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
                 const auto parts = wrap_terminal_lines(safe, width);
                 size_t first = 0;
                 for (const auto& part : parts) {
+                    if (!panel.field_paths.empty()) {
+                        source_rows.push_back(row);
+                    }
                     wrapped.push_back(part);
                     auto& highlights = wrapped_highlights.emplace_back();
                     if (row < panel.highlights.size()) {
@@ -237,6 +244,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     content.push_back(filler());
     auto body = vbox(content);
     if (area) {
+        area->source_rows = move(source_rows);
         area->first_row = first;
         area->visible_rows = min(visible, lines.size() > first ? lines.size() - first : 0);
         area->maximum_offset = lines.size() > visible ? lines.size() - visible : 0;
@@ -421,7 +429,7 @@ Element tui_shell(Element contents) {
     return contents | color(tui_colors().foreground) | bgcolor(tui_colors().background);
 }
 
-Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageAreas* areas) {
+Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageAreas* areas, Element context_actions) {
     TuiPanelArea* primary_area = nullptr;
     TuiPanelArea* secondary_area = nullptr;
     if (areas) {
@@ -437,6 +445,9 @@ Element tui_page_body(const TuiPage& page, size_t columns, size_t rows, TuiPageA
             line = line | bold;
         }
         content.push_back(line);
+    }
+    if (context_actions) {
+        content.push_back(context_actions);
     }
     const size_t panel_rows = tui_panel_rows(page, rows);
     const bool split = !page.secondary.title.empty() || !page.secondary.lines.empty();
@@ -513,7 +524,12 @@ string render_tui_page(const TuiPage& page, size_t columns, size_t rows, TuiPage
         return {};
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
-    Render(screen, tui_page_body(page, columns, rows, areas));
+    TuiActionBar context_actions([](unsigned char) {});
+    if (page.sections_after_status) {
+        context_actions.set(page.sections);
+    }
+    const auto action_rows = context_actions.rows(columns);
+    Render(screen, tui_page_body(page, columns, rows > action_rows ? rows - action_rows : 1, areas, context_actions.render(columns)));
     return screen.ToString();
 }
 

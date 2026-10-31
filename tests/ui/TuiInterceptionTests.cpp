@@ -96,7 +96,7 @@ struct Fixture {
         }
         if (command.action == InterceptionAction::Arm) {
             const auto result = queue.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
-            return result ? "Armed" : result.error();
+            return result ? "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms." : result.error();
         }
         if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
             std::expected<void, string> result;
@@ -155,9 +155,13 @@ void test_arm_and_inspect() {
     view.key('\n');
 
     require(fixture.commands.size() == 1 && fixture.queue.armed(), "Enter should arm exactly once.");
+    require(view.render(24, 120).message.empty(), "An armed snapshot must replace the earlier arming notice.");
     require(fixture.commands.back().identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction,
         "Rule must preserve selector and timeout.");
 
+    view.key('a');
+    view.key('\n');
+    require(view.render(24, 120).message == "One-shot interception armed.", "Repeated rule feedback must stay operational and concise.");
     fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}, byte{2}}, fixture.now);
     view.refresh(2);
     const auto screen = render_test_page(view.render(24, 120), 120, 24);
@@ -166,6 +170,10 @@ void test_arm_and_inspect() {
         "Panel must show the held outgoing packet and decoded fields.");
     require(contains(screen, "1/4096 frames") && contains(screen, "30000 ms"), "Panel must expose real limits and deadline.");
 
+    auto page = view.render(24, 120);
+    require(page.sections_after_status && page.sections.size() == 3 && page.sections[0].enabled && page.sections[2].dangerous,
+        "Held actions must reuse the focusable strip with an explicit destructive Drop control.");
+    require(page.message.empty(), "A held snapshot must not retain an obsolete arming instruction.");
     auto inspected = view.inspection_packet();
 
     require(inspected && inspected->sequence == 42, "Byte inspection must use the held packet, not the live list selection.");

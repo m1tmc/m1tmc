@@ -58,6 +58,9 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
 void TuiInterception::reload() {
     workspace = session && access.snapshot ? access.snapshot(*session) : InterceptionSnapshot{};
     const auto sequence = workspace.held ? workspace.held->sequence : 0;
+    if (sequence != 0 && sequence != described_sequence && !input_active()) {
+        message.clear();
+    }
     if (confirmation &&
         (!workspace.ready || confirmed_sequence != sequence || confirmed_revision != workspace.edit_revision || (sequence == 0 && !workspace.armed))) {
         confirmation.reset();
@@ -184,8 +187,19 @@ void TuiInterception::apply_confirmation() {
         command.expected_revision = confirmed_revision;
     }
     confirmation.reset();
-    message = access.command(*session, command);
+    const auto result = access.command(*session, command);
     reload();
+    message = result;
+    if (workspace.last_decision && workspace.last_decision->held_sequence == command.sequence) {
+        const auto& action = workspace.last_decision->action;
+        if ((command.action == InterceptionAction::Forward && (action == "forward" || action == "forward_edited")) ||
+            (command.action == InterceptionAction::Drop && action == "drop") ||
+            (command.action == InterceptionAction::Disable && action == "disabled_forward")) {
+            message.clear();
+        }
+    } else if (command.action == InterceptionAction::Disable && command.sequence == 0 && workspace.ready && !workspace.armed && !workspace.held) {
+        message.clear();
+    }
 }
 
 void TuiInterception::apply_edit() {
@@ -220,14 +234,21 @@ void TuiInterception::apply_edit() {
     } else {
         command.expression = input;
     }
+    const bool was_armed = workspace.armed;
     editing.reset();
     rule_form = false;
     rule_field = RuleField::None;
-    message = access.command(*session, command);
+    const auto result = access.command(*session, command);
     reload();
+    message = result;
     const bool unchanged = workspace.held && workspace.held->sequence == input_sequence && workspace.edit_revision == input_revision;
     if (command.action != InterceptionAction::Arm && unchanged) {
         editing = command.action;
+    } else if (command.action != InterceptionAction::Arm && workspace.held && workspace.held->sequence == input_sequence) {
+        message.clear();
+    } else if (command.action == InterceptionAction::Arm && !was_armed && workspace.armed &&
+        workspace.direction == command.direction && workspace.identifier == command.identifier) {
+        message.clear();
     }
 }
 
@@ -261,8 +282,9 @@ void TuiInterception::held_packet_key(unsigned char value) {
         InterceptionCommand command{InterceptionAction::Reset};
         command.sequence = workspace.held->sequence;
         command.expected_revision = workspace.edit_revision;
-        message = access.command(*session, command);
+        const auto result = access.command(*session, command);
         reload();
+        message = result;
         return;
     }
     input_overflow = false;
@@ -506,13 +528,14 @@ TuiPage TuiInterception::render(size_t, size_t columns) const {
     page.title = session ? "Intercept | current connection" : "Intercept | waiting for a connection";
     string state = "State: " + state_label();
     if (workspace.held) {
-        state += " | " + selector(workspace.held->context.direction, workspace.held->packet.identifier);
+        state += " | " + selector(workspace.held->context.direction, workspace.held->packet.identifier) + " | " +
+            packet_name(workspace.held->packet, workspace.held->context);
     } else if (workspace.armed) {
         state += " | " + selector(workspace.direction, workspace.identifier);
     }
     page.status.push_back(state);
     page.status_tones.push_back(workspace.held || workspace.armed ? TuiTone::Modified : workspace.ready ? TuiTone::Value : TuiTone::Muted);
-    const bool held = workspace.ready && workspace.held.has_value();
+    const bool held = workspace.ready && workspace.held.has_value() && workspace.remaining_ms > 0;
     if (workspace.held) {
         page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms");
         page.status_tones.push_back(TuiTone::Modified);
@@ -548,15 +571,26 @@ TuiPage TuiInterception::render(size_t, size_t columns) const {
     page.primary.offset = detail_offset;
     page.primary.focused = true;
     page.message = message;
+    if (!input_active()) {
+        const auto sentence = page.message.find(". ");
+        if (sentence != string::npos) {
+            page.message.resize(sentence + 1);
+        }
+    }
     page.message_tone = editing && !message.empty() ? TuiTone::Error : TuiTone::Modified;
     if (workspace.held || workspace.armed) {
         page.shortcuts = {"Timeout or Disable forwards originals | { } details | Esc leaves rule active"};
     }
     const bool configure = session && workspace.ready && !workspace.held;
-    page.actions = {{"f Forward", 'f', held}, {"d Drop", 'd', held, false, true}, {"E Field", 'E', held}, {"e Hex", 'e', held}, {"u Bytes", 'u', held},
+    if (workspace.held) {
+        const bool available = held && !input_active();
+        page.sections = {{"f Forward", 'f', available}, {"e Edit hex", 'e', available}, {"d Drop", 'd', available, false, true}};
+        page.sections_after_status = true;
+    }
+    page.actions = {{"E Field", 'E', held}, {"u Bytes", 'u', held},
         {comparing ? "c Show edited" : "c Compare", 'c', held, comparing}, {"r Reset", 'r', held && workspace.edited.has_value()},
         {"x Disable", 'x', workspace.ready && (workspace.armed || held)}};
-    if (!held) {
+    if (!workspace.held) {
         page.actions = {{"R Configure rule", 'R', configure}, {"a Advanced rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
     }
     if (rule_form) {

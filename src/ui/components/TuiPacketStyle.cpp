@@ -120,6 +120,8 @@ TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftP
                 const auto original_value = comparison_text(before.fields[index].value);
                 const auto edited_value = comparison_text(after.fields[index].value);
                 panel.lines.push_back(path + ": " + original_value + " -> " + edited_value);
+                panel.field_paths.resize(panel.lines.size());
+                panel.field_paths.back() = after.fields[index].path;
                 panel.styles.resize(panel.lines.size());
                 panel.styles.back() = {{0, path.size(), TuiTone::Field}, {path.size() + 2, original_value.size(), TuiTone::Overlap},
                     {path.size() + 2 + original_value.size() + 4, edited_value.size(), TuiTone::Value}};

@@ -93,6 +93,7 @@ struct TuiPanel {
     std::vector<std::optional<TuiPacketLabel>> packet_labels;
     std::vector<std::vector<TuiTextRange>> highlights;
     std::vector<std::vector<TuiStyledRange>> styles;
+    std::vector<std::string> field_paths;
     bool highlight_selected_row = true;
     bool focused = false;
     bool compact = false;
@@ -103,6 +104,7 @@ struct TuiPanelArea {
     std::size_t first_row = 0;
     std::size_t visible_rows = 0;
     std::size_t maximum_offset = 0;
+    std::vector<std::size_t> source_rows;
     std::optional<std::size_t> row_at(int x, int y) const;
     std::size_t scroll_offset(int amount) const;
 };
@@ -134,6 +136,7 @@ struct TuiPage {
     std::vector<std::string> shortcuts;
     std::vector<TuiAction> actions;
     std::vector<TuiAction> sections;
+    bool sections_after_status = false;
 };
 
 class TuiActionBar {
@@ -167,7 +170,7 @@ TuiTextCursor tui_editor_panel(TuiPanel& panel, std::string_view text, std::size
 
 std::size_t tui_panel_rows(const TuiPage& page, std::size_t rows);
 ftxui::Element tui_shell(ftxui::Element contents);
-ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
+ftxui::Element tui_page_body(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr, ftxui::Element context_actions = nullptr);
 std::string render_tui_page(const TuiPage& page, std::size_t columns, std::size_t rows, TuiPageAreas* areas = nullptr);
 std::size_t tui_button_row_count(const std::vector<std::string>& labels, std::size_t columns);
 ftxui::Element tui_button_rows(const std::vector<ftxui::Component>& buttons, const std::vector<std::string>& labels, std::size_t columns);

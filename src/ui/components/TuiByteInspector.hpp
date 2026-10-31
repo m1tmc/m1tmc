@@ -17,6 +17,7 @@ class TuiByteInspector {
 public:
     bool open(std::uint64_t session, const PacketHistoryEntry& packet, std::string label);
     bool open_draft(std::uint64_t session, const PacketDraft& draft, DraftWorkspaceAccess access);
+    bool focus_field(std::string_view path);
     void close();
     bool input_active() const;
     void cancel_input();

@@ -215,6 +215,9 @@ void TuiWorkspace::refresh() {
 }
 
 bool TuiWorkspace::input_active() const {
+    if (inspector.visible) {
+        return inspector.input_active();
+    }
     if (filter_kind || inspector.input_active() || mutations.input_active()) {
         return true;
     }
@@ -334,7 +337,7 @@ void TuiWorkspace::back() {
         mutations.key(TERMINAL_KEY_ESCAPE);
         return;
     }
-    if (page == Page::Repeater && repeater.input_active()) {
+    if (page == Page::Repeater && !inspector.visible && repeater.input_active()) {
         repeater.cancel_input();
         repeater.message = "Cancelled. Draft unchanged; nothing sent.";
         return;
@@ -677,6 +680,9 @@ void TuiWorkspace::open_inspector() {
             if (repeater.comparison_visible()) {
                 inspector.key('c');
             }
+            if (const auto field = repeater.inspection_field()) {
+                inspector.focus_field(*field);
+            }
         }
     } else if (page == Page::Intercept) {
         const auto packet = intercept.inspection_packet();
@@ -938,6 +944,10 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
     notice.clear();
+    if (value == 'u' && page == Page::Repeater && !inspector.visible && repeater.inspection_field()) {
+        open_inspector();
+        return false;
+    }
     if (input_active()) {
         edit_active_input(value);
         return false;
@@ -1234,8 +1244,11 @@ Element TuiWorkspace::screen_view() {
     const size_t action_rows = action_bar.rows(render_columns) + 1;
     const size_t reserved = navigation_rows + action_rows;
     const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
-    return tui_shell(vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator() | dim, section_bar.render(render_columns),
-        tui_page_body(displayed, render_columns, content_rows, &areas) | flex, separator() | dim, action_bar.render(render_columns)}));
+    auto sections = section_bar.render(render_columns);
+    auto context_actions = displayed.sections_after_status ? sections : nullptr;
+    return tui_shell(vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator() | dim,
+        displayed.sections_after_status ? ftxui::emptyElement() : sections,
+        tui_page_body(displayed, render_columns, content_rows, &areas, context_actions) | flex, separator() | dim, action_bar.render(render_columns)}));
 }
 
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
@@ -1396,6 +1409,17 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) {
         view_dirty = true;
         return;
+    }
+    if (plain_click && !view_dirty && !input_active() && !help && page == Page::Repeater && !inspector.visible) {
+        const auto row = areas.secondary.row_at(mouse->x, mouse->y);
+        const auto source = row && *row < areas.secondary.source_rows.size() ? areas.secondary.source_rows[*row] : row.value_or(0);
+        if (row && source < displayed.secondary.field_paths.size() && !displayed.secondary.field_paths[source].empty()) {
+            const auto path = displayed.secondary.field_paths[source];
+            open_inspector();
+            inspector.focus_field(path);
+            view_dirty = true;
+            return;
+        }
     }
     if (plain_click && !view_dirty && !inspector.visible && !help) {
         const auto row = areas.primary.row_at(mouse->x, mouse->y);
