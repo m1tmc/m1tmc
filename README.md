@@ -10,13 +10,6 @@ No Minecraft server plugin or game mod is required.
 
 ![m1tmc community screenshot](./docs/m1tmc-community.png)
 
-## License
-
-m1tmc Community is licensed under the Mozilla Public License 2.0 (MPL-2.0).
-The root [LICENSE](LICENSE) contains the complete terms. Third-party material
-retains its own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-m1tmc Pro is a separate proprietary application.
-
 ## Features
 
 ### Live packet inspection
