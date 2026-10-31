@@ -18,15 +18,16 @@
 namespace m1tmc {
 
 using ftxui::bold;
-using ftxui::borderRounded;
+using ftxui::underlined;
 using ftxui::Button;
 using ftxui::CatchEvent;
 using ftxui::Checkbox;
-using ftxui::Color;
 using ftxui::color;
 using ftxui::Component;
 using ftxui::dim;
 using ftxui::Dropdown;
+using ftxui::Radiobox;
+using ftxui::RadioboxOption;
 using ftxui::Element;
 using ftxui::Elements;
 using ftxui::EntryState;
@@ -67,24 +68,50 @@ constexpr size_t MINIMUM_CONNECTION_ROWS = 18;
 constexpr size_t MAXIMUM_INPUT_CHARACTERS = 4096;
 
 Element field(string label, const Component& component) {
-    auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | dim;
-    return hbox({name, component->Render() | flex});
+    auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) |
+        color(tui_tone_color(component->Focused() ? TuiTone::Accent : TuiTone::Muted));
+    auto contents = component->Render() | color(tui_tone_color(TuiTone::Data)) | flex;
+    if (component->Focused()) {
+        name = name | bold;
+        contents = contents | underlined;
+    }
+    return hbox({name, contents});
 }
 
-Element value(string label, string contents) {
-    auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | dim;
-    auto contents_view = paragraph(terminal_text(contents, MAXIMUM_INPUT_CHARACTERS)) | flex;
+Element value(string label, string contents, TuiTone tone = TuiTone::Data) {
+    auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted));
+    auto contents_view = paragraph(terminal_text(contents, MAXIMUM_INPUT_CHARACTERS)) | color(tui_tone_color(tone)) | flex;
     return hbox({name, contents_view});
+}
+
+Element group(string label) {
+    return text(move(label)) | bold | color(tui_tone_color(TuiTone::Type));
+}
+
+Component unavailable(string label) {
+    return Renderer([label = move(label)] { return text(" " + label + " ") | color(tui_tone_color(TuiTone::Muted)) | dim; });
+}
+
+bool same_settings(const ProxySettings& left, const ProxySettings& right) {
+    return left.server_address == right.server_address && left.server_port == right.server_port && left.listen_address == right.listen_address &&
+        left.listen_port == right.listen_port && left.mode == right.mode && left.agent_socket == right.agent_socket &&
+        left.capture_enabled == right.capture_enabled && left.capture_path == right.capture_path && left.capture_payload == right.capture_payload &&
+        left.capture_direction == right.capture_direction && left.capture_packets == right.capture_packets &&
+        left.capture_maximum_bytes == right.capture_maximum_bytes;
+}
+
+string endpoint(const string& host, const string& port) {
+    return (host.find(':') == string::npos ? host : '[' + host + ']') + ':' + port;
 }
 
 string mode_label(string_view mode) {
     if (mode == "relay") {
-        return "Relay";
+        return "Relay | encrypted Play stays opaque";
     }
     if (mode == "offline-intercept") {
-        return "Offline intercept";
+        return "Inspection | offline servers only";
     }
-    return "Agent intercept";
+    return "Inspection | Java agent for encrypted Play";
 }
 
 }
@@ -92,6 +119,10 @@ string mode_label(string_view mode) {
 TuiConnection::TuiConnection(ProxyConnectionAccess access) : access(move(access)), settings(this->access.settings), notice(this->access.message) {
     captures = std::make_unique<TuiCaptureFiles>(CaptureInspectionOptions{}, true);
     notice_error = !notice.empty();
+    if (this->access.settings_saved) {
+        saved_settings = settings;
+        checked_settings = settings;
+    }
     if (settings.mode == "relay") {
         mode = Relay;
     } else if (settings.mode == "offline-intercept") {
@@ -184,8 +215,10 @@ void TuiConnection::build_navigation() {
 }
 
 void TuiConnection::build_home() {
-    start_button = Button("Start proxy", [this] { start(); }, tui_button_style());
-    stop_button = Button("Stop proxy", [this] { stop(); }, tui_button_style());
+    auto action_style = tui_button_style();
+    action_style.transform = [](const EntryState& state) { return tui_button_label(state, true); };
+    start_button = Button("Start proxy", [this] { start(); }, action_style);
+    stop_button = Button("Stop proxy", [this] { stop(); }, action_style);
     settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
     help_button = Button("Setup help", [this] { select_page(Page::Help); }, tui_button_style());
     capture_button = Button(
@@ -196,9 +229,17 @@ void TuiConnection::build_home() {
         },
         tui_button_style());
     quit_button = Button("Quit", [this] { quit = true; }, tui_button_style());
-    auto start_control = Maybe(start_button, [this] { return current.state == ProxyConnectionState::Stopped; });
-    auto stop_control = Maybe(stop_button, [this] { return current.state != ProxyConnectionState::Stopped; });
-    home_controls = Horizontal({start_control, stop_control, settings_button, capture_button, help_button, quit_button});
+    home_workbench_button = Button("Open Workbench", [this] { select_page(Page::Workbench); }, tui_button_style());
+    const auto can_start = [this] { return current.state == ProxyConnectionState::Stopped && !settings.server_address.empty(); };
+    const auto can_stop = [this] { return current.state != ProxyConnectionState::Stopped; };
+    auto start_control = Maybe(start_button, can_start);
+    auto stop_control = Maybe(stop_button, can_stop);
+    auto disabled_start = Maybe(unavailable("Start disabled"), [can_start] { return !can_start(); });
+    auto disabled_stop = Maybe(unavailable("Stop disabled"), [can_stop] { return !can_stop(); });
+    auto workbench = Maybe(home_workbench_button, [this] { return workbench_available(); });
+    auto disabled_workbench = Maybe(unavailable("Open Workbench"), [this] { return !workbench_available(); });
+    auto primary = Horizontal({start_control, disabled_start, stop_control, disabled_stop, workbench, disabled_workbench, settings_button});
+    home_controls = Vertical({primary, Horizontal({capture_button, help_button, quit_button})});
 }
 
 void TuiConnection::build_settings() {
@@ -210,12 +251,25 @@ void TuiConnection::build_settings() {
     capture_path_input = input(settings.capture_path, "New .jsonl file path");
     packets_input = input(settings.capture_packets, "all or comma-separated packet IDs");
     limit_input = input(settings.capture_maximum_bytes, "Maximum bytes; 0 is unlimited");
-    mode_input = Dropdown(&modes, &mode);
+    auto mode_style = RadioboxOption::Simple();
+    mode_style.transform = [](const EntryState& state) {
+        auto label = text(string(state.state ? "(*) " : "( ) ") + state.label) |
+            color(tui_tone_color(state.state ? TuiTone::Value : TuiTone::Muted));
+        if (state.focused) {
+            label = label | bold | underlined | color(tui_tone_color(TuiTone::Accent));
+        }
+        return label;
+    };
+    mode_input = Radiobox(&modes, &mode, mode_style);
     payload_input = Dropdown(&payloads, &payload);
     direction_input = Dropdown(&directions, &direction);
-    capture_input = Checkbox("Record Play packets to a file", &settings.capture_enabled);
+    capture_input = Checkbox("Record Play packets", &settings.capture_enabled);
     advanced_input = Checkbox("Show advanced settings", &advanced);
+    validate_button = Button("Check settings", [this] { validate_settings(); }, tui_button_style());
     save_button = Button("Save settings", [this] { save(); }, tui_button_style());
+    auto action_style = tui_button_style();
+    action_style.transform = [](const EntryState& state) { return tui_button_label(state, true); };
+    apply_button = Button("Start proxy", [this] { start(); }, action_style);
     back_button = Button("Home", [this] { home(); }, tui_button_style());
 
     auto capture_fields = Vertical({capture_path_input, payload_input, direction_input});
@@ -223,9 +277,13 @@ void TuiConnection::build_settings() {
     auto packet_field = Maybe(packets_input, &settings.capture_enabled);
     auto limit_field = Maybe(limit_input, &settings.capture_enabled);
     auto advanced_fields = Vertical({listen_input, agent_field, packet_field, limit_field});
-    auto buttons = Horizontal({save_button, back_button});
+    auto check = Maybe(validate_button, [this] { return static_cast<bool>(access.validate); });
+    auto disabled_check = Maybe(unavailable("Check settings"), [this] { return !access.validate; });
+    auto apply = Maybe(apply_button, [this] { return current.state == ProxyConnectionState::Stopped; });
+    auto disabled_apply = Maybe(unavailable("Start disabled"), [this] { return current.state != ProxyConnectionState::Stopped; });
+    settings_actions = Horizontal({check, disabled_check, save_button, apply, disabled_apply, back_button});
     settings_controls = Vertical({server_input, server_port_input, listen_port_input, mode_input, capture_input,
-        Maybe(capture_fields, &settings.capture_enabled), advanced_input, Maybe(advanced_fields, &advanced), buttons});
+        Maybe(capture_fields, &settings.capture_enabled), advanced_input, Maybe(advanced_fields, &advanced), settings_actions});
 }
 
 void TuiConnection::build_components() {
@@ -266,69 +324,83 @@ Element TuiConnection::screen_view() {
     } else {
         body = home_view();
     }
-    string message = notice;
-    if (message.empty() && !workbench_available()) {
-        message = "Start the proxy, then join Minecraft through it to inspect traffic.";
+    Elements contents{navigation_view(), body | flex};
+    if (page == Page::Settings) {
+        contents.push_back(separator() | dim);
+        contents.push_back(settings_actions->Render());
     }
-    auto message_color = tui_tone_color(TuiTone::Data);
-    if (notice_error) {
-        message_color = tui_tone_color(TuiTone::Error);
-    }
-    auto message_view = paragraph(terminal_text(message, MAXIMUM_INPUT_CHARACTERS)) | color(message_color);
-    if (notice_error) {
-        message_view = message_view | bold;
+    if (!notice.empty()) {
+        auto feedback = paragraph(terminal_text(notice, MAXIMUM_INPUT_CHARACTERS)) |
+            color(tui_tone_color(notice_error ? TuiTone::Error : TuiTone::Value));
+        if (notice_error) {
+            feedback = feedback | bold;
+        }
+        contents.push_back(feedback);
     }
     auto shortcuts = paragraph(page == Page::Home || page == Page::Help
             ? " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select | ? Setup help"
-            : " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select  Esc back") | dim;
-    return tui_shell(vbox({navigation_view(), body | borderRounded | flex, separator() | dim, message_view, shortcuts}));
+            : " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select  Esc back") | color(tui_tone_color(TuiTone::Muted));
+    contents.push_back(shortcuts);
+    return tui_shell(vbox(move(contents)));
 }
 
 Element TuiConnection::home_view() {
+    const bool running = current.state != ProxyConnectionState::Stopped;
+    string server = settings.server_address.empty() ? "Not configured" : endpoint(settings.server_address, settings.server_port);
+    string listen = endpoint(settings.listen_address, settings.listen_port);
     string active_mode = settings.mode;
-    string capture = "Off";
-    if (settings.capture_enabled) {
-        capture = settings.capture_path;
+    if (running) {
+        if (!current.server.empty()) {
+            server = current.server;
+        }
+        if (!current.listen.empty()) {
+            listen = current.listen;
+        }
+        if (!current.mode.empty()) {
+            active_mode = current.mode;
+        }
     }
-    if (!current.mode.empty()) {
-        active_mode = current.mode;
-        capture = current.capture;
+    string capture = settings.capture_enabled ? "Configured | " + settings.capture_path : "Off";
+    if (running) {
+        capture = current.capture.empty() ? "Off" : current.capture;
+        if (current.state == ProxyConnectionState::Starting && capture != "Off") {
+            capture = "Pending | " + capture;
+        }
     }
-    string server = "Not configured";
-    if (!settings.server_address.empty()) {
-        server = settings.server_address + ':' + settings.server_port;
+    string listener = "STOPPED";
+    TuiTone listener_tone = TuiTone::Muted;
+    if (current.state == ProxyConnectionState::Starting) {
+        listener = "STARTING";
+        listener_tone = TuiTone::Modified;
+    } else if (current.state == ProxyConnectionState::Listening) {
+        listener = "LISTENING | waiting for Minecraft";
+        listener_tone = TuiTone::Value;
+        if (connections != 0) {
+            listener = "LISTENING";
+        }
     }
-    if (!current.server.empty()) {
-        server = current.server;
-    }
-    string listen = settings.listen_address + ':' + settings.listen_port;
-    if (!current.listen.empty()) {
-        listen = current.listen;
-    }
-
-    Elements lines;
-    lines.push_back(text(" Home") | bold | color(tui_tone_color(TuiTone::Accent)));
-    lines.push_back(separator());
-    lines.push_back(value("Server", server));
-    lines.push_back(value("Minecraft address", listen));
-    lines.push_back(value("Mode", mode_label(active_mode)));
-    lines.push_back(value("Capture", capture));
-    lines.push_back(separator());
-    if (settings.server_address.empty() && current.state == ProxyConnectionState::Stopped) {
-        lines.push_back(paragraph("First connection: Configure (F11), enter your server host and port, then Start proxy."));
-    }
-    if (active_mode == "agent-intercept") {
-        lines.push_back(paragraph("Online inspection needs the Java agent in Minecraft's JVM arguments. Setup help (?) shows how."));
-    } else if (active_mode == "relay") {
-        lines.push_back(paragraph("Relay forwards traffic unchanged. Encrypted Play traffic remains opaque."));
+    Elements lines{text(" Home | Minecraft protocol workstation") | bold | color(tui_tone_color(TuiTone::Accent)), separator() | dim,
+        value("Destination server", server, TuiTone::Field),
+        value(running ? "Connect Minecraft" : "Local proxy address", listen, TuiTone::Accent),
+        value("Mode", mode_label(active_mode), TuiTone::Type), value("Proxy listener", listener, listener_tone)};
+    if (running && session) {
+        lines.push_back(value("Minecraft session", "#" + std::to_string(session->number) + " | " + session->connection_label(),
+            session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified));
+        if (!session->inspecting) {
+            lines.push_back(value("Inspection", "Relay | encrypted traffic is opaque", TuiTone::Muted));
+        }
     } else {
-        lines.push_back(paragraph("Offline intercept is for servers that do not require online authentication."));
+        lines.push_back(value("Minecraft session", running && connections != 0 ? std::to_string(connections) + " connections | select in Workbench" : "No client connected", TuiTone::Muted));
     }
-    if (workbench_available()) {
-        lines.push_back(paragraph("Connect Minecraft to " + current.listen + ". Open Workbench to inspect traffic."));
+    lines.push_back(value("Capture", capture, current.state == ProxyConnectionState::Listening && capture != "Off" ? TuiTone::Value : TuiTone::Muted));
+    string configuration = settings_status();
+    if (running && applied_settings) {
+        configuration += same_settings(settings, *applied_settings) ? " | Active" : " | Restart required";
     }
-    lines.push_back(filler());
+    lines.push_back(value("Settings", configuration, TuiTone::Muted));
+    lines.push_back(separator() | dim);
     lines.push_back(home_controls->Render());
+    lines.push_back(filler());
     return vbox(move(lines)) | yframe | flex;
 }
 
@@ -350,25 +422,52 @@ Element TuiConnection::help_view() {
     return vbox(move(lines)) | yframe | flex;
 }
 
+string TuiConnection::settings_status() const {
+    string status = "Not saved";
+    if (saved_settings) {
+        status = same_settings(settings, *saved_settings) ? "Saved" : "Unsaved changes";
+    }
+    if (checked_settings && same_settings(settings, *checked_settings)) {
+        status += validation_error.empty() ? " | Valid" : " | Invalid";
+    } else {
+        status += " | Not checked";
+    }
+    return status;
+}
+
 Element TuiConnection::settings_view() {
-    Elements lines;
-    lines.push_back(text(" Settings") | bold | color(tui_tone_color(TuiTone::Accent)));
-    lines.push_back(separator());
-    lines.push_back(field("Server address", server_input));
+    const bool checked = checked_settings && same_settings(settings, *checked_settings);
+    auto status_tone = TuiTone::Muted;
+    if (checked) {
+        status_tone = validation_error.empty() ? TuiTone::Value : TuiTone::Error;
+    }
+    Elements lines{hbox({text(" Settings | ") | bold | color(tui_tone_color(TuiTone::Accent)),
+        text(settings_status()) | color(tui_tone_color(status_tone))})};
+    if (current.state != ProxyConnectionState::Stopped) {
+        lines.push_back(text(applied_settings && same_settings(settings, *applied_settings)
+                ? "Running with these settings" : "Running settings unchanged | Stop proxy to apply edits") | color(tui_tone_color(TuiTone::Modified)));
+    } else {
+        lines.push_back(text("Proxy stopped | Start uses these values") | color(tui_tone_color(TuiTone::Muted)));
+    }
+    if (checked_settings && same_settings(settings, *checked_settings) && !validation_error.empty()) {
+        lines.push_back(paragraph(validation_error) | bold | color(tui_tone_color(TuiTone::Error)));
+    }
+    lines.push_back(group("Server connection"));
+    lines.push_back(field("Destination host", server_input));
     lines.push_back(field("Server port", server_port_input));
-    lines.push_back(field("Minecraft port", listen_port_input));
+    lines.push_back(group("Local proxy"));
+    lines.push_back(field("Local port", listen_port_input));
     lines.push_back(field("Mode", mode_input));
-    lines.push_back(separator());
-    lines.push_back(capture_input->Render());
+    lines.push_back(group("Capture"));
+    lines.push_back(capture_input->Render() | color(tui_tone_color(settings.capture_enabled ? TuiTone::Value : TuiTone::Muted)));
     if (settings.capture_enabled) {
         lines.push_back(field("Capture file", capture_path_input));
         lines.push_back(field("Payload", payload_input));
         lines.push_back(field("Direction", direction_input));
     }
-    lines.push_back(separator());
-    lines.push_back(advanced_input->Render());
+    lines.push_back(advanced_input->Render() | color(tui_tone_color(advanced_input->Focused() ? TuiTone::Accent : TuiTone::Muted)));
     if (advanced) {
-        lines.push_back(field("Minecraft address", listen_input));
+        lines.push_back(field("Listen address", listen_input));
         if (mode == AgentIntercept) {
             lines.push_back(field("Agent socket", agent_input));
         }
@@ -377,11 +476,8 @@ Element TuiConnection::settings_view() {
             lines.push_back(field("Maximum bytes", limit_input));
         }
     }
-    lines.push_back(separator());
-    lines.push_back(hbox({save_button->Render(), text("  "), back_button->Render()}));
-    lines.push_back(paragraph("Saved settings: " + terminal_text(access.settings_path, MAXIMUM_INPUT_CHARACTERS)) | dim);
-    if (current.state != ProxyConnectionState::Stopped) {
-        lines.push_back(paragraph("Stop the proxy before applying connection changes. Save keeps them for the next start.") | dim);
+    if (!access.settings_path.empty()) {
+        lines.push_back(paragraph("Save to: " + terminal_text(access.settings_path, MAXIMUM_INPUT_CHARACTERS)) | color(tui_tone_color(TuiTone::Muted)));
     }
     return vbox(move(lines)) | yframe | flex;
 }
@@ -398,10 +494,10 @@ void TuiConnection::update_choices() {
 }
 
 void TuiConnection::start() {
-    if (!inputs_ready()) {
+    if (current.state != ProxyConnectionState::Stopped || !validate_settings()) {
+        configure();
         return;
     }
-    update_choices();
     const auto started = access.start(settings);
     notice_error = !started;
     open_when_ready = started.has_value();
@@ -410,24 +506,46 @@ void TuiConnection::start() {
         configure();
         return;
     }
+    applied_settings = settings;
     notice = "Starting proxy...";
+    refresh();
 }
 
 void TuiConnection::save() {
-    if (!inputs_ready()) {
+    if (!validate_settings()) {
         return;
     }
-    update_choices();
     const auto saved = access.save(settings);
     notice_error = !saved;
     if (!saved) {
         notice = saved.error();
         return;
     }
-    notice = "Settings saved. Start applies them to the next proxy session.";
+    saved_settings = settings;
+    notice.clear();
 }
 
-void TuiConnection::refresh() {
+bool TuiConnection::validate_settings() {
+    if (!inputs_ready()) {
+        return false;
+    }
+    update_choices();
+    notice.clear();
+    notice_error = false;
+    if (access.validate) {
+        const auto valid = access.validate(settings);
+        checked_settings = settings;
+        validation_error = valid ? "" : valid.error();
+        if (!valid) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void TuiConnection::refresh(std::optional<SessionSnapshot> selected_session, size_t active_connections) {
+    session = move(selected_session);
+    connections = active_connections;
     captures->refresh();
     if (page == Page::Capture && captures->closed()) {
         home();
@@ -436,9 +554,15 @@ void TuiConnection::refresh() {
     const auto snapshot = access.snapshot();
     if (snapshot.message != current.message && !snapshot.message.empty()) {
         notice = snapshot.message;
+        if (snapshot.message == "Proxy listening. Connect Minecraft to " + snapshot.listen + '.') {
+            notice.clear();
+        }
         notice_error = snapshot.state == ProxyConnectionState::Stopped && snapshot.message != "Proxy stopped.";
     }
     current = snapshot;
+    if (current.state == ProxyConnectionState::Stopped) {
+        applied_settings.reset();
+    }
     if (open_when_ready && workbench_available()) {
         page = Page::Workbench;
         open_when_ready = false;
@@ -542,12 +666,24 @@ void TuiConnection::move_focus(bool reverse) {
                 controls.insert(controls.end(), {packets_input, limit_input});
             }
         }
-        controls.insert(controls.end(), {save_button, back_button});
+        if (access.validate) {
+            controls.push_back(validate_button);
+        }
+        controls.push_back(save_button);
+        if (current.state == ProxyConnectionState::Stopped) {
+            controls.push_back(apply_button);
+        }
+        controls.push_back(back_button);
     } else if (page == Page::Home) {
         if (current.state == ProxyConnectionState::Stopped) {
-            controls.push_back(start_button);
+            if (!settings.server_address.empty()) {
+                controls.push_back(start_button);
+            }
         } else {
             controls.push_back(stop_button);
+        }
+        if (workbench_available()) {
+            controls.push_back(home_workbench_button);
         }
         controls.insert(controls.end(), {settings_button, capture_button, help_button, quit_button});
     }
@@ -619,6 +755,7 @@ string TuiConnection::render_navigation(size_t columns) {
 }
 
 string TuiConnection::render(size_t columns, size_t rows) {
+    update_choices();
     if (page == Page::Capture) {
         return captures->render(columns + 1, rows);
     }

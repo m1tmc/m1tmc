@@ -240,7 +240,7 @@ void test_connection_keyboard_and_paste() {
     const auto compact = connection.render(59, 18);
 
     require(
-        compact.contains("Settings") && compact.contains("Minecraft port"), "The local Minecraft port must be visible in basic settings even in a 60-column terminal.");
+        compact.contains("Settings") && compact.contains("Local port"), "The local Minecraft port must be visible in basic settings even in a 60-column terminal.");
     require(connection.render(40, 10).contains("Resize"), "Undersized terminals must show an actionable size message.");
 }
 
@@ -263,7 +263,7 @@ void test_first_connection_help() {
     TuiConnection connection(access);
     const auto home = connection.render(79, 24);
 
-    require(home.contains("First connection") && home.contains("Setup help"), "A fresh Home must make setup and its help discoverable at 80x24.");
+    require(home.contains("Not configured") && home.contains("Configure") && home.contains("Setup help"), "A fresh Home must make setup and its help discoverable at 80x24.");
 
     connection.key('?');
     const auto help = connection.render(79, 24);
@@ -275,7 +275,7 @@ void test_first_connection_help() {
 
     connection.key(27);
 
-    require(connection.render(79, 24).contains("Start proxy"), "Escape must return from setup help to Home.");
+    require(connection.render(79, 24).contains("Start disabled"), "Escape must return from setup help to Home.");
 
     snapshot.state = ProxyConnectionState::Listening;
     snapshot.listen = "127.0.0.1:25566";
@@ -398,6 +398,236 @@ void test_navigation_and_mouse() {
     require(connection.render(100, 28) == stopped && starts == 1, "Malformed mouse sequences must leave navigation and actions unchanged.");
 }
 
+void click(TuiConnection& connection, string_view label, size_t columns = 119, size_t rows = 28) {
+    const auto frame = connection.render(columns, rows);
+    auto pressed = mouse_at(frame, label, 0);
+    auto released = pressed;
+    released.back() = 'm';
+    connection.escape(pressed);
+    connection.escape(released);
+}
+
+void replace_host(TuiConnection& connection, string_view host) {
+    connection.configure();
+    connection.key(21);
+    for (const unsigned char character : host) {
+        connection.key(character);
+    }
+}
+
+void test_settings_controls_and_lifecycle() {
+    Directory directory;
+    const auto file = directory.root / "settings.json";
+    ProxyConnectionSnapshot snapshot;
+    unsigned starts = 0;
+    unsigned saves = 0;
+    bool fail_save = false;
+    ProxySettings started;
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.settings_path = file.string();
+    access.snapshot = [&snapshot] {
+        return snapshot;
+    };
+    access.validate = [](const ProxySettings& settings) -> expected<void, string> {
+        const auto parsed = parse_proxy_settings(settings);
+        if (!parsed) {
+            return unexpected(parsed.error());
+        }
+        return {};
+    };
+    access.start = [&](const ProxySettings& settings) -> expected<void, string> {
+        ++starts;
+        started = settings;
+        snapshot.state = ProxyConnectionState::Starting;
+        snapshot.server = settings.server_address + ':' + settings.server_port;
+        snapshot.listen = "127.0.0.1:" + settings.listen_port;
+        snapshot.mode = settings.mode;
+        return {};
+    };
+    access.stop = [&snapshot] {
+        snapshot = {};
+    };
+    access.save = [&](const ProxySettings& settings) -> expected<void, string> {
+        ++saves;
+        if (fail_save) {
+            return unexpected("Could not save settings.");
+        }
+        return save_proxy_settings(file, settings);
+    };
+    TuiConnection connection(access);
+    replace_host(connection, "https://mc.example.net");
+    click(connection, "Check settings");
+    auto frame = connection.render(119, 28);
+    require(frame.contains("Invalid") && frame.contains("without a URL") && starts == 0 && saves == 0,
+        "Check must reuse the parser without starting or saving, and display its host diagnostic.");
+    click(connection, "Save settings");
+    require(saves == 0 && !std::filesystem::exists(file), "Invalid settings must not reach persistence.");
+    replace_host(connection, "mc.example.net");
+    connection.key('\t');
+    connection.key(21);
+    connection.key('0');
+    click(connection, "Check settings");
+    require(connection.render(119, 28).contains("Server port must be an integer"), "Port validation must retain the shared diagnostic.");
+    connection.configure();
+    connection.key('\t');
+    connection.key(21);
+    for (const unsigned char character : string("25565")) {
+        connection.key(character);
+    }
+    click(connection, "Check settings");
+    require(connection.render(119, 28).contains("Not saved | Valid") && starts == 0 && saves == 0,
+        "Checking valid configuration must not imply it was saved or applied.");
+    click(connection, "Save settings");
+    require(saves == 1 && load_proxy_settings(file)->server_address == "mc.example.net" && connection.render(119, 28).contains("Saved | Valid"),
+        "Save must persist through the existing format and show the confirmed saved state.");
+    click(connection, "Start proxy");
+    require(starts == 1 && started.server_address == "mc.example.net" && !connection.workspace_visible(), "Settings Start must use the reviewed values and wait for Listening.");
+    snapshot.state = ProxyConnectionState::Listening;
+    connection.refresh();
+    require(connection.workspace_visible(), "A successful start must preserve automatic Workbench entry.");
+    replace_host(connection, "next.example.net");
+    frame = connection.render(119, 28);
+    require(frame.contains("Unsaved changes") && frame.contains("Running settings unchanged"), "Edited settings must be distinct from the active proxy configuration.");
+    fail_save = true;
+    click(connection, "Save settings");
+    require(connection.render(119, 28).contains("Unsaved changes") && load_proxy_settings(file)->server_address == "mc.example.net" && starts == 1,
+        "A failed save must preserve both the saved configuration and the running proxy.");
+    fail_save = false;
+    click(connection, "Save settings");
+    require(starts == 1 && snapshot.server == "mc.example.net:25565" && connection.render(119, 28).contains("Stop proxy to apply edits"),
+        "Saving while listening must not restart or reconfigure the running proxy.");
+    connection.home();
+    frame = connection.render(119, 28);
+    require(frame.contains("mc.example.net:25565") && !frame.contains("next.example.net:25565"), "Home must show the actual running destination instead of unsent edits.");
+    connection.stop();
+    click(connection, "Start proxy");
+    require(starts == 2 && started.server_address == "next.example.net", "The next explicit start must apply the saved edits.");
+    connection.stop();
+    access.settings = *load_proxy_settings(file);
+    access.settings_saved = true;
+    TuiConnection reloaded(access);
+    require(reloaded.render(119, 28).contains("Saved | Valid"), "Loaded settings must retain their confirmed persistence state.");
+}
+
+void test_compact_mode_selection() {
+    Directory directory;
+    const auto file = directory.root / "settings.json";
+    ProxyConnectionSnapshot snapshot;
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.snapshot = [&snapshot] {
+        return snapshot;
+    };
+    unsigned starts = 0;
+    unsigned stops = 0;
+    access.start = [&](const ProxySettings&) -> expected<void, string> {
+        ++starts;
+        return {};
+    };
+    access.stop = [&] {
+        ++stops;
+        snapshot = {};
+    };
+    access.save = [&](const ProxySettings& settings) {
+        return save_proxy_settings(file, settings);
+    };
+    TuiConnection connection(access);
+    click(connection, "Stop disabled");
+    require(stops == 0, "Disabled Stop must not execute while stopped.");
+    connection.configure();
+    for (const size_t width : {59, 79, 119, 159}) {
+        const auto frame = connection.render(width, 24);
+        require(frame.contains("Inspect (Java agent)") && frame.contains("Relay (no agent)") && frame.contains("Inspect (offline server)"),
+            "All three modes must remain visible without expanding a dropdown.");
+    }
+    click(connection, "Inspect (offline server)");
+    require(connection.render(119, 28).contains("(*) Inspect (offline server)"), "The selected radio option must remain visibly marked.");
+    click(connection, "Save settings");
+    require(load_proxy_settings(file)->mode == "offline-intercept", "Mouse mode selection must persist the existing configuration value.");
+    connection.configure();
+    connection.key('\t');
+    connection.key('\t');
+    connection.key('\t');
+    connection.escape("\x1b[H");
+    connection.escape("\x1b[B");
+    connection.key('\r');
+    click(connection, "Save settings");
+    require(load_proxy_settings(file)->mode == "relay" && starts == 0, "Keyboard selection must persist Relay without starting the proxy.");
+    snapshot.state = ProxyConnectionState::Starting;
+    connection.refresh();
+    require(connection.render(79, 24).contains("Start disabled"), "Settings must disable Start during startup.");
+    click(connection, "Start disabled");
+    require(starts == 0, "Disabled Settings Start must not execute during startup.");
+    connection.home();
+    click(connection, "Start disabled");
+    require(starts == 0 && connection.render(79, 24).contains("Stop proxy"), "Home must disable Start and enable Stop during startup.");
+    snapshot.state = ProxyConnectionState::Listening;
+    snapshot.listen = "127.0.0.1:25565";
+    snapshot.message = "Proxy listening. Connect Minecraft to " + snapshot.listen + '.';
+    connection.refresh();
+    require(!connection.render(79, 24).contains("Proxy listening. Connect Minecraft"), "Listening feedback must use the state and address overview without a repeated footer.");
+    click(connection, "Stop proxy");
+    require(stops == 1 && connection.render(79, 24).contains("Stop disabled"), "Explicit Stop must restore stopped action availability.");
+}
+
+void test_home_session_states_and_layouts() {
+    ProxyConnectionSnapshot snapshot;
+    ProxyConnectionAccess access;
+    access.settings = default_proxy_settings();
+    access.snapshot = [&snapshot] {
+        return snapshot;
+    };
+    unsigned starts = 0;
+    access.start = [&starts](const ProxySettings&) -> expected<void, string> {
+        ++starts;
+        return {};
+    };
+    access.stop = [&snapshot] {
+        snapshot = {};
+    };
+    access.save = [](const ProxySettings&) -> expected<void, string> {
+        return {};
+    };
+    TuiConnection connection(access);
+    for (const size_t width : {79, 119, 159}) {
+        auto frame = connection.render(width, 24);
+        require(frame.contains("Destination server") && frame.contains("Not configured") && frame.contains("Configure") && frame.contains("Setup help"),
+            "Fresh Home must expose the missing server and direct setup actions at every supported width.");
+        click(connection, "Start disabled", width, 24);
+        require(starts == 0, "A fresh setup must not expose an enabled Start action before a server is entered.");
+        snapshot.state = ProxyConnectionState::Listening;
+        snapshot.listen = "127.0.0.1:25566";
+        connection.refresh();
+        frame = connection.render(width, 24);
+        require(frame.contains("waiting for Minecraft") && frame.contains("No client connected") && frame.contains(snapshot.listen),
+            "Listening must not claim a Minecraft Play session.");
+        m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Login, 772, true, false};
+        connection.refresh(session, 1);
+        frame = connection.render(width, 24);
+        require(frame.contains("Login") && !frame.contains(" | Play"), "A logging-in Minecraft client must remain distinct from Play.");
+        session.state = m1tmc::ProtocolState::Play;
+        session.ready = true;
+        connection.refresh(session, 1);
+        require(connection.render(width, 24).contains(" | Play"), "Home must use actual session state to report Play.");
+        connection.refresh({}, 2);
+        require(connection.render(width, 24).contains("2 connections | select in Workbench"), "Multiple unselected clients must not be presented as one invented selected session.");
+        connection.stop();
+    }
+    connection.configure();
+    auto frame = connection.render(79, 24);
+    require(frame.contains("Server connection") && frame.contains("Local proxy") && frame.contains("Capture") && frame.contains("Save settings"),
+        "Basic settings must expose coherent groups and pinned actions.");
+    click(connection, "Show advanced settings", 79, 24);
+    frame = connection.render(79, 24);
+    require(frame.contains("Listen address") && frame.contains("Agent socket") && frame.contains("Save settings"),
+        "Advanced fields must remain local, accessible and accompanied by the save action.");
+    click(connection, "Record Play packets", 79, 24);
+    frame = connection.render(79, 24);
+    require(frame.contains("Capture file") && frame.contains("Payload") && frame.contains("Direction") && starts == 0,
+        "Capture options must be progressively exposed without starting recording or networking.");
+}
+
 }
 
 int main() {
@@ -407,4 +637,7 @@ int main() {
     test_connection_keyboard_and_paste();
     test_first_connection_help();
     test_navigation_and_mouse();
+    test_settings_controls_and_lifecycle();
+    test_home_session_states_and_layouts();
+    test_compact_mode_selection();
 }

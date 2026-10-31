@@ -355,7 +355,19 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         }
         expire_escape();
         if (connection) {
-            connection->refresh();
+            const auto active = sessions ? sessions() : std::vector<SessionSnapshot>{};
+            const auto selected = workspace ? workspace->selected_session() : optional<std::uint64_t>{};
+            optional<SessionSnapshot> selected_session;
+            for (const auto& session : active) {
+                if (selected == session.number) {
+                    selected_session = session;
+                    break;
+                }
+            }
+            if (!selected_session && active.size() == 1) {
+                selected_session = active.front();
+            }
+            connection->refresh(move(selected_session), active.size());
             if (connection->quit_requested()) {
                 context.stop();
                 return;

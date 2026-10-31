@@ -200,6 +200,10 @@ void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem
     mutations = TuiMutations(move(access), move(directory));
 }
 
+std::optional<std::uint64_t> TuiWorkspace::selected_session() const {
+    return model.session;
+}
+
 void TuiWorkspace::refresh() {
     view_dirty = true;
     model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history, page == Page::Scripts ? scripts.execution_protocol() : std::nullopt);

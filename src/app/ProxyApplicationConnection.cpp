@@ -3,6 +3,7 @@
 #include "app/ProxyApplication.hpp"
 
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace m1tmc {
@@ -21,6 +22,9 @@ void ProxyApplication::run_interactive(ProxySettings settings, const path& setti
     connection.settings = move(settings);
     connection.settings_path = settings_file.string();
     connection.message = move(message);
+    std::error_code settings_error;
+    connection.settings_saved = !connection.settings.server_address.empty() && connection.message.empty() &&
+        std::filesystem::is_regular_file(settings_file, settings_error);
     connection.snapshot = [this] {
         return connection_status;
     };
@@ -29,6 +33,13 @@ void ProxyApplication::run_interactive(ProxySettings settings, const path& setti
     };
     connection.stop = [this] {
         stop_proxy();
+    };
+    connection.validate = [](const ProxySettings& settings) -> std::expected<void, string> {
+        const auto parsed = parse_proxy_settings(settings);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        return {};
     };
     connection.save = [settings_file](const ProxySettings& settings) {
         return save_proxy_settings(settings_file, settings);

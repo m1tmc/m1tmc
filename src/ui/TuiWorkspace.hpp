@@ -33,6 +33,7 @@ public:
     void set_preferences_file(std::filesystem::path file);
     void cancel_drag();
     void refresh();
+    std::optional<std::uint64_t> selected_session() const;
     bool key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);

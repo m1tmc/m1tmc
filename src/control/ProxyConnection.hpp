@@ -43,6 +43,8 @@ struct ProxyConnectionAccess {
     std::function<std::expected<void, std::string>(const ProxySettings&)> start;
     std::function<void()> stop;
     std::function<std::expected<void, std::string>(const ProxySettings&)> save;
+    std::function<std::expected<void, std::string>(const ProxySettings&)> validate;
+    bool settings_saved = false;
 };
 
 }

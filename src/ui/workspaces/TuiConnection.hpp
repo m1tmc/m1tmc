@@ -3,6 +3,7 @@
 #pragma once
 
 #include "control/ProxyConnection.hpp"
+#include "control/SessionSnapshot.hpp"
 #include "ui/components/TuiTextInput.hpp"
 
 #include <ftxui/component/component_base.hpp>
@@ -22,7 +23,7 @@ public:
 
     explicit TuiConnection(ProxyConnectionAccess access);
     ~TuiConnection();
-    void refresh();
+    void refresh(std::optional<SessionSnapshot> session = {}, std::size_t connections = 0);
     bool workspace_visible() const;
     bool quit_requested() const;
     void home();
@@ -57,6 +58,8 @@ private:
     bool workbench_available() const;
     void start();
     void save();
+    bool validate_settings();
+    std::string settings_status() const;
     void update_choices();
     void move_focus(bool reverse);
     void mouse_event(std::string_view sequence);
@@ -64,6 +67,12 @@ private:
     ProxyConnectionAccess access;
     ProxySettings settings;
     ProxyConnectionSnapshot current;
+    std::optional<SessionSnapshot> session;
+    std::size_t connections = 0;
+    std::optional<ProxySettings> saved_settings;
+    std::optional<ProxySettings> applied_settings;
+    std::optional<ProxySettings> checked_settings;
+    std::string validation_error;
     std::string notice;
     bool notice_error = false;
     bool advanced = false;
@@ -72,7 +81,7 @@ private:
     int mode = AgentIntercept;
     int payload = FullPayload;
     int direction = BothDirections;
-    std::vector<std::string> modes{"Agent intercept", "Relay", "Offline intercept"};
+    std::vector<std::string> modes{"Inspect (Java agent)", "Relay (no agent)", "Inspect (offline server)"};
     std::vector<std::string> payloads{"Full bytes", "Metadata only"};
     std::vector<std::string> directions{"Both", "Client to server", "Server to client"};
     std::vector<ftxui::Component> inputs;
@@ -89,6 +98,10 @@ private:
     ftxui::Component capture_button;
     ftxui::Component help_button;
     ftxui::Component quit_button;
+    ftxui::Component home_workbench_button;
+    ftxui::Component settings_actions;
+    ftxui::Component validate_button;
+    ftxui::Component apply_button;
     ftxui::Component save_button;
     ftxui::Component back_button;
     ftxui::Component server_input;
