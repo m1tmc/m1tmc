@@ -20,10 +20,10 @@ std::span<const GeometryBox> BlockGeometryTable::boxes(std::int32_t index) const
 }
 
 std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view data) {
-    if (data.empty() || data.size() > 2 * 1024 * 1024) {
+    if (data.empty() || data.size() > MAXIMUM_COMPRESSED_BLOCK_GEOMETRY_BYTES) {
         return {};
     }
-    std::string text(8 * 1024 * 1024, '\0');
+    std::string text(MAXIMUM_BLOCK_GEOMETRY_TEXT_BYTES, '\0');
     z_stream stream{};
     stream.next_in = reinterpret_cast<unsigned char*>(const_cast<char*>(data.data()));
     stream.avail_in = data.size();
@@ -47,12 +47,13 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             }
             return true;
         });
+        const auto& version = supported_local_geometry_version();
         auto result = std::make_shared<BlockGeometryTable>();
         result->version = {document.at("protocol").get<std::int32_t>(), document.at("release").get<std::string>()};
         const auto mapping = builtin_block_states();
         const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
         if (!identities || !document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
-            document.at("format") != 2 || document.at("protocol") != 772 || result->version.release != "1.21.8" ||
+            document.at("format") != 2 || document.at("protocol") != version.protocol || result->version.release != version.release ||
             document.at("runtime_sha256") != geometry_runtime_sha256 ||
             !document.at("states").is_array() || !document.at("shapes").is_array() || !document.at("identities").is_array() ||
             !result->version.matches(result->version.protocol) ||

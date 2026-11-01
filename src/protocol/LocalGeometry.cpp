@@ -36,10 +36,12 @@ std::string read_file(const path& file, std::size_t limit) {
 }
 
 std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, std::string_view entities) {
+    const auto& version = supported_local_geometry_version();
     auto result = std::make_shared<LocalGeometry>();
     result->blocks = decode_block_geometry(blocks);
     if (!result->blocks) {
-        throw std::runtime_error("Invalid block geometry: expected bounded format 2, Minecraft 1.21.8 / protocol 772 and matching state identities.");
+        throw std::runtime_error("Invalid block geometry: expected bounded format 2, Minecraft " + version.release + " / protocol " +
+            std::to_string(version.protocol) + " and matching state identities.");
     }
     const auto document = json::parse(entities, [](int depth, auto, auto&) {
         if (depth > 8) {
@@ -48,12 +50,13 @@ std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, st
         return true;
     });
     if (!document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
-        document.at("format") != 1 || document.at("release") != "1.21.8" || document.at("protocol") != 772 ||
+        document.at("format") != 1 || document.at("release") != version.release || document.at("protocol") != version.protocol ||
         document.at("runtime_sha256") != geometry_runtime_sha256 || !document.at("dimensions").is_object()) {
-        throw std::runtime_error("Entity geometry must use format 1 and the unmodified Minecraft 1.21.8 / protocol 772 server runtime.");
+        throw std::runtime_error("Entity geometry must use format 1 and the unmodified Minecraft " + version.release + " / protocol " +
+            std::to_string(version.protocol) + " server runtime.");
     }
     std::set<std::string> names;
-    for (std::int32_t id = 0; const auto name = get_entity_type_name(772, id); ++id) {
+    for (std::int32_t id = 0; const auto name = get_entity_type_name(version.protocol, id); ++id) {
         names.emplace(*name);
     }
     if (document.at("dimensions").size() != names.size() || names.empty()) {
@@ -97,7 +100,7 @@ std::expected<void, std::string> load(GeometryStore& value) {
             throw std::runtime_error("Local Minecraft geometry has not been set up.");
         }
         const auto generation = read_file(root / "current", 80);
-        if (!generation.starts_with("1.21.8-") || generation.find_first_not_of("0123456789.-") != std::string::npos) {
+        if (!generation.starts_with(supported_local_geometry_version().release + "-") || generation.find_first_not_of("0123456789.-") != std::string::npos) {
             throw std::runtime_error("Invalid local geometry generation identifier.");
         }
         const auto loaded = read_local_geometry(root / generation);
@@ -105,7 +108,8 @@ std::expected<void, std::string> load(GeometryStore& value) {
             throw std::runtime_error(loaded.error());
         }
         value.geometry = *loaded;
-        value.status = "Validated local Minecraft 1.21.8 geometry is available (protocol 772).";
+        const auto& version = supported_local_geometry_version();
+        value.status = "Validated local Minecraft " + version.release + " geometry is available (protocol " + std::to_string(version.protocol) + ").";
         return {};
     } catch (const std::exception& error) {
         value.status = std::string(error.what()) + (value.geometry ? " Previously validated geometry remains active." : " Optional geometry unavailable; approximate fallbacks remain active.");
@@ -115,6 +119,11 @@ std::expected<void, std::string> load(GeometryStore& value) {
 
 }
 
+const GeometryDatasetVersion& supported_local_geometry_version() {
+    static const GeometryDatasetVersion version{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, "1.21.8"};
+    return version;
+}
+
 std::filesystem::path local_geometry_directory() {
     const auto root = data_directory();
     return root.empty() ? path{} : root / "geometry";
@@ -122,8 +131,8 @@ std::filesystem::path local_geometry_directory() {
 
 std::expected<std::shared_ptr<const LocalGeometry>, std::string> read_local_geometry(const path& directory) {
     try {
-        return decode_geometry(read_file(directory / "WorldGeometry772.json.gz", 2 * 1024 * 1024),
-            read_file(directory / "EntityGeometry772.json", 128 * 1024));
+        return decode_geometry(read_file(directory / "WorldGeometry772.json.gz", MAXIMUM_COMPRESSED_BLOCK_GEOMETRY_BYTES),
+            read_file(directory / "EntityGeometry772.json", MAXIMUM_ENTITY_GEOMETRY_BYTES));
     } catch (const std::exception& error) {
         return std::unexpected(error.what());
     }
@@ -154,8 +163,8 @@ std::expected<void, std::string> reload_local_geometry() {
 std::expected<void, std::string> import_local_geometry(const path& directory) {
     path destination;
     try {
-        const auto blocks = read_file(directory / "WorldGeometry772.json.gz", 2 * 1024 * 1024);
-        const auto entities = read_file(directory / "EntityGeometry772.json", 128 * 1024);
+        const auto blocks = read_file(directory / "WorldGeometry772.json.gz", MAXIMUM_COMPRESSED_BLOCK_GEOMETRY_BYTES);
+        const auto entities = read_file(directory / "EntityGeometry772.json", MAXIMUM_ENTITY_GEOMETRY_BYTES);
         const auto validated = decode_geometry(blocks, entities);
         const auto root = local_geometry_directory();
         if (root.empty()) {
@@ -164,7 +173,7 @@ std::expected<void, std::string> import_local_geometry(const path& directory) {
         std::filesystem::create_directories(root.parent_path());
         create_private_directory(root);
         std::random_device random;
-        const auto generation = "1.21.8-" + std::to_string(random()) + "-" + std::to_string(random());
+        const auto generation = supported_local_geometry_version().release + "-" + std::to_string(random()) + "-" + std::to_string(random());
         const auto candidate = root / generation;
         if (!std::filesystem::create_directory(candidate)) {
             throw std::runtime_error("Could not create a unique geometry generation directory.");
@@ -185,7 +194,8 @@ std::expected<void, std::string> import_local_geometry(const path& directory) {
         }
         value.geometry = validated;
         value.initialized = true;
-        value.status = "Validated local Minecraft 1.21.8 geometry is available (protocol 772).";
+        const auto& version = supported_local_geometry_version();
+        value.status = "Validated local Minecraft " + version.release + " geometry is available (protocol " + std::to_string(version.protocol) + ").";
         return {};
     } catch (const std::exception& error) {
         if (!destination.empty()) {

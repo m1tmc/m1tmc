@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -15,6 +16,9 @@
 #include <vector>
 
 namespace m1tmc {
+
+inline constexpr std::size_t MAXIMUM_COMPRESSED_BLOCK_GEOMETRY_BYTES = 2 * 1024 * 1024;
+inline constexpr std::size_t MAXIMUM_BLOCK_GEOMETRY_TEXT_BYTES = 8 * 1024 * 1024;
 
 using GeometryBox = std::array<double, 6>;
 

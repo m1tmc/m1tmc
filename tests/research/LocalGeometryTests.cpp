@@ -108,8 +108,9 @@ void verify(const std::filesystem::path& directory) {
     invalid = blocks;
     invalid["shapes"][0] = std::vector<json>(129, json::array({0, 0, 0, 1, 1, 1}));
     reject_blocks(std::move(invalid));
-    for (const auto& text : {compressed.substr(0, compressed.size() - 1), compressed + "trailing", std::string(2 * 1024 * 1024 + 1, 'x'),
-             gzip(std::string(8 * 1024 * 1024 + 1, ' ')), gzip(std::string(32, '[') + "0" + std::string(32, ']'))}) {
+    for (const auto& text : {compressed.substr(0, compressed.size() - 1), compressed + "trailing",
+             std::string(m1tmc::MAXIMUM_COMPRESSED_BLOCK_GEOMETRY_BYTES + 1, 'x'),
+             gzip(std::string(m1tmc::MAXIMUM_BLOCK_GEOMETRY_TEXT_BYTES + 1, ' ')), gzip(std::string(32, '[') + "0" + std::string(32, ']'))}) {
         save(block_path, text);
         require(!m1tmc::read_local_geometry(directory), "Truncated, trailing, oversized and deeply nested inputs must fail safely.");
     }
@@ -132,6 +133,8 @@ void verify(const std::filesystem::path& directory) {
     broken["dimensions"]["invented_entity"] = {1, 1};
     save(entity_path, broken.dump());
     require(!m1tmc::read_local_geometry(directory), "Entity identities must match the complete registry.");
+    save(entity_path, std::string(m1tmc::MAXIMUM_ENTITY_GEOMETRY_BYTES + 1, ' '));
+    require(!m1tmc::read_local_geometry(directory), "Oversized entity geometry must be rejected before parsing.");
     save(entity_path, entities.dump());
     std::vector<std::future<void>> readers;
     for (int thread = 0; thread < 4; ++thread) {

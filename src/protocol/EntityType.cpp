@@ -43,8 +43,7 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 }
 
 const GeometryDatasetVersion* builtin_entity_geometry_version() {
-    static const GeometryDatasetVersion version{772, "1.21.8"};
-    return local_geometry() ? &version : nullptr;
+    return local_geometry() ? &supported_local_geometry_version() : nullptr;
 }
 
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {

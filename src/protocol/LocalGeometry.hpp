@@ -7,6 +7,10 @@
 
 namespace m1tmc {
 
+inline constexpr std::size_t MAXIMUM_ENTITY_GEOMETRY_BYTES = 128 * 1024;
+
+const GeometryDatasetVersion& supported_local_geometry_version();
+
 inline constexpr std::string_view geometry_runtime_sha256 = "2bee159e4ce87ae857b4323f9f32c7a3d7d448f7f8c3f62fa6f295a72e228250";
 
 struct LocalGeometry {
