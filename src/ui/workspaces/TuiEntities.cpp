@@ -6,6 +6,8 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/components/TuiLayout.hpp"
 
+#include <ftxui/screen/string.hpp>
+
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
@@ -47,11 +49,31 @@ string elapsed(std::int64_t microseconds) {
     return output.str();
 }
 
+string entity_type_label(const EntityRecord& entity) {
+    if (!entity.type_name) {
+        return entity.type_id ? "Unidentified type #" + to_string(*entity.type_id) : "Type not observed";
+    }
+    string label = *entity.type_name;
+    bool capitalize = true;
+    for (auto& character : label) {
+        if (character == '_') {
+            character = ' ';
+            capitalize = true;
+        } else {
+            if (capitalize && character >= 'a' && character <= 'z') {
+                character -= 'a' - 'A';
+            }
+            capitalize = false;
+        }
+    }
+    return label;
+}
+
 string entity_label(const EntityRecord& entity) {
     if (entity.name) {
-        return *entity.name + (entity.type_name ? " (" + *entity.type_name + ')' : "");
+        return *entity.name + (entity.type_name ? " (" + entity_type_label(entity) + ')' : "");
     }
-    return entity.type_name.value_or(entity.type_id ? "unknown type #" + to_string(*entity.type_id) : "unknown");
+    return entity_type_label(entity);
 }
 
 void position_lines(vector<string>& lines, const optional<EntityPosition>& position, string_view issue, EntityState state, bool paused) {
@@ -648,8 +670,8 @@ vector<string> TuiEntities::details() const {
         lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
         lines.push_back(
             "World: " + to_string(entity->world) + " | " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
-        lines.push_back("Name: " + entity->name.value_or("unknown"));
-        lines.push_back("Type: " + entity->type_name.value_or("unknown") + (entity->type_id ? " (#" + to_string(*entity->type_id) + ')' : ""));
+        lines.push_back("Name: " + entity->name.value_or("Not observed"));
+        lines.push_back("Type: " + entity_type_label(*entity) + (entity->type_id ? " (#" + to_string(*entity->type_id) + ')' : ""));
         position_lines(lines, entity->position, entity->position_issue, entity->state, paused);
         lines.push_back("UUID: " + entity->uuid.value_or("unknown"));
         lines.push_back("First sequence: " + to_string(entity->first_sequence) + " | last: " + to_string(entity->last_sequence));
@@ -713,6 +735,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         return page;
     }
     TuiPage page;
+    page.investigation = true;
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = string(packet_view ? "Entities | original packet" : "Entities") + (paused ? " | paused snapshot" : " | live");
@@ -728,22 +751,39 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     page.primary.title = history_id ? "Entity events" : "Entity lifetimes";
     page.primary.wrap = false;
     page.primary.selectable = true;
+    page.primary.focused = true;
     page.primary.selected = history_id ? event_index : selected;
-    page.primary_columns = min(columns / 3, size_t{60});
+    page.primary_columns = min(columns * 55 / 100, size_t{90});
     if (history_id) {
         for (const auto& event : timeline.entries) {
             page.primary.lines.push_back(
                 to_string(event.sequence) + (event.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") + event.packet_name);
         }
     } else {
+        page.primary.heading = "ID          ENTITY                    XYZ (~)";
         for (const auto& entity : entities.entries) {
             const auto label = alias(entity);
-            string row = to_string(entity.id) + ':' + to_string(entity.generation) + ' ' + (label ? *label + " [local] | " : "") + entity_label(entity);
+            const string identity = terminal_text((label ? *label + " [local] | " : "") + entity_label(entity), 25);
+            ostringstream prefix;
+            prefix << std::left << std::setw(12) << entity.id;
+            string row = prefix.str() + identity + string(26 - static_cast<size_t>(ftxui::string_width(identity)), ' ');
+            if (entity.position) {
+                ostringstream position;
+                position << std::fixed << std::setprecision(2) << entity.position->x << ", " << entity.position->y << ", " << entity.position->z;
+                row += position.str();
+            } else {
+                row += "Not observed";
+            }
+            if (entity.state != EntityState::Spawned) {
+                row += " [" + string(entity_state_name(entity.state)) + ']';
+            }
             if (entity.state == EntityState::Removed || entity.state == EntityState::Superseded || entity.state == EntityState::WorldReset ||
                 entity.state == EntityState::EvidenceGap || !entity.position_issue.empty()) {
                 row += entity.position ? " [stale]" : " [position unknown]";
             }
             page.primary.lines.push_back(move(row));
+            page.primary.styles.push_back({{12, identity.size(), TuiTone::Value},
+                {12 + identity.size(), page.primary.lines.back().size() - 12 - identity.size(), TuiTone::Field}});
         }
     }
     const bool selection = !page.primary.lines.empty();
@@ -759,6 +799,10 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.secondary.lines = {"Entity tracking unavailable for this session."};
     } else {
         page.secondary.lines = {"No active connection. Entity snapshots were cleared."};
+    }
+    for (const auto& line : page.secondary.lines) {
+        const auto separator = line.find(": ");
+        page.secondary.styles.push_back(separator == string::npos ? vector<TuiStyledRange>{} : vector<TuiStyledRange>{{0, separator, TuiTone::Muted}});
     }
     page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) +
         " | profiles evicted: " + to_string(stats.evicted_profiles));
@@ -780,7 +824,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     if (!packet_view) {
         page.actions.push_back({observations_view ? "m Identity / XYZ" : "m Observed state", 'm', selected_entity() != nullptr});
         const auto* entity = selected_entity();
-        page.actions.push_back({"r Local alias", 'r', entity && entity->uuid && server && !access.aliases_file.empty() && alias_error.empty()});
+        page.actions.push_back({"r Name / save alias", 'r', entity && entity->uuid && server && entity_alias_server_key(*server) && !access.aliases_file.empty() && alias_error.empty()});
     }
     if (editing_alias) {
         const string label = "Local alias (Enter save, empty clears, Ctrl+U clear, Esc cancel): ";

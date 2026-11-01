@@ -129,14 +129,15 @@ void test_types_positions_and_stale_views() {
     fixture.first.record(spawn(10, 99, 9, 145));
     TuiEntities browser(fixture.access());
     browser.open(1);
-    for (const std::size_t columns : {80, 120, 180}) {
+    for (const std::size_t columns : {80, 120, 160}) {
         const auto page = browser.render(40, columns);
         const auto screen = render_test_page(page, columns, 40);
 
-        require(contains(screen, "99:") && contains(screen, "zombie") && contains(screen, "Type: zombie (#145)") && contains(screen, "XYZ: x=0 y=0 z=0"),
+        require(contains(page.primary.lines, "Zombie") && contains(page.primary.lines, "0.00, 0.00, 0.00") && contains(screen, "Type: Zombie (#145)") && contains(screen, "XYZ: x=0 y=0 z=0"),
             "Unnamed mobs must display their type and observed coordinates at narrow and wide sizes.");
         require(contains(screen, "Server-reported") && contains(screen, "Position evidence: spawn_entity"), "Coordinates must expose their packet provenance.");
     }
+    require(contains(render_test_page(browser.render(24, 60), 60, 24), "Resize"), "The Workbench must retain its explicit narrow-terminal fallback.");
     browser.key(' ');
 
     require(contains(render_test_page(browser.render(40, 160), 160, 40), "Position: last observed | paused snapshot"),

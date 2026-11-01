@@ -95,7 +95,7 @@ string kind_label(FingerprintFindingKind kind) {
         case FingerprintFindingKind::Observed:
             return "Observed traffic";
         case FingerprintFindingKind::Advertised:
-            return "Server claim";
+            return "Server-reported value";
         case FingerprintFindingKind::Inferred:
             return "Inference";
         case FingerprintFindingKind::Conflict:
@@ -129,9 +129,8 @@ vector<string> lines(string_view text) {
 
 vector<string> evidence_lines(const FingerprintEvidence& evidence) {
     auto result = lines(describe_fingerprint_packet(evidence));
-    result[0] = "Evidence #" + to_string(evidence.id) + " | Source provenance: " + to_string(evidence.first.session) + " | first original server packet";
-    result[1] =
-        field_label(fingerprint_signal_name(evidence.signal)) + ": " + escaped_value(evidence.value) + " | observations=" + to_string(evidence.observations);
+    result[0] = "Evidence #" + to_string(evidence.id) + " | Source connection ID: " + to_string(evidence.first.session) + " | first original server packet";
+    result[1] = field_label(fingerprint_signal_name(evidence.signal)) + ": " + escaped_value(evidence.value) + " | Received " + to_string(evidence.observations) + " times";
     return result;
 }
 
@@ -240,9 +239,9 @@ string TuiFingerprint::category_name() const {
         case Category::Observed:
             return "Observed traffic";
         case Category::Claims:
-            return "Server claims";
+            return "Server reports";
         case Category::Inferences:
-            return "Inferences";
+            return "Unverified hints";
         case Category::Conflicts:
             return "Conflicts";
     }
@@ -258,7 +257,7 @@ string TuiFingerprint::category_description() const {
         case Category::Claims:
             return "Server self-reports; values may be customized, forwarded or spoofed.";
         case Category::Inferences:
-            return "Unverified candidates | Low = weak hint; medium = stronger hint";
+            return "Unverified candidates | Weak or moderate hint strength; not installation verification";
         case Category::Conflicts:
             return "Different values in one session; inspect all alternatives.";
     }
@@ -916,8 +915,8 @@ vector<string> TuiFingerprint::details() const {
     }
     vector<string> result{field_label(finding->key) + ": " + escaped_value(finding->value), "Classification: " + kind_label(finding->kind)};
     if (finding->confidence) {
-        result.push_back("Confidence: " + string(fingerprint_confidence_name(*finding->confidence)) +
-            (*finding->confidence == FingerprintConfidence::Medium ? " (stronger hint; still unverified)" : " (weak hint; still unverified)"));
+        result.push_back(string("Hint strength: ") +
+            (*finding->confidence == FingerprintConfidence::Medium ? "Moderate (stronger hint; still unverified)" : "Weak (still unverified)"));
     }
     result.push_back("Reason: " + finding->reason);
     result.push_back("Meaning: " + kind_description(finding->kind));
@@ -939,7 +938,6 @@ vector<string> TuiFingerprint::details() const {
         ids += (ids.back() == ' ' ? "" : ", ") + to_string(id);
     }
     result.push_back(move(ids));
-    result.emplace_back("Enter lists the original supporting evidence.");
     return result;
 }
 
@@ -1016,7 +1014,7 @@ void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
     if (!input_active()) {
         if (view != View::Packet && !comparison_evidence) {
             page.sections = {{"1 All", '1', true, category == Category::All}, {"2 Observed", '2', true, category == Category::Observed},
-                {"3 Claims", '3', true, category == Category::Claims}, {"4 Inferences", '4', true, category == Category::Inferences},
+                {"3 Server reports", '3', true, category == Category::Claims}, {"4 Unverified hints", '4', true, category == Category::Inferences},
                 {"5 Conflicts", '5', true, category == Category::Conflicts}};
         }
         if (!archive && !comparison_evidence && view != View::Packet) {
@@ -1058,6 +1056,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
         return page;
     }
     TuiPage page;
+    page.investigation = true;
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = "Server | " + view_name() + snapshot_label();
@@ -1078,6 +1077,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     page.primary.title = view == View::Findings ? category_name() : view_name();
     page.primary.wrap = false;
     page.primary.selectable = true;
+    page.primary.focused = true;
     page.primary.selected = selected;
     page.primary_columns = min(columns / 2, size_t{60});
     if (view == View::Findings) {
@@ -1086,6 +1086,8 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
             string label = field_label(finding.key) + ": " + finding.value;
             if (finding.kind == FingerprintFindingKind::Inferred) {
                 label = "Unverified: " + label;
+            } else if (finding.kind == FingerprintFindingKind::Advertised) {
+                label = "Reported: " + label;
             } else if (finding.kind == FingerprintFindingKind::Conflict) {
                 label = "Conflict: " + label;
             }
@@ -1093,6 +1095,8 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
                 label += " | " + recorded_connection(finding.session);
             }
             page.primary.lines.push_back(move(label));
+            page.primary.styles.push_back({{0, page.primary.lines.back().size(), finding.kind == FingerprintFindingKind::Conflict ? TuiTone::Error :
+                finding.kind == FingerprintFindingKind::Inferred ? TuiTone::Modified : finding.kind == FingerprintFindingKind::Advertised ? TuiTone::Type : TuiTone::Field}});
         }
     } else {
         for (const auto row : evidence_rows) {
@@ -1131,6 +1135,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
 
 TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     TuiPage page;
+    page.investigation = true;
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = "Server | comparison | read-only snapshots";
@@ -1141,6 +1146,7 @@ TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     page.primary.title = "Finding changes";
     page.primary.wrap = false;
     page.primary.selectable = true;
+    page.primary.focused = true;
     page.primary.selected = comparison_selected;
     page.primary_columns = min(columns / 2, size_t{60});
     for (const auto& change : comparison->changes) {

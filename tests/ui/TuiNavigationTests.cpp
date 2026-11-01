@@ -1702,6 +1702,35 @@ void test_held_packet_action_strip() {
     }
 }
 
+void test_entity_row_selection() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    m1tmc::EntitySnapshot snapshot;
+    snapshot.enabled = true;
+    for (const auto& name : {"zombie", "fox"}) {
+        m1tmc::EntityRecord entity;
+        entity.id = static_cast<int>(snapshot.entries.size()) + 1;
+        entity.generation = entity.id;
+        entity.state = m1tmc::EntityState::Spawned;
+        entity.type_name = name;
+        snapshot.entries.push_back(entity);
+    }
+    snapshot.matches = snapshot.entries.size();
+    m1tmc::EntityWorkspaceAccess access;
+    access.snapshot = [&snapshot](auto, auto, auto) {
+        return snapshot;
+    };
+    ui.set_entities(std::move(access));
+    ui.refresh();
+    ui.escape(keys[4]);
+    auto frame = ui.render(120, 40);
+    click(ui, frame, "Fox");
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Type: Fox"), "Clicking a visible entity must select its details through the existing row navigation.");
+    ui.escape("\x1b[A");
+    require(contains(screen_lines(ui.render(120, 40)), "Type: Zombie"), "Keyboard navigation must preserve the same entity selection model.");
+}
+
 void test_packet_byte_mouse_navigation() {
     Fixture fixture;
     fixture.history.record(packet(2, 5));
@@ -1815,6 +1844,7 @@ int main() {
     test_campaign_file_mouse_opening();
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();
+    test_entity_row_selection();
     test_packet_byte_mouse_navigation();
     test_repeater_and_intercept_direct_controls();
     test_held_packet_action_strip();

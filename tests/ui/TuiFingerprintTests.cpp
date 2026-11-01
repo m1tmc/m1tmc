@@ -349,7 +349,7 @@ void test_signature_evidence_navigation() {
 
     auto screen = render_test_page(browser.render(50, 200), 200, 50);
 
-    require(contains(screen, "Confidence: low") && contains(screen, "Signature: vulcan.command") && contains(screen, "Matched: command.root=") &&
+    require(contains(screen, "Hint strength: Weak") && contains(screen, "Signature: vulcan.command") && contains(screen, "Matched: command.root=") &&
             contains(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") && browser.render(50, 200).primary.lines.size() == 1 &&
             candidate->evidence_ids.size() == 1,
         "Signature details must expose confidence, exact input, primary reference and the matching original evidence count.");
@@ -393,6 +393,13 @@ void test_categories_and_readable_findings() {
     TuiFingerprint browser(access);
     browser.open();
     const auto initial = fixture.collector.snapshot();
+    for (const std::size_t columns : {80, 120, 160}) {
+        const auto screen = render_test_page(browser.render(40, columns), columns, 40);
+        require(contains(screen, "Server |") && contains(screen, "Classification:"),
+            "Server findings must retain their classification in stacked and side-by-side layouts.");
+    }
+    require(contains(render_test_page(browser.render(24, 60), 60, 24), "Resize"),
+        "Narrow Server rendering must use the existing Workbench resize fallback.");
     auto page = browser.render(40, 180);
 
     require(std::ranges::none_of(page.primary.lines, [](const auto& line) { return line.starts_with("Server claim |") || line.starts_with("Inference ("); }),
@@ -425,21 +432,21 @@ void test_categories_and_readable_findings() {
     page = browser.render(40, 180);
 
     require(contains(page.primary.lines, "Unverified: Software family: Paper | Recorded connection 1") &&
-            contains(page.secondary.lines, "Confidence: low (weak hint; still unverified)") && contains(page.secondary.lines, "not a measured probability"),
+            contains(page.secondary.lines, "Hint strength: Weak (still unverified)") && contains(page.secondary.lines, "not a measured probability"),
         "A weak Status inference must identify its field, source and uncertainty in plain language.");
 
     browser.navigate(-2147483647);
     select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
 
-    require(contains(browser.render(40, 180).secondary.lines, "Confidence: medium (stronger hint; still unverified)"),
+    require(contains(browser.render(40, 180).secondary.lines, "Hint strength: Moderate (stronger hint; still unverified)"),
         "Medium confidence must remain an unverified hint rather than a fact or probability.");
 
     browser.key('3');
     select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper");
     page = browser.render(40, 180);
 
-    require(contains(page.secondary.lines, "Classification: Server claim") && contains(page.secondary.lines, "customized, forwarded or spoofed") &&
-            !contains(page.secondary.lines, "Confidence:"),
+    require(contains(page.secondary.lines, "Classification: Server-reported value") && contains(page.secondary.lines, "customized, forwarded or spoofed") &&
+            !contains(page.secondary.lines, "Hint strength:"),
         "Brand claims must not acquire an inference score merely because they share an inferred value.");
 
     browser.key('2');
@@ -536,7 +543,7 @@ void test_findings_and_closed_sessions() {
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
 
     require(
-        contains(render_test_page(browser.render(40, 180), 180, 40), "Confidence: low"), "Status-only software inference must remain visibly low confidence.");
+        contains(render_test_page(browser.render(40, 180), 180, 40), "Hint strength: Weak"), "Status-only software inference must remain visibly low confidence.");
 
     browser.key('\r');
 
