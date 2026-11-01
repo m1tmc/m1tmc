@@ -229,11 +229,11 @@ On Windows, use `.\bin\m1tmc.exe --help`.
 
 Community can also be compiled from source.
 
-Linux requires a C++23 compiler, CMake 3.20+, Boost, nlohmann_json, OpenSSL and Zlib. FTXUI 7.0.3 is used for the terminal interface and can be obtained automatically by CMake.
+Linux requires C and C++23 compilers, CMake 3.20+, Boost, nlohmann_json, OpenSSL and Zlib. FTXUI 7.0.3 is used for the terminal interface and can be obtained automatically by CMake.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DM1TMC_BUILD_TUI=ON
-cmake --build build --parallel
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=OFF
+cmake --build build --target m1tmc --parallel
 ./build/m1tmc
 ```
 
@@ -244,6 +244,7 @@ To build the Minecraft Java agent, use JDK 21 and run the Gradle wrapper from `a
 ```
 
 The resulting JAR is `agent/build/libs/m1tmc-agent.jar`.
+CMake installation does not install it. Release bundles include it under `share/m1tmc/`.
 
 Windows source builds use Visual Studio 2022 with ClangCL. See the [build workflow](.github/workflows/linux-bundle.yml) for the dependency and toolchain configuration.
 
