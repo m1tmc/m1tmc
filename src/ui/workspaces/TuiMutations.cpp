@@ -325,7 +325,7 @@ void TuiMutations::apply_settings() {
             return;
         }
         const auto saved = save_packet_campaign_settings(input, {*recipe, selected_options()});
-        message = saved ? "Saved recipe and timing settings. F9 opens saved files." : saved.error();
+        message = saved ? "Saved recipe and timing settings. F7 opens saved files." : saved.error();
         return;
     }
     refresh_campaign();

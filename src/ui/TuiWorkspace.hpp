@@ -46,7 +46,7 @@ public:
 
 private:
     TuiTextInput text_input;
-    enum class Page { Packets, Repeater, Intercept, Scripts, Entities, Server, Logs, Status, Campaigns };
+    enum class Page { Packets, Repeater, Intercept, Entities, Server, Scripts, Campaigns, Status, Logs };
     struct FileClick {
         std::chrono::steady_clock::time_point time;
         std::string filename;

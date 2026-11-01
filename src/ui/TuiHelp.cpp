@@ -17,7 +17,7 @@ vector<string> TuiWorkspace::help_lines() const {
                 "N: configure variants. s: current case, all cases, or a contiguous range.", "r: execution settings, c: review, then Enter explicitly starts.",
                 "Delay paces confirmed writes. Observation follows each confirmed write.", "x or leaving experiments stops future cases; queued writes may finish.",
                 "Socket written does not mean Minecraft accepted the action.", "v: retained subsequent traffic. u: read-only bytes. i: technical details.",
-                "E: save results. F9: historical results and comparisons; read-only.", "Advanced: g recipe; t timing; R textual run; p/l save/load settings.",
+                "E: save results. F7: historical results and comparisons; read-only.", "Advanced: g recipe; t timing; R textual run; p/l save/load settings.",
                 "d: copy a valid variant to an unsent draft. w: JSON. S: script export.", "Exports, edits, generation and loading settings do not execute.",
                 "Preview limits: 64 cases, 4 KiB source/variant payload.", "Raw layout is partial or unknown decoding. Invalid cases remain inspectable.",
                 "Recipes: field slotId 0,1,8,9; field x boundaries; bytes 16 0 [offset]."});
@@ -141,8 +141,8 @@ vector<string> TuiWorkspace::help_lines() const {
         }
     }
     lines.insert(lines.end(),
-        {"", "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Scripts, F5 Entities,",
-            "F6 Server, F7 Logs, F8 Status, F9 Runs. F10 Home; F11 Settings; F12 Stop proxy.", "Tab changes the live connection only when a choice is needed.",
+        {"", "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Entities, F5 Server,",
+            "F6 Scripts, F7 Runs, F8 Status, F9 Logs. F10 Home; F11 Settings; F12 Stop proxy.", "Tab changes the live connection only when a choice is needed.",
             "Paste into editors: use the terminal paste command (bracketed paste supported).",
             "Ctrl+C or Ctrl+D exits. F12 stops the proxy and returns Home.",
             "Outside editors, q stops to Home; without Home navigation, q exits.",

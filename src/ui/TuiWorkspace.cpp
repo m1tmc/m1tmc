@@ -82,7 +82,7 @@ string TuiWorkspace::layout_key() const {
         }
         return model.filters_visible ? "packets.filters" : "packets.live";
     }
-    constexpr array<string_view, 9> names{"packets.live", "repeater", "intercept", "scripts", "entities", "server", "logs", "status", "runs"};
+    constexpr array<string_view, 9> names{"packets.live", "repeater", "intercept", "entities", "server", "scripts", "runs", "status", "logs"};
     return string(names[static_cast<size_t>(page)]);
 }
 
@@ -1232,7 +1232,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
 
 void TuiWorkspace::build_controls() {
     constexpr array<string_view, 9> labels{
-        "F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
+        "F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Entities", "F5 Server", "F6 Scripts", "F7 Runs", "F8 Status", "F9 Logs"};
     for (size_t index = 0; index < labels.size(); ++index) {
         navigation_labels.push_back(string(labels[index]));
         auto style = tui_button_style();

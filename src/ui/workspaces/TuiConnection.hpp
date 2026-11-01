@@ -83,11 +83,13 @@ private:
     int direction = BothDirections;
     std::vector<std::string> modes{"Inspect (Java agent)", "Relay (no agent)", "Inspect (offline server)"};
     std::vector<std::string> payloads{"Full bytes", "Metadata only"};
-    std::vector<std::string> directions{"Both", "Client to server", "Server to client"};
+    std::vector<std::string> directions{"Both", "To server", "To client"};
     std::vector<ftxui::Component> inputs;
     std::vector<std::shared_ptr<TuiTextInput>> input_states;
     ftxui::Component navigation;
     ftxui::Component home_controls;
+    ftxui::Component setup_controls;
+    std::vector<ftxui::Component> setup_buttons;
     ftxui::Component settings_controls;
     ftxui::Component home_button;
     ftxui::Component navigation_settings_button;

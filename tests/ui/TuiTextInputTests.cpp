@@ -548,8 +548,11 @@ void test_unicode_paths_and_live_filters() {
     campaigns.paste('\n');
     campaigns.key('\r');
 
-    require(!campaigns.input_active() && campaigns.render(24, 120).status.front().contains(unicode_directory.string()),
+    require(!campaigns.input_active() && campaigns.render(24, 120).status.front().contains(unicode_directory.filename().string()),
         "Saved-run browsing must open Unicode paths without appending clipboard line endings.");
+    campaigns.key('i');
+    require(campaigns.render(24, 120).secondary.lines.front() == "Directory: " + unicode_directory.string(),
+        "Technical details must preserve the exact Unicode directory after pasting.");
 
     m1tmc::TerminalLog logs;
     m1tmc::TuiWorkspace workspace({}, {}, {}, {}, {}, {}, logs);

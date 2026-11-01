@@ -136,7 +136,7 @@ Once connected, you can:
 - Press **n** to create an unsent Repeater draft from a packet.
 - Use **Ctrl+F** to filter the packet display.
 - Press **?** for contextual help.
-- Open **F6 Server** for server observations and protocol findings.
+- Open **F5 Server** for server observations and protocol findings.
 - Open **F8 Status** for connection and capture information.
 
 The connection reaches **Play** after server login and configuration finish. Live packets should then appear in an inspection mode. Relay keeps encrypted Play packets unreadable. A server-list ping may briefly show **Status** without joining a game. Protocol versions are detected automatically; there is no protocol number to configure for a normal connection.
@@ -205,7 +205,7 @@ On Linux systems without `XDG_RUNTIME_DIR`, create a private directory owned by 
 | --- | --- |
 | Address already in use | Select another local listen port and update Minecraft's connection address. |
 | Server address does not resolve | Enter only the hostname or IP in Server address, with the port in Server port. Check the spelling and your network connection. |
-| Minecraft cannot join or disconnects immediately | Open **F7 Logs**. Check that the destination server is running and that its address and port are correct. Start m1tmc before joining its local Minecraft address. |
+| Minecraft cannot join or disconnects immediately | Open **F9 Logs**. Check that the destination server is running and that its address and port are correct. Start m1tmc before joining its local Minecraft address. |
 | No matching Java-agent key | Add the JVM argument to the Minecraft profile you actually launch, verify the absolute JAR path, and restart Minecraft. Run both programs as the same user; custom agent socket paths must match. |
 | Agent socket is unset | Open **F11 → Show advanced settings → Agent socket** and follow the custom socket instructions above. |
 | Minecraft fails to launch after adding the agent | Check the JAR path and quotes, and the Java runtime selected by the launcher. The agent needs Java 17 or newer. |

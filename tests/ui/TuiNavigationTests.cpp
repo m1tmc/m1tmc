@@ -56,9 +56,9 @@ using std::uint64_t;
 using std::unexpected;
 using std::vector;
 
-constexpr array<string_view, 9> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
+constexpr array<string_view, 9> keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1b[17~", "\x1bOS", "\x1b[15~", "\x1b[20~", "\x1b[19~", "\x1b[18~"};
 constexpr array<string_view, 9> labels{
-    "F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Scripts", "F5 Entities", "F6 Server", "F7 Logs", "F8 Status", "F9 Runs"};
+    "F1 Packets", "F2 Repeater", "F3 Intercept", "F6 Scripts", "F4 Entities", "F5 Server", "F9 Logs", "F8 Status", "F7 Runs"};
 
 bool contains(const vector<string>& screen, string_view text) {
     return std::ranges::any_of(screen, [text](const auto& line) { return line.contains(text); });
@@ -192,6 +192,13 @@ void assert_layout(const vector<string>& screen, size_t rows, size_t columns) {
 void test_navigation_and_help() {
     Fixture fixture;
     auto ui = fixture.workspace();
+    const auto navigation = screen_lines(ui.render(160, 30)).front();
+    size_t previous = 0;
+    for (const auto label : {"F1 Packets", "F2 Repeater", "F3 Intercept", "F4 Entities", "F5 Server", "F6 Scripts", "F7 Runs", "F8 Status", "F9 Logs"}) {
+        const auto position = navigation.find(label);
+        require(position != string::npos && position >= previous, "Workbench tabs must follow the packet, observation, automation and diagnostic workflow.");
+        previous = position + string_view(label).size();
+    }
     ui.refresh();
     for (size_t index = 0; index < keys.size(); ++index) {
         ui.escape(keys[index]);
@@ -236,7 +243,7 @@ void test_navigation_and_help() {
         ui.escape(sequence);
     }
 
-    require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]"), "CSI forms of F1-F4 must also navigate.");
+    require(contains(screen_lines(ui.render(80, 24)), "[F4 Entities]"), "CSI forms of F1-F4 must also navigate.");
 
     ui.back();
     ui.key('b');
@@ -505,7 +512,7 @@ void test_script_buffer_and_resize() {
     require(ui.editing_script(), "The terminal shell must recognize script editing before dispatching proxy shortcuts.");
     ui.escape(keys[0]);
 
-    require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]") && fixture.script_runs == 0,
+    require(contains(screen_lines(ui.render(80, 24)), "[F6 Scripts]") && fixture.script_runs == 0,
         "A function key during script editing must not execute or discard the buffer.");
 
     ui.back();
@@ -1709,12 +1716,12 @@ void test_small_terminal_and_row_selection() {
     const auto small = screen_lines(ui.render(80, 24, 2));
     assert_layout(small, 22, 80);
 
-    require(small.size() == 22 && contains(small, "F9 Runs") && contains(small, "n New draft"),
+    require(small.size() == 22 && contains(small, "F7 Runs") && contains(small, "n New draft"),
         "An 80x24 terminal must retain workspace navigation and actions below the two-row header.");
 
     const auto wide = ui.render(120, 30);
 
-    require(screen_lines(wide).front().contains("F9 Runs"), "All nine tabs must fit one row in a 120-column terminal.");
+    require(screen_lines(wide).front().contains("F7 Runs"), "All nine tabs must fit one row in a 120-column terminal.");
 
     ui.mouse(mouse_at(wide, "1 c2s", 35));
 

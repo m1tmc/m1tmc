@@ -270,8 +270,13 @@ void test_first_connection_help() {
 
     require(help.contains("-javaagent:") && help.contains("Direct Connection") && help.contains("127.0.0.1:25565"),
         "Setup help must show the agent argument and the actual Minecraft connection address.");
-    require(help.contains("README.md") && help.contains("Recording is optional"), "The complete basic guide must fit the supported terminal size.");
+    require(help.contains("README.md") && help.contains("Configure server") && help.contains("3  Start proxy"), "The complete basic guide must fit the supported terminal size.");
     require(starts == 0, "Reading setup help must never start networking.");
+    for (const size_t width : {79, 119, 159}) {
+        const auto frame = connection.render(width, 24);
+        require(frame.contains("1  Configure") && frame.contains("2  Prepare") && frame.contains("3  Start proxy") && frame.contains("-javaagent:"),
+            "Setup must retain the three steps and exact agent argument at supported widths.");
+    }
 
     connection.key(27);
 
@@ -287,6 +292,13 @@ void test_first_connection_help() {
     connection.key('?');
 
     require(connection.render(79, 24).contains(snapshot.listen), "Setup help must follow a custom active listener instead of repeating the default port.");
+    require(connection.render(119, 28).contains("No selected client session"), "A listening proxy must not imply a Minecraft session.");
+    m1tmc::SessionSnapshot session{3, m1tmc::ProtocolState::Login, 772, true, false};
+    connection.refresh(session, 1);
+    require(connection.render(119, 28).contains(" | Login"), "Setup must show the actual Minecraft login phase.");
+    session.state = m1tmc::ProtocolState::Play;
+    connection.refresh(session, 1);
+    require(connection.render(119, 28).contains(" | Play"), "Setup must show Play only when observed in the selected session.");
 }
 
 string mouse_at(const string& frame, string_view label, int flags) {
@@ -624,8 +636,62 @@ void test_home_session_states_and_layouts() {
         "Advanced fields must remain local, accessible and accompanied by the save action.");
     click(connection, "Record Play packets", 79, 24);
     frame = connection.render(79, 24);
-    require(frame.contains("Capture file") && frame.contains("Payload") && frame.contains("Direction") && starts == 0,
+    require(frame.contains("Output file (manual)") && frame.contains("Payload") && frame.contains("Direction") && starts == 0,
         "Capture options must be progressively exposed without starting recording or networking.");
+}
+
+void test_capture_controls_and_setup_modes() {
+    Directory directory;
+    const auto file = directory.root / "capture-settings.json";
+    ProxyConnectionSnapshot snapshot;
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.settings.capture_enabled = true;
+    access.settings.capture_path = "recording.jsonl";
+    access.snapshot = [&] { return snapshot; };
+    unsigned starts = 0;
+    access.start = [&](const auto&) -> expected<void, string> {
+        ++starts;
+        return {};
+    };
+    access.stop = [] {};
+    access.save = [&](const auto& settings) { return save_proxy_settings(file, settings); };
+    TuiConnection connection(access);
+    connection.configure();
+    auto frame = connection.render(119, 40);
+    require(frame.contains("Output file (manual)") && !frame.contains("Metadata only") && !frame.contains("Packet IDs"),
+        "Basic capture settings must expose the chosen output file and hide advanced options.");
+    click(connection, "Show advanced settings", 119, 40);
+    click(connection, "Metadata only", 119, 40);
+    click(connection, "To client", 119, 40);
+    connection.escape("\x1b[D");
+    click(connection, "Save settings", 119, 40);
+    auto saved = load_proxy_settings(file);
+    require(saved && saved->capture_payload == "metadata" && saved->capture_direction == "c2s" && saved->capture_path == "recording.jsonl" && starts == 0,
+        "Compact capture controls must support mouse and keyboard selection and persist the existing values without recording.");
+    for (const size_t width : {79, 119, 159}) {
+        frame = connection.render(width, 40);
+        require(frame.contains("Metadata only") && frame.contains("To server") && !frame.contains("╭"),
+            "Capture choices must stay visible without dropdown boxes at supported widths.");
+    }
+    click(connection, "Show advanced settings", 119, 40);
+    require(!connection.render(119, 40).contains("Metadata only"), "Unchecking advanced must hide capture options without resetting them.");
+    connection.home();
+    connection.key('?');
+    frame = connection.render(119, 28);
+    require(frame.contains("No Java agent") && !frame.contains("-javaagent:") && frame.contains("Configure server") && frame.contains("Start proxy"),
+        "Relay setup must expose direct actions without irrelevant agent instructions.");
+    click(connection, "Configure server", 119, 28);
+    require(connection.render(119, 28).contains("Destination host"), "Setup Configure must open the existing Settings inputs.");
+    access.settings.mode = "offline-intercept";
+    TuiConnection offline(access);
+    offline.key('?');
+    require(offline.render(119, 28).contains("offline login") && !offline.render(119, 28).contains("-javaagent:"),
+        "Offline inspection setup must explain its real server prerequisite without an agent.");
+    offline.key('\t');
+    offline.key('\t');
+    offline.key('\r');
+    require(offline.render(119, 28).contains("Destination host"), "Keyboard focus must reach the setup Configure action.");
 }
 
 }
@@ -640,4 +706,5 @@ int main() {
     test_settings_controls_and_lifecycle();
     test_home_session_states_and_layouts();
     test_compact_mode_selection();
+    test_capture_controls_and_setup_modes();
 }
