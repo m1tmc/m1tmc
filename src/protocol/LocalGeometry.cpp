@@ -51,7 +51,7 @@ std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, st
     });
     if (!document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
         document.at("format") != 1 || document.at("release") != version.release || document.at("protocol") != version.protocol ||
-        document.at("runtime_sha256") != geometry_runtime_sha256 || !document.at("dimensions").is_object()) {
+        document.at("runtime_sha256").get<std::string>() != std::string(geometry_runtime_sha256) || !document.at("dimensions").is_object()) {
         throw std::runtime_error("Entity geometry must use format 1 and the unmodified Minecraft " + version.release + " / protocol " +
             std::to_string(version.protocol) + " server runtime.");
     }

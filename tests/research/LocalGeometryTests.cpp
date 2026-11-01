@@ -87,8 +87,7 @@ void verify(const std::filesystem::path& directory) {
         require(!m1tmc::import_local_geometry(directory), "Invalid block geometry must be rejected before publication.");
         require(m1tmc::local_geometry() == retained, "Rejected imports must preserve the active snapshot.");
     };
-    for (const auto& [field, value] : std::vector<std::pair<std::string, json>>{{"format", 1}, {"format", 2.0},
-             {"release", "1.21.7"}, {"protocol", 771}, {"protocol", 4294968068ULL}, {"runtime_sha256", "incorrect"}}) {
+    for (const auto& [field, value] : std::vector<std::pair<std::string, json>>{{"format", 1}, {"format", 2.0}, {"release", "1.21.7"}, {"protocol", 771}, {"protocol", 4294968068ULL}, {"runtime_sha256", "incorrect"}, {"runtime_sha256", nullptr}, {"runtime_sha256", 1}}) {
         auto invalid = blocks;
         invalid[field] = value;
         reject_blocks(std::move(invalid));
@@ -96,8 +95,7 @@ void verify(const std::filesystem::path& directory) {
     auto invalid = blocks;
     std::swap(invalid["identities"][0], invalid["identities"][1]);
     reject_blocks(std::move(invalid));
-    for (const auto& [field, value] : std::vector<std::pair<int, json>>{{0, -2}, {1, 1}, {2, 0.5}, {3, 4}, {4, 1},
-             {5, {0, 0}}, {5, {0.1, 0, 0}}, {6, 3}, {7, 1.1}, {7, "nan"}, {8, -1}}) {
+    for (const auto& [field, value] : std::vector<std::pair<int, json>>{{0, -2}, {1, 1}, {2, 0.5}, {3, 4}, {4, 1}, {5, {0, 0}}, {5, {0.1, 0, 0}}, {6, 3}, {7, 1.1}, {7, "nan"}, {8, -1}}) {
         invalid = blocks;
         invalid["states"][0][field] = value;
         reject_blocks(std::move(invalid));
@@ -116,7 +114,8 @@ void verify(const std::filesystem::path& directory) {
     }
     save(block_path, compressed);
     for (const auto& [field, value] : std::vector<std::pair<std::string, json>>{{"format", 2}, {"release", "1.21.7"},
-             {"protocol", 773}, {"runtime_sha256", "incorrect"}, {"dimensions", json::array()}}) {
+             {"protocol", 773}, {"runtime_sha256", "incorrect"}, {"runtime_sha256", nullptr}, {"runtime_sha256", 1},
+             {"dimensions", json::array()}}) {
         auto broken = entities;
         broken[field] = value;
         save(entity_path, broken.dump());

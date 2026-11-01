@@ -54,7 +54,7 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
         const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
         if (!identities || !document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
             document.at("format") != 2 || document.at("protocol") != version.protocol || result->version.release != version.release ||
-            document.at("runtime_sha256") != geometry_runtime_sha256 ||
+            document.at("runtime_sha256").get<std::string>() != std::string(geometry_runtime_sha256) ||
             !document.at("states").is_array() || !document.at("shapes").is_array() || !document.at("identities").is_array() ||
             !result->version.matches(result->version.protocol) ||
             document.at("states").size() != identities->size() || document.at("shapes").size() > 8192 ||
