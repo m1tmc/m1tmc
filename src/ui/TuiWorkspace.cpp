@@ -103,7 +103,7 @@ void TuiWorkspace::save_preferences() {
 
 void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t rows) const {
     result.primary.packet_colors = packet_colors_enabled();
-    result.resizable = result.resizable && !help && !input_active() && !mutations.visible && !inspector.visible && !result.primary.text_area &&
+    result.resizable = result.resizable && !help && !input_active() && !mutations.visible && !byte_inspector_visible() && !result.primary.text_area &&
         !result.primary.caret && !result.secondary.title.empty();
     if (!result.resizable) {
         return;
@@ -216,6 +216,10 @@ void TuiWorkspace::refresh() {
     if (inspector.visible && (!model.session || *model.session != inspector.session)) {
         inspector.close();
     }
+}
+
+bool TuiWorkspace::byte_inspector_visible() const {
+    return inspector.visible || (mutations.visible && mutations.inspecting_bytes()) || (page == Page::Campaigns && campaigns.inspecting_bytes());
 }
 
 bool TuiWorkspace::input_active() const {
@@ -372,6 +376,14 @@ void TuiWorkspace::back() {
     }
     if (inspector.visible) {
         close_inspector();
+        return;
+    }
+    if (mutations.visible) {
+        mutations.key(TERMINAL_KEY_ESCAPE);
+        return;
+    }
+    if (page == Page::Campaigns && campaigns.inspecting_bytes()) {
+        campaigns.key(TERMINAL_KEY_ESCAPE);
         return;
     }
     if (page == Page::Packets && model.filters_visible) {
@@ -963,7 +975,7 @@ bool TuiWorkspace::key(unsigned char value) {
         edit_active_input(value);
         return false;
     }
-    if (value == TERMINAL_KEY_LAYOUT && !inspector.visible && !mutations.visible) {
+    if (value == TERMINAL_KEY_LAYOUT && !byte_inspector_visible() && !mutations.visible) {
         help = false;
         layout_controls = !layout_controls;
         return false;
@@ -1109,7 +1121,7 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
     }
     if (help) {
         page_view.actions.front().label = "? Close help";
-        if (!inspector.visible && !mutations.visible) {
+        if (!byte_inspector_visible() && !mutations.visible) {
             page_view.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
         }
     }
@@ -1191,7 +1203,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
         result.sections.clear();
     }
-    const bool layout_available = !help && !input_active() && !mutations.visible && !inspector.visible;
+    const bool layout_available = !help && !input_active() && !mutations.visible && !byte_inspector_visible();
     if (layout_controls && layout_available) {
         result.title += " | Layout controls";
         result.sections.clear();
@@ -1455,12 +1467,14 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         }
         return;
     }
-    if (inspector.visible && !view_dirty && mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->meta && !mouse->control &&
-        inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) {
+    if (!help && !view_dirty && mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->meta && !mouse->control &&
+        ((inspector.visible && inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
+            (mutations.visible && mutations.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
+            (page == Page::Campaigns && campaigns.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)))) {
         view_dirty = true;
         return;
     }
-    if (plain_click && !view_dirty && !input_active() && !help && page == Page::Repeater && !inspector.visible) {
+    if (plain_click && !view_dirty && !input_active() && !help && page == Page::Repeater && !byte_inspector_visible()) {
         const auto row = areas.secondary.row_at(mouse->x, mouse->y);
         const auto source = row && *row < areas.secondary.source_rows.size() ? areas.secondary.source_rows[*row] : row.value_or(0);
         if (row && source < displayed.secondary.field_paths.size() && !displayed.secondary.field_paths[source].empty()) {
@@ -1471,7 +1485,7 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
             return;
         }
     }
-    if (plain_click && !view_dirty && !inspector.visible && !help) {
+    if (plain_click && !view_dirty && !byte_inspector_visible() && !help) {
         const auto row = areas.primary.row_at(mouse->x, mouse->y);
         if (row && ((mutations.visible && mutations.select_control_row(*row)) ||
                 (!mutations.visible && ((page == Page::Repeater && repeater.select_field_row(*row)) || (page == Page::Intercept && intercept.select_rule_row(*row)))))) {

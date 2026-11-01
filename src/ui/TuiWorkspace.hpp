@@ -72,6 +72,7 @@ private:
     bool drag_mouse(const ftxui::Mouse& mouse);
     void update_drag(const ftxui::Mouse& mouse);
     bool input_active() const;
+    bool byte_inspector_visible() const;
     void select_page(Page next);
     void create_draft();
     void create_catalog_draft(bool from_template);

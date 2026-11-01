@@ -16,6 +16,8 @@ public:
     void close();
     void cancel_input();
     bool input_active() const;
+    bool inspecting_bytes() const;
+    bool select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend);
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);

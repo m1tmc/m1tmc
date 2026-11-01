@@ -415,7 +415,7 @@ void test_tui(const path& directory) {
     const auto page = ui.render(24, 80);
     screen = render_test_page(page, 80, 24);
 
-    require(contains(screen, "Esc packets") && std::ranges::any_of(page.actions, [](const auto& action) { return action.key == 'E' && action.enabled; }),
+    require(contains(screen, "Esc repeater") && std::ranges::any_of(page.actions, [](const auto& action) { return action.key == 'E' && action.enabled; }),
         "The evidence action and exit control must remain available in a minimum-size terminal.");
 
     for (const auto& line : screen) {

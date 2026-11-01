@@ -395,7 +395,7 @@ void test_operational_results(const path& directory) {
     browser.navigate(1);
     require(browser.render(30, 120).primary.selected == 1, "Aligned campaign rows must retain individual case navigation.");
 
-    auto active = run();
+    PacketCampaignSnapshot active;
     MutationWorkspaceAccess access;
     access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> {
         return batch();
@@ -408,6 +408,7 @@ void test_operational_results(const path& directory) {
     preview.open(7, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     preview.key('g');
     preview.key('\r');
+    active = run();
     active.status = PacketCampaignStatus::Failed;
     active.cases[0].status = PacketCampaignCaseStatus::Unconfirmed;
     active.cases[0].error = "Write confirmation deadline expired.";
@@ -440,6 +441,45 @@ void test_operational_results(const path& directory) {
     }
     preview.navigate(1);
     require(preview.render(30, 120).primary.selected == 1, "Live result refreshes must preserve independent case navigation.");
+}
+
+void test_regenerated_variants_start_unexecuted(const path& directory) {
+    PacketCampaignSnapshot active;
+    unsigned generations = 0;
+    MutationWorkspaceAccess access;
+    access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> {
+        ++generations;
+        return batch();
+    };
+    access.campaign = [&] { return active; };
+    access.run = [&](auto, auto, const auto& options) -> expected<void, string> {
+        active = run();
+        active.run_id = 2;
+        active.status = PacketCampaignStatus::Running;
+        active.options = options;
+        active.cases.resize(1);
+        active.cases.front().status = PacketCampaignCaseStatus::Queued;
+        active.cases.front().responses = {};
+        return {};
+    };
+    TuiMutations ui(access, directory / "scripts");
+    const auto source = batch().source;
+    ui.open(7, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
+    ui.key('g');
+    ui.key('\r');
+    active = run();
+    require(ui.render(30, 120).title.contains("Run 1"), "The existing run fixture must first be visible.");
+    ui.key('g');
+    ui.key('\r');
+    const auto preview = ui.render(30, 120);
+    require(generations == 2 && preview.title.contains("Variants") && contains(preview.status, "nothing sent") &&
+            contains(preview.primary.lines, "Not run") && !contains(preview.primary.lines, "Socket written"),
+        "Regenerating identical variants must not reattach an earlier run's results to a fresh preview.");
+    ui.key('r');
+    ui.key('c');
+    ui.key('\r');
+    require(ui.render(30, 120).title.contains("Run 2") && contains(ui.render(30, 120).primary.lines, "Queued"),
+        "A newly confirmed run must display its authoritative results after regeneration.");
 }
 
 void test_settings_in_preview(const path& directory) {
@@ -510,6 +550,7 @@ int main() {
 #ifdef M1TMC_TEST_TUI
         test_browser(directory);
         test_operational_results(directory);
+        test_regenerated_variants_start_unexecuted(directory);
         test_settings_in_preview(directory);
 #endif
     } catch (...) {

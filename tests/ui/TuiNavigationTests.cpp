@@ -553,6 +553,94 @@ void click(TuiWorkspace& ui, const string& frame, string_view label, size_t occu
     ui.mouse(released);
 }
 
+void test_nested_byte_navigation() {
+    Fixture fixture;
+    FileDirectory directory;
+    m1tmc::MutationWorkspace variants;
+    unsigned stops = 0;
+    m1tmc::MutationWorkspaceAccess access;
+    access.generate = [&](auto, auto id, const auto& recipe) { return variants.generate(fixture.drafts, id, recipe); };
+    access.stop = [&](auto) {
+        ++stops;
+        return string("No active experiment.");
+    };
+    auto ui = fixture.workspace(directory.root / "scripts");
+    ui.set_mutations(access, directory.root / "scripts");
+    ui.refresh();
+    ui.key('n');
+    ui.key('M');
+    ui.escape("\x1b[B");
+    ui.key('\r');
+    ui.key(m1tmc::TERMINAL_KEY_CLEAR);
+    type(ui, "0,1");
+    ui.key('\r');
+    ui.key('G');
+    ui.key('j');
+    const auto byte_pointer = [](const string& frame, size_t byte, int flags) {
+        const auto lines = screen_lines(frame);
+        for (size_t row = 0; row < lines.size(); ++row) {
+            const auto offset = lines[row].find("00000000");
+            if (offset != string::npos && lines[row].find('|', offset) != string::npos) {
+                const auto column = screen_width(lines[row].substr(0, offset)) + 11 + byte * 4;
+                return "\x1b[<" + std::to_string(flags) + ';' + std::to_string(column + 1) + ';' + std::to_string(row + 1) + 'M';
+            }
+        }
+        throw std::runtime_error("Could not locate the inspector's byte grid.");
+    };
+    const auto inspect = [&](size_t columns) {
+        ui.key('u');
+        auto frame = ui.render(columns, 36);
+        require(contains(screen_lines(frame), "Bytes | Read-only snapshot"), "The selected case must open its existing byte inspector.");
+        ui.mouse(byte_pointer(frame, 1, 0));
+        frame = ui.render(columns, 36);
+        require(contains(screen_lines(frame), "Payload offset 1 | selected 1/1 bytes"),
+            "Mouse selection in a nested inspector must select the clicked byte, using its actual column.");
+        ui.mouse(byte_pointer(frame, 0, 4));
+        frame = ui.render(columns, 36);
+        require(contains(screen_lines(frame), "Payload offset 0 | selected 2/2 bytes"), "Nested inspectors must preserve Shift-click range selection.");
+        ui.key('?');
+        frame = ui.render(columns, 36);
+        require(contains(screen_lines(frame), "Byte inspector") && !contains(screen_lines(frame), "g recipe"),
+            "Help must describe the active byte inspector rather than its source workspace.");
+        ui.back();
+        require(contains(screen_lines(ui.render(columns, 36)), "Bytes | Read-only snapshot"), "Escape must close Help before leaving its source inspector.");
+        ui.key(m1tmc::TERMINAL_KEY_LAYOUT);
+        require(!contains(screen_lines(ui.render(columns, 36)), "Layout controls"), "Layout controls must not replace nested inspector actions.");
+        ui.back();
+        require(!contains(screen_lines(ui.render(columns, 36)), "Bytes | Read-only snapshot"), "Escape must return to the inspector's source view.");
+    };
+    for (const size_t columns : {80, 120, 160}) {
+        inspect(columns);
+        require(contains(screen_lines(ui.render(columns, 36)), "Case 2 | slotId=1") && stops == 0,
+            "Closing variant bytes must preserve the selected experiment without stopping execution.");
+    }
+    ui.back();
+    require(contains(screen_lines(ui.render(120, 36)), "Repeater") && stops == 1,
+        "Leaving experiments must restore Repeater and preserve the existing stop-on-exit contract.");
+
+    m1tmc::PacketCampaignSnapshot saved;
+    saved.run_id = 9;
+    saved.session = 2;
+    saved.batch_id = variants.snapshot()->id;
+    saved.context = variants.snapshot()->source.context;
+    saved.source_sequence = 1;
+    saved.status = m1tmc::PacketCampaignStatus::Stopped;
+    saved.options.last_case = 2;
+    for (const auto& item : variants.snapshot()->cases) {
+        saved.cases.push_back({item.index, m1tmc::PacketCampaignCaseStatus::Pending, {}, {}, item.packet});
+    }
+    require(m1tmc::save_packet_campaign_evidence(directory.root / "campaigns" / "bytes.json", saved).has_value(), "Saved byte-navigation fixture must persist.");
+    ui.escape(keys[8]);
+    ui.key('\r');
+    ui.key('j');
+    for (const size_t columns : {80, 120, 160}) {
+        inspect(columns);
+        require(contains(screen_lines(ui.render(columns, 36)), "Case 2 | Not attempted"), "Closing saved bytes must retain the selected historical result.");
+    }
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0 && stops == 1,
+        "Inspector navigation must never send, run scripts or stop its source experiment.");
+}
+
 void test_packet_experiment_journey() {
     Fixture fixture;
     FileDirectory directory;
@@ -2031,6 +2119,7 @@ int main() {
     test_scrolled_file_mouse_opening();
     test_campaign_file_mouse_opening();
     test_packet_experiment_journey();
+    test_nested_byte_navigation();
     test_operational_navigation();
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();

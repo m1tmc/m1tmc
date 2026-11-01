@@ -20,6 +20,8 @@ public:
     void close();
     void cancel_input();
     bool input_active() const;
+    bool inspecting_bytes() const;
+    bool select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend);
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);
@@ -70,6 +72,7 @@ private:
     std::size_t detail_offset = 0;
     std::size_t selected_response = 0;
     std::uint64_t saving_run = 0;
+    std::uint64_t preview_previous_run_id = 0;
     bool viewing_responses = false;
     bool configured_options = false;
     bool technical = false;

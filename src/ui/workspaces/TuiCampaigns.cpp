@@ -50,6 +50,14 @@ void TuiCampaigns::cancel_input() {
     inspector.cancel_input();
 }
 
+bool TuiCampaigns::inspecting_bytes() const {
+    return inspector.visible;
+}
+
+bool TuiCampaigns::select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend) {
+    return inspector.visible && inspector.select_at(page, areas, x, y, extend);
+}
+
 bool TuiCampaigns::input_active() const {
     return editing != Input::None || inspector.input_active();
 }
@@ -175,16 +183,16 @@ void TuiCampaigns::inspect_packet() {
 }
 
 void TuiCampaigns::key(unsigned char value) {
-    if (value == TERMINAL_KEY_ESCAPE) {
-        cancel_input();
-        return;
-    }
     if (inspector.visible) {
-        if (value == 'u') {
+        if (value == 'u' || (value == TERMINAL_KEY_ESCAPE && !inspector.input_active())) {
             inspector.close();
         } else {
             inspector.key(value);
         }
+        return;
+    }
+    if (value == TERMINAL_KEY_ESCAPE) {
+        cancel_input();
         return;
     }
     if (editing != Input::None) {

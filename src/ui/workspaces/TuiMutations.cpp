@@ -76,6 +76,7 @@ void TuiMutations::close() {
     source.reset();
     batch.reset();
     campaign.reset();
+    preview_previous_run_id = 0;
     selected = 0;
     detail_offset = 0;
     selected_response = 0;
@@ -92,6 +93,14 @@ void TuiMutations::cancel_input() {
     input.clear();
     text_input.reset();
     inspector.cancel_input();
+}
+
+bool TuiMutations::inspecting_bytes() const {
+    return inspector.visible;
+}
+
+bool TuiMutations::select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend) {
+    return inspector.visible && inspector.select_at(page, areas, x, y, extend);
 }
 
 bool TuiMutations::input_active() const {
@@ -173,6 +182,15 @@ void TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
         message = generated.error();
         return;
     }
+    if (campaign) {
+        preview_previous_run_id = campaign->run_id;
+    } else if (access.campaign) {
+        const auto previous = access.campaign();
+        if (previous.session == *session && previous.batch_id == generated->id && previous.status != PacketCampaignStatus::Running &&
+            previous.status != PacketCampaignStatus::Stopping) {
+            preview_previous_run_id = previous.run_id;
+        }
+    }
     batch = move(*generated);
     form = Form::None;
     technical = false;
@@ -210,6 +228,7 @@ void TuiMutations::submit_campaign(const PacketCampaignOptions& options) {
         return;
     }
     run_options = options;
+    preview_previous_run_id = 0;
     configured_options = true;
     selection = Selection::Range;
     form = Form::None;
@@ -224,7 +243,7 @@ void TuiMutations::refresh_campaign() {
         return;
     }
     auto current = access.campaign();
-    if (!current.run_id || current.session != *session || current.batch_id != batch->id) {
+    if (!current.run_id || current.run_id == preview_previous_run_id || current.session != *session || current.batch_id != batch->id) {
         campaign.reset();
         return;
     }
@@ -702,6 +721,14 @@ void TuiMutations::escape(string_view sequence) {
 }
 
 void TuiMutations::key(unsigned char value) {
+    if (inspector.visible) {
+        if (value == 'u' || (value == TERMINAL_KEY_ESCAPE && !inspector.input_active())) {
+            inspector.close();
+        } else {
+            inspector.key(value);
+        }
+        return;
+    }
     if (value == TERMINAL_KEY_ESCAPE) {
         if (editing == Input::Control || editing == Input::Confirmation) {
             editing = Input::None;
@@ -741,14 +768,6 @@ void TuiMutations::key(unsigned char value) {
     }
     if (form != Form::None) {
         control_key(value);
-        return;
-    }
-    if (inspector.visible) {
-        if (value == 'u') {
-            inspector.close();
-        } else {
-            inspector.key(value);
-        }
         return;
     }
     if (editing != Input::None) {
@@ -1089,7 +1108,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
         page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{6}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     }
     page.message = message;
-    page.shortcuts = {"Arrows select | { } details | Esc packets (stops experiment)"};
+    page.shortcuts = {"Arrows select | { } details | Esc repeater (stops experiment)"};
     if (editing != Input::None) {
         string label;
         switch (editing) {

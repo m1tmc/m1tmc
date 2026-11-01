@@ -10,7 +10,7 @@ using std::vector;
 vector<string> TuiWorkspace::help_lines() const {
     vector<string> lines{"Arrows select; { } scroll details. Esc goes back; ? closes help.", "Mouse: click selects, wheel scrolls, drag borders resizes.",
         "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.", ""};
-    if (mutations.visible) {
+    if (mutations.visible && !byte_inspector_visible()) {
         lines.insert(lines.end(),
             {"Packet experiments", "M in Repeater opens a local source snapshot. Opening sends nothing.",
                 "1/2/3: field values, supported boundaries, or advanced raw bytes.", "Enter edits a setting. G generates variants without sending.",
@@ -21,13 +21,13 @@ vector<string> TuiWorkspace::help_lines() const {
                 "d: copy a valid variant to an unsent draft. w: JSON. S: script export.", "Exports, edits, generation and loading settings do not execute.",
                 "Preview limits: 64 cases, 4 KiB source/variant payload.", "Raw layout is partial or unknown decoding. Invalid cases remain inspectable.",
                 "Recipes: field slotId 0,1,8,9; field x boundaries; bytes 16 0 [offset]."});
-    } else if (inspector.visible) {
+    } else if (byte_inspector_visible()) {
         lines.insert(lines.end(),
             {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
                 "Highlighted hex digits and ASCII cells identify the selected bytes.", "n/p: overlapping fields. 0/$: start/end. PgUp/PgDn: page.",
                 "[xx]: full bytes. {xx}: shared packed bits; Masks shows ownership.", "i: numeric candidates. t: candidate endian, not protocol endian.",
                 "Drafts only: e edits selection; c compares at the same offsets.", "Enter/Ctrl+S: apply locally. Ctrl+U: clear. Ctrl+R: restore.",
-                "Field edits preserve neighboring bits. Raw edits may change length.", "u returns to the source view. Esc returns to packets."});
+                "Field edits preserve neighboring bits. Raw edits may change length.", "u or Esc returns to the source view."});
     } else {
         switch (page) {
             case Page::Packets:

@@ -486,7 +486,7 @@ void test_tui(const std::filesystem::path& directory) {
 
     screen = render_test_page(ui.render(24, 80), 80, 24);
 
-    require(contains(screen, "Esc packets"), "The exit shortcut must remain visible in a minimum-size terminal.");
+    require(contains(screen, "Esc repeater"), "The exit shortcut must remain visible in a minimum-size terminal.");
 
     for (const auto& line : screen) {
         require(screen_width(line) <= 79, "Mutation view must fit a minimum-size terminal.");
