@@ -439,12 +439,14 @@ void test_script_buffer_and_resize() {
     ui.escape(keys[3]);
     ui.key('n');
     type(ui, "send c2s 0x34 0000\n");
+    require(ui.editing_script(), "The terminal shell must recognize script editing before dispatching proxy shortcuts.");
     ui.escape(keys[0]);
 
     require(contains(screen_lines(ui.render(80, 24)), "[F4 Scripts]") && fixture.script_runs == 0,
         "A function key during script editing must not execute or discard the buffer.");
 
     ui.back();
+    require(!ui.editing_script(), "Finishing editing must restore ordinary shell shortcut handling.");
 
     require(contains(screen_lines(ui.render(80, 24)), "*unsaved*"), "Esc from script editing must retain the unsaved buffer.");
 

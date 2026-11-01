@@ -93,6 +93,9 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         }
         return experiment->status();
     };
+    scripts.snapshot = [this] {
+        return script_snapshot();
+    };
     scripts.trace = [this] {
         return script_trace;
     };

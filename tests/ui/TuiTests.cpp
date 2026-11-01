@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 
@@ -1800,6 +1801,93 @@ void test_script_page_navigation() {
     std::filesystem::remove_all(directory);
 }
 
+void test_script_editing_and_run_feedback() {
+    const auto directory = m1tmc::test::temporary_directory("m1tmc-script-edit-");
+    m1tmc::ExperimentSnapshot run;
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory;
+    access.snapshot = [&] {
+        return run;
+    };
+    string submitted;
+    access.run = [&](auto, std::string_view source) {
+        submitted = source;
+        ++run.run_id;
+        run.phase = m1tmc::ExperimentPhase::Running;
+        return string("Submitted");
+    };
+    m1tmc::TuiScripts scripts(access);
+    scripts.open(7);
+    scripts.key('n');
+    for (const unsigned char value : string("protocol 772\n  wait 1")) {
+        scripts.paste(value);
+    }
+    scripts.key('\r');
+    for (const unsigned char value : string("wait 2")) {
+        scripts.paste(value);
+    }
+    const string expected = "protocol 772\n  wait 1\n  wait 2";
+    scripts.key(19);
+    for (const unsigned char value : string("indented")) {
+        scripts.paste(value);
+    }
+    scripts.key('\r');
+    const auto file = directory / "indented.m1t";
+    auto read = [&](const auto& path) {
+        std::ifstream input(path);
+        return string(std::istreambuf_iterator<char>(input), {});
+    };
+    require(read(file) == expected, "Typed Enter must retain indentation while pasted content remains literal.");
+    scripts.key('r');
+    require(submitted == expected && contains_line(scripts.render(24, 120).status, "Runner: Running"), "Run must submit the exact saved buffer and expose engine state.");
+    run.phase = m1tmc::ExperimentPhase::AwaitingPacket;
+    require(contains_line(scripts.render(24, 120).status, "Waiting for packet"), "Packet waits must remain distinct from execution.");
+    run.phase = m1tmc::ExperimentPhase::AwaitingReplacement;
+    require(contains_line(scripts.render(24, 120).status, "Interception armed"), "Replacement arming must use the actual runner phase.");
+    run.phase = m1tmc::ExperimentPhase::Completed;
+    run.queued = 1;
+    require(contains_line(scripts.render(24, 120).status, "acceptance unknown"), "Completed steps must not imply socket writes or Minecraft acceptance.");
+    run.phase = m1tmc::ExperimentPhase::Failed;
+    run.failure_source_line = 2;
+    run.message = "helpers.js:8: test error";
+    for (const size_t width : {80, 120, 160}) {
+        const auto page = scripts.render(40, width);
+        require(contains_line(page.status, "Submitted run error at line 2"), "Failure feedback must identify the submitted source line.");
+        require(contains_line(page.secondary.lines, "helpers.js:8"), "Detailed runtime errors must remain visible outside the trace log.");
+    }
+    scripts.key('e');
+    scripts.paste(' ');
+    scripts.key(18);
+    require(scripts.render(24, 120).prompt.contains("Discard"), "Restore must confirm before discarding modifications.");
+    scripts.cancel_input();
+    require(scripts.render(24, 120).primary.caret.has_value(), "Cancelling restore must keep editor focus and content.");
+    scripts.key(18);
+    scripts.key('y');
+    scripts.key(5);
+    std::ofstream(file) << "external update";
+    scripts.key('s');
+    scripts.key('\r');
+    require(read(file) == "external update" && scripts.render(24, 120).message.contains("changed externally"), "Save must not overwrite externally modified content.");
+    scripts.key(21);
+    for (const unsigned char value : string("copy")) {
+        scripts.paste(value);
+    }
+    scripts.key('\r');
+    require(read(directory / "copy.m1t") == expected, "Save under a new name must preserve the reviewed buffer after a conflict.");
+    scripts.key('n');
+    for (unsigned line = 0; line < 20; ++line) {
+        for (const unsigned char value : string("# row\n")) {
+            scripts.paste(value);
+        }
+    }
+    require(scripts.place_cursor(0, 0), "A new editor must accept cursor positioning.");
+    scripts.escape("\x1b[6~");
+    require(contains_line(scripts.render(24, 80).status, "line 11, column 1"), "Page Down must move through the editable buffer.");
+    scripts.escape("\x1b[5~");
+    require(contains_line(scripts.render(24, 80).status, "line 1, column 1"), "Page Up must preserve the editing column.");
+    std::filesystem::remove_all(directory);
+}
+
 void test_script_workspace() {
     const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(directory);
@@ -1976,6 +2064,7 @@ int main(int count, char** arguments) {
         run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-packet-json",
             string_view(arguments[1]) == "--terminal-mutations", string_view(arguments[1]) == "--terminal-bytes");
     } else {
+        test_script_editing_and_run_feedback();
         test_script_workspace();
         test_script_page_navigation();
         test_model();

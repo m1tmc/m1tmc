@@ -931,6 +931,10 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
     }
 }
 
+bool TuiWorkspace::editing_script() const {
+    return page == Page::Scripts && scripts.input_active();
+}
+
 bool TuiWorkspace::key(unsigned char value) {
     if (pane_drag) {
         cancel_drag();

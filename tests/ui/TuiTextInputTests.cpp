@@ -406,6 +406,7 @@ void test_copyable_script_and_cursor_placement() {
     require(scripts.render(24, 20).primary.caret->column < 20, "Resizing a script editor must keep its caret in view.");
 
     scripts.key(18);
+    scripts.key('y');
     page = scripts.render(24, 80);
 
     require(page.primary.first_column == 0 && page.primary.lines.front() == "# café 狐😀", "Restoring a saved script must reset horizontal scrolling.");
@@ -457,6 +458,7 @@ void test_script_unicode_persistence_and_overflow() {
     scripts.cancel_input();
     scripts.key('e');
     scripts.key(18);
+    scripts.key('y');
     scripts.key(19);
     scripts.key('\r');
 

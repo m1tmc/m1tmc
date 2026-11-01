@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ui/components/TuiLayout.hpp"
+#include "control/ExperimentRunner.hpp"
 #include "ui/components/TuiTextInput.hpp"
 
 #include <cstdint>
@@ -22,6 +23,7 @@ struct ScriptWorkspaceAccess {
     std::function<std::string()> stop;
     std::function<std::string()> status;
     std::function<std::vector<std::string>()> trace;
+    std::function<ExperimentSnapshot()> snapshot;
 };
 
 std::filesystem::path default_script_directory();
@@ -67,6 +69,7 @@ private:
     std::string saved;
     std::string input;
     std::string message;
+    bool message_error = false;
     bool editing = false;
     bool naming = false;
     bool file_view = true;

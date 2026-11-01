@@ -138,6 +138,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             pasting = true;
         } else if (escape_sequence == "\x1b[201~") {
             pasting = false;
+        } else if (!pasting && connection && connection->workspace_visible() && workspace && workspace->editing_script() && (escape_sequence == "\x1b[21~" || escape_sequence == "\x1b[23~" || escape_sequence == "\x1b[24~")) {
+            workspace->escape(escape_sequence);
         } else if (!pasting && connection && escape_sequence == "\x1b[21~") {
             if (workspace) {
                 workspace->cancel_drag();
