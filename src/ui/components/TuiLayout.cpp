@@ -15,6 +15,10 @@
 #include <charconv>
 #include <utility>
 
+#ifdef RGB
+#undef RGB
+#endif
+
 namespace m1tmc {
 
 using ftxui::bold;
