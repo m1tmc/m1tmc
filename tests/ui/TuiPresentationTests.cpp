@@ -198,6 +198,15 @@ void test_packet_columns_and_preview() {
             "The compact payload preview must keep hexadecimal pairs and ASCII aligned without decoding opaque bytes.");
         require(std::any_of(page.secondary.lines.begin(), page.secondary.lines.end(), [](const string& line) { return line.contains("+4064 bytes"); }),
             "A truncated preview must identify retained bytes available in the full inspector.");
+        require(page.secondary.divider_row && page.secondary.lines[*page.secondary.divider_row] == "Payload preview",
+            "The divider must mark the existing preview heading without inserting extra content rows.");
+        page.secondary.offset = *page.secondary.divider_row;
+        const auto frame = m1tmc::test::render_test_page(page, columns, 30);
+        const auto heading = std::find_if(frame.begin(), frame.end(), [](const auto& line) { return line.contains("Payload preview"); });
+        require(heading != frame.end() && (heading->contains("─") || heading->contains("--")),
+            "The preview heading must render a thin rule at each supported pane width.");
+        require(std::any_of(frame.begin(), frame.end(), [](const auto& line) { return line.contains("|AAAAAAAA|"); }),
+            "Adding the divider must preserve the aligned ASCII preview below it.");
     }
 }
 

@@ -107,6 +107,7 @@ struct TuiPanel {
     bool highlight_selected_row = true;
     bool focused = false;
     bool compact = false;
+    std::optional<std::size_t> divider_row;
 };
 
 struct TuiPanelArea {

@@ -282,7 +282,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
             const auto& line = panel.lines[row];
             const auto safe = terminal_text(line, MAXIMUM_PANEL_LINE_CHARACTERS);
             if (safe.empty()) {
-                if (!panel.field_paths.empty()) {
+                if (!panel.field_paths.empty() || panel.divider_row) {
                     source_rows.push_back(row);
                 }
                 wrapped.emplace_back();
@@ -292,7 +292,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
                 const auto parts = wrap_terminal_lines(safe, width);
                 size_t first = 0;
                 for (const auto& part : parts) {
-                    if (!panel.field_paths.empty()) {
+                    if (!panel.field_paths.empty() || panel.divider_row) {
                         source_rows.push_back(row);
                     }
                     wrapped.push_back(part);
@@ -352,6 +352,10 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
         }
         const auto row_highlights = row < highlights.size() ? highlights[row] : vector<TuiTextRange>{};
         auto line = styled_line(contents, row_highlights, row_styles, investigation);
+        const size_t source_row = panel.wrap && row < source_rows.size() ? source_rows[row] : row;
+        if (panel.divider_row == source_row) {
+            line = hbox({text(contents), text(" "), separator() | flex}) | color(tui_tone_color(TuiTone::Muted));
+        }
         if (panel.highlight_selected_row && panel.selected && row == *panel.selected && !text_area) {
             line = hbox({line, filler()}) | bold | bgcolor(tui_colors().selection);
         }

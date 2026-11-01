@@ -903,7 +903,10 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
             } else if (line.size() >= 10 && line.substr(0, 8).find_first_not_of("0123456789abcdef") == string::npos && line.substr(8, 2) == "  ") {
                 styles.push_back({0, 10, TuiTone::Muted});
                 styles.push_back({10, line.size() - 10, TuiTone::Data});
-            } else if (line.starts_with("Payload preview") || line.starts_with("Undecoded bytes:")) {
+            } else if (line.starts_with("Payload preview")) {
+                page.secondary.divider_row = row;
+                styles.push_back({0, line.size(), TuiTone::Muted});
+            } else if (line.starts_with("Undecoded bytes:")) {
                 styles.push_back({0, line.size(), TuiTone::Muted});
             }
         }
