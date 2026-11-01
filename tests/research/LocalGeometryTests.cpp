@@ -1,0 +1,171 @@
+#include "TestSupport.hpp"
+#include "protocol/BlockState.hpp"
+#include "protocol/EntityType.hpp"
+#include "protocol/LocalGeometry.hpp"
+
+#include <nlohmann/json.hpp>
+#include <zlib.h>
+
+#include <cstdlib>
+#include <fstream>
+#include <future>
+
+namespace {
+
+using m1tmc::test::require;
+using nlohmann::json;
+
+std::string gzip(std::string text) {
+    std::string output(compressBound(text.size()) + 32, '\0');
+    z_stream stream{};
+    require(deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK, "Initialize synthetic gzip.");
+    stream.next_in = reinterpret_cast<unsigned char*>(text.data());
+    stream.avail_in = text.size();
+    stream.next_out = reinterpret_cast<unsigned char*>(output.data());
+    stream.avail_out = output.size();
+    const auto status = deflate(&stream, Z_FINISH);
+    output.resize(stream.total_out);
+    deflateEnd(&stream);
+    require(status == Z_STREAM_END, "Compress the synthetic geometry.");
+    return output;
+}
+
+json synthetic_blocks() {
+    json blocks{{"format", 2}, {"release", "1.21.8"}, {"protocol", 772}, {"runtime_sha256", m1tmc::geometry_runtime_sha256},
+        {"shapes", json::array({json::array({{0, 0, 0, 1, 1, 1}})})}, {"states", json::array()}, {"identities", json::array()}};
+    const auto mapping = m1tmc::builtin_block_states();
+    for (const auto& state : *mapping->states(772, "1.21.8")) {
+        std::string identity = "Block{" + state.name + '}';
+        for (const auto& [name, value] : state.properties) {
+            identity += identity.back() == '}' ? "[" : ",";
+            identity += name + '=' + value;
+        }
+        if (!state.properties.empty()) {
+            identity += ']';
+        }
+        blocks["identities"].push_back(identity);
+        blocks["states"].push_back({0, 0, 0, 0, true, json::array(), 0, 0, 0});
+    }
+    return blocks;
+}
+
+json synthetic_entities() {
+    json entities{{"format", 1}, {"release", "1.21.8"}, {"protocol", 772}, {"runtime_sha256", m1tmc::geometry_runtime_sha256},
+        {"dimensions", json::object()}};
+    for (std::int32_t id = 0; const auto name = m1tmc::get_entity_type_name(772, id); ++id) {
+        entities["dimensions"][*name] = {1, 1};
+    }
+    return entities;
+}
+
+void save(const std::filesystem::path& path, std::string_view text) {
+    const auto result = m1tmc::atomic_save(path, text);
+    require(result.has_value(), "Write synthetic test data.");
+}
+
+void verify(const std::filesystem::path& directory) {
+    require(!m1tmc::local_geometry(), "No geometry must be loaded for a new user.");
+    require(!m1tmc::read_local_geometry(directory), "Absent files must fail explicitly.");
+    const auto blocks = synthetic_blocks();
+    const auto entities = synthetic_entities();
+    const auto compressed = gzip(blocks.dump());
+    const auto block_path = directory / "WorldGeometry772.json.gz";
+    const auto entity_path = directory / "EntityGeometry772.json";
+    save(block_path, compressed);
+    save(entity_path, entities.dump());
+    require(m1tmc::read_local_geometry(directory).has_value(), "Complete bounded synthetic data must validate.");
+    require(m1tmc::import_local_geometry(directory).has_value(), "Valid data must publish as a complete pair.");
+    const auto retained = m1tmc::local_geometry();
+    const auto* version = m1tmc::builtin_entity_geometry_version();
+    require(retained && version && retained->blocks->states.size() == blocks["states"].size(), "Publication must expose both tables.");
+    for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
+        require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
+            "Geometry cannot cross release boundaries even when protocols match.");
+    }
+    const auto reject_blocks = [&](json invalid) {
+        save(block_path, gzip(invalid.dump()));
+        require(!m1tmc::import_local_geometry(directory), "Invalid block geometry must be rejected before publication.");
+        require(m1tmc::local_geometry() == retained, "Rejected imports must preserve the active snapshot.");
+    };
+    for (const auto& [field, value] : std::vector<std::pair<std::string, json>>{{"format", 1}, {"format", 2.0},
+             {"release", "1.21.7"}, {"protocol", 771}, {"protocol", 4294968068ULL}, {"runtime_sha256", "incorrect"}}) {
+        auto invalid = blocks;
+        invalid[field] = value;
+        reject_blocks(std::move(invalid));
+    }
+    auto invalid = blocks;
+    std::swap(invalid["identities"][0], invalid["identities"][1]);
+    reject_blocks(std::move(invalid));
+    for (const auto& [field, value] : std::vector<std::pair<int, json>>{{0, -2}, {1, 1}, {2, 0.5}, {3, 4}, {4, 1},
+             {5, {0, 0}}, {5, {0.1, 0, 0}}, {6, 3}, {7, 1.1}, {7, "nan"}, {8, -1}}) {
+        invalid = blocks;
+        invalid["states"][0][field] = value;
+        reject_blocks(std::move(invalid));
+    }
+    invalid = blocks;
+    invalid["shapes"][0][0] = {1, 0, 0, 0, 1, 1};
+    reject_blocks(std::move(invalid));
+    invalid = blocks;
+    invalid["shapes"][0] = std::vector<json>(129, json::array({0, 0, 0, 1, 1, 1}));
+    reject_blocks(std::move(invalid));
+    for (const auto& text : {compressed.substr(0, compressed.size() - 1), compressed + "trailing", std::string(2 * 1024 * 1024 + 1, 'x'),
+             gzip(std::string(8 * 1024 * 1024 + 1, ' ')), gzip(std::string(32, '[') + "0" + std::string(32, ']'))}) {
+        save(block_path, text);
+        require(!m1tmc::read_local_geometry(directory), "Truncated, trailing, oversized and deeply nested inputs must fail safely.");
+    }
+    save(block_path, compressed);
+    for (const auto& [field, value] : std::vector<std::pair<std::string, json>>{{"format", 2}, {"release", "1.21.7"},
+             {"protocol", 773}, {"runtime_sha256", "incorrect"}, {"dimensions", json::array()}}) {
+        auto broken = entities;
+        broken[field] = value;
+        save(entity_path, broken.dump());
+        require(!m1tmc::read_local_geometry(directory), "Mismatched entity metadata must fail validation.");
+    }
+    for (const auto& value : std::vector<json>{{-1, 1}, {1, 129}, {1}, {1, "nan"}}) {
+        auto broken = entities;
+        broken["dimensions"]["player"] = value;
+        save(entity_path, broken.dump());
+        require(!m1tmc::read_local_geometry(directory), "Malformed entity dimensions must be rejected.");
+    }
+    auto broken = entities;
+    broken["dimensions"].erase("player");
+    broken["dimensions"]["invented_entity"] = {1, 1};
+    save(entity_path, broken.dump());
+    require(!m1tmc::read_local_geometry(directory), "Entity identities must match the complete registry.");
+    save(entity_path, entities.dump());
+    std::vector<std::future<void>> readers;
+    for (int thread = 0; thread < 4; ++thread) {
+        readers.push_back(std::async(std::launch::async, [] {
+            for (int call = 0; call < 1000; ++call) {
+                require(m1tmc::builtin_block_geometry(772) && m1tmc::get_entity_type_dimensions(772, "player"), "Concurrent readers must see valid snapshots.");
+            }
+        }));
+    }
+    require(m1tmc::reload_local_geometry().has_value(), "An explicit reload must validate the published pair.");
+    for (auto& reader : readers) {
+        reader.get();
+    }
+    require(version->release == "1.21.8" && retained->blocks->states.size() == blocks["states"].size(), "Retained API handles must outlive reloads.");
+    const auto current = m1tmc::local_geometry();
+    save(m1tmc::local_geometry_directory() / "current", "../elsewhere");
+    require(m1tmc::local_geometry() == current, "Ordinary reads must not reparse changed files.");
+    require(!m1tmc::reload_local_geometry() && m1tmc::local_geometry() == current, "Invalid refresh must retain the validated snapshot.");
+}
+
+}
+
+int main() {
+    const auto temporary = m1tmc::test::temporary_directory("m1tmc-local-geometry-");
+#ifdef _WIN32
+    _putenv_s("LOCALAPPDATA", temporary.string().c_str());
+#else
+    setenv("XDG_DATA_HOME", temporary.c_str(), 1);
+#endif
+    try {
+        verify(temporary / "synthetic");
+        std::filesystem::remove_all(temporary);
+    } catch (...) {
+        std::filesystem::remove_all(temporary);
+        throw;
+    }
+}

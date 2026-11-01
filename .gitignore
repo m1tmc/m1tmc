@@ -30,3 +30,6 @@ compile_commands.json
 .clang-format
 
 FormatToolTests.py
+
+WorldGeometry*.json*
+EntityGeometry*.json*

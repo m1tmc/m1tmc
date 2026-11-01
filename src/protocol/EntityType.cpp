@@ -3,7 +3,7 @@
 #include "protocol/EntityType.hpp"
 
 #include "EntityTypeData.hpp"
-#include "EntityGeometryData.hpp"
+#include "LocalGeometry.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -25,11 +25,6 @@ const json& entity_data() {
     return data;
 }
 
-const json& entity_geometry_data() {
-    static const auto data = json::parse(protocol_data::ENTITY_GEOMETRY);
-    return data;
-}
-
 optional<string_view> registry_name(int32_t protocol, int32_t identifier, string_view kind) {
     if (identifier < 0 || !get_protocol_definition(protocol)) {
         return {};
@@ -48,29 +43,17 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 }
 
 const GeometryDatasetVersion* builtin_entity_geometry_version() {
-    static const auto version = []() -> optional<GeometryDatasetVersion> {
-        const auto& reference = entity_geometry_data();
-        if (reference.at("format") != 1) {
-            return {};
-        }
-        GeometryDatasetVersion result{reference.at("protocol").get<int32_t>(), reference.at("release").get<string>()};
-        if (reference.at("protocol") != result.protocol || !result.matches(result.protocol)) {
-            return {};
-        }
-        return result;
-    }();
-    return version ? &*version : nullptr;
+    static const GeometryDatasetVersion version{772, "1.21.8"};
+    return local_geometry() ? &version : nullptr;
 }
 
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
-    const auto* version = builtin_entity_geometry_version();
-    if (!version || !version->matches(protocol, release)) {
+    const auto geometry = local_geometry();
+    if (!geometry || !geometry->blocks->version.matches(protocol, release)) {
         return {};
     }
-    const auto& reference = entity_geometry_data();
-    const auto& dimensions = reference.at("dimensions");
-    const auto found = dimensions.find(type);
-    return found == dimensions.end() ? optional<std::array<double, 2>>{} : found->get<std::array<double, 2>>();
+    const auto found = geometry->entities.find(type);
+    return found == geometry->entities.end() ? optional<std::array<double, 2>>{} : found->second;
 }
 
 optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier, bool object_spawn) {

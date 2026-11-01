@@ -191,6 +191,10 @@ path configuration_directory() {
     return directory.empty() ? path{} : directory / L"m1tmc";
 }
 
+path data_directory() {
+    return configuration_directory();
+}
+
 path default_agent_socket() {
     const auto directory = configuration_directory();
     return directory.empty() ? path{} : directory / L"run/agent.sock";

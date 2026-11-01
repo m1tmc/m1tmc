@@ -94,18 +94,10 @@ configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/Pr
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityTypes.json" M1TMC_ENTITY_TYPES)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityTypes.json")
 configure_file("src/protocol/data/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityGeometry772.json" M1TMC_ENTITY_GEOMETRY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityGeometry772.json")
-configure_file("src/protocol/data/EntityGeometryData.hpp.in" "generated/EntityGeometryData.hpp" @ONLY)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz")
 string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_STATES "${M1TMC_BLOCK_STATES}")
 configure_file("src/protocol/data/BlockStateData.hpp.in" "generated/BlockStateData.hpp" @ONLY)
-
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/WorldGeometry772.json.gz" M1TMC_BLOCK_GEOMETRY HEX)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/WorldGeometry772.json.gz")
-string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_GEOMETRY "${M1TMC_BLOCK_GEOMETRY}")
-configure_file("src/protocol/data/BlockGeometryData.hpp.in" "generated/BlockGeometryData.hpp" @ONLY)
 
 add_library(m1tmc_core STATIC
     ${M1TMC_FILES_SOURCE}
@@ -116,6 +108,7 @@ add_library(m1tmc_core STATIC
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
+    src/protocol/LocalGeometry.cpp
     src/protocol/BlockGeometry.cpp
     src/protocol/BlockState.cpp
     src/protocol/ChunkPacketDecoder.cpp
@@ -165,6 +158,15 @@ if(M1TMC_BUILD_JAVASCRIPT)
     enable_language(C)
     include(cmake/JavaScript.cmake)
 endif()
+
+add_executable(m1tmc-geometry data-generation/GeometryTool.cpp)
+target_link_libraries(m1tmc-geometry PRIVATE m1tmc_core)
+set_target_properties(m1tmc-geometry PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+foreach(geometry_source IN ITEMS GeometrySetup.java ExtractGeometry.java)
+    configure_file("data-generation/${geometry_source}" "${CMAKE_BINARY_DIR}/geometry/${geometry_source}" COPYONLY)
+endforeach()
+install(TARGETS m1tmc-geometry RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES data-generation/GeometrySetup.java data-generation/ExtractGeometry.java DESTINATION "${CMAKE_INSTALL_BINDIR}/geometry")
 
 add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp

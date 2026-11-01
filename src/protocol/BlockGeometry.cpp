@@ -2,7 +2,7 @@
 
 #include "BlockGeometry.hpp"
 
-#include "BlockGeometryData.hpp"
+#include "LocalGeometry.hpp"
 #include "BlockState.hpp"
 
 #include <nlohmann/json.hpp>
@@ -19,95 +19,133 @@ std::span<const GeometryBox> BlockGeometryTable::boxes(std::int32_t index) const
     return index >= 0 && static_cast<std::size_t>(index) < shapes.size() ? std::span<const GeometryBox>(shapes[index]) : std::span<const GeometryBox>{};
 }
 
-std::shared_ptr<const BlockGeometryTable> builtin_block_geometry() {
-    static const auto table = []() -> std::shared_ptr<const BlockGeometryTable> {
-        const auto& data = protocol_data::BLOCK_GEOMETRY;
-        std::string text(8 * 1024 * 1024, '\0');
-        z_stream stream{};
-        stream.next_in = const_cast<unsigned char*>(data);
-        stream.avail_in = sizeof(data);
-        stream.next_out = reinterpret_cast<unsigned char*>(text.data());
-        stream.avail_out = text.size();
-        if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK) {
+std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view data) {
+    if (data.empty() || data.size() > 2 * 1024 * 1024) {
+        return {};
+    }
+    std::string text(8 * 1024 * 1024, '\0');
+    z_stream stream{};
+    stream.next_in = reinterpret_cast<unsigned char*>(const_cast<char*>(data.data()));
+    stream.avail_in = data.size();
+    stream.next_out = reinterpret_cast<unsigned char*>(text.data());
+    stream.avail_out = text.size();
+    if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK) {
+        return {};
+    }
+    const auto status = inflate(&stream, Z_FINISH);
+    const bool complete = status == Z_STREAM_END && stream.avail_in == 0;
+    const auto size = stream.total_out;
+    inflateEnd(&stream);
+    if (!complete) {
+        return {};
+    }
+    text.resize(size);
+    try {
+        const auto document = nlohmann::json::parse(text, [](int depth, auto, auto&) {
+            if (depth > 12) {
+                throw std::runtime_error("Geometry nesting exceeds the limit.");
+            }
+            return true;
+        });
+        auto result = std::make_shared<BlockGeometryTable>();
+        result->version = {document.at("protocol").get<std::int32_t>(), document.at("release").get<std::string>()};
+        const auto mapping = builtin_block_states();
+        const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
+        if (!identities || !document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
+            document.at("format") != 2 || document.at("protocol") != 772 || result->version.release != "1.21.8" ||
+            document.at("runtime_sha256") != geometry_runtime_sha256 ||
+            !document.at("states").is_array() || !document.at("shapes").is_array() || !document.at("identities").is_array() ||
+            !result->version.matches(result->version.protocol) ||
+            document.at("states").size() != identities->size() || document.at("shapes").size() > 8192 ||
+            document.at("identities").size() != identities->size()) {
             return {};
         }
-        const auto status = inflate(&stream, Z_FINISH);
-        const bool complete = status == Z_STREAM_END && stream.avail_in == 0;
-        const auto size = stream.total_out;
-        inflateEnd(&stream);
-        if (!complete) {
-            return {};
-        }
-        text.resize(size);
-        try {
-            const auto document = nlohmann::json::parse(text);
-            auto result = std::make_shared<BlockGeometryTable>();
-            result->version = {document.at("protocol").get<std::int32_t>(), document.at("release").get<std::string>()};
-            const auto mapping = builtin_block_states();
-            const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
-            if (!identities || document.at("format") != 2 || document.at("protocol") != result->version.protocol ||
-                !result->version.matches(result->version.protocol) ||
-                document.at("states").size() != identities->size() || document.at("shapes").size() > 8192 ||
-                document.at("identities").size() != identities->size()) {
+        std::size_t total_boxes = 0;
+        for (const auto& shape : document.at("shapes")) {
+            auto& boxes = result->shapes.emplace_back();
+            if (!shape.is_array() || shape.size() > 128 || shape.size() > 65536 - total_boxes) {
                 return {};
             }
-            for (const auto& shape : document.at("shapes")) {
-                auto& boxes = result->shapes.emplace_back();
-                if (!shape.is_array() || shape.size() > 128) {
+            total_boxes += shape.size();
+            for (const auto& item : shape) {
+                if (!item.is_array() || item.size() != 6) {
                     return {};
                 }
-                for (const auto& item : shape) {
-                    const auto box = item.get<GeometryBox>();
-                    for (int axis = 0; axis < 3; ++axis) {
-                        if (!std::isfinite(box[axis]) || !std::isfinite(box[axis + 3]) || box[axis] < -2 || box[axis + 3] > 3 || box[axis] > box[axis + 3]) {
-                            return {};
-                        }
-                    }
-                    boxes.push_back(box);
-                }
-            }
-            for (std::size_t index = 0; index < identities->size(); ++index) {
-                const auto& identity = (*identities)[index];
-                std::string expected = "Block{" + identity.name + '}';
-                for (const auto& [key, value] : identity.properties) {
-                    expected += expected.back() == '}' ? "[" : ",";
-                    expected += key + '=' + value;
-                }
-                if (!identity.properties.empty()) {
-                    expected += ']';
-                }
-                if (document.at("identities")[index] != expected) {
-                    return {};
-                }
-                const auto& value = document.at("states")[index];
-                BlockGeometryState state{value.at(0), value.at(1), value.at(2), value.at(3), value.at(4)};
-                for (const auto id : {state.outline, state.collision, state.occlusion}) {
-                    if (id < -1 || (id >= 0 && static_cast<std::size_t>(id) >= result->shapes.size())) {
+                const auto box = item.get<GeometryBox>();
+                for (int axis = 0; axis < 3; ++axis) {
+                    if (!std::isfinite(box[axis]) || !std::isfinite(box[axis + 3]) || box[axis] < -2 || box[axis + 3] > 3 || box[axis] > box[axis + 3]) {
                         return {};
                     }
                 }
-                if (!value.at(5).empty()) {
-                    state.offset = value.at(5).get<std::array<double, 3>>();
-                }
-                state.fluid = value.at(6);
-                state.fluid_height = value.at(7);
-                const auto offsets = value.at(8).get<unsigned>();
-                state.outline_offset = offsets & 1;
-                state.collision_offset = offsets & 2;
-                state.extended = state.outline_offset;
-                for (const auto& box : result->boxes(state.outline)) {
-                    for (int axis = 0; axis < 3; ++axis) {
-                        state.extended = state.extended || box[axis] < 0 || box[axis + 3] > 1;
-                    }
-                }
-                result->states.push_back(state);
+                boxes.push_back(box);
             }
-            return result;
-        } catch (const std::exception&) {
-            return {};
         }
-    }();
-    return table;
+        for (std::size_t index = 0; index < identities->size(); ++index) {
+            const auto& identity = (*identities)[index];
+            std::string expected = "Block{" + identity.name + '}';
+            for (const auto& [key, value] : identity.properties) {
+                expected += expected.back() == '}' ? "[" : ",";
+                expected += key + '=' + value;
+            }
+            if (!identity.properties.empty()) {
+                expected += ']';
+            }
+            if (document.at("identities")[index] != expected) {
+                return {};
+            }
+            const auto& value = document.at("states")[index];
+            if (!value.is_array() || value.size() != 9 || !value[4].is_boolean() || !value[5].is_array() ||
+                (value[5].size() != 0 && value[5].size() != 3)) {
+                return {};
+            }
+            for (const auto field : {0, 1, 2, 3, 6, 8}) {
+                if (!value[field].is_number_integer() || value[field] < -1 || value[field] > 8192) {
+                    return {};
+                }
+            }
+            if (value[3] < 0 || value[3] > 3 || value[6] < 0 || value[6] > 2 || value[8] < 0 || value[8] > 3) {
+                return {};
+            }
+            BlockGeometryState state{value.at(0), value.at(1), value.at(2), value.at(3), value.at(4)};
+            for (const auto id : {state.outline, state.collision, state.occlusion}) {
+                if (id < -1 || (id >= 0 && static_cast<std::size_t>(id) >= result->shapes.size())) {
+                    return {};
+                }
+            }
+            if (!value.at(5).empty()) {
+                state.offset = value.at(5).get<std::array<double, 3>>();
+            }
+            state.fluid = value.at(6);
+            state.fluid_height = value.at(7);
+            if (!std::isfinite(state.fluid_height) || state.fluid_height < 0 || state.fluid_height > 1 ||
+                (state.fluid == 0 && state.fluid_height != 0)) {
+                return {};
+            }
+            for (const auto offset : state.offset) {
+                if (!std::isfinite(offset) || offset < -0.5 || offset > 0) {
+                    return {};
+                }
+            }
+            const auto offsets = value.at(8).get<unsigned>();
+            state.outline_offset = offsets & 1;
+            state.collision_offset = offsets & 2;
+            state.extended = state.outline_offset;
+            for (const auto& box : result->boxes(state.outline)) {
+                for (int axis = 0; axis < 3; ++axis) {
+                    state.extended = state.extended || box[axis] < 0 || box[axis + 3] > 1;
+                }
+            }
+            result->states.push_back(state);
+        }
+        return result;
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+std::shared_ptr<const BlockGeometryTable> builtin_block_geometry() {
+    const auto geometry = local_geometry();
+    return geometry ? geometry->blocks : nullptr;
 }
 
 std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t protocol, std::string_view release) {

@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: MPL-2.0
-
-#pragma once
-
-namespace m1tmc::protocol_data {
-
-inline constexpr unsigned char BLOCK_GEOMETRY[]{@M1TMC_BLOCK_GEOMETRY@};
-
-}

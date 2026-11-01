@@ -22,11 +22,10 @@ keeps its existing terms.
   `src/protocol/versions/v772/PacketDefinitions.hpp` also derive from that data.
   See the adjacent `src/protocol/data/LICENSE`, `src/protocol/versions/LICENSE`
   and `third_party/minecraft-data/LICENSE` for scope and the MIT terms.
-- `src/protocol/data/WorldGeometry772.json.gz` and `EntityGeometry772.json`:
-  generated from the Minecraft 1.21.8 runtime by
-  `data-generation/ExtractGeometry.java`. Runtime hashes and extraction
-  context are recorded in the data. No MPL grant is asserted for the
-  extracted data; the extractor's original code is MPL-2.0.
+- `data-generation/ExtractGeometry.java` and `GeometrySetup.java`: original
+  MPL-2.0 code for optional local generation from a user-provided official
+  Minecraft 1.21.8 server runtime. Minecraft runtimes and extracted geometry
+  are not included in source or binary distributions.
 - `tests/fixtures/world/*.json.gz`: synthetic protocol fixtures produced by
   the original `generate.py`, not live captures. The adjacent `LICENSE`
   applies MPL-2.0 to these files.
@@ -69,8 +68,8 @@ states MIT, with this caveat, also retained in the data:
 `BlockStates.json.gz` also records Minecraft server-report hashes. Some
 upstream URLs use a moving branch; content hashes are recorded in the data.
 
-The geometry datasets contain numerical reference boxes, flags, identifiers
-and entity dimensions extracted from Minecraft 1.21.8. No explicit
-redistribution grant for these datasets is recorded. Whether their contents
-or compilation attract protection, and which statutory rights apply, remains
-unresolved; extraction provenance alone does not settle those questions.
+Optional locally generated geometry contains Minecraft-derived reference boxes,
+flags, identifiers and entity dimensions. It is stored in the user's application
+data directory and is not redistributed by m1tmc. No MPL grant or ownership of
+Minecraft content is asserted. Local extraction does not establish redistribution
+permission or guarantee legal compliance.

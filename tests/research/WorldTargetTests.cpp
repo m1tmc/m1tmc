@@ -2,6 +2,8 @@
 
 #include "WorldTargetTestSupport.hpp"
 #include "protocol/BlockState.hpp"
+#include "protocol/BlockGeometry.hpp"
+#include "protocol/EntityType.hpp"
 
 #include <cstdio>
 
@@ -78,6 +80,11 @@ void check_partial_shapes() {
     block(*source, {5, 1, 0}, static_cast<std::uint16_t>(upper - states->begin()));
     block(*source, {9, 1, 0});
     const auto through = target_observed_world(ray(source, {0.5, -0.37, 0.5}), 32);
+    if (!m1tmc::builtin_block_geometry(772)) {
+        require(through.selectable && through.intersections.front().block == WorldBlockPosition{5, 1, 0} && through.intersections.front().geometry.find("fallback") != std::string::npos,
+            "Without local geometry, slab targeting must use an explicitly approximate full-voxel fallback.");
+        return;
+    }
     require(through.selectable && through.intersections.front().block == WorldBlockPosition{9, 1, 0},
         "A horizontal ray must pass through a slab's empty half and reach the observed block behind it.");
     const auto slab = target_observed_world(ray(source, {0.5, 0.13, 0.5}), 32);
@@ -138,8 +145,13 @@ void check_coverage_and_entities() {
     player.geometry = "Reference dataset dimensions";
     input.observed.entities = {player};
     terrain->release = "1.21.8";
-    require(target_observed_world(input, 32).intersections.front().geometry == player.geometry,
-        "A matching release must retain the reference entity dimensions during targeting.");
+    if (m1tmc::builtin_entity_geometry_version()) {
+        require(target_observed_world(input, 32).intersections.front().geometry == player.geometry,
+            "A matching local dataset must retain the reference entity dimensions during targeting.");
+    } else {
+        require(target_observed_world(input, 32).intersections.front().geometry.find("not its hitbox") != std::string::npos,
+            "Absent local data must use the position proxy even if supplied dimensions claim reference provenance.");
+    }
     terrain->release = "1.21.7";
     require(target_observed_world(input, 32).intersections.front().geometry.find("not its hitbox") != std::string::npos,
         "A different release sharing the protocol must use the explicit position proxy instead of unverified reference dimensions.");

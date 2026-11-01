@@ -111,7 +111,7 @@ jobs:
           grep -Fx "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" SOURCE.txt
           while IFS= read -r -d '' file; do
             case "$file" in
-              ./README.md|./LICENSE|./THIRD_PARTY_NOTICES.md|./SOURCE.txt|./bin/m1tmc|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
+              ./README.md|./LICENSE|./THIRD_PARTY_NOTICES.md|./SOURCE.txt|./bin/m1tmc|./bin/m1tmc-geometry|./bin/geometry/GeometrySetup.java|./bin/geometry/ExtractGeometry.java|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
               *) printf 'Unexpected bundle file: %s\n' "$file"; exit 1 ;;
             esac
             if [[ -L "$file" ]]; then
@@ -281,7 +281,7 @@ jobs:
           $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
           foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
             $relative = [System.IO.Path]::GetRelativePath($bundle, $file.FullName).Replace('\', '/')
-            if ($relative -notin @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt', 'bin/m1tmc.exe', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
+            if ($relative -notin @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt', 'bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
               throw "Unexpected bundle file: $relative"
             }
             if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {

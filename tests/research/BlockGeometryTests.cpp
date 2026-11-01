@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -125,6 +126,18 @@ void entities() {
 }
 
 int main() {
+    if (!m1tmc::builtin_block_geometry()) {
+        const auto hit = m1tmc::intersect_block_outline(nullptr, 1, {0, 0, 0}, {-1, 0.25, 0.5}, {1, 0, 0}, 4);
+        require(hit && !hit->verified && hit->distance == 1, "Missing geometry must retain an explicitly approximate full-voxel hit.");
+        m1tmc::EntityRecord entity;
+        entity.protocol = 772;
+        entity.type_name = "player";
+        entity.observations["Scale"] = {"2", "entity_update_attributes", 1, 0, false};
+        require(!m1tmc::observed_entity_geometry(entity) && m1tmc::observed_entity_scale(entity) == 2,
+            "Missing reference dimensions must not suppress independently observed scale.");
+        std::puts("PASS: geometry-free fallback. Local-runtime shape integration checks require optional geometry setup.");
+        return 0;
+    }
     m1tmc::EntityRecord cold;
     cold.protocol = 772;
     cold.type_name = "player";

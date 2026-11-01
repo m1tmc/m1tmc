@@ -44,6 +44,15 @@ path configuration_directory() {
     return home && *home ? path(home) / ".config/m1tmc" : path{};
 }
 
+path data_directory() {
+    const char* data = std::getenv("XDG_DATA_HOME");
+    if (data && *data && path(data).is_absolute()) {
+        return path(data) / "m1tmc";
+    }
+    const char* home = std::getenv("HOME");
+    return home && *home && path(home).is_absolute() ? path(home) / ".local/share/m1tmc" : path{};
+}
+
 path default_agent_socket() {
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
     return runtime && *runtime ? path(runtime) / "m1tmc-agent.sock" : path{};
