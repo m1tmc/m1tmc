@@ -377,6 +377,66 @@ void test_browser(const path& directory) {
     }
 }
 
+void test_operational_results(const path& directory) {
+    TuiCampaigns browser(directory);
+    browser.open();
+    browser.key('o');
+    type(browser, (directory / "before-evidence.json").string());
+    browser.key('\r');
+    auto page = browser.render(30, 120);
+    require(page.primary.heading == "CASE  WRITE STATE        OBSERVED" && page.primary.lines[0].contains("Socket written") &&
+            page.status.back().contains("Recorded state: completed") && page.status.back().contains("acceptance unverified"),
+        "Saved runs must distinguish recorded completion and socket writes from Minecraft acceptance.");
+    browser.navigate(1);
+    require(browser.render(30, 120).primary.selected == 1, "Aligned campaign rows must retain individual case navigation.");
+
+    auto active = run();
+    MutationWorkspaceAccess access;
+    access.generate = [&](auto, auto, const auto&) -> expected<PacketMutationBatch, string> {
+        return batch();
+    };
+    access.campaign = [&] {
+        return active;
+    };
+    TuiMutations preview(access, directory / "scripts");
+    const auto source = batch().source;
+    preview.open(7, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
+    preview.key('g');
+    preview.key('\r');
+    active.status = PacketCampaignStatus::Failed;
+    active.cases[0].status = PacketCampaignCaseStatus::Unconfirmed;
+    active.cases[0].error = "Write confirmation deadline expired.";
+    active.cases[1].status = PacketCampaignCaseStatus::Queued;
+    page = preview.render(30, 120);
+    require(page.status.front().contains("queued: 1 | unconfirmed: 1") && page.primary.lines[0].contains("Write unconfirmed") &&
+            page.primary.styles[0].back().tone == m1tmc::TuiTone::Modified,
+        "Unconfirmed writes must remain separate from packets known to be queued.");
+    require(contains(page.secondary.lines, "Write confirmation deadline expired."), "The selected write failure must remain inspectable.");
+    require(std::ranges::none_of(page.actions, [](const auto& action) { return (action.key == 'r' || action.key == 'x') && action.enabled; }),
+        "Run and stop controls must be unavailable without their execution callbacks.");
+
+    for (const auto status : {PacketCampaignCaseStatus::Pending, PacketCampaignCaseStatus::Queued, PacketCampaignCaseStatus::Written,
+             PacketCampaignCaseStatus::Skipped, PacketCampaignCaseStatus::Failed, PacketCampaignCaseStatus::Cancelled, PacketCampaignCaseStatus::Unconfirmed}) {
+        active.cases[0].status = status;
+        page = preview.render(30, 120);
+        require(page.primary.lines.front().contains(m1tmc::tui_campaign_case_label(status)), "Every real write state must have a readable case label.");
+        require(page.primary.styles.front().back().tone == m1tmc::tui_campaign_case_tone(status), "Case colors must follow the actual write state.");
+    }
+    for (const auto columns : {80, 120, 160}) {
+        for (const auto& view : {browser.render(24, columns), preview.render(24, columns)}) {
+            m1tmc::TuiPageAreas areas;
+            const auto frame = screen_lines(m1tmc::render_tui_page(view, columns - 1, 24, &areas));
+            require(areas.primary.visible_rows > 0 && areas.secondary.visible_rows > 0,
+                "Operational results must retain selectable cases and details at supported widths.");
+            for (const auto& line : frame) {
+                require(screen_width(line) < static_cast<size_t>(columns), "Operational result layouts must fit the terminal width.");
+            }
+        }
+    }
+    preview.navigate(1);
+    require(preview.render(30, 120).primary.selected == 1, "Live result refreshes must preserve independent case navigation.");
+}
+
 void test_settings_in_preview(const path& directory) {
     int sends = 0;
     int generations = 0;
@@ -444,6 +504,7 @@ int main() {
         test_comparison(directory);
 #ifdef M1TMC_TEST_TUI
         test_browser(directory);
+        test_operational_results(directory);
         test_settings_in_preview(directory);
 #endif
     } catch (...) {

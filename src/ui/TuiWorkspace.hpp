@@ -113,6 +113,7 @@ private:
     std::filesystem::path preferences_file;
     std::optional<PaneDrag> pane_drag;
     std::size_t info_offset = 0;
+    bool status_diagnostics = false;
     unsigned char filter_kind = 0;
     std::string filter_text;
     std::string notice;

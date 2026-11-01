@@ -242,7 +242,16 @@ void ProxyApplication::start_ui(ProxyConnectionAccess connection) {
         return proxy->history_snapshot(session, filter);
     };
     const auto read_status = [this] {
-        return status_lines();
+        auto lines = status_lines();
+        if (proxy) {
+            lines.insert(lines.begin(), "Proxy listener: listening | " + proxy->listen_endpoint().address().to_string() + ':' + to_string(proxy->listen_endpoint().port()));
+        } else {
+            lines.insert(lines.begin(), connection_status.state == ProxyConnectionState::Starting ? "Proxy listener: starting" : "Proxy listener: stopped");
+            if (connection_status.state == ProxyConnectionState::Stopped && !connection_status.message.empty() && connection_status.message != "Proxy stopped.") {
+                lines.push_back("Proxy error: " + connection_status.message);
+            }
+        }
+        return lines;
     };
     tui = make_unique<TerminalUi>(context, read_sessions, read_history, move(drafts), read_status, move(interception), move(scripts), move(connection));
     configure_research_workspaces(script_directory);

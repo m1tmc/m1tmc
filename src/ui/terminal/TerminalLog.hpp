@@ -42,11 +42,13 @@ public:
     void reset();
     void navigate(int offset, TerminalLog& log);
     void toggle_pause(TerminalLog& log);
-    TuiPage render(std::size_t rows, TerminalLog& log);
+    void scroll_to(std::size_t offset);
+    TuiPage render(std::size_t rows, TerminalLog& log, std::size_t columns = 120);
 
 private:
     TerminalLogSnapshot frozen;
     std::size_t offset = 0;
+    std::size_t detail_offset = 0;
     bool paused = false;
 };
 

@@ -427,7 +427,7 @@ void test_tui(const std::filesystem::path& directory) {
     ui.key('\r');
     auto screen = render_test_page(ui.render(30, 160), 160, 30);
 
-    require(generated_count == 1 && contains(screen, "MUTATION PREVIEW") && contains(screen, "validated") && contains(screen, "rejected"),
+    require(generated_count == 1 && contains(screen, "MUTATION PREVIEW") && contains(screen, "Schema valid") && contains(screen, "Invalid edit"),
         "TUI must show validators and rejected cases without sending.");
 
     ui.key('d');

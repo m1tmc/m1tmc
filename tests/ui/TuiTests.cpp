@@ -530,6 +530,41 @@ void test_log_view() {
     require(all.find("NEW LOG LINE") != string::npos && all.find("live tail") != string::npos, "Resuming logs must return to the latest lines.");
 }
 
+void test_log_selection_and_severity() {
+    m1tmc::TerminalLog log;
+    std::ostream output(&log);
+    output << "[INFO] Listener started\n[WARN] Capture is buffered\n[ERROR] Capture failed\n";
+    output << "A packet contains the text ERROR: without declaring a log level\n";
+    const auto long_line = string(400, 'x') + " END OF OUTPUT";
+    output << long_line << '\n';
+    m1tmc::TerminalLogView view;
+    auto page = view.render(24, log, 120);
+
+    require(page.primary.selectable && page.primary.selected == 4 && page.secondary.lines.front() == long_line,
+        "Live logs must select the latest retained line and preserve its complete text in details.");
+    require(page.primary.styles[0].front().tone == m1tmc::TuiTone::Field && page.primary.styles[1].front().tone == m1tmc::TuiTone::Modified &&
+            page.primary.styles[2].front().tone == m1tmc::TuiTone::Error && page.primary.styles[3].front().tone == m1tmc::TuiTone::Data,
+        "Severity must follow explicit prefixes rather than words inside unclassified application output.");
+
+    for (const auto columns : {80, 120, 160}) {
+        m1tmc::TuiPageAreas areas;
+        m1tmc::render_tui_page(view.render(24, log, columns), columns - 1, 24, &areas);
+        require(areas.primary.visible_rows > 0 && areas.secondary.visible_rows > 0,
+            "Logs must retain both selectable rows and readable details at supported widths.");
+    }
+    view.navigate(-2, log);
+    page = view.render(24, log, 120);
+    for (int index = 0; index < 300; ++index) {
+        output << "New line " << index << '\n';
+    }
+    const auto paused = view.render(24, log, 120);
+    require(paused.primary.selected == page.primary.selected && paused.secondary.lines == page.secondary.lines,
+        "Selection and complete details must survive new output and live-buffer eviction while paused.");
+
+    view.toggle_pause(log);
+    require(view.render(24, log, 120).secondary.lines.front() == "New line 299", "Resuming must select the latest output.");
+}
+
 struct DraftFixture {
     m1tmc::PacketDraftStore store;
     std::deque<m1tmc::DraftSendStatus> sends;
@@ -2074,6 +2109,7 @@ int main(int count, char** arguments) {
         test_analysis_filters_and_bookmarks();
         test_packet_status_and_pane_layout();
         test_log_view();
+        test_log_selection_and_severity();
         test_exclusions();
         test_packet_type_views();
         test_byte_inspector();

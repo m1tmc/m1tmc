@@ -84,6 +84,7 @@ struct Fixture {
     PacketDraftStore drafts;
     TerminalLog log;
     InterceptionSnapshot intercept;
+    vector<string> status_lines{"Capture: off", "Output controls: \x1b[2J"};
     uint64_t last_send_session = 0;
     unsigned sends = 0;
     unsigned interception_commands = 0;
@@ -156,7 +157,7 @@ struct Fixture {
             return string("Started.");
         };
         return TuiWorkspace([this] { return sessions; }, [this](auto, const auto& filter) { return history.snapshot(filter); }, draft_access(),
-            [] { return vector<string>{"Capture: off", "Output controls: \x1b[2J"}; }, interception_access(), scripts, log);
+            [this] { return status_lines; }, interception_access(), scripts, log);
     }
 };
 
@@ -251,6 +252,66 @@ void test_navigation_and_help() {
     require(
         contains(screen_lines(ui.render(80, 24)), "Connection 1 of 2"), "Tab on Status must update the selected connection without exposing its internal ID.");
     require(ui.key('q'), "q must quit outside an editor.");
+}
+
+void test_operational_navigation() {
+    Fixture fixture;
+    fixture.status_lines = {"Proxy listener: listening | 127.0.0.1:25566", "Capture: FAILED", "File: capture.jsonl",
+        "Records: 10 | filtered events: 0", "Output events dropped: 3 | sink failures: 1"};
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[7]);
+    auto frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Inspection: encrypted Play ready") && !contains(screen_lines(frame), "Packet retention and display"),
+        "Status must separate usable encrypted inspection from optional retention diagnostics.");
+    require(contains(screen_lines(frame), "Proxy listener: listening") && contains(screen_lines(frame), "Capture: FAILED") &&
+            contains(screen_lines(frame), "Output events dropped: 3") && !contains(screen_lines(frame), "Records: 10"),
+        "Operational failures must stay visible in the summary while detailed capture counters remain available through diagnostics.");
+
+    ui.mouse(mouse_at(frame, "d Diagnostics", 0));
+    require(contains(screen_lines(ui.render(120, 30)), "Packet retention and display"), "The Status diagnostics action must reveal the existing detailed state.");
+    ui.key('d');
+    fixture.sessions.back().inspecting = false;
+    fixture.sessions.back().ready = false;
+    ui.refresh();
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Encryption: enabled") && contains(screen_lines(frame), "Inspection: relay only") &&
+            contains(screen_lines(frame), "Packet sending: unavailable"),
+        "Encrypted relay traffic must not appear inspectable or injection-ready.");
+    fixture.sessions.clear();
+    fixture.status_lines = {"Proxy listener: stopped", "Proxy error: Address already in use.", "Capture: off"};
+    ui.refresh();
+    require(contains(screen_lines(ui.render(120, 30)), "Proxy error: Address already in use.") && contains(screen_lines(ui.render(120, 30)), "No active"), "Status must not retain the disconnected session's inspection readiness.");
+
+    std::ostream output(&fixture.log);
+    output << "[ERROR] Selected failure\n[INFO] Most recent line\n";
+    ui.escape(keys[6]);
+    frame = ui.render(120, 30);
+    ui.mouse(mouse_at(frame, "[ERROR] Selected failure", 0));
+    output << "[INFO] A later event\n";
+    ui.refresh();
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "paused view") && !contains(screen_lines(frame), "A later event"),
+        "Clicking an older log row must freeze inspection while logging continues.");
+    ui.mouse(mouse_at(frame, "Space Resume live", 0));
+    require(contains(screen_lines(ui.render(120, 30)), "A later event"), "The log action must restore live following.");
+    output << string(480, 'x') << " DETAIL END" << '\n';
+    ui.refresh();
+    ui.render(80, 24);
+    ui.key(']');
+    ui.key(']');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "paused view") && contains(screen_lines(frame), "DETAIL END"),
+        "Detail scrolling must expose the end of a long output line and freeze live inspection.");
+
+    for (const auto columns : {80, 120, 160}) {
+        assert_layout(screen_lines(ui.render(columns, 24)), 24, columns);
+        ui.escape(keys[7]);
+        assert_layout(screen_lines(ui.render(columns, 24)), 24, columns);
+        ui.escape(keys[6]);
+    }
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0,
+        "Operational navigation and diagnostics must never send packets or run scripts.");
 }
 
 void test_packet_navigation_preserves_csi_and_ss3_key_sequences() {
@@ -1347,11 +1408,11 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "run.json");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Saved campaign 9") && contains(screen_lines(frame), "1 pending"),
+    require(contains(screen_lines(frame), "Saved campaign 9") && contains(screen_lines(frame), "1     Not attempted"),
         "Double-clicking a saved run must open its retained cases.");
 
-    click(ui, frame, "1 pending");
-    click(ui, frame, "1 pending");
+    click(ui, frame, "1     Not attempted");
+    click(ui, frame, "1     Not attempted");
 
     require(contains(screen_lines(ui.render(120, 40)), "Saved campaign 9"), "Campaign case rows must not act as file-opening targets.");
 
@@ -1846,6 +1907,7 @@ int main() {
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();
     test_campaign_file_mouse_opening();
+    test_operational_navigation();
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();
     test_entity_row_selection();

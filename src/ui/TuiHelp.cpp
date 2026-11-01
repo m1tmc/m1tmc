@@ -18,7 +18,9 @@ vector<string> TuiWorkspace::help_lines() const {
                 "One queued case at a time. Written means socket write, not acceptance.", "v: server observations. j/k: response packet. u: read-only bytes.",
                 "E: save current run evidence; existing files are never overwritten.", "t: edit timing without sending. p/l: save/load recipe and timing.",
                 "Loading settings clears the preview. g generates again; r starts.", "F9: saved settings, runs and comparisons; independent of live sessions.",
-                "Response windows follow writes; timing does not prove causation.", "Rejected cases are skipped; validators do not prove acceptance."});
+                "Response windows follow writes; timing does not prove causation.", "Rejected cases are skipped; validators do not prove acceptance.",
+                "Preview limits: 64 cases, 4 KiB source/candidate payload.",
+                "Raw layout means partial or unknown decoding; bytes stay exact."});
     } else if (inspector.visible) {
         lines.insert(lines.end(),
             {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
@@ -125,12 +127,15 @@ vector<string> TuiWorkspace::help_lines() const {
             case Page::Logs:
                 lines.insert(lines.end(),
                     {"Application-wide proxy logs; includes all sessions.", "Up/k: older lines. Down/j: newer. PgUp/PgDn: page.",
-                        "Space: live/pause. g or Esc: packets.", "Pausing freezes this view; logging and forwarding continue.",
-                        "The buffer keeps 256 completed lines, up to 512 characters each."});
+                        "Space: live/pause. [ ]: full selected line. g or Esc: packets.", "Pausing freezes this view; logging and forwarding continue.",
+                        "The buffer keeps 256 completed lines, up to 512 characters each.",
+                        "Only explicit ERROR/WARN/INFO prefixes supply severity.",
+                        "Output has no recorded timestamp or component source."});
                 break;
             case Page::Status:
                 lines.insert(lines.end(),
-                    {"Session and capture status", "Current session, crypto/compression, filters, retention and capture.",
+                    {"Session and capture status", "Summary: listener, Minecraft phase, inspection and capture.",
+                        "d: diagnostics for compression, filters, retention and counters.",
                         "Tab: next active connection. Arrows or PgUp/PgDn: scroll.", "No packets are sent by opening this screen."});
                 break;
         }

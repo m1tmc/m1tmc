@@ -43,37 +43,9 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
     run_options = PacketCampaignOptions{};
     run_options.response_ms = DEFAULT_CAMPAIGN_RESPONSE_MS;
     configured_options = false;
-    message = "g opens the recipe editor. Generating, saving and copying cases sends nothing.";
-    detail = "field <path> <value,value,...>\n"
-             "field <path> boundaries\n"
-             "bytes <1..64 cases> <seed> [payload offset]\n"
-             "\n"
-             "Examples:\n"
-             "field slotId -1,0,1,8,9\n"
-             "field x -1,0,1,100.5\n"
-             "field flags.onGround false,true\n"
-             "bytes 16 0\n"
-             "bytes 16 0 1\n"
-             "\n"
-             "Each case starts from the same source snapshot. Byte cases xor one payload byte; packet ID, direction and protocol state stay unchanged.\n"
-             "\n"
-             "Limits: 64 cases, 4 KiB source/candidate payload. Rejected cases remain inspectable and cannot be copied to drafts or scripts. "
-             "Validated means current validators passed; server acceptance is unverified. Opaque means layout is partial or unknown.\n"
-             "\n"
-             "Copy a case to a draft before using the existing send controls. Script export writes send statements but does not run them.\n"
-             "\n"
-             "r runs an explicit case range: <first case> <last case> <delay ms> [response ms]. Example: 1 4 250 500. "
-             "Rejected cases are skipped. One case is queued at a time; pacing begins after its write confirmation. "
-             "x or leaving this view cancels future cases. An already queued packet may still be written. "
-             "Written confirms the socket write, not Minecraft acceptance.\n"
-             "\n"
-             "Response windows start after confirmed writes and do not overlap. The next case waits for both its delay and the response window. "
-             "0 disables response observation. v shows retained original server packets; u opens a complete response in the read-only byte inspector. "
-             "E saves the current run's evidence. Packet timing and packet-type summaries do not establish causation or acceptance.\n"
-             "\n"
-             "t edits timing without sending. p saves recipe and timing settings; l loads them onto this draft. "
-             "Loading settings clears the old preview. Generate again with g and review the cases before r starts a campaign. "
-             "F9 opens saved results and settings; b pins a baseline and c compares two saved runs.";
+    message = "Local preview. Nothing sent.";
+    detail = "No generated cases.\n\nRecipe\nfield <path> <value,value,...>\nfield <path> boundaries\nbytes <1..64 cases> <seed> [offset]\n\n"
+        "Examples\nfield slotId -1,0,1,8,9\nfield flags.onGround false,true\nbytes 16 0";
 }
 
 void TuiMutations::close() {
@@ -525,6 +497,9 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
         return inspector.render(rows, columns);
     }
     TuiPage page;
+    page.investigation = true;
+    page.resizable = true;
+    page.stacked = columns < 110;
     page.title = "MUTATION PREVIEW | Nothing sent";
     string range = "selected case";
     if (configured_options) {
@@ -534,40 +509,46 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     if (campaign) {
         size_t written = 0;
         size_t queued = 0;
+        size_t unconfirmed = 0;
+        size_t failed = 0;
         size_t skipped = 0;
         for (const auto& item : campaign->cases) {
             if (item.status == PacketCampaignCaseStatus::Written) {
                 ++written;
-            } else if (item.status == PacketCampaignCaseStatus::Queued || item.status == PacketCampaignCaseStatus::Unconfirmed) {
+            } else if (item.status == PacketCampaignCaseStatus::Queued) {
                 ++queued;
+            } else if (item.status == PacketCampaignCaseStatus::Unconfirmed) {
+                ++unconfirmed;
+            } else if (item.status == PacketCampaignCaseStatus::Failed) {
+                ++failed;
             } else if (item.status == PacketCampaignCaseStatus::Skipped) {
                 ++skipped;
             }
         }
         page.title = "MUTATIONS | Campaign " + to_string(campaign->run_id) + ' ' + string(packet_campaign_status_name(campaign->status));
-        page.status.front() = "Written " + to_string(written) + '/' + to_string(campaign->cases.size() - skipped) + " | queued " + to_string(queued) +
-            " | skipped " + to_string(skipped) + " | response " + to_string(campaign->options.response_ms) + " ms";
+        page.status.front() = "Socket writes: " + to_string(written) + " | queued: " + to_string(queued) + " | unconfirmed: " + to_string(unconfirmed) +
+            " | failed: " + to_string(failed) + " | skipped: " + to_string(skipped);
     }
     if (source) {
         page.status.push_back("Connection-bound source draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context) +
-            " | one saved source snapshot per batch");
+            " | source #" + to_string(source->source_sequence));
     }
     page.status.push_back("Recipe: " + (batch ? packet_mutation_recipe_text(batch->recipe) : recipe_text));
     if (batch) {
         page.status.push_back("Batch " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + " | " + to_string(batch->cases.size()) +
-            " cases | current validators only; server acceptance unverified");
+            " cases | Minecraft acceptance unverified");
     }
     page.primary.title = "CASES";
     page.primary.wrap = false;
     page.primary.selectable = true;
-    page.primary_columns = columns / 3;
+    page.primary_columns = columns / 2;
     page.primary.selected = selected;
     page.secondary.title = "Mutation details";
     page.secondary.offset = detail_offset;
     string description = detail;
     const auto* active_case = selected_campaign_case();
     if (active_case) {
-        description = "Campaign: " + string(packet_campaign_case_status_name(active_case->status)) + "\n" +
+        description = "Write state: " + string(tui_campaign_case_label(active_case->status)) + "\n" +
             describe_campaign_responses(active_case->responses) + "\n" + description;
         if (active_case->send_sequence) {
             description = "Send sequence: " + to_string(*active_case->send_sequence) + '\n' + description;
@@ -587,24 +568,66 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
             description = describe_campaign_response(*response);
         }
     } else if (batch) {
+        page.primary.heading = campaign ? "CASE  EDIT CHECK    WRITE STATE" : "CASE  EDIT CHECK    CHANGE";
         for (const auto& item : batch->cases) {
-            string label = to_string(item.index) + ' ' + string(packet_mutation_status_name(item.status));
-            if (campaign) {
-                for (const auto& sent : campaign->cases) {
-                    if (sent.index == item.index) {
-                        label += " | " + string(packet_campaign_case_status_name(sent.status));
-                        break;
-                    }
-                }
+            string check;
+            TuiTone tone = TuiTone::Data;
+            switch (item.status) {
+                case PacketMutationStatus::Validated:
+                    check = "Schema valid";
+                    tone = TuiTone::Value;
+                    break;
+                case PacketMutationStatus::Opaque:
+                    check = "Raw layout";
+                    tone = TuiTone::Modified;
+                    break;
+                case PacketMutationStatus::Rejected:
+                    check = "Invalid edit";
+                    tone = TuiTone::Error;
+                    break;
+                case PacketMutationStatus::Unchanged:
+                    check = "Unchanged";
+                    tone = TuiTone::Muted;
+                    break;
             }
-            page.primary.lines.push_back(label + ' ' + item.change);
+            const auto index = to_string(item.index);
+            string label = index + string(6 - index.size(), ' ') + check + string(14 - check.size(), ' ');
+            std::vector<TuiStyledRange> styles{{0, index.size(), TuiTone::Muted}, {6, check.size(), tone}};
+            if (campaign) {
+                const auto sent = std::ranges::find(campaign->cases, item.index, &PacketCampaignCase::index);
+                if (sent != campaign->cases.end()) {
+                    const auto state = tui_campaign_case_label(sent->status);
+                    label += state;
+                    styles.push_back({20, state.size(), tui_campaign_case_tone(sent->status)});
+                } else {
+                    label += "Outside range";
+                }
+            } else {
+                label += item.change;
+            }
+            page.primary.lines.push_back(move(label));
+            page.primary.styles.push_back(move(styles));
         }
     }
-    page.secondary.lines = wrap_terminal_lines(description, std::max(size_t{1}, columns - columns / 3 - 2));
+    if (page.primary.lines.empty()) {
+        page.primary.selectable = false;
+        page.primary.lines = {viewing_responses ? "No retained server packets." : "No generated cases."};
+    }
+    page.primary.focused = true;
+    page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{6}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
+    page.secondary.lines = wrap_terminal_lines(description, 4096);
     page.message = message;
     page.shortcuts = {"j/k select | [ ] details | Esc packets (stops campaign)"};
-    page.actions = {{"g Recipe", 'g'}, {"t Timing", 't'}, {"p Save settings", 'p'}, {"l Load settings", 'l'}, {"r Run", 'r'}, {"x Stop", 'x'},
-        {"v Responses", 'v'}, {"d Draft", 'd'}, {"u Bytes", 'u'}, {"w JSON", 'w'}, {"S Script", 'S'}, {"E Evidence", 'E'}};
+    const bool running = campaign && (campaign->status == PacketCampaignStatus::Running || campaign->status == PacketCampaignStatus::Stopping);
+    const auto candidate = batch && selected < batch->cases.size() ? &batch->cases[selected] : nullptr;
+    const auto response = selected_campaign_response();
+    page.actions = {{"g Recipe", 'g', !running && static_cast<bool>(access.generate)}, {"t Timing", 't', !running},
+        {"p Save settings", 'p'}, {"l Load settings", 'l', !running},
+        {"r Run", 'r', candidate && !viewing_responses && !running && static_cast<bool>(access.run), false, true},
+        {"x Stop", 'x', running && static_cast<bool>(access.stop)}, {viewing_responses ? "v Cases" : "v Observations", 'v', active_case != nullptr},
+        {"d Copy to draft", 'd', candidate && !viewing_responses && packet_mutation_can_stage(*candidate) && static_cast<bool>(access.stage)},
+        {"u Bytes", 'u', viewing_responses ? response && !response->payload_truncated : candidate && candidate->packet.has_value()},
+        {"w JSON", 'w', batch.has_value()}, {"S Script", 'S', batch.has_value()}, {"E Evidence", 'E', campaign.has_value()}};
     if (editing != Input::None) {
         string label = "JSON path: ";
         switch (editing) {

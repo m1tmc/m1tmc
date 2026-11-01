@@ -461,7 +461,7 @@ void test_tui_run_controls() {
     ui.key('x');
     fixture.deliver(102);
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "stopped") && contains(render_test_page(ui.render(30, 160), 160, 30), "Written 2/3"),
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "stopped") && contains(render_test_page(ui.render(30, 160), 160, 30), "Socket writes: 2"),
         "Stop must keep per-case write progress visible.");
 
     ui.key('r');

@@ -3,6 +3,7 @@
 #include "ui/components/TuiLayout.hpp"
 
 #include "ui/components/TuiTextInput.hpp"
+#include "control/PacketCampaign.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/screen/screen.hpp>
@@ -53,6 +54,40 @@ using std::size_t;
 using std::string;
 using std::string_view;
 using std::vector;
+
+string_view tui_campaign_case_label(PacketCampaignCaseStatus status) {
+    switch (status) {
+        case PacketCampaignCaseStatus::Pending:
+            return "Not attempted";
+        case PacketCampaignCaseStatus::Queued:
+            return "Queued";
+        case PacketCampaignCaseStatus::Written:
+            return "Socket written";
+        case PacketCampaignCaseStatus::Skipped:
+            return "Skipped";
+        case PacketCampaignCaseStatus::Failed:
+            return "Failed";
+        case PacketCampaignCaseStatus::Cancelled:
+            return "Cancelled";
+        case PacketCampaignCaseStatus::Unconfirmed:
+            return "Write unconfirmed";
+    }
+    return "Unavailable";
+}
+
+TuiTone tui_campaign_case_tone(PacketCampaignCaseStatus status) {
+    switch (status) {
+        case PacketCampaignCaseStatus::Failed:
+            return TuiTone::Error;
+        case PacketCampaignCaseStatus::Queued:
+        case PacketCampaignCaseStatus::Unconfirmed:
+            return TuiTone::Modified;
+        case PacketCampaignCaseStatus::Written:
+            return TuiTone::Field;
+        default:
+            return TuiTone::Muted;
+    }
+}
 
 namespace {
 

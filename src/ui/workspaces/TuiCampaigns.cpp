@@ -255,16 +255,17 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
         return inspector.render(rows, columns);
     }
     TuiPage page;
+    page.investigation = true;
     page.resizable = true;
     page.stacked = columns < 110;
     page.title = "Runs | saved campaigns | read-only";
     page.status.push_back(view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string());
-    string detail =
-        "Saved results preserve the status observed at save time. Pending, queued and unconfirmed cases remain unconfirmed. Opening a file cannot send packets.\n";
+    string detail = "Select a saved result to inspect its cases, writes and observed traffic.";
     page.primary.title = "Saved files";
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
+    page.primary.focused = true;
     if (view == View::Files) {
         page.primary.double_click_opens = true;
         for (const auto& file : files) {
@@ -274,10 +275,12 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
             page.primary.selectable = false;
             page.primary.double_click_opens = false;
             page.primary.lines = {"No saved campaign files."};
-            detail += "\nSave run evidence from a mutation preview with E.\no opens a file by path; D chooses a directory; l refreshes this list.\n";
+            detail = "No saved results. Save evidence from a mutation preview with E.";
         }
     } else if (view == View::Run && current) {
         const auto& item = current->cases[selected_case];
+        page.status.push_back("Recorded state: " + string(packet_campaign_status_name(current->status)) +
+            " | Minecraft acceptance unverified" + (current->session_closed ? " | connection closed" : ""));
         page.primary.selected = selected_case;
         if (responses) {
             page.title = "Runs | server observations | case " + to_string(item.index) + " | read-only";
@@ -291,9 +294,14 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
                 detail = describe_campaign_response(item.responses.packets[selected_response]);
             }
         } else {
-            page.primary.title = "Campaign cases";
+            page.primary.title = "Cases | saved write results";
+            page.primary.heading = "CASE  WRITE STATE        OBSERVED";
             for (const auto& candidate : current->cases) {
-                page.primary.lines.push_back(to_string(candidate.index) + ' ' + string(packet_campaign_case_status_name(candidate.status)));
+                const auto index = to_string(candidate.index);
+                const string state(tui_campaign_case_label(candidate.status));
+                page.primary.lines.push_back(index + string(6 - index.size(), ' ') + state + string(19 - state.size(), ' ') +
+                    to_string(candidate.responses.observed_packets));
+                page.primary.styles.push_back({{0, index.size(), TuiTone::Muted}, {6, state.size(), tui_campaign_case_tone(candidate.status)}});
             }
             detail = describe_packet_campaign(*current, item.index);
         }
@@ -312,7 +320,7 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     page.secondary.title = "Saved result details";
     page.secondary.lines = wrap_terminal_lines(detail, 4096);
     page.secondary.offset = detail_offset;
-    page.primary_columns = columns / 3;
+    page.primary_columns = std::max(size_t{36}, columns * 40 / 100);
     if (page.primary.lines.empty() && view != View::Files) {
         page.primary = page.secondary;
         page.secondary = {};
@@ -330,7 +338,8 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
         page.actions.push_back({view == View::Comparison ? "c Campaign cases" : "c Compare runs", 'c', baseline.has_value()});
         if (view == View::Run) {
             page.actions.push_back({responses ? "v Campaign cases" : "v Server responses", 'v'});
-            page.actions.push_back({"u Inspect bytes", 'u'});
+            page.actions.push_back({"u Inspect bytes", 'u', responses ? selected_response < current->cases[selected_case].responses.packets.size() &&
+                !current->cases[selected_case].responses.packets[selected_response].payload_truncated : current->cases[selected_case].packet.has_value()});
         }
     }
     if (editing != Input::None) {

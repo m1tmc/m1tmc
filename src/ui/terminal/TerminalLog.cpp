@@ -68,6 +68,7 @@ void TerminalLog::append(char value) {
 void TerminalLogView::reset() {
     paused = false;
     offset = 0;
+    detail_offset = 0;
     frozen = {};
 }
 
@@ -76,6 +77,7 @@ void TerminalLogView::navigate(int amount, TerminalLog& log) {
         frozen = log.snapshot();
     }
     paused = true;
+    detail_offset = 0;
     const auto maximum = frozen.lines.empty() ? 0 : frozen.lines.size() - 1;
     offset = static_cast<size_t>(std::clamp(static_cast<long long>(offset) - amount, 0LL, static_cast<long long>(maximum)));
 }
@@ -83,30 +85,71 @@ void TerminalLogView::navigate(int amount, TerminalLog& log) {
 void TerminalLogView::toggle_pause(TerminalLog& log) {
     paused = !paused;
     offset = 0;
+    detail_offset = 0;
     if (paused) {
         frozen = log.snapshot();
     }
 }
 
-TuiPage TerminalLogView::render(size_t rows, TerminalLog& log) {
+void TerminalLogView::scroll_to(size_t offset) {
+    if (offset != detail_offset) {
+        paused = true;
+    }
+    detail_offset = offset;
+}
+
+TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
     if (!paused) {
         frozen = log.snapshot();
+        detail_offset = 0;
     }
     TuiPage page;
+    page.investigation = true;
+    page.resizable = true;
+    page.stacked = columns < 110;
+    page.primary_columns = columns * 60 / 100;
     page.title = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
     page.status = {to_string(frozen.lines.size()) + " lines in this view | " + to_string(frozen.discarded) + " older lines discarded | " +
         to_string(frozen.truncated) + " lines truncated"};
     page.primary.title = "Proxy output (all connections)";
+    page.primary.heading = "LEVEL   OUTPUT";
     page.primary.wrap = false;
-    page.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Space live/pause | Esc packets"};
-    const size_t count = tui_panel_rows(page, rows);
-    offset = std::min(offset, frozen.lines.size() > count ? frozen.lines.size() - count : 0);
-    const size_t end = frozen.lines.size() - std::min(offset, frozen.lines.size());
-    const size_t first = end > count ? end - count : 0;
-    page.primary.lines.assign(frozen.lines.begin() + first, frozen.lines.begin() + end);
-    if (frozen.lines.empty()) {
-        page.primary.lines = {"No application output retained yet.", "New log lines appear here while the proxy runs. Space resumes a paused view."};
+    page.primary.focused = true;
+    page.primary.selectable = !frozen.lines.empty();
+    offset = std::min(offset, frozen.lines.empty() ? size_t{0} : frozen.lines.size() - 1);
+    for (const auto& line : frozen.lines) {
+        string level = "--";
+        TuiTone tone = TuiTone::Data;
+        if (line.starts_with("[ERROR]") || line.starts_with("ERROR:")) {
+            level = "ERROR";
+            tone = TuiTone::Error;
+        } else if (line.starts_with("[WARN]") || line.starts_with("WARNING:") || line.starts_with("WARN:")) {
+            level = "WARN";
+            tone = TuiTone::Modified;
+        } else if (line.starts_with("[INFO]") || line.starts_with("INFO:")) {
+            level = "INFO";
+            tone = TuiTone::Field;
+        }
+        page.primary.lines.push_back(level + string(8 - level.size(), ' ') + line);
+        page.primary.styles.push_back({{0, level.size(), tone}, {8, line.size(), tone}});
     }
+    if (frozen.lines.empty()) {
+        page.primary.lines = {"No application output retained yet."};
+        page.primary.heading.clear();
+        page.primary.compact = true;
+        page.resizable = false;
+    } else {
+        const auto selected = frozen.lines.size() - 1 - offset;
+        page.primary.selected = selected;
+        page.secondary.title = "Selected output line | read-only";
+        page.secondary.offset = detail_offset;
+        page.secondary.lines = wrap_terminal_lines(frozen.lines[selected], 4096);
+        for (const auto& line : page.secondary.lines) {
+            page.secondary.styles.push_back({{0, line.size(), page.primary.styles[selected].front().tone}});
+        }
+        page.primary_rows = std::min(size_t{8}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2));
+    }
+    page.shortcuts = {"Arrows select | PgUp/PgDn page | [ ] details | Space live/pause | Esc packets"};
     page.actions = {{paused ? "Space Resume live" : "Space Pause view", ' '}};
     return page;
 }

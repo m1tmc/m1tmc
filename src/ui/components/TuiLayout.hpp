@@ -69,6 +69,10 @@ enum class TuiTone { Data, Muted, Accent, Field, Type, Value, Modified, Error, O
 
 ftxui::Color tui_tone_color(TuiTone tone);
 
+enum class PacketCampaignCaseStatus;
+std::string_view tui_campaign_case_label(PacketCampaignCaseStatus status);
+TuiTone tui_campaign_case_tone(PacketCampaignCaseStatus status);
+
 struct TuiStyledRange {
     std::size_t offset;
     std::size_t length;

@@ -756,6 +756,9 @@ bool TuiWorkspace::handle_navigation_key(unsigned char value) {
     }
     const int amount = value == '[' ? -5 : 5;
     switch (page) {
+        case Page::Logs:
+            scroll_details(amount);
+            break;
         case Page::Repeater:
             repeater.scroll(amount);
             break;
@@ -1007,6 +1010,9 @@ bool TuiWorkspace::key(unsigned char value) {
             navigate(5);
         } else if (value == 'k' || value == '[') {
             navigate(-5);
+        } else if (value == 'd' && page == Page::Status) {
+            status_diagnostics = !status_diagnostics;
+            info_offset = 0;
         } else if (value == 'i' && page == Page::Status) {
             select_page(Page::Packets);
         }
@@ -1058,16 +1064,49 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
     TuiPage page_view;
     page_view.title = help ? "Help | current workspace" : "Status | connection and capture";
     page_view.primary.title = help ? "Workspace controls" : "Connection and capture status";
-    page_view.primary.lines = help ? help_lines() : model.status_lines();
+    page_view.investigation = !help;
+    page_view.primary.lines = help ? help_lines() : status_diagnostics ? model.status_lines() : model.connection_status();
     if (!help) {
-        page_view.primary.lines.push_back("");
-        page_view.primary.lines.push_back("File capture");
+        if (!status_diagnostics) {
+            const auto current = std::ranges::find(model.sessions, model.session.value_or(0), &SessionSnapshot::number);
+            if (current != model.sessions.end()) {
+                page_view.primary.lines = {current->connection_label()};
+                page_view.primary.lines.push_back(string("Encryption: ") + (current->encrypted ? "enabled" : "not enabled"));
+                page_view.primary.lines.push_back(string("Inspection: ") + (!current->inspecting ? "relay only" :
+                    !current->encrypted ? "plaintext traffic" : current->ready ? "encrypted Play ready" : "encrypted Play not ready"));
+                page_view.primary.lines.push_back(string("Packet sending: ") + (current->ready ? "available" : "unavailable"));
+                if (model.sessions.size() > 1) {
+                    page_view.primary.lines.push_back("Connection " + to_string(static_cast<size_t>(current - model.sessions.begin()) + 1) + " of " + to_string(model.sessions.size()));
+                }
+            }
+        }
         const auto extra = status ? status() : vector<string>{"Capture: off"};
-        page_view.primary.lines.insert(page_view.primary.lines.end(), extra.begin(), extra.end());
+        for (const auto& line : extra) {
+            const bool diagnostic = line.starts_with("JavaScript sources:") || line.starts_with("Records:") || line.starts_with("Payload:") ||
+                line.starts_with("Packet IDs:") || line.starts_with("Byte/record counters") || line == "Output events dropped: 0 | sink failures: 0";
+            if (status_diagnostics || !diagnostic) {
+                page_view.primary.lines.push_back(line);
+            }
+        }
+        for (const auto& line : page_view.primary.lines) {
+            const auto separator = line.find(": ");
+            vector<TuiStyledRange> styles;
+            if (separator != string::npos) {
+                styles.push_back({0, separator, TuiTone::Muted});
+            }
+            if (line.starts_with("Capture: FAILED") || line.starts_with("Proxy error:")) {
+                styles = {{0, line.size(), TuiTone::Error}};
+            }
+            page_view.primary.styles.push_back(std::move(styles));
+        }
     }
     page_view.primary.offset = info_offset;
     page_view.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Tab connection | Esc packets"};
     page_view.actions = {{"? Help", '?'}};
+    if (!help) {
+        page_view.actions.push_back({status_diagnostics ? "d Summary" : "d Diagnostics", 'd'});
+        page_view.actions.push_back({"i Packets", 'i'});
+    }
     if (help) {
         page_view.actions.front().label = "? Close help";
         if (!inspector.visible && !mutations.visible) {
@@ -1117,7 +1156,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
                 result = campaigns.render(rows, columns);
                 break;
             case Page::Logs:
-                result = log_view.render(rows, logs);
+                result = log_view.render(rows, logs, columns);
                 break;
             case Page::Status:
                 break;
@@ -1220,6 +1259,9 @@ void TuiWorkspace::scroll_details_to(size_t offset) {
                 break;
             case Page::Server:
                 fingerprint.scroll_to(offset);
+                break;
+            case Page::Logs:
+                log_view.scroll_to(offset);
                 break;
             case Page::Campaigns:
                 campaigns.scroll_to(offset);
