@@ -246,7 +246,7 @@ To build the Minecraft Java agent, use JDK 21 and run the Gradle wrapper from `a
 The resulting JAR is `agent/build/libs/m1tmc-agent.jar`.
 CMake installation does not install it. Release bundles include it under `share/m1tmc/`.
 
-Windows source builds use Visual Studio 2022 with ClangCL. See the [build workflow](.github/workflows/linux-bundle.yml) for the dependency and toolchain configuration.
+Windows source builds use Visual Studio 2022 with ClangCL. See the [build workflow](.github/workflows/windows-bundle.yml) for the dependency and toolchain configuration.
 
 <details>
 <summary>Platform requirements</summary>
