@@ -205,6 +205,7 @@ void test_completion_request_navigation() {
     add_completion_fixture(fixture);
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     browser.key('/');
     type(browser, "command.completion.root\n");
     select_finding(browser, 2, FingerprintFindingKind::Observed, "command.completion.root", "vulcan");
@@ -284,6 +285,7 @@ void test_command_evidence_navigation() {
     add_command_fixture(fixture);
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     browser.key('/');
     type(browser, "essentials:home\n");
 
@@ -340,6 +342,7 @@ void test_signature_evidence_navigation() {
     add_command_fixture(fixture);
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     browser.key('/');
     type(browser, "vulcan.command\n");
     const auto* candidate = browser.selected_finding();
@@ -386,12 +389,35 @@ void test_signature_evidence_navigation() {
     browser.close();
 }
 
+void test_summary_and_grouped_rows() {
+    Fixture fixture;
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper");
+    for (const std::size_t columns : {80, 120, 160}) {
+        const auto page = browser.render(40, columns);
+        const auto& row = page.primary.lines[*page.primary.selected];
+        require(row.contains("Report") && row.contains("#2") && row.contains("Paper") && !row.contains("Recorded connection"),
+            "Each grouped row must identify its kind, source and value without repeated prose.");
+        require(contains(page.secondary.lines, "Classification: Server-reported value") && contains(page.secondary.lines, "Source connection ID: 2") &&
+                contains(page.secondary.lines, "spoofed") && !contains(page.secondary.lines, "Evidence IDs:"),
+            "Summary must retain uncertainty and provenance identity while disclosing packet-level diagnostics separately.");
+    }
+    browser.key('m');
+    require(contains(browser.render(40, 160).secondary.lines, "Evidence IDs:"), "Technical disclosure must retain original evidence identifiers.");
+    browser.key('m');
+    browser.key('\r');
+    require(browser.selected_evidence() && browser.selected_evidence()->first.session == 2,
+        "Selecting a structured finding must still open its own original supporting evidence.");
+}
+
 void test_categories_and_readable_findings() {
     Fixture fixture;
     auto access = fixture.access();
     access.target = "example.org:25565";
     TuiFingerprint browser(access);
     browser.open();
+    browser.key('m');
     const auto initial = fixture.collector.snapshot();
     for (const std::size_t columns : {80, 120, 160}) {
         const auto screen = render_test_page(browser.render(40, columns), columns, 40);
@@ -431,7 +457,7 @@ void test_categories_and_readable_findings() {
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
     page = browser.render(40, 180);
 
-    require(contains(page.primary.lines, "Unverified: Software family: Paper | Recorded connection 1") &&
+    require(contains(page.primary.lines, "Paper") && contains(page.primary.lines, "Hint~") && contains(page.primary.lines, "#1") &&
             contains(page.secondary.lines, "Hint strength: Weak (still unverified)") && contains(page.secondary.lines, "not a measured probability"),
         "A weak Status inference must identify its field, source and uncertainty in plain language.");
 
@@ -535,6 +561,7 @@ void test_findings_and_closed_sessions() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     auto screen = render_test_page(browser.render(40, 180), 180, 40);
 
     require(contains(screen, "Server | Findings") && contains(screen, "All retained connections"),
@@ -588,6 +615,7 @@ void test_owned_packets_and_read_only_bytes() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
     browser.key('\r');
 
@@ -640,6 +668,7 @@ void test_filters_and_live_updates() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     browser.key('/');
     type(browser, "pApEr\n");
 
@@ -726,6 +755,7 @@ void test_limits_and_safe_rendering() {
     fixture.custom(ProtocolState::Play, "example:large", vector<byte>(65537, byte{42}), 904);
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     select_finding(browser, 2, FingerprintFindingKind::Observed, "custom_payload.channel", "example:large");
     browser.key('\r');
     browser.key('u');
@@ -736,6 +766,7 @@ void test_limits_and_safe_rendering() {
     fixture.custom(ProtocolState::Play, "minecraft:brand", text("Paper\n\033[2J"), 905);
     browser.close();
     browser.open();
+    browser.key('m');
     select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper\n\033[2J");
     browser.key('\r');
     browser.key('\r');
@@ -763,6 +794,7 @@ void test_limits_and_safe_rendering() {
     }
     browser.close();
     browser.open();
+    browser.key('m');
     browser.key('e');
     browser.key('\r');
 
@@ -820,6 +852,7 @@ void test_saved_snapshots_and_comparison() {
     Fixture fixture;
     TuiFingerprint browser(fixture.access());
     browser.open();
+    browser.key('m');
     browser.key('c');
 
     require(!browser.input_active() && contains(render_test_page(browser.render(40, 180), 180, 40), "Select one current session"),
@@ -985,6 +1018,7 @@ int main(int count, char** arguments) {
             run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", string_view(arguments[1]) == "--terminal-commands",
                 string_view(arguments[1]) == "--terminal-context", string_view(arguments[1]) == "--terminal-conflicts");
         } else {
+            test_summary_and_grouped_rows();
             test_categories_and_readable_findings();
             test_findings_and_closed_sessions();
             test_owned_packets_and_read_only_bytes();

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <cmath>
 #include <sstream>
 #include <utility>
 
@@ -293,6 +294,60 @@ void TuiEntities::close() {
     message.clear();
 }
 
+optional<double> TuiEntities::distance(const EntityRecord& entity) const {
+    const auto& player = entities.local_player;
+    if (!entities.enabled || entities.session.empty() || entities.dimension.empty() || !entities.world_sequence || !player ||
+        !player->local_player || player->protocol != entity.protocol || player->state != EntityState::Spawned || entity.state != EntityState::Spawned || player->world != entity.world ||
+        !player->position || !entity.position || !player->position_issue.empty() || !entity.position_issue.empty() || !entities.orientation.issue.empty()) {
+        return {};
+    }
+    const auto& origin = *player->position;
+    const auto& target = *entity.position;
+    const double value = std::hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z);
+    return std::isfinite(value) ? optional<double>{value} : std::nullopt;
+}
+
+void TuiEntities::sort_entities() {
+    const auto* previous = selected_entity();
+    const auto generation = previous ? previous->generation : 0;
+    auto name = [this](const EntityRecord& entity) {
+        string label = alias(entity).value_or(entity_label(entity));
+        for (auto& character : label) {
+            if (character >= 'A' && character <= 'Z') {
+                character += 'a' - 'A';
+            }
+        }
+        return label;
+    };
+    std::sort(entities.entries.begin(), entities.entries.end(), [&](const auto& left, const auto& right) {
+        if (sort == Sort::Distance) {
+            const auto before = distance(left);
+            const auto after = distance(right);
+            if (before.has_value() != after.has_value()) {
+                return before.has_value();
+            }
+            if (before && *before != *after) {
+                return descending ? *before > *after : *before < *after;
+            }
+        } else if (sort == Sort::Name) {
+            const auto before = name(left);
+            const auto after = name(right);
+            if (before != after) {
+                return descending ? before > after : before < after;
+            }
+        } else if (left.id != right.id) {
+            return descending ? left.id > right.id : left.id < right.id;
+        }
+        return left.id != right.id ? left.id < right.id : left.generation > right.generation;
+    });
+    if (generation) {
+        const auto found = std::ranges::find(entities.entries, generation, &EntityRecord::generation);
+        if (found != entities.entries.end()) {
+            selected = static_cast<size_t>(found - entities.entries.begin());
+        }
+    }
+}
+
 void TuiEntities::reload() {
     if (!session) {
         clear_selection();
@@ -306,12 +361,16 @@ void TuiEntities::reload() {
     const auto generation = previous ? previous->generation : 0;
     entities = access.snapshot ? access.snapshot(*session, filter, include_closed) : EntitySnapshot{};
     selected = 0;
+    sort_entities();
+    selected = 0;
     if (generation) {
         const auto found = std::ranges::find(entities.entries, generation, &EntityRecord::generation);
         if (found != entities.entries.end()) {
             selected = static_cast<size_t>(found - entities.entries.begin());
         } else {
-            message = "Selected lifetime is no longer in this list; use all or an ID filter.";
+            message = entities.entries.empty() ? "Previous lifetime is outside these results; no entity selected." :
+                "Previous lifetime is outside these results; selected #" + to_string(entities.entries.front().id) +
+                    " (lifetime " + to_string(entities.entries.front().generation) + ").";
         }
     }
 }
@@ -405,6 +464,7 @@ void TuiEntities::navigate(int offset) {
     }
     detail_offset = 0;
     paused = true;
+    message.clear();
 }
 
 bool TuiEntities::input_active() const {
@@ -468,7 +528,9 @@ void TuiEntities::filter_key(unsigned char value) {
         }
         filter = input;
         cancel_input();
-        clear_selection();
+        if (history_id) {
+            clear_selection();
+        }
         reload();
         paused = true;
         message.clear();
@@ -522,6 +584,9 @@ void TuiEntities::alias_key(unsigned char value) {
         }
         const bool removed = !alias(*entity);
         cancel_input();
+        if (!history_id && sort == Sort::Name) {
+            sort_entities();
+        }
         message = removed ? "Local alias removed; observed identity is unchanged." : "Local alias saved for this server + UUID; restored when observed again.";
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
@@ -569,12 +634,27 @@ void TuiEntities::key(unsigned char value) {
         packet_key(value);
         return;
     }
+    if (!history_id && (value == 'i' || value == 't' || value == 'd' || value == 'v')) {
+        if (value == 'v') {
+            descending = !descending;
+        } else {
+            const auto next = value == 'i' ? Sort::Id : value == 't' ? Sort::Name : Sort::Distance;
+            if (sort != next) {
+                descending = false;
+            }
+            sort = next;
+        }
+        sort_entities();
+        detail_offset = 0;
+        message.clear();
+        return;
+    }
     if (value == 'r') {
         edit_alias();
         return;
     }
     if (value == 'm') {
-        observations_view = !observations_view;
+        technical_details = !technical_details;
         detail_offset = 0;
         return;
     }
@@ -619,14 +699,15 @@ void TuiEntities::key(unsigned char value) {
         message.clear();
     } else if (value == 'a') {
         include_closed = !include_closed;
-        clear_selection();
         reload();
         paused = true;
         message.clear();
     } else if (value == 'x') {
         filter.clear();
         include_closed = false;
-        clear_selection();
+        if (history_id) {
+            clear_selection();
+        }
         reload();
         paused = true;
         message.clear();
@@ -655,23 +736,55 @@ vector<string> TuiEntities::details() const {
     }
     const auto* entity = selected_entity();
     if (entity) {
+        lines.push_back("Type: " + entity_type_label(*entity) + (entity->type_id ? " (#" + to_string(*entity->type_id) + ')' : ""));
         if (!access.aliases_file.empty()) {
             const auto label = alias(*entity);
             lines.push_back("Local alias: " + label.value_or("none") + " | r rename / clear");
-            if (server) {
+            if (server && technical_details) {
                 lines.push_back("Alias scope: " + entity_alias_server_key(*server).value_or("unknown") + " + observed UUID");
             }
         }
-        if (observations_view) {
-            lines.push_back("Entity ID: " + to_string(entity->id) + " | " + entity_label(*entity));
-            observation_lines(lines, *entity, paused);
+        lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
+        lines.push_back("State: " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
+        if (technical_details || history_id) {
+            lines.push_back("World epoch: " + to_string(entity->world));
+        }
+        if (entity->name || technical_details) {
+            lines.push_back("Name: " + entity->name.value_or("Not observed"));
+        }
+        if (!technical_details && !history_id) {
+            if (entity->position) {
+                ostringstream position;
+                position << std::fixed << std::setprecision(2) << "XYZ (~): " << entity->position->x << ", " << entity->position->y << ", " << entity->position->z;
+                lines.push_back(position.str());
+            } else {
+                lines.push_back("Position: not observed");
+            }
+            const auto range = distance(*entity);
+            ostringstream location;
+            location << "Distance: ";
+            if (range) {
+                location << '~' << std::fixed << std::setprecision(1) << *range << " blocks" << (paused ? " [snapshot]" : " [observed]");
+            } else {
+                location << "unavailable";
+            }
+            lines.push_back(location.str());
+            const bool current_world = entity->state == EntityState::Spawned || entity->state == EntityState::ReferenceOnly ||
+                (entities.local_player && entities.local_player->world == entity->world);
+            lines.push_back("Dimension: " + (!current_world || entities.dimension.empty() ? string("not observed for this lifetime") : entities.dimension));
+            lines.push_back("UUID: " + entity->uuid.value_or("not observed"));
+            for (const auto& [key, value] : entity->observations) {
+                const bool stale = value.stale || entity->state != EntityState::Spawned;
+                lines.push_back(key + ": " + value.value + (stale ? " [stale]" : "") + (paused ? " [snapshot]" : ""));
+            }
+            if (!entity->position_issue.empty()) {
+                lines.push_back("Position: stale | " + entity->position_issue);
+            }
+            if (!entity->observation_gaps.empty() || entity->omitted_observations) {
+                lines.push_back("Observed state: partial coverage");
+            }
             return lines;
         }
-        lines.push_back("Entity ID: " + to_string(entity->id) + " | lifetime " + to_string(entity->generation));
-        lines.push_back(
-            "World: " + to_string(entity->world) + " | " + string(entity_state_name(entity->state)) + (entity->local_player ? " | local player" : ""));
-        lines.push_back("Name: " + entity->name.value_or("Not observed"));
-        lines.push_back("Type: " + entity_type_label(*entity) + (entity->type_id ? " (#" + to_string(*entity->type_id) + ')' : ""));
         position_lines(lines, entity->position, entity->position_issue, entity->state, paused);
         lines.push_back("UUID: " + entity->uuid.value_or("unknown"));
         lines.push_back("First sequence: " + to_string(entity->first_sequence) + " | last: " + to_string(entity->last_sequence));
@@ -681,6 +794,9 @@ vector<string> TuiEntities::details() const {
         if (!entity->type_source.empty()) {
             lines.push_back(
                 "Type evidence: " + entity->type_source + " @ sequence " + to_string(entity->type_sequence) + " | protocol " + to_string(entity->protocol));
+        }
+        if (!history_id) {
+            observation_lines(lines, *entity, paused);
         }
         if (entity->state == EntityState::ReferenceOnly) {
             lines.push_back("No spawn observed; identity may be unknown.");
@@ -748,31 +864,44 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.status.push_back(string(include_closed ? "All retained lifetimes" : "Open lifetimes") + " | " + to_string(entities.entries.size()) + "/" +
             to_string(entities.matches) + " matches | filter: " + (filter.empty() ? "any" : filter));
     }
+    if (!history_id && entities.matches > entities.entries.size()) {
+        page.status.back() += " | sorting shown subset";
+    }
     page.primary.title = history_id ? "Entity events" : "Entity lifetimes";
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.focused = true;
     page.primary.selected = history_id ? event_index : selected;
     page.primary_columns = min(columns * 55 / 100, size_t{90});
+    const bool show_xyz = (page.stacked ? columns : page.primary_columns) >= 88;
     if (history_id) {
         for (const auto& event : timeline.entries) {
             page.primary.lines.push_back(
                 to_string(event.sequence) + (event.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") + event.packet_name);
         }
     } else {
-        page.primary.heading = "ID          ENTITY                    XYZ (~)";
+        page.primary.heading = "ID          ENTITY                    DIST (~)" + string(show_xyz ? "     XYZ (~)" : "");
         for (const auto& entity : entities.entries) {
             const auto label = alias(entity);
             const string identity = terminal_text((label ? *label + " [local] | " : "") + entity_label(entity), 25);
             ostringstream prefix;
             prefix << std::left << std::setw(12) << entity.id;
             string row = prefix.str() + identity + string(26 - static_cast<size_t>(ftxui::string_width(identity)), ' ');
-            if (entity.position) {
+            const auto range = distance(entity);
+            ostringstream range_text;
+            if (range) {
+                range_text << std::fixed << std::setprecision(1) << *range;
+            } else {
+                range_text << "--";
+            }
+            row += range_text.str();
+            if (show_xyz && entity.position) {
+                row += string(range_text.str().size() < 12 ? 12 - range_text.str().size() : 1, ' ');
                 ostringstream position;
                 position << std::fixed << std::setprecision(2) << entity.position->x << ", " << entity.position->y << ", " << entity.position->z;
                 row += position.str();
-            } else {
-                row += "Not observed";
+            } else if (show_xyz) {
+                row += "  Not observed";
             }
             if (entity.state != EntityState::Spawned) {
                 row += " [" + string(entity_state_name(entity.state)) + ']';
@@ -791,7 +920,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         page.primary.selectable = false;
         page.primary.lines = {history_id ? "No retained entity events." : "No matching entity lifetimes."};
     }
-    page.secondary.title = packet_view ? "Original packet" : (observations_view ? "Observed state" : "Observed details");
+    page.secondary.title = packet_view ? "Original packet" : (technical_details ? "Technical details" : "Entity overview");
     page.secondary.offset = detail_offset;
     if (enabled) {
         page.secondary.lines = details();
@@ -804,14 +933,16 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
         const auto separator = line.find(": ");
         page.secondary.styles.push_back(separator == string::npos ? vector<TuiStyledRange>{} : vector<TuiStyledRange>{{0, separator, TuiTone::Muted}});
     }
-    page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) +
-        " | profiles evicted: " + to_string(stats.evicted_profiles));
+    if (technical_details || history_id) {
+        page.secondary.lines.push_back("Skipped packets: " + to_string(stats.skipped_packets) + " | partial ID references: " + to_string(stats.partial_references) +
+            " | profiles evicted: " + to_string(stats.evicted_profiles));
+        page.secondary.lines.push_back("Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) +
+            " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history));
+    }
     page.message = message;
     if (message.empty() && !alias_error.empty()) {
         page.message = alias_error;
     }
-    page.secondary.lines.push_back("Retained: " + to_string(stats.entities) + " lifetimes, " + to_string(stats.history) +
-        " events | evicted: " + to_string(stats.evicted_entities) + '/' + to_string(stats.evicted_history));
     page.shortcuts = {"Arrows select | { } details | Esc back"};
     page.actions = {{"Enter Timeline", '\r', selection}, {"/ Filter", '/'}, {include_closed ? "a Open lifetimes" : "a Include closed", 'a'},
         {"x Clear filter", 'x'}, {paused ? "Space Resume live" : "Space Pause view", ' '}};
@@ -822,9 +953,13 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
             {"[ Previous lifetime", '['}, {"] Next lifetime", ']'}, {"b Entity list", 'b'}};
     }
     if (!packet_view) {
-        page.actions.push_back({observations_view ? "m Identity / XYZ" : "m Observed state", 'm', selected_entity() != nullptr});
+        page.actions.push_back({technical_details ? "m Overview" : "m Technical details", 'm', selected_entity() != nullptr});
         const auto* entity = selected_entity();
         page.actions.push_back({"r Name / save alias", 'r', entity && entity->uuid && server && entity_alias_server_key(*server) && !access.aliases_file.empty() && alias_error.empty()});
+    }
+    if (!history_id && !packet_view && !input_active()) {
+        page.sections = {{"i ID", 'i', true, sort == Sort::Id}, {"t Name/type", 't', true, sort == Sort::Name},
+            {"d Distance", 'd', true, sort == Sort::Distance}, {descending ? "v Descending" : "v Ascending", 'v'}};
     }
     if (editing_alias) {
         const string label = "Local alias (Enter save, empty clears, Ctrl+U clear, Esc cancel): ";

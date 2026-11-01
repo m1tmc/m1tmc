@@ -49,6 +49,11 @@ private:
     std::optional<std::string> alias(const EntityRecord& entity) const;
     void packet_key(unsigned char value);
     void reload();
+    void sort_entities();
+    std::optional<double> distance(const EntityRecord& entity) const;
+    enum class Sort { Id, Name, Distance };
+    Sort sort = Sort::Id;
+    bool descending = true;
     void reload_history();
     void open_history();
     void change_lifetime(int offset);
@@ -82,7 +87,7 @@ private:
     std::string message;
     bool include_closed = false;
     bool paused = false;
-    bool observations_view = false;
+    bool technical_details = false;
     bool editing_filter = false;
     bool editing_alias = false;
     bool input_overflow = false;

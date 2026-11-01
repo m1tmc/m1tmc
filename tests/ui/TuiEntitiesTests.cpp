@@ -124,16 +124,92 @@ struct Fixture {
     }
 };
 
+void test_sorting_and_overview() {
+    Fixture fixture;
+    fixture.first.record(spawn(10, 99, 9, 145));
+    auto access = fixture.access();
+    const auto read = access.snapshot;
+    bool stale = false;
+    bool wrong_world = false;
+    bool tied = false;
+    access.snapshot = [&](uint64_t session, string_view filter, bool closed) {
+        auto result = read(session, filter, closed);
+        result.session = "observed-session";
+        result.dimension = "minecraft:overworld";
+        result.world_sequence = 1;
+        m1tmc::EntityRecord player;
+        player.local_player = true;
+        player.state = m1tmc::EntityState::Spawned;
+        player.protocol = 772;
+        player.world = 1;
+        player.position = m1tmc::EntityPosition{};
+        result.local_player = player;
+        for (auto& entity : result.entries) {
+            entity.world = wrong_world ? 2 : 1;
+            entity.position->x = !tied && entity.id == 99 ? 3 : 12;
+            entity.position_issue = stale && entity.id == 99 ? "observation gap" : "";
+        }
+        return result;
+    };
+    TuiEntities browser(access);
+    browser.open(1);
+    const auto generation = browser.selected_entity()->generation;
+    browser.key('d');
+    auto page = browser.render(40, 160);
+    require(page.primary.lines.front().starts_with("99") && contains(page.secondary.lines, "Distance: ~3.0 blocks"),
+        "Distance must use the independent local-player snapshot and default to nearest first.");
+    require(browser.selected_entity()->generation == generation, "Sorting must preserve the selected lifetime.");
+    browser.key('v');
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "Reversing distance must put the farthest known position first.");
+    browser.key('t');
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "Name sorting must be alphabetical.");
+    browser.key('i');
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "ID sorting must compare numeric IDs.");
+    browser.key('v');
+    require(browser.render(40, 160).primary.lines.front().starts_with("99"), "ID sorting must support reverse order.");
+    browser.key('/');
+    browser.key(21);
+    for (const unsigned char value : string("type:zombie\n")) {
+        browser.key(value);
+    }
+    require(browser.selected_entity()->generation == generation, "A matching filter must retain the lifetime selection.");
+    require(!contains(browser.render(40, 160).secondary.lines, "Position evidence:"), "Overview must keep provenance behind technical disclosure.");
+    stale = true;
+    browser.refresh(1);
+    require(contains(browser.render(40, 160).secondary.lines, "Distance: ~3.0 blocks"), "Paused distances must retain their observed reference frame.");
+    browser.key(' ');
+    browser.refresh(1);
+    require(contains(browser.render(40, 160).secondary.lines, "Distance: unavailable"), "A position gap must invalidate distance.");
+    browser.key('x');
+    browser.key('d');
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "Unavailable distances must sort after valid distances.");
+    browser.key('v');
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "Unavailable distances must stay last when reversed.");
+    stale = false;
+    wrong_world = true;
+    browser.key(' ');
+    browser.refresh(1);
+    require(contains(browser.render(40, 160).secondary.lines, "Distance: unavailable"), "World mismatch must invalidate distance.");
+    wrong_world = false;
+    tied = true;
+    browser.refresh(1);
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "Equal distances must use a deterministic ID tie-break.");
+    browser.key('v');
+    require(browser.render(40, 160).primary.lines.front().starts_with("42") && browser.selected_entity()->generation == generation,
+        "Reversing tied distances must preserve tie order and lifetime selection.");
+}
+
 void test_types_positions_and_stale_views() {
     Fixture fixture;
     fixture.first.record(spawn(10, 99, 9, 145));
     TuiEntities browser(fixture.access());
     browser.open(1);
+    browser.key('m');
     for (const std::size_t columns : {80, 120, 160}) {
         const auto page = browser.render(40, columns);
         const auto screen = render_test_page(page, columns, 40);
 
-        require(contains(page.primary.lines, "Zombie") && contains(page.primary.lines, "0.00, 0.00, 0.00") && contains(screen, "Type: Zombie (#145)") && contains(screen, "XYZ: x=0 y=0 z=0"),
+        require(contains(page.primary.lines, "Zombie") && contains(screen, "Type: Zombie (#145)") && contains(screen, "XYZ: x=0 y=0 z=0"),
             "Unnamed mobs must display their type and observed coordinates at narrow and wide sizes.");
         require(contains(screen, "Server-reported") && contains(screen, "Position evidence: spawn_entity"), "Coordinates must expose their packet provenance.");
     }
@@ -157,6 +233,7 @@ void test_types_positions_and_stale_views() {
     fixture.first.record(packet(12, "entity_destroy", {byte{1}, byte{99}}));
     browser.refresh(1);
     browser.key('a');
+    browser.navigate(-10000);
     screen = render_test_page(browser.render(40, 160), 160, 40);
 
     require(browser.selected_entity()->id == 99 && contains(screen, "Position: stale; lifetime removed"),
@@ -183,6 +260,10 @@ void test_observed_state_presentation() {
     add_observed_state(fixture);
     TuiEntities browser(fixture.access());
     browser.open(1);
+    const auto overview = browser.render(40, 160);
+    require(contains(overview.secondary.lines, "Type: Zombie") && contains(overview.secondary.lines, "Health: 17.5") &&
+            contains(overview.secondary.lines, "Equipment: helmet: diamond_helmet") && !contains(overview.secondary.lines, "Position evidence:"),
+        "Unified overview must show identity and available state together, without packet diagnostics.");
     browser.key('m');
     auto screen = render_test_page(browser.render(60, 160), 160, 60);
 
@@ -205,6 +286,7 @@ void test_observed_state_presentation() {
     fixture.first.record(packet(15, "entity_destroy", {byte{1}, byte{99}}));
     browser.refresh(1);
     browser.key('a');
+    browser.navigate(-10000);
     screen = render_test_page(browser.render(60, 160), 160, 60);
 
     require(contains(screen, "Health: 2 [stale]") && contains(screen, "diamond_helmet (#925) x1") && contains(screen, "[stale]"),
@@ -245,6 +327,7 @@ void test_local_aliases() {
 
     require(!browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]") && browser.selected_entity()->name == "Bob",
         "Saving must add a distinct local label without changing the observed name.");
+    browser.key('m');
     require(contains(browser.render(40, 160).secondary.lines, "Alias scope: example.org:25565 + observed UUID"),
         "Alias details must disclose the exact upstream scope.");
 
@@ -371,9 +454,10 @@ void test_lifetimes_and_filters() {
     require(browser.selected_entity() && browser.selected_entity()->name == "Bob",
         "Initial list must show the open lifetime, not an old identity with the same ID.");
 
-    auto screen = render_test_page(browser.render(30, 160), 160, 30);
+    browser.key('m');
+    auto screen = render_test_page(browser.render(40, 160), 160, 40);
 
-    require(contains(screen, "Observed details") && contains(screen, "Name evidence: player_info @ sequence 4"),
+    require(contains(screen, "Technical details") && contains(screen, "Name evidence: player_info @ sequence 4"),
         "Identity details must show the source of the name and observation policy.");
 
     browser.key('a');
@@ -467,7 +551,7 @@ void test_pause_and_session_changes() {
     fixture.first.record(packet(7, "entity_destroy", {byte{1}, byte{42}}));
     browser.refresh(1);
 
-    require(browser.selected_entity()->id == 99 && contains(render_test_page(browser.render(30, 160), 160, 30), "Selected lifetime is no longer"),
+    require(browser.selected_entity()->id == 99 && contains(render_test_page(browser.render(30, 160), 160, 30), "Previous lifetime is outside these results"),
         "Removing the selected entity must disclose that the selection changed.");
 
     browser.key('a');
@@ -665,6 +749,7 @@ int main(int count, char** arguments) {
     if (count >= 2) {
         run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", count >= 3 ? arguments[2] : std::filesystem::path{});
     } else {
+        test_sorting_and_overview();
         test_local_aliases();
         test_lifetimes_and_filters();
         test_types_positions_and_stale_views();

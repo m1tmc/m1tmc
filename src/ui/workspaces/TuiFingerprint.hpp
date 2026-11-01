@@ -97,6 +97,7 @@ private:
     std::string input;
     std::string message;
     bool paused = false;
+    bool technical_details = false;
     Input input_purpose = Input::None;
     bool input_overflow = false;
 };

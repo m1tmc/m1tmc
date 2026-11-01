@@ -1724,6 +1724,8 @@ void test_entity_row_selection() {
     ui.refresh();
     ui.escape(keys[4]);
     auto frame = ui.render(120, 40);
+    click(ui, frame, "v Descending");
+    frame = ui.render(120, 40);
     click(ui, frame, "Fox");
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "Type: Fox"), "Clicking a visible entity must select its details through the existing row navigation.");
