@@ -45,6 +45,7 @@ private:
     std::size_t selected_response = 0;
     std::size_t detail_offset = 0;
     bool responses = false;
+    bool technical = false;
     std::string input;
     std::string message;
 };

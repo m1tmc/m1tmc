@@ -1473,7 +1473,8 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     }
     if (plain_click && !view_dirty && !inspector.visible && !help) {
         const auto row = areas.primary.row_at(mouse->x, mouse->y);
-        if (row && ((page == Page::Repeater && repeater.select_field_row(*row)) || (page == Page::Intercept && intercept.select_rule_row(*row)))) {
+        if (row && ((mutations.visible && mutations.select_control_row(*row)) ||
+                (!mutations.visible && ((page == Page::Repeater && repeater.select_field_row(*row)) || (page == Page::Intercept && intercept.select_rule_row(*row)))))) {
             view_dirty = true;
             return;
         }

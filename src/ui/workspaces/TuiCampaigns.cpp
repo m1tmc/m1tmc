@@ -34,6 +34,7 @@ void TuiCampaigns::open() {
     cancel_input();
     inspector.close();
     view = View::Files;
+    technical = false;
     refresh_files();
 }
 
@@ -86,7 +87,7 @@ void TuiCampaigns::load_file(const path& file) {
         current = move(*result);
         settings.reset();
         view = View::Run;
-        message = "Opened a saved snapshot. No campaign is running from this file.";
+        message = "Historical results; read-only.";
     } else {
         auto preset = load_packet_campaign_settings(file);
         if (!preset) {
@@ -96,13 +97,14 @@ void TuiCampaigns::load_file(const path& file) {
         settings = move(*preset);
         current.reset();
         view = View::Settings;
-        message = "Saved settings are read-only here. In a mutation preview, l loads them onto the selected draft.";
+        message = "Read-only settings. Load them in Packet experiments to prepare variants.";
     }
     current_file = file;
     selected_case = 0;
     selected_response = 0;
     detail_offset = 0;
     responses = false;
+    technical = false;
     inspector.close();
 }
 
@@ -163,7 +165,7 @@ void TuiCampaigns::inspect_packet() {
             return;
         }
         inspector.open(current->session, {response.sequence, response.context, response.packet, false},
-            "saved server response #" + to_string(response.sequence) + " read-only");
+            "saved subsequent packet #" + to_string(response.sequence) + " read-only");
     } else if (item.packet) {
         inspector.open(current->session, {current->source_sequence, current->context, *item.packet, false},
             "saved candidate case " + to_string(item.index) + " read-only");
@@ -237,6 +239,9 @@ void TuiCampaigns::key(unsigned char value) {
         responses = !responses;
         selected_response = 0;
         detail_offset = 0;
+    } else if (value == 'i') {
+        technical = !technical;
+        detail_offset = 0;
     } else if (value == 'u') {
         inspect_packet();
     }
@@ -258,9 +263,9 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
     page.investigation = true;
     page.resizable = true;
     page.stacked = columns < 110;
-    page.title = "Runs | saved campaigns | read-only";
-    page.status.push_back(view == View::Files ? "Directory: " + directory.string() : "File: " + current_file.string());
-    string detail = "Select a saved result to inspect its cases, writes and observed traffic.";
+    page.title = "Runs | Saved results | read-only";
+    page.status.push_back(view == View::Files ? "Folder: " + directory.filename().string() : "Saved file: " + current_file.filename().string());
+    string detail;
     page.primary.title = "Saved files";
     page.primary.wrap = false;
     page.primary.selectable = true;
@@ -275,21 +280,24 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
             page.primary.selectable = false;
             page.primary.double_click_opens = false;
             page.primary.lines = {"No saved campaign files."};
-            detail = "No saved results. Save evidence from a mutation preview with E.";
+            page.primary.compact = true;
+            page.primary.lines = {"No saved results. Use Save results in Packet experiments."};
         }
     } else if (view == View::Run && current) {
         const auto& item = current->cases[selected_case];
-        page.status.push_back("Recorded state: " + string(packet_campaign_status_name(current->status)) +
-            " | Minecraft acceptance unverified" + (current->session_closed ? " | connection closed" : ""));
+        page.status.front() = "Saved experiment " + to_string(current->run_id) + " | recorded state: " + string(packet_campaign_status_name(current->status)) +
+            (current->session_closed ? " | connection closed" : "");
+        const auto summary = tui_experiment_summary(*current);
+        page.status.insert(page.status.end(), summary.begin(), summary.end());
         page.primary.selected = selected_case;
         if (responses) {
-            page.title = "Runs | server observations | case " + to_string(item.index) + " | read-only";
-            page.primary.title = "Server observations";
+            page.title = "Runs | Subsequent traffic | case " + to_string(item.index) + " | read-only";
+            page.primary.title = "Subsequent traffic | retained sequence";
             page.primary.selected = selected_response;
             for (const auto& response : item.responses.packets) {
                 page.primary.lines.push_back('#' + to_string(response.sequence) + ' ' + packet_name(response.packet, response.context));
             }
-            detail = describe_campaign_responses(item.responses);
+            detail = tui_observation_summary(item.responses);
             if (selected_response < item.responses.packets.size()) {
                 detail = describe_campaign_response(item.responses.packets[selected_response]);
             }
@@ -303,23 +311,42 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
                     to_string(candidate.responses.observed_packets));
                 page.primary.styles.push_back({{0, index.size(), TuiTone::Muted}, {6, state.size(), tui_campaign_case_tone(candidate.status)}});
             }
-            detail = describe_packet_campaign(*current, item.index);
+            if (technical) {
+                detail = "File: " + current_file.string() + "\n" + describe_packet_campaign(*current, item.index);
+            } else {
+                detail = tui_experiment_case_summary(item);
+                if (item.packet) {
+                    detail += "\n\nVariant: " + packet_name(*item.packet, current->context) + " | " + to_string(item.packet->payload.size()) + " bytes";
+                }
+            }
         }
     } else if (view == View::Comparison && current && baseline) {
         page.title = "Runs | comparison | read-only";
-        page.status.front() = "Before: " + baseline_file.string() + " | after: " + current_file.string();
+        page.status.front() = "Before: " + baseline_file.filename().string() + " | after: " + current_file.filename().string();
         detail = describe_packet_campaign_comparison(*baseline, *current);
+        if (technical) {
+            detail = "Before file: " + baseline_file.string() + "\nAfter file: " + current_file.string() + "\n" + detail;
+        }
     } else if (view == View::Settings && settings) {
-        page.title = "Runs | campaign settings | read-only";
+        page.title = "Runs | experiment settings | read-only";
         const auto& options = settings->options;
         detail = "Recipe: " + packet_mutation_recipe_text(settings->recipe) + "\nRange: " + to_string(options.first_case) + ".." +
-            to_string(options.last_case) + "\nDelay: " + to_string(options.delay_ms) + " ms\nResponse: " + to_string(options.response_ms) +
+            to_string(options.last_case) + "\nDelay: " + to_string(options.delay_ms) + " ms\nObserve after write: " + to_string(options.response_ms) +
             " ms\nWrite timeout: " + to_string(options.write_timeout_ms) +
-            " ms\n\nTo apply these settings, open a draft's mutation preview and press l. Generate a new preview with g before starting a campaign.\n";
+            " ms\n\nLoad settings in Packet experiments to prepare new variants. Nothing executes here.\n";
     }
-    page.secondary.title = "Saved result details";
-    page.secondary.lines = wrap_terminal_lines(detail, 4096);
+    if (view == View::Files && technical) {
+        detail = "Directory: " + directory.string();
+        if (selected < files.size()) {
+            detail += "\nFile: " + files[selected].string();
+        }
+    }
+    if (!detail.empty()) {
+        page.secondary.title = technical ? "Technical evidence" : "Selected case | overview";
+        page.secondary.lines = wrap_terminal_lines(detail, 4096);
+    }
     page.secondary.offset = detail_offset;
+    page.resizable = !page.secondary.title.empty();
     page.primary_columns = std::max(size_t{36}, columns * 40 / 100);
     if (page.primary.lines.empty() && view != View::Files) {
         page.primary = page.secondary;
@@ -335,13 +362,14 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
         page.actions.insert(page.actions.begin(), {"Enter Open file", '\r', !files.empty()});
     } else if (current) {
         page.actions.push_back({"b Set baseline", 'b'});
-        page.actions.push_back({view == View::Comparison ? "c Campaign cases" : "c Compare runs", 'c', baseline.has_value()});
+        page.actions.push_back({view == View::Comparison ? "c Test cases" : "c Compare results", 'c', baseline.has_value()});
         if (view == View::Run) {
-            page.actions.push_back({responses ? "v Campaign cases" : "v Server responses", 'v'});
+            page.actions.push_back({responses ? "v Test cases" : "v Subsequent traffic", 'v'});
             page.actions.push_back({"u Inspect bytes", 'u', responses ? selected_response < current->cases[selected_case].responses.packets.size() &&
                 !current->cases[selected_case].responses.packets[selected_response].payload_truncated : current->cases[selected_case].packet.has_value()});
         }
     }
+    page.actions.push_back({technical ? "i Overview" : "i Technical details", 'i'});
     if (editing != Input::None) {
         const string label = editing == Input::File ? "Open path: " : "Directory: ";
         const size_t available = columns > label.size() ? columns - label.size() : 0;

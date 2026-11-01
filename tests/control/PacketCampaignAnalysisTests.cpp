@@ -371,7 +371,7 @@ void test_tui(const path& directory) {
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     ui.key('g');
     ui.key('\r');
-    ui.key('r');
+    ui.key('R');
 
     require(contains(render_test_page(ui.render(24, 80), 80, 24), "500"), "The run dialog must offer an explicit response window.");
 
@@ -384,7 +384,7 @@ void test_tui(const path& directory) {
     ui.key('v');
     auto screen = render_test_page(ui.render(30, 160), 160, 30);
 
-    require(contains(screen, "SERVER OBSERVATIONS") && contains(screen, "#201") && contains(screen, "set_slot"),
+    require(contains(screen, "Subsequent traffic") && contains(screen, "#201") && contains(screen, "set_slot"),
         "The response view must show original server packet identities for the selected case.");
 
     ui.key('r');

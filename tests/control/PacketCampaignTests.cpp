@@ -434,7 +434,7 @@ void test_tui_run_controls() {
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     ui.key('g');
     ui.key('\r');
-    ui.key('r');
+    ui.key('R');
     ui.key(21);
     for (unsigned char value : string("1 4 0\r")) {
         ui.paste(value);
@@ -447,7 +447,7 @@ void test_tui_run_controls() {
 
     require(runs == 0 && !ui.input_active(), "Esc in the run dialog must cancel without sending.");
 
-    ui.key('r');
+    ui.key('R');
     ui.key(21);
     type(ui, "1 4 0");
     ui.key('\r');
@@ -464,7 +464,7 @@ void test_tui_run_controls() {
     require(contains(render_test_page(ui.render(30, 160), 160, 30), "stopped") && contains(render_test_page(ui.render(30, 160), 160, 30), "Socket writes: 2"),
         "Stop must keep per-case write progress visible.");
 
-    ui.key('r');
+    ui.key('R');
     ui.key('\r');
     ui.close();
     fixture.pump();
@@ -483,6 +483,19 @@ void test_tui_run_controls() {
     for (const auto& line : screen) {
         require(screen_width(line) <= 79 && line.find('\x1b') == string::npos, "Campaign view must fit without terminal control injection.");
     }
+    ui.key('r');
+    require(ui.input_active() && contains(render_test_page(ui.render(30, 160), 160, 30), "Run experiment | settings"),
+        "The common run action must expose structured settings rather than a positional command.");
+    ui.key('c');
+    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Confirm experiment"), "Review must require a separate explicit confirmation.");
+    ui.key(27);
+    require(fixture.packets.size() == 2, "Cancelling common run confirmation must not queue a packet.");
+    ui.key('c');
+    fixture.session.reset();
+    ui.key('\r');
+    require(fixture.packets.size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "no longer active"),
+        "A session lost after review must reject confirmation without sending stale variants.");
+
 }
 #endif
 

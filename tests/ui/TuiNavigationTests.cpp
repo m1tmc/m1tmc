@@ -5,6 +5,8 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/TuiWorkspace.hpp"
 
+#include <boost/asio/io_context.hpp>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -551,6 +553,124 @@ void click(TuiWorkspace& ui, const string& frame, string_view label, size_t occu
     ui.mouse(released);
 }
 
+void test_packet_experiment_journey() {
+    Fixture fixture;
+    FileDirectory directory;
+    m1tmc::MutationWorkspace variants;
+    boost::asio::io_context context;
+    unsigned queued = 0;
+    m1tmc::PacketCampaignRunner runner(context,
+        [&](uint64_t session, const auto&, auto, uint64_t) -> expected<uint64_t, string> {
+            require(session == 2, "Experiment writes must retain the source session.");
+            return 700 + ++queued;
+        },
+        [&](uint64_t number) -> std::optional<SessionSnapshot> {
+            const auto session = std::ranges::find(fixture.sessions, number, &SessionSnapshot::number);
+            return session == fixture.sessions.end() ? std::nullopt : std::optional<SessionSnapshot>(*session);
+        });
+    m1tmc::MutationWorkspaceAccess access;
+    access.generate = [&](auto, auto draft, const auto& recipe) { return variants.generate(fixture.drafts, draft, recipe); };
+    access.run = [&](auto number, auto batch, const auto& options) {
+        require(variants.snapshot() && variants.snapshot()->id == batch, "A run must use the reviewed variant batch.");
+        return runner.start(number, *variants.snapshot(), options);
+    };
+    access.campaign = [&] { return runner.snapshot(); };
+    access.stop = [&](auto) { return runner.stop(); };
+    auto ui = fixture.workspace(directory.root / "scripts");
+    ui.set_mutations(access, directory.root / "scripts");
+    ui.refresh();
+    ui.key('n');
+    auto frame = ui.render(120, 36);
+    click(ui, frame, "M Packet experiments");
+    frame = ui.render(120, 36);
+    require(contains(screen_lines(frame), "Create variants") && !contains(screen_lines(frame), "Recipe:"),
+        "Repeater must open a compact, structured variation form without requiring recipe syntax.");
+
+    click(ui, frame, "Field          slotId");
+    frame = ui.render(120, 36);
+    click(ui, frame, "Enter Edit");
+    frame = ui.render(120, 36);
+    click(ui, frame, "slotId =");
+    frame = ui.render(120, 36);
+    click(ui, frame, "Enter Use field");
+    frame = ui.render(120, 36);
+    click(ui, frame, "Values         ");
+    frame = ui.render(120, 36);
+    click(ui, frame, "Enter Edit");
+    ui.key(m1tmc::TERMINAL_KEY_CLEAR);
+    type(ui, "1,9,2");
+    ui.key('\r');
+    frame = ui.render(120, 36);
+    click(ui, frame, "G Generate variants");
+    frame = ui.render(120, 36);
+    require(variants.snapshot() && variants.snapshot()->cases.size() == 3 && queued == 0 && contains(screen_lines(frame), "Invalid edit"),
+        "Structured values must generate valid and invalid cases without transmitting.");
+    require(!contains(screen_lines(frame), variants.snapshot()->id), "Batch hashes must not dominate the default case overview.");
+
+    click(ui, frame, "s Test selection");
+    ui.key('\r');
+    require(contains(screen_lines(ui.render(120, 36)), "All generated cases"), "Test selection must offer all generated cases explicitly.");
+    ui.key('\r');
+    frame = ui.render(120, 36);
+    click(ui, frame, "Last case      ");
+    frame = ui.render(120, 36);
+    click(ui, frame, "Enter Change");
+    ui.key(m1tmc::TERMINAL_KEY_CLEAR);
+    type(ui, "2");
+    ui.key('\r');
+    for (const auto label : {"Delay          ", "Observe after  "}) {
+        frame = ui.render(120, 36);
+        click(ui, frame, label);
+        frame = ui.render(120, 36);
+        click(ui, frame, "Enter Change");
+        ui.key(m1tmc::TERMINAL_KEY_CLEAR);
+        type(ui, "0");
+        ui.key('\r');
+    }
+    frame = ui.render(120, 36);
+    click(ui, frame, "c Review run");
+    require(queued == 0 && contains(screen_lines(ui.render(120, 36)), "Confirm experiment"), "Reviewing an experiment must not start it.");
+    ui.key(m1tmc::TERMINAL_KEY_ESCAPE);
+    require(queued == 0 && contains(screen_lines(ui.render(120, 36)), "Run experiment | settings"), "Cancelling confirmation must retain editable settings.");
+    ui.key('c');
+    ui.paste('\r');
+    require(queued == 0, "Pasted Enter must never confirm experiment execution.");
+    ui.key('\r');
+    context.run_for(std::chrono::milliseconds(1));
+    require(queued == 1, "Only explicit confirmation may queue a reviewed valid case.");
+    PlayPacketEvent delivery;
+    delivery.delivery = m1tmc::PlayPacketDelivery{701, true, {}};
+    runner.observer()(2, delivery);
+    context.restart();
+    context.run_for(std::chrono::milliseconds(1));
+    ui.refresh();
+    frame = ui.render(120, 36);
+    require(runner.snapshot().status == m1tmc::PacketCampaignStatus::Completed && queued == 1 &&
+            contains(screen_lines(frame), "Selected: 2") && contains(screen_lines(frame), "skipped: 1") &&
+            contains(screen_lines(frame), "not selected: 1") && contains(screen_lines(frame), "Socket writes: 1"),
+        "Completed lifecycle must keep invalid and unselected generated cases distinct from confirmed socket writes.");
+    require(contains(screen_lines(frame), "Not selected") && !contains(screen_lines(frame), "Outside range"),
+        "An unselected case must not appear to have a transmission outcome.");
+
+    click(ui, frame, "E Save results");
+    ui.key(m1tmc::TERMINAL_KEY_CLEAR);
+    type(ui, (directory.root / "campaigns" / "experiment.json").string());
+    ui.key('\r');
+    require(std::filesystem::exists(directory.root / "campaigns" / "experiment.json"), "Experiment results must use the existing evidence format.");
+    ui.escape(keys[8]);
+    frame = ui.render(120, 36);
+    click(ui, frame, "Enter Open file");
+    frame = ui.render(120, 36);
+    require(contains(screen_lines(frame), "Saved experiment 1") && contains(screen_lines(frame), "read-only") &&
+            contains(screen_lines(frame), "Socket written") && !contains(screen_lines(frame), variants.snapshot()->id),
+        "Saved results must reopen as concise historical case summaries without raw provenance by default.");
+    for (const auto columns : {80, 120, 160}) {
+        assert_layout(screen_lines(ui.render(columns, 24)), 24, columns);
+    }
+    require(queued == 1 && fixture.sends == 0 && fixture.script_runs == 0,
+        "Saving, reopening and resizing results must never execute an experiment or send the source draft.");
+}
+
 void test_file_mouse_opening() {
     FileDirectory directory;
     std::ofstream(directory.root / "scripts/first.m1t") << "# first script\nwait 1\n";
@@ -1062,6 +1182,9 @@ void test_remaining_workspace_layouts() {
         for (size_t index = 2; index < keys.size(); ++index) {
             ui.escape(keys[index]);
             ui.refresh();
+            if (index == 8) {
+                ui.key('i');
+            }
             const auto frame = ui.render(columns, 24);
             const auto screen = screen_lines(frame);
             assert_layout(screen, 24, columns);
@@ -1393,13 +1516,13 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Saved files") && !contains(screen_lines(frame), "Runs | campaign settings"),
+    require(contains(screen_lines(frame), "Saved files") && !contains(screen_lines(frame), "Runs | experiment settings"),
         "A single click in Runs must only select a saved file.");
 
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Runs | campaign settings") && contains(screen_lines(frame), "field slotId 0,1"),
+    require(contains(screen_lines(frame), "Runs | experiment settings") && contains(screen_lines(frame), "field slotId 0,1"),
         "Double-clicking Runs settings must open the saved content read-only.");
 
     ui.key('l');
@@ -1408,13 +1531,13 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "run.json");
     frame = ui.render(120, 40);
 
-    require(contains(screen_lines(frame), "Saved campaign 9") && contains(screen_lines(frame), "1     Not attempted"),
+    require(contains(screen_lines(frame), "Saved experiment 9") && contains(screen_lines(frame), "1     Not attempted"),
         "Double-clicking a saved run must open its retained cases.");
 
     click(ui, frame, "1     Not attempted");
     click(ui, frame, "1     Not attempted");
 
-    require(contains(screen_lines(ui.render(120, 40)), "Saved campaign 9"), "Campaign case rows must not act as file-opening targets.");
+    require(contains(screen_lines(ui.render(120, 40)), "Saved experiment 9"), "Campaign case rows must not act as file-opening targets.");
 
     ui.key('l');
     frame = ui.render(80, 24);
@@ -1907,6 +2030,7 @@ int main() {
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();
     test_campaign_file_mouse_opening();
+    test_packet_experiment_journey();
     test_operational_navigation();
     test_small_terminal_and_row_selection();
     test_pane_scrolling_and_boundaries();

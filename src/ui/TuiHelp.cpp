@@ -12,15 +12,15 @@ vector<string> TuiWorkspace::help_lines() const {
         "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.", ""};
     if (mutations.visible) {
         lines.insert(lines.end(),
-            {"Mutation previews", "g: recipe; field slotId 0,1,8,9 or bytes 16 0 [offset].", "j/k: cases. [ ]: details. u: read-only candidate bytes.",
-                "d: copy a valid case to an unsent draft. F2 opens drafts.", "w: save JSON. S: save script. These actions send nothing.",
-                "r: run <first> <last> <delay ms> [response ms]; Enter starts.", "x: stop future cases. Leaving this view also stops future cases.",
-                "One queued case at a time. Written means socket write, not acceptance.", "v: server observations. j/k: response packet. u: read-only bytes.",
-                "E: save current run evidence; existing files are never overwritten.", "t: edit timing without sending. p/l: save/load recipe and timing.",
-                "Loading settings clears the preview. g generates again; r starts.", "F9: saved settings, runs and comparisons; independent of live sessions.",
-                "Response windows follow writes; timing does not prove causation.", "Rejected cases are skipped; validators do not prove acceptance.",
-                "Preview limits: 64 cases, 4 KiB source/candidate payload.",
-                "Raw layout means partial or unknown decoding; bytes stay exact."});
+            {"Packet experiments", "M in Repeater opens a local source snapshot. Opening sends nothing.",
+                "1/2/3: field values, supported boundaries, or advanced raw bytes.", "Enter edits a setting. G generates variants without sending.",
+                "N: configure variants. s: current case, all cases, or a contiguous range.", "r: execution settings, c: review, then Enter explicitly starts.",
+                "Delay paces confirmed writes. Observation follows each confirmed write.", "x or leaving experiments stops future cases; queued writes may finish.",
+                "Socket written does not mean Minecraft accepted the action.", "v: retained subsequent traffic. u: read-only bytes. i: technical details.",
+                "E: save results. F9: historical results and comparisons; read-only.", "Advanced: g recipe; t timing; R textual run; p/l save/load settings.",
+                "d: copy a valid variant to an unsent draft. w: JSON. S: script export.", "Exports, edits, generation and loading settings do not execute.",
+                "Preview limits: 64 cases, 4 KiB source/variant payload.", "Raw layout is partial or unknown decoding. Invalid cases remain inspectable.",
+                "Recipes: field slotId 0,1,8,9; field x boundaries; bytes 16 0 [offset]."});
     } else if (inspector.visible) {
         lines.insert(lines.end(),
             {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
@@ -54,7 +54,7 @@ vector<string> TuiWorkspace::help_lines() const {
                         "E: choose a field, Enter, edit its value. e: hex. J: NBT/text or JSON.",
                         "Field values: enter text without quotes; choose true/false for booleans.",
                         "Documents: arrows/Home/End/Delete; Enter newline; Ctrl+S apply.", "Ctrl+U clears; Ctrl+R restores. Esc cancels document edits.",
-                        "c: compare. r: reset. x: delete. M: mutation previews.", "[original] matches source bytes; [edited] has local payload changes.",
+                        "c: compare. r: reset. x: delete. M: packet experiments.", "[original] matches source bytes; [edited] has local payload changes.",
                         "Queued/written reports transport progress, not Minecraft acceptance.",
                         "Drafts expire with their session. F1 then n creates another."});
                 break;
@@ -118,7 +118,7 @@ vector<string> TuiWorkspace::help_lines() const {
                 break;
             case Page::Campaigns:
                 lines.insert(lines.end(),
-                    {"Saved campaigns", "Enter: open file. o: open path. D: directory. l/r: list files.",
+                    {"Saved experiment results", "Enter: open file. o: open path. D: directory. l/r: list files.",
                         "Files: click selects; double-click opens the saved result.", "b: pin the opened run as baseline; open another, then c compares.",
                         "c again: return to cases. v: responses. u: read-only bytes.", "j/k: select or scroll. [ ]: details. Settings are inspectable here.",
                         "Pending, queued and unconfirmed cases keep their saved status.",

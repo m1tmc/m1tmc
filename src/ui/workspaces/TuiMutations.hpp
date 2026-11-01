@@ -7,6 +7,7 @@
 #include "ui/components/TuiByteInspector.hpp"
 #include "ui/components/TuiLayout.hpp"
 #include "ui/components/TuiTextInput.hpp"
+#include "protocol/PacketFieldMap.hpp"
 
 #include <filesystem>
 
@@ -23,17 +24,32 @@ public:
     void paste(unsigned char value);
     void escape(std::string_view sequence);
     void navigate(int offset);
+    bool select_control_row(std::size_t row);
     void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns = 120);
     bool visible = false;
 
 private:
     TuiTextInput text_input;
-    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign, EvidencePath, Timing, SettingsSave, SettingsLoad };
+    enum class Input { None, Recipe, JsonPath, ScriptPath, Campaign, EvidencePath, Timing, SettingsSave, SettingsLoad, Control, Confirmation };
+    enum class Form { None, Variation, Fields, Execution };
+    enum class Selection { Current, All, Range };
+    void configure_variation();
+    void control_key(unsigned char value);
+    void edit_control();
+    void apply_control();
+    void generate_configured_cases();
+    void configure_execution();
+    std::expected<PacketCampaignOptions, std::string> configured_execution() const;
+    PacketCampaignOptions selected_options() const;
+    void render_controls(TuiPage& page, std::size_t columns);
+    bool experiment_running() const;
     void apply_input();
     void generate_cases();
+    void generate_cases(const PacketMutationRecipe& recipe);
     void save_batch();
     void run_campaign();
+    void submit_campaign(const PacketCampaignOptions& options);
     void refresh_campaign();
     void save_evidence();
     void apply_settings();
@@ -56,6 +72,19 @@ private:
     std::uint64_t saving_run = 0;
     bool viewing_responses = false;
     bool configured_options = false;
+    bool technical = false;
+    Form form = Form::None;
+    Selection selection = Selection::Current;
+    PacketMutationMode variation = PacketMutationMode::FieldValues;
+    std::vector<PacketFieldRange> fields;
+    std::size_t selected_field = 0;
+    std::size_t control_row = 0;
+    std::string values;
+    std::string byte_count = "16";
+    std::string byte_seed = "0";
+    std::string byte_offset;
+    std::vector<std::string> execution;
+    std::optional<PacketCampaignOptions> reviewed_options;
     PacketCampaignOptions run_options;
     Input editing = Input::None;
     std::string recipe_text{DEFAULT_RECIPE};

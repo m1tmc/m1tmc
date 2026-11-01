@@ -72,6 +72,12 @@ ftxui::Color tui_tone_color(TuiTone tone);
 enum class PacketCampaignCaseStatus;
 std::string_view tui_campaign_case_label(PacketCampaignCaseStatus status);
 TuiTone tui_campaign_case_tone(PacketCampaignCaseStatus status);
+struct PacketCampaignSnapshot;
+struct PacketCampaignCase;
+struct PacketCampaignResponses;
+std::vector<std::string> tui_experiment_summary(const PacketCampaignSnapshot& experiment);
+std::string tui_observation_summary(const PacketCampaignResponses& observations);
+std::string tui_experiment_case_summary(const PacketCampaignCase& item);
 
 struct TuiStyledRange {
     std::size_t offset;

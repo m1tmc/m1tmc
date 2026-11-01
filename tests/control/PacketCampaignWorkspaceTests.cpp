@@ -331,7 +331,7 @@ void test_browser(const path& directory) {
     type(ui, (directory / "before-evidence.json").string());
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"), "The browser must open a saved run without any session access.");
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"), "The browser must open a saved run without any session access.");
 
     ui.key('b');
     ui.key('o');
@@ -353,7 +353,7 @@ void test_browser(const path& directory) {
     ui.key('\r');
 
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "Could not open") &&
-            contains(render_test_page(ui.render(24, 120), 120, 24), "Saved campaign 1"),
+            contains(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"),
         "Failed loads must leave the current run intact.");
 
     ui.key('o');
@@ -369,7 +369,7 @@ void test_browser(const path& directory) {
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | campaign settings"),
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | experiment settings"),
         "The saved-file browser must also inspect recipe and timing settings.");
 
     for (const auto& line : render_test_page(ui.render(22, 80), 80, 22)) {
@@ -385,8 +385,13 @@ void test_operational_results(const path& directory) {
     browser.key('\r');
     auto page = browser.render(30, 120);
     require(page.primary.heading == "CASE  WRITE STATE        OBSERVED" && page.primary.lines[0].contains("Socket written") &&
-            page.status.back().contains("Recorded state: completed") && page.status.back().contains("acceptance unverified"),
+            page.status.front().contains("recorded state: completed") && contains(page.secondary.lines, "Minecraft acceptance"),
         "Saved runs must distinguish recorded completion and socket writes from Minecraft acceptance.");
+    require(contains(page.secondary.lines, "Inventory updates: 1") && !contains(page.secondary.lines, "#201"),
+        "Saved results must summarize traffic classifications without expanding the retained sequence by default.");
+    browser.key('i');
+    require(contains(browser.render(30, 120).secondary.lines, "Saved campaign 1"), "Full historical provenance must remain accessible explicitly.");
+    browser.key('i');
     browser.navigate(1);
     require(browser.render(30, 120).primary.selected == 1, "Aligned campaign rows must retain individual case navigation.");
 
@@ -408,7 +413,7 @@ void test_operational_results(const path& directory) {
     active.cases[0].error = "Write confirmation deadline expired.";
     active.cases[1].status = PacketCampaignCaseStatus::Queued;
     page = preview.render(30, 120);
-    require(page.status.front().contains("queued: 1 | unconfirmed: 1") && page.primary.lines[0].contains("Write unconfirmed") &&
+    require(contains(page.status, "queued: 1 | unconfirmed: 1") && page.primary.lines[0].contains("Write unconfirmed") &&
             page.primary.styles[0].back().tone == m1tmc::TuiTone::Modified,
         "Unconfirmed writes must remain separate from packets known to be queued.");
     require(contains(page.secondary.lines, "Write confirmation deadline expired."), "The selected write failure must remain inspectable.");
@@ -465,13 +470,13 @@ void test_settings_in_preview(const path& directory) {
     ui.key('l');
     type(ui, (directory / "settings.json").string());
     ui.key('\r');
-    ui.key('r');
+    ui.key('R');
 
     require(sends == 0 && generations == 1 && !ui.input_active(), "Loading settings must clear a stale preview and cannot generate or send a case.");
 
     ui.key('g');
     ui.key('\r');
-    ui.key('r');
+    ui.key('R');
 
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
 

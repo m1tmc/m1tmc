@@ -560,7 +560,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     page.message_tone = input_active() && !message.empty() ? TuiTone::Error : TuiTone::Modified;
     page.shortcuts = {"Edits stay local | Arrows select | { } details | Esc back"};
     page.actions = {{"E Fields", 'E'}, {"e Hex", 'e'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c', true, comparing},
-        {"s Send once", 's'}, {"r Reset", 'r', draft && draft->packet.payload != draft->original_payload}, {"x Delete", 'x', true, false, true}, {"M Mutations", 'M'}};
+        {"s Send once", 's'}, {"r Reset", 'r', draft && draft->packet.payload != draft->original_payload}, {"x Delete", 'x', true, false, true}, {"M Packet experiments", 'M'}};
     if (!draft) {
         page.actions = {{"v Open packets", 'v'}};
         page.shortcuts.clear();

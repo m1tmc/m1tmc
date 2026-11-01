@@ -33,6 +33,7 @@ namespace {
 
 #ifdef M1TMC_TEST_TUI
 using m1tmc::TuiMutations;
+using m1tmc::PacketDraft;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
@@ -427,7 +428,7 @@ void test_tui(const std::filesystem::path& directory) {
     ui.key('\r');
     auto screen = render_test_page(ui.render(30, 160), 160, 30);
 
-    require(generated_count == 1 && contains(screen, "MUTATION PREVIEW") && contains(screen, "Schema valid") && contains(screen, "Invalid edit"),
+    require(generated_count == 1 && contains(screen, "Packet experiments") && contains(screen, "Schema valid") && contains(screen, "Invalid edit"),
         "TUI must show validators and rejected cases without sending.");
 
     ui.key('d');
@@ -495,6 +496,56 @@ void test_tui(const std::filesystem::path& directory) {
     require(!ui.visible && !ui.input_active() && drafts.find(*id)->packet.payload == original.packet.payload,
         "Esc must close the mutation view without altering the source.");
 }
+
+void test_variant_controls() {
+    auto source = slot();
+    unsigned generations = 0;
+    m1tmc::MutationWorkspaceAccess access;
+    access.generate = [&](auto, auto, const auto& recipe) -> std::expected<PacketMutationBatch, string> {
+        ++generations;
+        return generate_packet_mutations(source, recipe);
+    };
+    TuiMutations ui(access);
+    ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
+    for (const auto columns : {80, 120, 160}) {
+        const auto page = ui.render(24, columns);
+        require(page.secondary.title.empty() && page.primary.compact, "Creating variants must use one compact form rather than empty investigation panes.");
+        for (const auto& line : render_test_page(page, columns, 24)) {
+            require(screen_width(line) < static_cast<size_t>(columns), "Variant controls must fit supported terminal widths.");
+        }
+    }
+    ui.key('2');
+    ui.key('G');
+    auto page = ui.render(30, 160);
+    require(generations == 1 && !ui.input_active() && contains(page.primary.lines, "Invalid edit") && contains(page.primary.lines, "slotId="),
+        "The boundary choice must use real engine values, preserving invalid cases for inspection.");
+    require(!contains(page.secondary.lines, "Source:") && !contains(page.secondary.lines, "Candidate:"),
+        "Default case details must explain the change without complete packet dumps.");
+    ui.key('i');
+    require(contains(ui.render(30, 160).secondary.lines, "Source:"), "Full original and variant evidence must remain available explicitly.");
+
+    source = opaque();
+    ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
+    page = ui.render(24, 80);
+    require(contains(page.status, "No fully decoded") && std::ranges::none_of(page.sections, [](const auto& action) {
+                return (action.key == '1' || action.key == '2') && action.enabled;
+            }),
+        "Unknown layouts must offer raw-byte variation without pretending to expose editable fields.");
+    ui.key('\r');
+    ui.key(21);
+    type(ui, "oops");
+    ui.key('\r');
+    require(ui.input_active() && ui.render(24, 80).message.contains("whole number"),
+        "Malformed numeric controls must keep the edit visible with actionable feedback.");
+    ui.key(21);
+    type(ui, "2");
+    ui.key('\r');
+    ui.key('G');
+    page = ui.render(30, 160);
+    require(generations == 2 && page.primary.lines.size() == 2 && contains(page.primary.lines, "Raw layout"),
+        "Configured raw-byte variants must retain exact opaque payloads and their validation limitations.");
+}
+
 #endif
 
 }
@@ -512,6 +563,7 @@ int main() {
         test_archive_and_scripts(directory);
 #ifdef M1TMC_TEST_TUI
         test_tui(directory);
+        test_variant_controls();
 #endif
         std::filesystem::remove_all(directory);
         std::cout << "Packet mutation tests passed.\n";
