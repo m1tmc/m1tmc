@@ -2309,9 +2309,109 @@ void test_document_mouse_caret() {
         "Old click areas after resizing must not modify or send a packet.");
 }
 
+void test_packet_context_transfers() {
+    for (const std::size_t width : {80, 120, 160}) {
+        Fixture fixture;
+        fixture.history.record(packet(2, 2));
+        fixture.history.record(packet(3, 3));
+        auto ui = fixture.workspace();
+        ui.refresh();
+        auto frame = ui.render(width, 30);
+        const auto position = mouse_at(frame, "3 c2s", 0);
+        ui.mouse(mouse_at(frame, "2 c2s", 2));
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "Send to Repeater") && mouse_at(frame, "3 c2s", 0) == position,
+            "Right-click must select the actual packet and preserve its viewport position.");
+        click(ui, frame, "Send to Repeater");
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "[F2 Repeater]") && fixture.drafts.snapshot().size() == 1 && fixture.sends == 0,
+            "Context transfer must navigate to an unsent Repeater draft.");
+        const auto draft = fixture.drafts.find(1);
+        require(draft && draft->source_sequence == 2 && draft->packet.payload == vector<byte>{byte{0}, byte{2}} &&
+                draft->context.direction == PacketDirection::ClientToServer && draft->context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8,
+            "Draft transfer must preserve the clicked packet's bytes and protocol identity.");
+        require(fixture.drafts.edit(1, {byte{0}, byte{5}}).has_value(), "The draft must support an existing local edit before opening Actions.");
+        ui.refresh();
+        ui.render(width, 30);
+        ui.key(1);
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "[Fields]"), "Repeater Actions must expose existing item editing operations.");
+        require(fixture.drafts.edit(1, {byte{0}, byte{6}}).has_value(), "A same-size concurrent draft edit must be representable.");
+        ui.refresh();
+        frame = ui.render(width, 30);
+        require(!contains(screen_lines(frame), "[Fields]") && fixture.sends == 0, "Changing packet bytes must close Actions even when the draft row size remains unchanged.");
+        ui.escape(keys[0]);
+        frame = ui.render(width, 30);
+        ui.mouse(mouse_at(frame, "1 c2s", 2));
+        frame = ui.render(width, 30);
+        click(ui, frame, "Intercept this type");
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "[F3 Intercept]") && contains(screen_lines(frame), "Prepared target: c2s 0x34") && fixture.interception_commands == 0,
+            "Intercept transfer must prepare the clicked type without arming.");
+        ui.escape(keys[0]);
+        ui.render(width, 30);
+        ui.key(1);
+        frame = ui.render(width, 30);
+        click(ui, frame, "[Pin]");
+        ui.render(width, 30);
+        ui.key(1);
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "[Unpin]"), "Pin Actions must reflect the selected packet's current pin state.");
+        click(ui, frame, "[Unpin]");
+        ui.render(width, 30);
+        ui.key(1);
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "Copy packet details"), "Ctrl+A must expose the same Actions without right-click support.");
+        click(ui, frame, "Copy packet details");
+        frame = ui.render(width, 30);
+        require(frame.contains("\x1b]52;c;") && frame.contains("\x07") && contains(screen_lines(frame), "terminal support required"),
+            "Copy must issue a bounded OSC 52 request and report its terminal dependency honestly.");
+        require(!ui.render(width, 30).contains("\x1b]52;c;"), "A clipboard request must be emitted only once.");
+        ui.key(1);
+        ui.render(width, 30);
+        fixture.sessions.back().protocol_generation++;
+        ui.refresh();
+        frame = ui.render(width, 30);
+        require(!contains(screen_lines(frame), "Send to Repeater"), "A protocol-generation change must invalidate a packet context menu.");
+        ui.key(1);
+        frame = ui.render(width, 30);
+        ui.key(27);
+        require(!contains(screen_lines(ui.render(width, 30)), "Send to Repeater"), "Esc must dismiss Actions without leaving the packet list.");
+        ui.key(1);
+        ui.render(width, 30);
+        fixture.sessions.clear();
+        ui.refresh();
+        ui.key(1);
+        frame = ui.render(width, 30);
+        require(!contains(screen_lines(frame), "Send to Repeater") && fixture.sends == 0 && fixture.interception_commands == 0,
+            "Unavailable sessions must not expose executable packet transfers.");
+    }
+}
+
+void test_field_actions_override_toolbar_focus() {
+    Fixture fixture;
+    fixture.intercept.held = PacketHistoryEntry{42, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[2]);
+    ui.render(120, 30);
+    ui.escape("\x1b[Z");
+    ui.key('\t');
+    ui.render(120, 30);
+    ui.key(1);
+    auto frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "[Edit value]"), "Held field Actions must offer the selected field's editor.");
+    ui.key('\r');
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Set slotId = 7") && fixture.interception_commands == 0,
+        "A menu's Enter action must edit the clicked field even when Forward previously had toolbar focus.");
+}
+
 }
 
 int main() {
+    test_packet_context_transfers();
+    test_field_actions_override_toolbar_focus();
     test_navigation_and_help();
     test_packet_navigation_preserves_csi_and_ss3_key_sequences();
     test_remaining_workspace_layouts();

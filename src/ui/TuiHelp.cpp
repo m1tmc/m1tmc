@@ -9,6 +9,8 @@ using std::vector;
 
 vector<string> TuiWorkspace::help_lines() const {
     vector<string> lines{"Arrows select; { } scroll details. Esc goes back; ? closes help.", "Mouse: click selects, wheel scrolls, drag borders resizes.",
+        "Right-click a list item or Ctrl+A: contextual Actions; Esc dismisses.",
+        "Copy details requests OSC 52 clipboard support from the terminal.",
         "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.", ""};
     if (mutations.visible && !byte_inspector_visible()) {
         lines.insert(lines.end(),

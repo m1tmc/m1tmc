@@ -442,10 +442,125 @@ void test_shared_list_viewports_and_scrollbars() {
     ftxui::Terminal::SetQuirks(previous_quirks);
 }
 
+void test_context_menu_opaque_background() {
+    for (const int width : {79, 119, 159}) {
+        m1tmc::TuiContextMenu menu([](unsigned char) {});
+        const auto background = [&] {
+            ftxui::Elements left_rows;
+            ftxui::Elements right_rows;
+            left_rows.push_back(ftxui::text("Packets"));
+            right_rows.push_back(ftxui::text("Details"));
+            for (int row = 1; row < 24; ++row) {
+                left_rows.push_back(ftxui::text(string(width / 2 - 1, '@') + "│"));
+                right_rows.push_back(ftxui::text(string(width - width / 2, '%')));
+            }
+            return ftxui::hbox({
+                ftxui::vbox(left_rows) | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, width / 2),
+                ftxui::vbox(right_rows)}) | ftxui::bold | ftxui::bgcolor(ftxui::Color::Blue);
+        };
+        const auto render = [&](bool populated) {
+            auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(width), ftxui::Dimension::Fixed(24));
+            ftxui::Render(screen, menu.render(populated ? background() : ftxui::emptyElement(), width, 24));
+            return screen;
+        };
+        const auto baseline = render(true);
+        int left = width / 2 - 11;
+        int top = 8;
+        const auto open = [&] {
+            menu.open({{"Inspect packet", 'u'}, {"Unavailable action", 'x', false}, {"Pin", 'b'}}, left, top);
+        };
+        const auto verify = [&] {
+            const auto populated = render(true);
+            const auto empty = render(false);
+            for (int y = 0; y < 24; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    const bool inside = menu.visible() && x >= left && x < left + 22 && y >= top && y < top + 5;
+                    const auto& expected = inside ? empty.PixelAt(x, y) : baseline.PixelAt(x, y);
+                    const auto& actual = populated.PixelAt(x, y);
+                    require(actual.character == expected.character && actual.background_color == expected.background_color &&
+                        actual.foreground_color == expected.foreground_color && actual.bold == expected.bold && actual.dim == expected.dim,
+                        "Menu cells must obscure underlying glyphs and styles while leaving both surrounding panels intact at " +
+                        std::to_string(x) + "," + std::to_string(y) + ": expected '" + expected.character + "', received '" + actual.character + "'.");
+                }
+            }
+        };
+        open();
+        verify();
+        menu.escape("\x1b[B");
+        verify();
+        const auto frame = render(true).ToString();
+        const auto hover = m1tmc::test::mouse_at(frame, "Inspect packet", 35);
+        const auto event = m1tmc::decode_terminal_mouse(hover, width, 24);
+        require(event.has_value(), "The menu must remain available for mouse hover over populated panels.");
+        menu.mouse(*event, hover);
+        verify();
+        menu.key(27);
+        verify();
+        left = width - 22;
+        top = 19;
+        menu.open({{"Inspect packet", 'u'}, {"Unavailable action", 'x', false}, {"Pin", 'b'}}, width - 1, 23);
+        verify();
+        left = 0;
+        top = 0;
+        open();
+        verify();
+        menu.key(27);
+        verify();
+    }
+}
+
+void test_context_menu_overlay() {
+    for (const std::size_t width : {79, 119, 159}) {
+        unsigned char activated = 0;
+        m1tmc::TuiContextMenu menu([&](unsigned char value) { activated = value; });
+        menu.open({{"Inspect", 'u'}, {"Unavailable", 'x', false}, {"Draft", 'n'}}, static_cast<int>(width - 1), 23);
+        const auto render = [&] {
+            auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(static_cast<int>(width)), ftxui::Dimension::Fixed(24));
+            ftxui::Render(screen, menu.render(ftxui::text("Underlying list"), width, 24));
+            return screen.ToString();
+        };
+        auto frame = render();
+        const auto lines = screen_lines(frame);
+        require(lines.size() == 24 && std::ranges::any_of(lines, [](const auto& line) { return line.contains("Inspect"); }),
+            "Context menus must clamp into narrow and normal terminal boundaries.");
+        auto event = m1tmc::decode_terminal_mouse(m1tmc::test::mouse_at(frame, "Unavailable", 0), width, 24);
+        require(event.has_value(), "Disabled menu control must be visible inside the terminal.");
+        menu.mouse(*event, m1tmc::test::mouse_at(frame, "Unavailable", 0));
+        require(activated == 0 && menu.visible(), "Unavailable actions must not activate or dismiss the menu.");
+        event = m1tmc::decode_terminal_mouse(m1tmc::test::mouse_at(frame, "Draft", 35), width, 24);
+        menu.mouse(*event, m1tmc::test::mouse_at(frame, "Draft", 35));
+        require(render() != frame && activated == 0, "Hover must update menu feedback without activation.");
+        frame = render();
+        event = m1tmc::decode_terminal_mouse(m1tmc::test::mouse_at(frame, "Draft", 0), width, 24);
+        menu.mouse(*event, m1tmc::test::mouse_at(frame, "Draft", 0));
+        require(activated == 'n' && !menu.visible(), "A mouse action must activate once and close the overlay.");
+        activated = 0;
+        menu.open({{"Inspect", 'u'}, {"Unavailable", 'x', false}, {"Draft", 'n'}}, 0, 0);
+        render();
+        menu.escape("\x1b[B");
+        menu.key('\r');
+        require(activated == 'n', "Keyboard navigation must skip disabled actions and activate the selected menu command.");
+        menu.open({{"Inspect", 'u'}}, 0, 0);
+        menu.key(27);
+        require(!menu.visible(), "Esc must dismiss the context menu.");
+        menu.open({{"Inspect", 'u'}}, 0, 0);
+        render();
+        ftxui::Mouse outside;
+        outside.button = ftxui::Mouse::Left;
+        outside.motion = ftxui::Mouse::Pressed;
+        outside.x = static_cast<int>(width - 1);
+        outside.y = 23;
+        menu.mouse(outside, "");
+        require(!menu.visible(), "An outside click must dismiss without passing through to the list.");
+    }
+}
+
 }
 
 int main() {
     test_shared_list_viewports_and_scrollbars();
+    test_context_menu_opaque_background();
+    test_context_menu_overlay();
     test_preferences();
     test_packet_connection_presentation();
     test_packet_colors();

@@ -65,6 +65,24 @@ private:
         int grab_offset;
         bool changed = false;
     };
+    struct ContextBinding {
+        Page page;
+        std::optional<std::uint64_t> session;
+        std::optional<SessionSnapshot> connection;
+        std::string title;
+        std::string row;
+        std::optional<std::size_t> selected;
+        std::optional<PacketHistoryEntry> packet;
+    };
+    std::vector<TuiAction> context_actions(const TuiPage& view) const;
+    ContextBinding context_binding(const TuiPage& view) const;
+    bool context_matches(const TuiPage& view) const;
+    void open_context_menu(int x, int y);
+    void activate_context_action(unsigned char value);
+    void copy_packet_details();
+    TuiContextMenu context_menu;
+    std::optional<ContextBinding> menu_binding;
+    std::string clipboard_request;
     std::string layout_key() const;
     bool packet_colors_enabled() const;
     void apply_preferences(TuiPage& result, std::size_t columns, std::size_t rows) const;

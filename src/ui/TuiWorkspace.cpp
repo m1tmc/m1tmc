@@ -3,6 +3,7 @@
 #include "ui/TuiWorkspace.hpp"
 
 #include "ui/TuiModel.hpp"
+#include "control/PacketHex.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
@@ -42,6 +43,25 @@ using std::chrono::steady_clock;
 
 namespace {
 
+constexpr unsigned char CONTEXT_COPY_PACKET = 128;
+constexpr size_t MAXIMUM_CLIPBOARD_BYTES = 64 * 1024;
+
+string clipboard_sequence(string_view contents) {
+    constexpr string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    string encoded;
+    for (size_t start = 0; start < contents.size(); start += 3) {
+        const auto remaining = contents.size() - start;
+        const auto first = static_cast<unsigned char>(contents[start]);
+        const auto second = remaining > 1 ? static_cast<unsigned char>(contents[start + 1]) : 0;
+        const auto third = remaining > 2 ? static_cast<unsigned char>(contents[start + 2]) : 0;
+        encoded.push_back(alphabet[first >> 2]);
+        encoded.push_back(alphabet[((first & 3) << 4) | (second >> 4)]);
+        encoded.push_back(remaining > 1 ? alphabet[((second & 15) << 2) | (third >> 6)] : '=');
+        encoded.push_back(remaining > 2 ? alphabet[third & 63] : '=');
+    }
+    return "\x1b]52;c;" + encoded + "\x07";
+}
+
 constexpr size_t MAXIMUM_HEX_FILTER_CHARACTERS = 1024;
 constexpr size_t MAXIMUM_NAME_FILTER_CHARACTERS = 64;
 constexpr auto FILE_DOUBLE_CLICK_INTERVAL = milliseconds(500);
@@ -50,9 +70,177 @@ constexpr auto FILE_DOUBLE_CLICK_INTERVAL = milliseconds(500);
 
 TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
     InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs)
-    : sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs), repeater(move(drafts)), intercept(move(interception)),
+    : context_menu([this](unsigned char value) { activate_context_action(value); }), sessions(move(sessions)), history(move(history)), drafts(drafts), status(move(status)), logs(logs), repeater(move(drafts)), intercept(move(interception)),
       scripts(move(scripts)), action_bar([this](unsigned char value) { key(value); }), section_bar([this](unsigned char value) { key(value); }) {
     build_controls();
+}
+
+vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
+    if (help || layout_controls || mutations.visible || byte_inspector_visible() || !view.prompt.empty() ||
+        !tui_selectable_list(view.primary) || !view.primary.selected || *view.primary.selected >= view.primary.lines.size()) {
+        return {};
+    }
+    vector<TuiAction> actions;
+    if (page == Page::Packets && model.packet_list_visible() && model.packet_view != TuiPacketView::Catalog && !model.history.entries.empty()) {
+        const auto& packet = model.history.entries[model.selected];
+        bool compatible = false;
+        for (const auto& connection : model.sessions) {
+            if (connection.number == model.session) {
+                compatible = connection.ready && connection.inspecting && connection.protocol == packet.context.protocol_version &&
+                    connection.state == ProtocolState::Play && packet.context.state == ProtocolState::Play;
+            }
+        }
+        actions = {{"Inspect packet", 'u'}, {"Send to Repeater", 'n', model.session.has_value()}, {"Intercept this type", 't', compatible}};
+        for (const auto& action : view.actions) {
+            if (action.key == 'b') {
+                auto pin = action;
+                pin.label = action.label.substr(2);
+                actions.push_back(pin);
+            }
+        }
+        actions.push_back({"Copy packet details", CONTEXT_COPY_PACKET, packet.packet.payload.size() < MAXIMUM_CLIPBOARD_BYTES / 2});
+        return actions;
+    }
+    string_view keys;
+    switch (page) {
+        case Page::Packets:
+            keys = model.packet_view == TuiPacketView::Catalog ? "nt" : "\rr";
+            break;
+        case Page::Repeater:
+            keys = "\rEeJucsrx";
+            break;
+        case Page::Intercept:
+            keys = intercept.inspection_packet() ? "\ruecfrdx" : "\rR";
+            break;
+        case Page::Entities:
+            keys = "\runmr";
+            break;
+        case Page::Server:
+            keys = "\ru";
+            break;
+        case Page::Scripts:
+            keys = "\r";
+            break;
+        case Page::Campaigns:
+            keys = "\ruvbc";
+            break;
+        default:
+            return {};
+    }
+    for (const auto& action : view.actions) {
+        if (keys.find(static_cast<char>(action.key)) != string_view::npos) {
+            auto item = action;
+            const auto separator = item.label.find(' ');
+            if (separator != string::npos) {
+                item.label.erase(0, separator + 1);
+            }
+            if (page == Page::Intercept && !intercept.inspection_packet() && item.key == '\r') {
+                item.label = "Review interception target";
+            }
+            actions.push_back(move(item));
+        }
+    }
+    return actions;
+}
+
+TuiWorkspace::ContextBinding TuiWorkspace::context_binding(const TuiPage& view) const {
+    ContextBinding binding{page, model.session, {}, view.primary.title, {}, view.primary.selected, {}};
+    if (binding.selected && *binding.selected < view.primary.lines.size()) {
+        binding.row = view.primary.lines[*binding.selected];
+    }
+    for (const auto& connection : model.sessions) {
+        if (connection.number == model.session) {
+            binding.connection = connection;
+        }
+    }
+    if (page == Page::Packets && model.packet_list_visible() && model.packet_view != TuiPacketView::Catalog && !model.history.entries.empty()) {
+        binding.packet = model.history.entries[model.selected];
+    } else if (page == Page::Repeater) {
+        binding.packet = repeater.inspection_packet();
+    } else if (page == Page::Intercept) {
+        binding.packet = intercept.inspection_packet();
+    }
+    return binding;
+}
+
+bool TuiWorkspace::context_matches(const TuiPage& view) const {
+    if (!menu_binding) {
+        return false;
+    }
+    const auto current = context_binding(view);
+    const auto& previous = *menu_binding;
+    if (current.page != previous.page || current.session != previous.session || current.title != previous.title ||
+        current.row != previous.row || current.selected != previous.selected || current.connection.has_value() != previous.connection.has_value() ||
+        current.packet.has_value() != previous.packet.has_value()) {
+        return false;
+    }
+    if (current.connection) {
+        const auto& first = *current.connection;
+        const auto& second = *previous.connection;
+        if (first.identity != second.identity || first.protocol != second.protocol || first.protocol_generation != second.protocol_generation ||
+            first.state != second.state || first.compression_threshold != second.compression_threshold || first.ready != second.ready || first.inspecting != second.inspecting || first.encrypted != second.encrypted) {
+            return false;
+        }
+    }
+    if (current.packet) {
+        const auto& first = *current.packet;
+        const auto& second = *previous.packet;
+        return first.sequence == second.sequence && first.packet.identifier == second.packet.identifier && first.packet.payload == second.packet.payload &&
+            first.context.protocol_version == second.context.protocol_version && first.context.state == second.context.state && first.context.direction == second.context.direction;
+    }
+    return true;
+}
+
+void TuiWorkspace::open_context_menu(int x, int y) {
+    pause_following();
+    const auto view = active_view(render_rows, render_columns);
+    const auto actions = context_actions(view);
+    if (actions.empty()) {
+        return;
+    }
+    cancel_drag();
+    file_click.reset();
+    toolbar_focused = false;
+    menu_binding = context_binding(view);
+    context_menu.open(actions, x, y);
+    view_dirty = true;
+}
+
+void TuiWorkspace::activate_context_action(unsigned char value) {
+    const auto view = active_view(render_rows, render_columns);
+    const bool valid = context_matches(view);
+    context_menu.close();
+    menu_binding.reset();
+    if (!valid) {
+        notice = "Item changed; Actions closed. Select the current item again.";
+        view_dirty = true;
+        return;
+    }
+    if (value == CONTEXT_COPY_PACKET) {
+        copy_packet_details();
+    } else {
+        key(value);
+    }
+}
+
+void TuiWorkspace::copy_packet_details() {
+    if (page != Page::Packets || model.history.entries.empty()) {
+        return;
+    }
+    const auto& packet = model.history.entries[model.selected];
+    if (packet.packet.payload.size() >= MAXIMUM_CLIPBOARD_BYTES / 2) {
+        notice = "Packet details exceed the 64 KiB clipboard limit.";
+        return;
+    }
+    const auto row = model.render(render_columns, render_rows).primary.lines[model.selected];
+    const string text = row + "\nProtocol: " + to_string(packet.context.protocol_version) + "\nPayload hex: " + encode_packet_hex(packet.packet.payload);
+    if (text.size() > MAXIMUM_CLIPBOARD_BYTES) {
+        notice = "Packet details exceed the 64 KiB clipboard limit.";
+        return;
+    }
+    clipboard_request = clipboard_sequence(text);
+    notice = "Clipboard request sent (OSC 52); terminal support required.";
+    view_dirty = true;
 }
 
 void TuiWorkspace::set_preferences_file(std::filesystem::path file) {
@@ -230,6 +418,10 @@ void TuiWorkspace::refresh() {
     intercept.refresh_browser(model.sessions, model.session);
     entities.refresh(model.session);
     fingerprint.refresh();
+    if (context_menu.visible() && !context_matches(active_view(render_rows, render_columns))) {
+        context_menu.close();
+        menu_binding.reset();
+    }
     if (inspector.visible && (!model.session || *model.session != inspector.session)) {
         inspector.close();
     }
@@ -265,6 +457,8 @@ bool TuiWorkspace::input_active() const {
 }
 
 void TuiWorkspace::select_page(Page next) {
+    context_menu.close();
+    menu_binding.reset();
     cancel_drag();
     toolbar_focused = false;
     layout_controls = false;
@@ -472,6 +666,15 @@ void TuiWorkspace::navigate(int offset) {
 }
 
 void TuiWorkspace::escape(string_view sequence) {
+    if (context_menu.visible()) {
+        if (terminal_vertical_step(sequence) || sequence == "\x1b[Z") {
+            context_menu.escape(sequence);
+            view_dirty = true;
+            return;
+        }
+        context_menu.close();
+        menu_binding.reset();
+    }
     cancel_drag();
     file_click.reset();
     view_dirty = true;
@@ -994,6 +1197,25 @@ bool TuiWorkspace::key(unsigned char value) {
     if (value == TERMINAL_KEY_QUIT) {
         return true;
     }
+    if (context_menu.visible()) {
+        if (!context_matches(active_view(render_rows, render_columns))) {
+            context_menu.close();
+            menu_binding.reset();
+        } else {
+            context_menu.key(value);
+            if (!context_menu.visible()) {
+                menu_binding.reset();
+            }
+        }
+        return false;
+    }
+    if (value == TERMINAL_KEY_ACTIONS && !context_actions(displayed).empty()) {
+        const auto selected = displayed.primary.selected.value_or(areas.primary.first_row);
+        const auto row = selected >= areas.primary.first_row && selected - areas.primary.first_row < areas.primary.visible_rows
+            ? selected - areas.primary.first_row : 0;
+        open_context_menu(areas.primary.box.x_min + 2, areas.primary.box.y_min + static_cast<int>(row));
+        return false;
+    }
     if (toolbar_focused && displayed.action_toolbar) {
         if (value == '\t') {
             action_bar.focus_next();
@@ -1088,6 +1310,10 @@ bool TuiWorkspace::key(unsigned char value) {
         } else {
             inspector.key(value);
         }
+        return false;
+    }
+    if ((value == '\r' || value == '\n') && page == Page::Packets && model.packet_list_visible() && model.packet_view != TuiPacketView::Catalog) {
+        open_inspector();
         return false;
     }
     if (value == 'u' && (page == Page::Packets || page == Page::Repeater || page == Page::Intercept)) {
@@ -1274,6 +1500,9 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     if (!help && !input_active() && page != Page::Status) {
         result.actions.push_back({"? Help", '?'});
     }
+    if (!context_actions(result).empty()) {
+        result.actions.push_back({"Ctrl+A Actions", TERMINAL_KEY_ACTIONS});
+    }
     apply_preferences(result, columns, rows);
     return result;
 }
@@ -1368,12 +1597,14 @@ Element TuiWorkspace::screen_view() {
             contents.push_back(ftxui::text(terminal_text(shortcut, render_columns)) | color(tui_tone_color(TuiTone::Muted)));
         }
     }
-    return tui_shell(vbox(contents));
+    return context_menu.render(tui_shell(vbox(contents)), render_columns, render_rows);
 }
 
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     drawable = false;
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
+        context_menu.close();
+        menu_binding.reset();
         cancel_drag();
         file_click.reset();
         return "m1tmc: terminal must be at least 80 columns x 24 rows.\r\nResize the terminal, or press Ctrl+D to quit.";
@@ -1413,6 +1644,10 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
         list_viewports.apply(displayed.secondary, list_context(true));
         view_dirty = false;
     }
+    if (context_menu.visible() && !context_matches(displayed)) {
+        context_menu.close();
+        menu_binding.reset();
+    }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
     list_viewports.remember(displayed.primary, areas.primary, list_context());
@@ -1436,11 +1671,15 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
         displayed.primary.offset = areas.primary.first_row;
     }
     drawable = true;
-    return screen.ToString();
+    auto frame = screen.ToString();
+    if (!clipboard_request.empty()) {
+        frame = std::exchange(clipboard_request, {}) + frame;
+    }
+    return frame;
 }
 
 std::optional<TuiTextCursor> TuiWorkspace::caret() const {
-    if (!drawable || view_dirty || !displayed.primary.caret || areas.primary.visible_rows == 0) {
+    if (context_menu.visible() || !drawable || view_dirty || !displayed.primary.caret || areas.primary.visible_rows == 0) {
         return {};
     }
     const auto& position = *displayed.primary.caret;
@@ -1480,6 +1719,33 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         cancel_drag();
         file_click.reset();
         return;
+    }
+    if (context_menu.visible()) {
+        if (!context_matches(active_view(render_rows, render_columns))) {
+            context_menu.close();
+            menu_binding.reset();
+        } else {
+            context_menu.mouse(*mouse, sequence);
+            if (!context_menu.visible()) {
+                menu_binding.reset();
+            }
+        }
+        view_dirty = true;
+        return;
+    }
+    if (!view_dirty && mouse->button == Mouse::Right && mouse->motion == Mouse::Pressed && !mouse->shift && !mouse->meta && !mouse->control &&
+        !context_actions(displayed).empty()) {
+        const auto row = areas.primary.row_at(mouse->x, mouse->y);
+        if (row) {
+            const auto current = *displayed.primary.selected;
+            if (page == Page::Repeater && repeater.select_field_row(*row)) {
+                list_viewports.reveal(displayed.primary, list_context());
+            } else {
+                navigate(static_cast<int>(*row) - static_cast<int>(current));
+            }
+            open_context_menu(mouse->x, mouse->y);
+            return;
+        }
     }
     if (!help && (list_viewports.mouse(displayed.primary, areas.primary, *mouse, list_context()) ||
             list_viewports.mouse(displayed.secondary, areas.secondary, *mouse, list_context(true)))) {

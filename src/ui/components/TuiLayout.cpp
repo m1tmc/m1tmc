@@ -6,6 +6,7 @@
 #include "control/PacketCampaign.hpp"
 
 #include <ftxui/component/component.hpp>
+#include <ftxui/component/event.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
@@ -937,6 +938,89 @@ size_t TuiActionBar::rows(size_t columns) const {
 
 Element TuiActionBar::render(size_t columns) const {
     return tui_button_rows(buttons, labels, columns);
+}
+
+Element TuiActionBar::render_vertical() const {
+    Elements rows;
+    for (const auto& button : buttons) {
+        rows.push_back(button->Render());
+    }
+    return vbox(rows);
+}
+
+TuiContextMenu::TuiContextMenu(std::function<void(unsigned char)> activate)
+    : actions([this, activate = std::move(activate)](unsigned char value) {
+        close();
+        activate(value);
+    }) {
+}
+
+void TuiContextMenu::open(const vector<TuiAction>& items, int next_x, int next_y) {
+    actions.set(items, true);
+    count = items.size();
+    width = 0;
+    for (const auto& action : items) {
+        width = std::max(width, static_cast<size_t>(std::max(0, string_width(action.label))) + 4);
+    }
+    x = next_x;
+    y = next_y;
+    opened = !items.empty();
+    actions.focus_next(false, true);
+}
+
+void TuiContextMenu::close() {
+    opened = false;
+}
+
+bool TuiContextMenu::visible() const {
+    return opened;
+}
+
+void TuiContextMenu::key(unsigned char value) {
+    if (value == TERMINAL_KEY_ESCAPE || value == TERMINAL_KEY_ACTIONS) {
+        close();
+    } else if (value == '\r' || value == '\n') {
+        actions.component()->OnEvent(ftxui::Event::Return);
+    } else if (value == 'j' || value == '\t') {
+        actions.focus_next();
+    } else if (value == 'k') {
+        actions.focus_next(true);
+    }
+}
+
+void TuiContextMenu::escape(string_view sequence) {
+    if (const auto step = terminal_vertical_step(sequence)) {
+        actions.focus_next(*step < 0);
+    } else if (sequence == "\x1b[Z") {
+        actions.focus_next(true);
+    } else {
+        close();
+    }
+}
+
+void TuiContextMenu::mouse(const ftxui::Mouse& mouse, string_view sequence) {
+    if (!box.Contain(mouse.x, mouse.y)) {
+        if (mouse.motion == ftxui::Mouse::Pressed) {
+            close();
+        }
+        return;
+    }
+    actions.component()->OnEvent(ftxui::Event::Mouse(sequence, mouse));
+}
+
+Element TuiContextMenu::render(Element background, size_t columns, size_t rows) {
+    if (!opened || !columns || !rows) {
+        return background;
+    }
+    const auto menu_width = std::min(width, columns);
+    const auto menu_height = std::min(count + 2, rows);
+    const auto left = std::clamp(x, 0, static_cast<int>(columns - menu_width));
+    const auto top = std::clamp(y, 0, static_cast<int>(rows - menu_height));
+    auto menu = window(text("Actions"), actions.render_vertical()) | color(tui_tone_color(TuiTone::Accent)) | bgcolor(tui_colors().surface) | ftxui::clear_under |
+        size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(menu_width)) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(menu_height)) | reflect(box);
+    auto overlay = vbox({ftxui::emptyElement() | size(ftxui::HEIGHT, ftxui::EQUAL, top),
+        hbox({ftxui::emptyElement() | size(ftxui::WIDTH, ftxui::EQUAL, left), menu, filler()}), filler()});
+    return ftxui::dbox({background, overlay});
 }
 
 Component TuiActionBar::component() const {

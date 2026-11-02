@@ -19,6 +19,7 @@
 
 namespace m1tmc {
 
+inline constexpr unsigned char TERMINAL_KEY_ACTIONS = 1;
 inline constexpr unsigned char TERMINAL_KEY_ESCAPE = 27;
 inline constexpr unsigned char TERMINAL_KEY_INTERRUPT = 3;
 inline constexpr unsigned char TERMINAL_KEY_QUIT = 4;
@@ -203,6 +204,7 @@ public:
     void focus_next(bool reverse = false, bool from_start = false);
     std::size_t rows(std::size_t columns) const;
     ftxui::Element render(std::size_t columns) const;
+    ftxui::Element render_vertical() const;
     ftxui::Component component() const;
 
 private:
@@ -212,6 +214,27 @@ private:
     std::vector<std::string> labels;
     std::vector<ftxui::Component> buttons;
     ftxui::Component controls;
+};
+
+class TuiContextMenu {
+public:
+    explicit TuiContextMenu(std::function<void(unsigned char)> activate);
+    void open(const std::vector<TuiAction>& actions, int x, int y);
+    void close();
+    bool visible() const;
+    void key(unsigned char value);
+    void escape(std::string_view sequence);
+    void mouse(const ftxui::Mouse& mouse, std::string_view sequence);
+    ftxui::Element render(ftxui::Element background, std::size_t columns, std::size_t rows);
+
+private:
+    TuiActionBar actions;
+    std::size_t count = 0;
+    std::size_t width = 0;
+    int x = 0;
+    int y = 0;
+    bool opened = false;
+    ftxui::Box box;
 };
 
 void tui_highlight_packet(TuiPanel& panel, std::size_t row, std::string_view name);
