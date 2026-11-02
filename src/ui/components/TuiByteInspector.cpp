@@ -460,6 +460,8 @@ void TuiByteInspector::grid_key(unsigned char value) {
         offset = min(offset, entry.packet.payload.size());
         low_nibble = false;
         input.clear();
+        paste_overflow = false;
+        text_input.reset();
         update_grid();
     } else if (value == 'I') {
         insert_mode = !insert_mode;
@@ -676,8 +678,9 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
     const auto& encoding = *field.encoding;
     lines.push_back("Packed: " + to_string(encoding.bits) + " bits, lsb=" + to_string(encoding.shift) + " in @" + to_string(encoding.offset) + "+" +
         to_string(encoding.length) + " (network byte order)");
-    string masks = "Masks:";
-    string bits = "Bits:";
+    string masks = "Masks: owned bits per byte";
+    const string bits_label = "Bits: [owned bits]";
+    string bits = bits_label;
     for (size_t index = field.offset; index < field.offset + field.length; ++index) {
         const auto mask = packet_field_byte_mask(field, index);
         masks += " @" + to_string(index) + "=" + hex_byte(mask);
@@ -686,7 +689,7 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
         }
     }
     lines.push_back(move(masks));
-    if (bits != "Bits:") {
+    if (bits != bits_label) {
         lines.push_back(move(bits));
     }
     return lines;
@@ -804,10 +807,9 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
     const bool show_candidates = candidates || (!field_mode && overlaps.empty());
     if (show_candidates) {
         if (overlaps.empty()) {
-            panel.lines.push_back("No mapped field | opaque bytes");
+            panel.lines.push_back("No decoded field covers these bytes.");
         }
         auto interpretations = interpret_packet_bytes(span<const byte>(bytes).subspan(min(offset, bytes.size()), selected), little_endian);
-        interpretations.front() = "Candidate interpretations | prefixes";
         panel.lines.insert(panel.lines.end(), interpretations.begin(), interpretations.end());
     } else {
         const size_t rows = screen_rows < COMPACT_INSPECTOR_ROWS && field_mode ? 1 : 5;
@@ -1143,12 +1145,14 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
             action.active = candidates || (!field_mode && overlaps.empty());
         }
     }
-    constexpr size_t HORIZONTAL_INSPECTOR_COLUMNS = 140;
-    page.stacked = columns < HORIZONTAL_INSPECTOR_COLUMNS || extent <= 16;
+    constexpr size_t MINIMUM_DETAIL_COLUMNS = 40;
+    const size_t minimum_grid = byte_grid_columns(comparing ? 4 : 8, writable(), comparing) + 4;
+    page.stacked = columns < minimum_grid + MINIMUM_DETAIL_COLUMNS;
     const bool compact = page.stacked && rows < COMPACT_INSPECTOR_ROWS;
-    const size_t desired_columns = byte_grid_columns(comparing ? 8 : 16, writable(), comparing) + 4;
-    const size_t maximum_primary = columns > 40 ? columns - 40 : columns;
-    page.primary_columns = min(maximum_primary, max(desired_columns, columns * 3 / 5));
+    const size_t preferred_bytes = extent <= 4 ? 4 : extent <= 8 ? 8 : comparing ? 8 : 16;
+    const size_t desired_columns = byte_grid_columns(preferred_bytes, writable(), comparing) + 4;
+    const size_t maximum_primary = columns > MINIMUM_DETAIL_COLUMNS ? columns - MINIMUM_DETAIL_COLUMNS : columns;
+    page.primary_columns = min(maximum_primary, max(minimum_grid, desired_columns));
     const size_t hex_columns = page.stacked ? columns : page.primary_columns;
     row_bytes = byte_grid_columns(16, writable(), false) + 2 <= hex_columns ? 16 : 8;
     if (comparing) {

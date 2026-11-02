@@ -618,7 +618,7 @@ vector<string> TuiModel::packet_details() const {
     if (history.entries.empty()) {
         const auto* current = session ? find_session(*session) : nullptr;
         if (!current) {
-            return sessions.empty() ? vector<string>{"No connection selected.", "Join Minecraft through the proxy to see traffic."}
+            return sessions.empty() ? vector<string>{"No connection selected.", "Start on Home, then connect Minecraft to the join address."}
                                     : vector<string>{"Choose a connection with Tab.", "Packet actions use only the chosen connection."};
         }
         if (bookmarks_only) {
@@ -626,7 +626,7 @@ vector<string> TuiModel::packet_details() const {
                 "Pins survive history eviction, but expire with their session.", "Ctrl+F reviews filters; a clears them."};
         }
         if (!current->inspecting) {
-            return {"This session is relaying traffic without packet inspection.", "Enable inspection in the proxy settings to browse Play packets."};
+            return {"This session is relaying traffic without packet inspection.", "Choose an inspection mode in Settings, then restart the service and reconnect Minecraft."};
         }
         if (current->state != ProtocolState::Play) {
             return {"Waiting for Play packets.", "Current phase: " + state_name(current->state) + ".",
@@ -645,13 +645,14 @@ vector<string> TuiModel::packet_details() const {
     }
     const auto& entry = history.entries[selected];
     vector<string> detail;
+    detail.push_back("Name: " + packet_name(entry.packet, entry.context));
     detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " +
         identifier_text(entry.packet.identifier));
     detail.push_back(to_string(entry.packet.payload.size()) + " bytes | " + (entry.injected ? "Injected packet" : "Received traffic") + " | to " +
         (entry.context.direction == PacketDirection::ClientToServer ? "server" : "client"));
     const auto fields = wrap_terminal_lines(describe_packet(entry.packet, entry.context), 4096);
     for (const auto& line : fields) {
-        if (!line.starts_with("Hex: ") && !line.starts_with("Ranges: ")) {
+        if (!line.starts_with("Name: ") && !line.starts_with("Hex: ") && !line.starts_with("Ranges: ")) {
             detail.push_back(line);
         }
     }
@@ -678,7 +679,7 @@ vector<string> TuiModel::packet_details() const {
         detail.push_back(preview.str());
     }
     if (entry.packet.payload.size() > PREVIEW_BYTES) {
-        detail.push_back("+" + to_string(entry.packet.payload.size() - PREVIEW_BYTES) + " bytes");
+        detail.push_back("+" + to_string(entry.packet.payload.size() - PREVIEW_BYTES) + " bytes | u opens the complete payload");
     }
     return detail;
 }
@@ -867,7 +868,23 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
         tui_highlight_packet(page.primary, index, packet_name(history.entries[index].packet, history.entries[index].context));
     }
     if (history.entries.empty()) {
-        page.primary.lines = {bookmarks_only ? "No matching pins. Pins expire with their connection." : !summary.empty() ? "No packets match these display filters." : "No packets observed yet."};
+        string empty = "No Play packets retained yet.";
+        if (!current) {
+            empty = "No active Minecraft connection.";
+        } else if (bookmarks_only) {
+            empty = "No matching pins. Pins expire with their connection.";
+        } else if (!current->inspecting) {
+            empty = "Forward-only connection: packet inspection unavailable.";
+        } else if (current->state != ProtocolState::Play) {
+            empty = "Waiting for Play traffic.";
+        } else if (watch_traffic) {
+            empty = "No retained packets for this watched type.";
+        } else if (!summary.empty()) {
+            empty = "No packets match these display filters.";
+        } else if (paused) {
+            empty = "Paused snapshot is empty. Space follows live traffic.";
+        }
+        page.primary.lines = {move(empty)};
         page.primary.selected.reset();
         page.primary.selectable = false;
     }
@@ -914,7 +931,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
         }
     }
     page.message = message;
-    page.shortcuts = {bookmarks_only ? "Pins expire on disconnect | Arrows select | { } details" : "Arrows select | { } scroll details | Esc back"};
+    page.shortcuts = {bookmarks_only ? "Pins expire on disconnect | Arrows select | { } details" : "Enter/double-click inspects | Arrows select | { } details"};
     page.actions = {{paused ? "Space Follow live" : "Space Pause", ' '}, {"n New draft", 'n'}, {"u Bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS},
         {"b Pin", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned", 'B'}};
     if (bookmarks_only) {
@@ -938,7 +955,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.actions.push_back({"w Watch type", 'w', !history.entries.empty()});
     if (watch_traffic) {
         std::erase_if(page.actions, [](const TuiAction& action) { return action.key == TERMINAL_KEY_FILTERS || action.key == 'B'; });
-        page.actions.push_back({"Enter Type list", '\r'});
+        page.actions.push_back({"Enter Inspect", '\r', !history.entries.empty(), false, false, true});
         page.shortcuts = {"Arrows select | { } details | Esc returns to Watchlist"};
     }
     if (filters_visible) {

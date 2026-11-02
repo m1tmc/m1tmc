@@ -70,6 +70,61 @@ bool contains_line(const vector<string>& lines, string_view text) {
     return std::any_of(lines.begin(), lines.end(), [text](const string& line) { return line.find(text) != string::npos; });
 }
 
+void test_live_snapshot_retention() {
+    PacketHistory history(32, 4096);
+    for (std::uint64_t sequence = 1; sequence <= 32; ++sequence) {
+        history.record(packet(sequence, PacketDirection::ClientToServer, 0x34));
+    }
+    unsigned reads = 0;
+    const auto read = [&](auto, const auto& filter) {
+        ++reads;
+        return history.snapshot(filter);
+    };
+    const vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
+    TuiModel model;
+    model.refresh(sessions, read);
+    model.move_selection(9);
+    const auto selected = model.history.entries[model.selected].sequence;
+    model.toggle_bookmark();
+    for (std::uint64_t sequence = 33; sequence <= 2048; ++sequence) {
+        history.record(packet(sequence, PacketDirection::ClientToServer, 0x34));
+        if (sequence % 64 == 0) {
+            model.refresh(sessions, read);
+        }
+    }
+    require(reads == 1 && model.paused && model.history.entries[model.selected].sequence == selected,
+        "A paused selection must remain stable while high-volume ingestion evicts its source from retained history.");
+    require(!history.find(selected) && history.snapshot({}).retained == 32, "Pausing the view must not stop ingestion or bounded retention.");
+    model.toggle_pause();
+    model.refresh(sessions, read);
+    require(model.history.entries.front().sequence == 2048 && model.selected == 0, "Resuming must follow the newest retained packet.");
+    model.toggle_bookmarks();
+    require(model.history.entries.size() == 1 && model.history.entries.front().sequence == selected,
+        "Pins must preserve their snapshot across ordinary history eviction.");
+    model.refresh({}, read);
+    require(model.history.entries.empty() && !model.session, "Disconnect must release session-bound pinned snapshots.");
+}
+
+void test_packet_empty_states() {
+    TuiModel model;
+    const auto empty = [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; };
+    model.refresh({}, empty);
+    require(contains_line(model.render(120, 30).primary.lines, "No active Minecraft connection"),
+        "An empty disconnected list must not imply that observation is running.");
+    vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
+    model.refresh(sessions, empty);
+    require(contains_line(model.render(120, 30).primary.lines, "No Play packets retained yet"),
+        "An inspecting Play session must distinguish an unobserved packet list from disconnection.");
+    model.toggle_pause();
+    require(contains_line(model.render(120, 30).primary.lines, "Paused snapshot is empty"), "An empty paused snapshot must explain how to resume.");
+    model.set_name_filter("missing");
+    model.refresh(sessions, empty);
+    require(contains_line(model.render(120, 30).primary.lines, "No packets match"), "Filtered emptiness must remain distinct from missing observations.");
+    sessions.front().inspecting = false;
+    model.refresh(sessions, empty);
+    require(contains_line(model.render(120, 30).primary.lines, "inspection unavailable"), "A relay session must not promise decoded packet observation.");
+}
+
 void test_model() {
     PacketHistory history;
     history.record(packet(1, PacketDirection::ClientToServer, 0x34));
@@ -1291,10 +1346,14 @@ void test_byte_inspector() {
 
     require(inspector.little_endian, "Endian toggle must work.");
 
-    render_test_page(inspector.render(24, 120), 120, 24);
+    const auto grid = inspector.render(24, 120);
+    render_test_page(grid, 120, 24);
+    require(grid.primary.lines.size() >= 2, "The fixture must expose consecutive byte rows.");
+    const auto row_bytes = std::stoull(grid.primary.lines[1], nullptr, 16) - std::stoull(grid.primary.lines[0], nullptr, 16);
+    const auto before = inspector.offset;
     inspector.key('j');
 
-    require(inspector.offset == 272, "Vertical cursor movement must follow rendered row width.");
+    require(inspector.offset == before + row_bytes, "Vertical cursor movement must follow rendered row width.");
 
     entry.packet.payload.clear();
     inspector.open(1, entry, "empty");
@@ -1406,7 +1465,7 @@ void test_semantic_byte_inspector() {
     inspector.open(1, {10, entry.context, {32767, bytes}, false}, "unknown");
     inspector.key('f');
 
-    require(!inspector.field_mode && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "No mapped field") &&
+    require(!inspector.field_mode && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "No decoded field") &&
             contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Layout: unknown"),
         "Unknown packets must retain raw byte inspection without fabricated semantic fields.");
 
@@ -1414,7 +1473,7 @@ void test_semantic_byte_inspector() {
     inspector.key('$');
     screen = render_test_page(inspector.render(24, 80), 80, 24);
 
-    require(contains_line(screen, "Layout: malformed") && contains_line(screen, "No mapped field"),
+    require(contains_line(screen, "Layout: malformed") && contains_line(screen, "No decoded field"),
         "Undecoded suffix bytes must not inherit fields from a malformed prefix.");
 
     inspector.close();
@@ -2214,6 +2273,8 @@ int main(int count, char** arguments) {
         test_script_workspace();
         test_script_page_navigation();
         test_model();
+    test_live_snapshot_retention();
+    test_packet_empty_states();
         test_repeater();
     test_repeater_send_feedback();
     test_repeater_reviewed_payload_guards();

@@ -1192,10 +1192,6 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
         return;
     }
     if (model.packet_view == TuiPacketView::Watchlist) {
-        if (value == '\r' || value == '\n') {
-            model.back_packet_view();
-            return;
-        }
         if (value == TERMINAL_KEY_FILTERS || value == '/' || value == 'f' || value == 'd' || value == 'o' || value == 'z' || value == 'a') {
             return;
         }

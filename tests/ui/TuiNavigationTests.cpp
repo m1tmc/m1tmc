@@ -1053,6 +1053,11 @@ void test_packet_subsections() {
     require(contains(screen_lines(frame), "Watched traffic paused") && contains(screen_lines(frame), "#1 | c2s"),
         "Closing the inspector must return to the watched stream and preserve the selected packet.");
 
+    require(contains(screen_lines(frame), "Enter Inspect"), "Watched traffic must advertise the same inspection action as a packet row.");
+    ui.key('\r');
+    require(contains(screen_lines(ui.render(80, 24)), "Bytes | Read-only snapshot"),
+        "Enter in watched traffic must inspect the packet, consistently with Live and double-click.");
+    ui.back();
     ui.back();
     frame = ui.render(80, 24);
 
@@ -1881,7 +1886,7 @@ void test_pane_scrolling_and_boundaries() {
     ui.mouse(mouse_at(frame, "Name:", 65));
     auto scrolled = ui.render(80, 24);
 
-    require(scrolled != frame && !contains(screen_lines(scrolled), "#2 | c2s") && contains(screen_lines(scrolled), ">   2 c2s"),
+    require(scrolled != frame && !contains(screen_lines(scrolled), "Name:") && contains(screen_lines(scrolled), ">   2 c2s"),
         "Wheeling over details must scroll their text and preserve packet selection.");
 
     for (int step = 0; step < 40; ++step) {
@@ -2436,6 +2441,29 @@ void test_packet_context_transfers() {
     }
 }
 
+void test_grid_restore_after_rejected_paste() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('n');
+    ui.key('e');
+    const string oversized_paste(512 * 1024, '0');
+    for (const unsigned char character : oversized_paste) {
+        ui.paste(character);
+    }
+    ui.finish_paste();
+    require(contains(screen_lines(ui.render(120, 30)), "paste is too large"), "Oversized paste must be rejected without applying its prefix.");
+    ui.key(m1tmc::TERMINAL_KEY_RELOAD);
+    for (const unsigned char character : string("0005")) {
+        ui.paste(character);
+    }
+    ui.finish_paste();
+    require(!contains(screen_lines(ui.render(120, 30)), "paste is too large"), "Restore must clear obsolete overflow state before accepting another paste.");
+    ui.key(m1tmc::TERMINAL_KEY_SAVE);
+    require(fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0,
+        "A valid paste after Restore must apply locally through the existing draft path and send nothing.");
+}
+
 void test_repeater_grid_paste() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -2528,6 +2556,7 @@ void test_field_actions_override_toolbar_focus() {
 
 int main() {
     test_repeater_grid_paste();
+    test_grid_restore_after_rejected_paste();
     test_shared_workspace_interactions();
     test_packet_context_transfers();
     test_field_actions_override_toolbar_focus();

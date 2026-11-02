@@ -158,6 +158,11 @@ void test_packed_fields() {
         inspector.key('j');
     }
 
+    require(inspector.focus_field("location.x"), "The packed-position fixture must expose its X coordinate.");
+    const auto ownership = inspector.render(40, 160);
+    require(std::any_of(ownership.secondary.lines.begin(), ownership.secondary.lines.end(), [](const string& line) {
+        return line.starts_with("Masks: owned bits per byte");
+    }), "Packed field details must identify mask values as bit ownership rather than numeric candidates.");
     require(entry.packet.payload[4] == byte{0xc0}, "Highlighting shared-bit fields must not modify any packet bytes.");
     require(inspector.render(40, 120).status_tones.back() == m1tmc::TuiTone::Value, "A complete layout must use the success status tone.");
 
@@ -166,7 +171,7 @@ void test_packed_fields() {
     inspector.key('$');
     const auto malformed = inspector.render(40, 120);
     require(malformed.status_tones.back() == m1tmc::TuiTone::Error &&
-            std::any_of(malformed.secondary.lines.begin(), malformed.secondary.lines.end(), [](const string& line) { return line.contains("No mapped field"); }),
+            std::any_of(malformed.secondary.lines.begin(), malformed.secondary.lines.end(), [](const string& line) { return line.contains("No decoded field"); }),
         "Malformed layouts must use an error status while leaving unmapped bytes opaque.");
 }
 
@@ -357,8 +362,12 @@ void test_centered_grid_geometry() {
                 require(screen.PixelAt(areas.primary.box.x_min + static_cast<int>(padding) + 11, areas.primary.box.y_min).character == "4",
                     "The visible grid must begin directly below its column heading without vertical padding.");
                 if (count <= 8) {
-                    require(page.stacked || page.secondary.title.empty(), "Small payloads must use a shallow grid above their details.");
-                    require(page.primary_rows <= 3, "Small payloads must not leave a tall empty byte pane.");
+                    if (columns >= 120) {
+                        require(!page.stacked && !page.secondary.title.empty(), "Wide terminals must place short byte grids beside their details.");
+                    } else {
+                        require(page.stacked || page.secondary.title.empty(), "Narrow terminals must retain stacked or combined inspection.");
+                        require(page.primary_rows <= 3, "Small payloads must not leave a tall empty byte pane.");
+                    }
                 }
                 for (size_t row = 0; row < page.primary.lines.size(); ++row) {
                     const auto& line = page.primary.lines[row];
