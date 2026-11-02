@@ -42,6 +42,7 @@ InterceptionSnapshot ProxySession::interception_snapshot() {
     snapshot.identifier = interception.identifier();
     snapshot.held = interception.head();
     snapshot.hold_mode = interception.hold_mode();
+    snapshot.policy = interception.policy();
     snapshot.edited = interception.edited();
     snapshot.edit_revision = interception.revision();
     snapshot.frames = interception.queued_frames();
@@ -372,6 +373,10 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
     const size_t held_bytes = interception.queued_bytes();
     auto result = interception.offer(outgoing, context, event.sequence, move(frame), PacketInterception::Clock::now());
 
+    if (result.step == InterceptionStep::Held) {
+        interception_generation = protocol_generation;
+        interception_compression = compression_threshold;
+    }
     publish_event(move(event));
     if (connection_closed) {
         return;
@@ -508,11 +513,17 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(
     return sequence;
 }
 
+bool ProxySession::interception_context_matches() const {
+    return interception.head() && can_inject() && interception_generation == protocol_generation &&
+        interception_compression == compression_threshold && interception.head()->context.protocol_version == client_protocol_version &&
+        interception.head()->context.state == protocol_state;
+}
+
 string ProxySession::release_interception(uint64_t sequence, InterceptionRelease action) {
     if (!interception.head() || interception.head()->sequence != sequence) {
         return "Held sequence no longer matches; select the current held packet again.";
     }
-    if (!can_inject()) {
+    if (!interception_context_matches()) {
         close_connection();
         return "Interception context changed; session closed.";
     }
@@ -522,6 +533,7 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
     const size_t frames = interception.queued_frames();
     const size_t bytes = interception.queued_bytes();
     const bool drop = action == InterceptionRelease::Drop;
+    const bool selective = interception.policy() == InterceptionPolicy::SelectedOnly;
     optional<MinecraftPacket> replacement;
     expected<vector<byte>, string> plaintext;
     if (action == InterceptionRelease::Forward) {
@@ -579,6 +591,13 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
         }
     }
 
+    if (selective) {
+        if (drop) {
+            return "Held packet dropped. Later packets were not held. Interception disarmed.";
+        }
+        return replacement ? "Edited held packet queued at the current stream position; Minecraft acceptance is not confirmed."
+                           : "Original held packet queued at the current stream position; Minecraft acceptance is not confirmed.";
+    }
     if (drop && plaintext->empty()) {
         return "Held packet dropped; no followers to forward. Interception disarmed.";
     }
@@ -614,7 +633,7 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
             }
             const optional<milliseconds> timeout = command.hold_mode == InterceptionHoldMode::UntilReleased
                 ? std::nullopt : optional<milliseconds>{milliseconds(command.timeout_ms)};
-            const auto armed = interception.arm(command.direction, command.identifier, timeout);
+            const auto armed = interception.arm(command.direction, command.identifier, timeout, command.policy);
             if (!armed) {
                 return armed.error();
             }

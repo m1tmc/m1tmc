@@ -445,7 +445,7 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
         const auto& wire_frame = **decoded_frame;
         const auto frame_state = protocol_state;
         const auto frame_compression = compression_threshold;
-        if (frame_state != ProtocolState::Play && interception.blocks(direction)) {
+        if (interception.head() && !interception_context_matches()) {
             close_connection();
             return nullopt;
         }

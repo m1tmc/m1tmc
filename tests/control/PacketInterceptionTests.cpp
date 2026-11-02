@@ -276,7 +276,39 @@ void test_edit_lifecycle() {
     require(budget.disable() == vector<byte>{byte{1}}, "Failed edited forwarding must leave the original queue intact.");
 }
 
-void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context, bool edit) {
+void test_selective_hold_policy() {
+    using m1tmc::InterceptionPolicy;
+    for (const auto timeout : {optional<milliseconds>{milliseconds(100)}, optional<milliseconds>{}}) {
+        PacketInterception queue;
+        require(queue.arm(C2S.direction, SLOT.identifier, timeout, InterceptionPolicy::SelectedOnly).has_value(), "Selective interception must support both duration modes.");
+        require(queue.offer(SLOT, C2S, 1, {byte{1}}, NOW).step == InterceptionStep::Held, "The first match must be held.");
+        for (uint64_t sequence = 2; sequence <= 3; ++sequence) {
+            const auto passed = queue.offer(SLOT, C2S, sequence, {static_cast<byte>(sequence)}, NOW + milliseconds(10));
+            require(passed.step == InterceptionStep::Pass && passed.output == vector<byte>{static_cast<byte>(sequence)}, "Even later matching packets must pass unchanged without followers.");
+        }
+        require(queue.queued_frames() == 1 && queue.queued_bytes() == 1 && queue.frame_limit() == 1, "Selective mode must retain only the bounded head frame.");
+        if (timeout) {
+            const auto expired = queue.offer(SLOT, C2S, 4, {byte{4}}, NOW + milliseconds(100));
+            require(expired.step == InterceptionStep::TimeoutForward && expired.output == vector<byte>{byte{1}, byte{4}}, "Timed selective holds must fail open once at the current stream position.");
+        } else {
+            require(!queue.expired(NOW + std::chrono::hours(24)), "Unlimited selective holds must not expire.");
+            require(queue.release(1, true)->empty() && !queue.release(1, false), "Drop must discard only the selected packet and reject stale release.");
+        }
+        require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, InterceptionPolicy::SelectedOnly).has_value(), "Selective mode must rearm.");
+        queue.offer(SLOT, C2S, 5, {byte{5}}, NOW);
+        require(queue.disable() == vector<byte>{byte{5}} && queue.queued_bytes() == 0, "Disable must release only the original head and clean up.");
+        require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, InterceptionPolicy::SelectedOnly).has_value(), "Disconnect fixture must arm a new selective hold.");
+        queue.offer(SLOT, C2S, 6, {byte{6}}, NOW);
+        queue.clear();
+        require(!queue.head() && !queue.armed(), "Disconnect must discard selective state.");
+    }
+    require(m1tmc::parse_interception_rule("c2s 0x34 unlimited")->policy == InterceptionPolicy::PreserveOrder &&
+            m1tmc::parse_interception_rule("c2s 0x34 unlimited selected")->policy == InterceptionPolicy::SelectedOnly,
+        "Existing manual consumers must retain order unless the new policy is explicit.");
+}
+
+void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context, bool edit,
+    m1tmc::InterceptionPolicy policy = m1tmc::InterceptionPolicy::PreserveOrder) {
     PacketInterception queue;
     const MinecraftPacket prefix{0x7FFF, {byte{1}}};
     const MinecraftPacket target{0x7FFE, vector<byte>(1024, byte{2})};
@@ -310,12 +342,17 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
     };
     write(frame(prefix));
 
-    require(queue.arm(context.direction, target.identifier, milliseconds(5000)).has_value(), "Stream test should arm.");
+    require(queue.arm(context.direction, target.identifier, milliseconds(5000), policy).has_value(), "Stream test should arm.");
 
     const auto held = queue.offer(target, context, 2, frame(target), NOW);
     const auto buffered = queue.offer(follower, context, 3, frame(follower), NOW);
 
-    require(held.output.empty() && buffered.output.empty(), "Held packets must not advance the destination cipher.");
+    require(held.output.empty(), "Held packets must not advance the destination cipher.");
+    const bool selective = policy == m1tmc::InterceptionPolicy::SelectedOnly;
+    require(selective ? buffered.step == InterceptionStep::Pass : buffered.output.empty(), "Followers must follow the selected holding policy.");
+    if (selective) {
+        write(buffered.output);
+    }
 
     const MinecraftPacket edited_target{target.identifier, vector<byte>(17, byte{9})};
     if (edit) {
@@ -327,8 +364,10 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 
     write(*released);
     write(frame(suffix));
-    const vector<MinecraftPacket> expected =
-        drop ? vector<MinecraftPacket>{prefix, follower, suffix} : vector<MinecraftPacket>{prefix, edit ? edited_target : target, follower, suffix};
+    const vector<MinecraftPacket> expected = drop ? vector<MinecraftPacket>{prefix, follower, suffix}
+        : selective ? vector<MinecraftPacket>{prefix, follower, edit ? edited_target : target, suffix}
+                    : vector<MinecraftPacket>{prefix, edit ? edited_target : target, follower, suffix};
+    require(!queue.forward(2, threshold), "A released packet must never be transmitted twice.");
     for (const auto& packet : expected) {
         const auto next = decoder.next_frame();
 
@@ -354,6 +393,10 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 }
 
 int main() {
+    test_selective_hold_policy();
+    test_encrypted_stream(false, 256, C2S, true, m1tmc::InterceptionPolicy::SelectedOnly);
+    test_encrypted_stream(false, std::nullopt, S2C, false, m1tmc::InterceptionPolicy::SelectedOnly);
+    test_encrypted_stream(true, 0, C2S, false, m1tmc::InterceptionPolicy::SelectedOnly);
     test_disconnect_and_old_deadline();
     test_edit_lifecycle();
     test_unlimited_holds();

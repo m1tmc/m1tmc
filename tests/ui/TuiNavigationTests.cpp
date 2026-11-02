@@ -142,6 +142,7 @@ struct Fixture {
                     intercept.armed = true;
                     intercept.direction = command.direction;
                     intercept.identifier = command.identifier;
+                    intercept.policy = command.policy;
                 } else if (command.action == InterceptionAction::Forward || command.action == InterceptionAction::Drop ||
                     command.action == InterceptionAction::Disable) {
                     intercept.held.reset();

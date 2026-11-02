@@ -25,6 +25,7 @@ struct InterceptionCommand {
     std::string expression = {};
     std::optional<std::uint64_t> expected_revision = {};
     InterceptionHoldMode hold_mode = InterceptionHoldMode::Timed;
+    InterceptionPolicy policy = InterceptionPolicy::PreserveOrder;
 };
 
 std::expected<InterceptionCommand, std::string> parse_interception_rule(std::string_view text);
@@ -45,6 +46,7 @@ struct InterceptionSnapshot {
     std::optional<PlayPacketInterception> last_decision;
     std::optional<PlayPacketDelivery> last_write;
     InterceptionHoldMode hold_mode = InterceptionHoldMode::Timed;
+    InterceptionPolicy policy = InterceptionPolicy::PreserveOrder;
 };
 
 struct InterceptionWorkspaceAccess {

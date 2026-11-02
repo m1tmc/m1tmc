@@ -22,6 +22,8 @@ inline constexpr std::uint64_t DEFAULT_INTERCEPTION_TIMEOUT_MS = 5000;
 
 enum class InterceptionHoldMode { Timed, UntilReleased };
 
+enum class InterceptionPolicy { PreserveOrder, SelectedOnly };
+
 enum class InterceptionStep { Pass, Held, Buffered, TimeoutForward, OverflowForward };
 
 struct InterceptionResult {
@@ -33,7 +35,7 @@ class PacketInterception {
 public:
     using Clock = std::chrono::steady_clock;
     explicit PacketInterception(std::size_t maximum_frames = 4096, std::size_t maximum_bytes = 1024 * 1024);
-    std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::optional<std::chrono::milliseconds> timeout);
+    std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::optional<std::chrono::milliseconds> timeout, InterceptionPolicy policy = InterceptionPolicy::PreserveOrder);
     InterceptionResult offer(
         const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, Clock::time_point now);
     std::expected<std::vector<std::byte>, std::string> release(std::uint64_t sequence, bool drop);
@@ -51,6 +53,7 @@ public:
     const std::optional<PacketHistoryEntry>& head() const;
     std::optional<Clock::time_point> deadline() const;
     InterceptionHoldMode hold_mode() const;
+    InterceptionPolicy policy() const;
     std::size_t frame_limit() const;
     std::size_t byte_limit() const;
     std::size_t queued_frames() const;
@@ -62,6 +65,7 @@ private:
     static constexpr std::size_t MAXIMUM_PAYLOAD_BYTES = 64 * 1024;
     bool matches_held_sequence(std::uint64_t sequence) const;
     std::vector<std::byte> drain(bool drop);
+    InterceptionPolicy selected_policy = InterceptionPolicy::PreserveOrder;
     bool rule_armed = false;
     PacketDirection selected_direction = PacketDirection::ClientToServer;
     std::int32_t selected_identifier = 0;

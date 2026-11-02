@@ -84,6 +84,7 @@ struct Fixture {
         result.maximum_frames = queue.frame_limit();
         result.maximum_bytes = queue.byte_limit();
         result.hold_mode = queue.hold_mode();
+        result.policy = queue.policy();
         result.remaining_ms = queue.deadline() ? std::chrono::duration_cast<milliseconds>(*queue.deadline() - now).count() : 0;
         result.last_decision = last;
         result.last_write = last_write;
@@ -99,7 +100,7 @@ struct Fixture {
             return "Held packet changed; nothing applied.";
         }
         if (command.action == InterceptionAction::Arm) {
-            const auto result = queue.arm(command.direction, command.identifier, command.hold_mode == m1tmc::InterceptionHoldMode::UntilReleased ? std::nullopt : std::optional<milliseconds>{milliseconds(command.timeout_ms)});
+            const auto result = queue.arm(command.direction, command.identifier, command.hold_mode == m1tmc::InterceptionHoldMode::UntilReleased ? std::nullopt : std::optional<milliseconds>{milliseconds(command.timeout_ms)}, command.policy);
             return result ? "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms." : result.error();
         }
         if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
@@ -172,7 +173,7 @@ void test_arm_and_inspect() {
 
     require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId = 7"),
         "Panel must show the held outgoing packet and decoded fields.");
-    require(contains(screen, "1/4096 frames") && contains(screen, "Hold until released"), "Panel must expose real limits and the unlimited hold mode.");
+    require(contains(screen, "1/1 frames") && contains(screen, "Hold until released"), "Panel must expose real limits and the unlimited hold mode.");
 
     auto page = view.render(24, 120);
     require(page.action_toolbar && page.sections.empty() &&
@@ -451,7 +452,7 @@ void test_structured_rule_setup() {
     view.key('R');
     auto page = view.render(24, 80);
 
-    require(view.input_active() && page.primary.compact && page.primary.lines.size() == 4 && fixture.commands.empty(),
+    require(view.input_active() && page.primary.compact && page.primary.lines.size() == 5 && fixture.commands.empty(),
         "Opening rule controls must show focused local settings without arming.");
     require(contains(page.primary.lines, "0x34") && contains(page.primary.lines, "Hold until released"), "Structured settings must preserve the selected packet and timeout.");
     view.key('d');
@@ -535,6 +536,35 @@ void test_rule_controls_require_explicit_values() {
     view.key('a');
     require(fixture.commands.size() == 1 && fixture.commands.front().identifier == 52 && fixture.commands.front().timeout_ms == 5000,
         "Cancelling an empty timeout edit must preserve the last visible default for explicit arming.");
+}
+
+void test_policy_controls() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open(&SELECTED);
+    require(contains(view.render(30, 120).secondary.lines, "Hold selected packet only"), "New interactive targets must default to selected-only holding.");
+    view.key('P');
+    require(contains(view.render(30, 120).secondary.lines, "Preserve packet order"), "The policy control must offer ordered interception independently of duration.");
+    view.key('a');
+    view.key('\r');
+    require(fixture.queue.policy() == m1tmc::InterceptionPolicy::PreserveOrder && fixture.queue.hold_mode() == m1tmc::InterceptionHoldMode::UntilReleased,
+        "Arming must bind both policy and duration through the existing control layer.");
+    view.key('P');
+    auto page = view.render(30, 120);
+    require(fixture.queue.policy() == m1tmc::InterceptionPolicy::PreserveOrder && contains(page.status, "Preserve packet order") &&
+            contains(page.secondary.lines, "Hold selected packet only"), "Changing a prepared policy must not alter the active rule.");
+    view.key('x');
+    view.key('\r');
+    view.key('a');
+    view.key('\r');
+    fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}}, fixture.now);
+    view.refresh(2);
+    for (const auto width : {80, 120, 160}) {
+        page = view.render(30, width);
+        const auto lines = render_test_page(page, width, 30);
+        require(contains(lines, "Hold selected packet only") && contains(lines, "Held storage: 1/1"), "Narrow and normal held views must identify the actual policy and head-only storage.");
+    }
 }
 
 void test_hold_mode_controls() {
@@ -787,6 +817,7 @@ int main() {
     test_arm_and_inspect();
     test_catalog_target_selection();
     test_hold_mode_controls();
+    test_policy_controls();
     test_confirmations();
     test_stale_confirmations();
     test_disable_confirmation_during_match();

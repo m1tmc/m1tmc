@@ -83,6 +83,7 @@ private:
     bool rule_form = false;
     RuleField rule_field = RuleField::None;
     std::size_t selected_rule_row = 0;
+    InterceptionPolicy rule_policy = InterceptionPolicy::SelectedOnly;
     InterceptionHoldMode rule_hold_mode = InterceptionHoldMode::UntilReleased;
     PacketDirection rule_direction = PacketDirection::ClientToServer;
     std::string rule_identifier;

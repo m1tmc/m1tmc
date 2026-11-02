@@ -6,6 +6,7 @@
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace m1tmc {
@@ -27,7 +28,7 @@ using std::chrono::milliseconds;
 PacketInterception::PacketInterception(size_t maximum_frames, size_t maximum_bytes) : maximum_frames(maximum_frames), maximum_bytes(maximum_bytes) {
 }
 
-expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, optional<milliseconds> selected_timeout) {
+expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, optional<milliseconds> selected_timeout, InterceptionPolicy policy) {
     if (held_packet) {
         return unexpected("A packet is already held; forward, drop, or disable interception first.");
     }
@@ -40,6 +41,10 @@ expected<void, string> PacketInterception::arm(PacketDirection direction, int32_
         return unexpected("Interception timeout must be 100..30000 milliseconds.");
     }
 
+    if (policy != InterceptionPolicy::PreserveOrder && policy != InterceptionPolicy::SelectedOnly) {
+        return unexpected("Invalid interception holding policy.");
+    }
+    selected_policy = policy;
     selected_direction = direction;
     selected_identifier = identifier;
     timeout = selected_timeout;
@@ -56,6 +61,9 @@ InterceptionResult PacketInterception::offer(
         vector<byte> output = disable();
         output.insert(output.end(), frame.begin(), frame.end());
         return {InterceptionStep::TimeoutForward, move(output)};
+    }
+    if (held_packet && selected_policy == InterceptionPolicy::SelectedOnly) {
+        return {InterceptionStep::Pass, move(frame)};
     }
     if (!held_packet && (!rule_armed || packet.identifier != selected_identifier)) {
         return {InterceptionStep::Pass, move(frame)};
@@ -213,8 +221,11 @@ optional<PacketInterception::Clock::time_point> PacketInterception::deadline() c
 InterceptionHoldMode PacketInterception::hold_mode() const {
     return timeout ? InterceptionHoldMode::Timed : InterceptionHoldMode::UntilReleased;
 }
+InterceptionPolicy PacketInterception::policy() const {
+    return selected_policy;
+}
 size_t PacketInterception::frame_limit() const {
-    return maximum_frames;
+    return selected_policy == InterceptionPolicy::SelectedOnly ? std::min(size_t{1}, maximum_frames) : maximum_frames;
 }
 size_t PacketInterception::byte_limit() const {
     return maximum_bytes;

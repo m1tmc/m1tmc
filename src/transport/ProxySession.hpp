@@ -189,6 +189,9 @@ private:
     std::deque<DraftSendStatus> draft_sends;
     boost::asio::ip::tcp::socket client_socket;
     boost::asio::ip::tcp::socket server_socket;
+    bool interception_context_matches() const;
+    std::optional<std::uint64_t> interception_generation;
+    std::optional<std::int32_t> interception_compression;
     boost::asio::steady_timer interception_timer;
     boost::asio::steady_timer protocol_timer;
     boost::asio::steady_timer inactivity_timer;

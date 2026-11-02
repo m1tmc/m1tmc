@@ -377,6 +377,39 @@ void test_quiet_replacement_timeout_and_cancel() {
     require(completions == 2, "Shutdown and a canceled replacement timer must complete the request only once.");
 }
 
+void test_selective_transport_order_and_transition() {
+    Fixture fixture;
+    fixture.enter_play();
+    InterceptionCommand arm{InterceptionAction::Arm, C2S, 0x34};
+    arm.hold_mode = m1tmc::InterceptionHoldMode::UntilReleased;
+    arm.policy = m1tmc::InterceptionPolicy::SelectedOnly;
+    require(fixture.server.interception_command(1, arm).contains("armed"), "Selective transport fixture must arm.");
+    const auto held_frame = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
+    const auto follower = framed({0x34, {byte{0}, byte{6}}}, COMPRESSION);
+    fixture.client_packet(joined(held_frame, follower));
+    fixture.expect_upstream(follower);
+    auto held = fixture.server.interception_snapshot(1);
+    require(held.held && held.frames == 1 && held.policy == arm.policy, "A real encrypted stream must forward the later match while retaining only the head.");
+    InterceptionCommand edit{InterceptionAction::EditField};
+    edit.sequence = held.held->sequence;
+    edit.expected_revision = held.edit_revision;
+    edit.expression = "slotId=9";
+    fixture.server.interception_command(1, edit);
+    InterceptionCommand release{InterceptionAction::Forward};
+    release.sequence = held.held->sequence;
+    release.expected_revision = fixture.server.interception_snapshot(1).edit_revision;
+    fixture.server.interception_command(1, release);
+    fixture.expect_upstream(framed({0x34, {byte{0}, byte{9}}}, COMPRESSION));
+    require(fixture.server.interception_command(1, release).contains("changed"), "A stale release must not duplicate the selectively held packet.");
+    fixture.server.interception_command(1, arm);
+    fixture.client_packet(held_frame);
+    fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
+    const auto transition = framed({play_packet_identifier(772, S2C, "start_configuration"), {}}, COMPRESSION);
+    fixture.server_packet(transition);
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+    require(!fixture.server.interception_snapshot(1).held, "A Play transition must close and clear an incompatible outstanding selective hold.");
+}
+
 void test_manual_hold_timer_replacement() {
     Fixture fixture;
     fixture.enter_play();
@@ -540,6 +573,7 @@ int main() {
     test_disconnect_has_absolute_deadline();
     test_quiet_replacement_timeout_and_cancel();
     test_manual_hold_timer_replacement();
+    test_selective_transport_order_and_transition();
     test_session_lifetime_after_stop();
     test_connect_timeout_and_refusal();
 }

@@ -22,9 +22,9 @@ expected<InterceptionCommand, string> parse_interception_rule(string_view text) 
         return unexpected("Interception rule exceeds 96 characters.");
     }
     istringstream input{string(text)};
-    string direction, identifier, timeout, extra;
+    string direction, identifier, timeout, policy, extra;
     if (!(input >> direction >> identifier)) {
-        return unexpected("Use <c2s|s2c> <packet-id> [100..30000 timeout-ms|unlimited].");
+        return unexpected("Use <c2s|s2c> <packet-id> [<100..30000|unlimited> [selected|ordered]].");
     }
     const auto selector = parse_packet_selector(direction, identifier);
     if (!selector) {
@@ -41,6 +41,13 @@ expected<InterceptionCommand, string> parse_interception_rule(string_view text) 
         const bool complete_number = parsed.ec == errc{} && parsed.ptr == timeout.data() + timeout.size();
         if (!complete_number || command.timeout_ms < MINIMUM_INTERCEPTION_TIMEOUT_MS || command.timeout_ms > MAXIMUM_INTERCEPTION_TIMEOUT_MS) {
             return unexpected("Interception timeout must be between 100 and 30000 milliseconds.");
+        }
+    }
+    if (input >> policy) {
+        if (policy == "selected") {
+            command.policy = InterceptionPolicy::SelectedOnly;
+        } else if (policy != "ordered") {
+            return unexpected("Holding policy must be selected or ordered.");
         }
     }
     if (input >> extra) {
