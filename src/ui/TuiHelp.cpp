@@ -60,7 +60,10 @@ vector<string> TuiWorkspace::help_lines() const {
                 break;
             case Page::Intercept:
                 lines.insert(lines.end(),
-                    {"One-shot interception", "a: rule, e.g. c2s 0x34 30000. Timeout is ms (default 5000).",
+                    {"One-shot interception", "Arrows: prepare a Play packet target; selection never arms.",
+                        "/: search name or hex ID. d: direction filter. C: clear filters.",
+                        "Enter reviews the target; Enter again arms once. R: settings.",
+                        "a: manual rule, e.g. c2s 0x34 30000. Timeout is ms (default 5000).",
                         "Enter arms. Matching uses the original outgoing packet.", "f/d: forward/drop held head, then Enter to confirm.",
                         "e/E: hex/field edit. c: compare. r: reset. u: inspect bytes.", "Saving an edit stays local; f then Enter forwards edited bytes.",
                         "x then Enter disables and releases original buffered traffic.", "A hold blocks its direction, including later nonmatching packets.",

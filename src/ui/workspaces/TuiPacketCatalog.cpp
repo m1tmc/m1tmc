@@ -132,6 +132,21 @@ void TuiPacketCatalog::follow_session() {
     message = "Following the selected connection protocol when available.";
 }
 
+void TuiPacketCatalog::set_phase(ProtocolState state) {
+    phase = state;
+    filter_entries();
+}
+
+void TuiPacketCatalog::select_packet(PacketDirection direction, int32_t identifier) {
+    for (size_t index = 0; index < matches.size(); ++index) {
+        const auto& entry = entries[matches[index]];
+        if (entry.context.direction == direction && entry.identifier == identifier) {
+            selected = index;
+            return;
+        }
+    }
+}
+
 void TuiPacketCatalog::cycle_phase() {
     if (!phase) {
         phase = ProtocolState::Handshake;

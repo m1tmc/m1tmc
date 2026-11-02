@@ -531,6 +531,62 @@ void test_rule_controls_require_explicit_values() {
         "Cancelling an empty timeout edit must preserve the last visible default for explicit arming.");
 }
 
+void test_catalog_target_selection() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    const vector<m1tmc::SessionSnapshot> sessions{{2, ProtocolState::Play, C2S.protocol_version, true, true}};
+    view.refresh_browser(sessions, 2);
+    view.open(&SELECTED);
+    auto page = view.render(30, 120);
+    require(page.primary.selectable && contains(page.primary.lines, "held_item_slot") && fixture.commands.empty(),
+        "The browser must use catalog names and prepare the F1 packet without arming.");
+    view.key('/');
+    for (const auto value : string("keep_alive")) {
+        view.key(value);
+    }
+    view.key('\r');
+    view.key('d');
+    view.key('d');
+    page = view.render(30, 120);
+    require(page.primary.lines.size() == 1 && page.primary.lines.front().contains("s2c") && page.primary.lines.front().contains("keep_alive"),
+        "Search and direction filtering must select the server-to-client catalog definition.");
+    const auto target = m1tmc::parse_interception_rule(page.secondary.lines[0].substr(string("Prepared target: ").size()) + " 5000");
+    require(target && fixture.commands.empty(), "Searching and highlighting a target must not arm interception.");
+    view.key('\r');
+    require(fixture.commands.empty() && view.input_active(), "Arm must first review the prepared selector.");
+    view.key('\r');
+    require(fixture.commands.size() == 1 && fixture.commands.back().direction == PacketDirection::ServerToClient &&
+            fixture.commands.back().identifier == target->identifier && fixture.queue.armed(),
+        "Explicit confirmation must arm the catalog packet through the control layer.");
+    view.key('C');
+    view.navigate(3);
+    page = view.render(30, 120);
+    require(contains(page.secondary.lines, "Armed target: s2c") && contains(page.secondary.lines, "Browsing prepares another target") && fixture.commands.size() == 1,
+        "A newly highlighted target must remain distinct from the unchanged armed rule.");
+    for (const size_t width : {80, 120, 160}) {
+        page = view.render(30, width);
+        const auto lines = render_test_page(page, width, 30);
+        require(contains(lines, "Known packet types") && contains(lines, "Active interception"), "Both browser and interception settings must remain visible.");
+        for (const auto& line : lines) {
+            require(screen_width(line) < width, "Interception layout must fit the terminal width.");
+        }
+    }
+    view.key('x');
+    view.key('\r');
+    require(!fixture.queue.armed(), "Disable must keep its existing confirmation and control command.");
+    view.key('a');
+    auto changed = sessions;
+    changed.front().protocol = 769;
+    view.refresh_browser(changed, 2);
+    require(!view.input_active() && fixture.commands.size() == 2, "A protocol change must cancel pending arm input without executing it.");
+    fixture.active = false;
+    view.refresh_browser({}, {});
+    page = view.render(24, 80);
+    require(!page.primary.selectable && contains(page.primary.lines, "known protocol"), "Missing sessions must not show stale packet definitions as available targets.");
+    view.key('\r');
+    require(fixture.commands.size() == 2, "Unavailable interception must never issue an arm command.");
+}
+
 }
 
 int main() {
@@ -546,6 +602,7 @@ int main() {
     test_held_editing();
     test_field_prompt_preserves_unicode_at_the_viewport_edge();
     test_arm_and_inspect();
+    test_catalog_target_selection();
     test_confirmations();
     test_stale_confirmations();
     test_disable_confirmation_during_match();

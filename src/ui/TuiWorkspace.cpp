@@ -210,7 +210,7 @@ void TuiWorkspace::refresh() {
     catalog.refresh(model.sessions, model.session);
     scripts.refresh(model.session);
     repeater.refresh(model.session);
-    intercept.refresh(model.session);
+    intercept.refresh_browser(model.sessions, model.session);
     entities.refresh(model.session);
     fingerprint.refresh();
     if (inspector.visible && (!model.session || *model.session != inspector.session)) {
@@ -429,7 +429,7 @@ void TuiWorkspace::navigate(int offset) {
             repeater.move_selection(offset);
             break;
         case Page::Intercept:
-            intercept.scroll(offset);
+            intercept.navigate(offset);
             break;
         case Page::Scripts:
             scripts.navigate(offset);
@@ -717,7 +717,7 @@ void TuiWorkspace::close_inspector() {
     if (page == Page::Repeater) {
         repeater.refresh(model.session);
     } else if (page == Page::Intercept) {
-        intercept.refresh(model.session);
+        intercept.refresh_browser(model.sessions, model.session);
     }
 }
 
@@ -1361,7 +1361,11 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
     if (displayed.primary.preserve_viewport) {
-        model.list_offset = areas.primary.first_row;
+        if (page == Page::Intercept) {
+            intercept.browser_scroll_to(areas.primary.first_row, displayed.primary.reveal_selection);
+        } else {
+            model.list_offset = areas.primary.first_row;
+        }
     }
     if (displayed.primary.double_click_opens) {
         displayed.primary.offset = areas.primary.first_row;
@@ -1465,9 +1469,13 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
             if (displayed.primary.wrap && !displayed.primary.selectable) {
                 scroll_details(amount);
             } else if (displayed.primary.preserve_viewport) {
-                model.paused = true;
-                model.reveal_selection = false;
-                model.list_offset = areas.primary.scroll_offset(amount);
+                if (page == Page::Intercept) {
+                    intercept.browser_scroll_to(areas.primary.scroll_offset(amount), false);
+                } else {
+                    model.paused = true;
+                    model.reveal_selection = false;
+                    model.list_offset = areas.primary.scroll_offset(amount);
+                }
                 view_dirty = true;
             } else {
                 navigate(amount);

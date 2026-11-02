@@ -1294,7 +1294,8 @@ void test_remaining_workspace_layouts() {
     ui.escape(keys[2]);
     auto frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No packet is held."), "An idle Intercept view must explain how to begin rather than display a blank packet pane.");
+    require(contains(screen_lines(frame), "Known packet types") && contains(screen_lines(frame), "Enter Arm once"),
+        "An idle Intercept view must expose packet selection and an explicit Arm action.");
 
     require(!contains(screen_lines(frame), "f Forward"), "An empty Intercept view must not offer a held-packet decision.");
     ui.key('f');
@@ -1985,7 +1986,7 @@ void test_repeater_and_intercept_direct_controls() {
     ui.key(27);
     ui.escape(keys[2]);
     frame = ui.render(80, 24);
-    click(ui, frame, "R Configure rule");
+    click(ui, frame, "R Settings");
     frame = ui.render(80, 24);
     click(ui, frame, "Packet ID   ");
     ui.key(21);
@@ -2004,6 +2005,53 @@ void test_repeater_and_intercept_direct_controls() {
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "[F3 Intercept]") && contains(screen_lines(frame), "Held sequence 42") && fixture.interception_commands == 0,
         "Esc from held Bytes must preserve the interception decision without resolving or leaving it.");
+}
+
+void test_interception_browser_mouse_selection() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[2]);
+    for (const size_t width : {80, 120, 160}) {
+        const auto frame = ui.render(width, 24);
+        require(contains(screen_lines(frame), "Known packet types") && contains(screen_lines(frame), "Timeout:"),
+            "The browser and prepared timeout must remain visible at minimum terminal height.");
+    }
+    ui.render(120, 40);
+    ui.navigate(12);
+    auto frame = ui.render(120, 40);
+    vector<string> labels;
+    for (const auto& line : screen_lines(frame)) {
+        auto first = line.find("Play c2s ");
+        if (first == string::npos) {
+            first = line.find("Play s2c ");
+        }
+        if (first != string::npos) {
+            labels.push_back(line.substr(first, line.find(' ', first + 9) - first));
+        }
+    }
+    require(labels.size() > 3, "The interception browser fixture must expose several packet rows.");
+    const auto label = labels[labels.size() / 2];
+    const auto position = mouse_at(frame, label, 0);
+    ui.mouse(position);
+    frame = ui.render(120, 40);
+    require(mouse_at(frame, label, 0) == position && fixture.interception_commands == 0,
+        "Clicking a visible catalog row must keep the viewport stationary and send no interception command.");
+    ui.escape("\x1b[B");
+    frame = ui.render(120, 40);
+    require(fixture.interception_commands == 0 && contains(screen_lines(frame), "Prepared target:"),
+        "Keyboard browsing must prepare another target without arming.");
+    click(ui, frame, "/ Search");
+    type(ui, "keep_alive");
+    ui.key('\r');
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "keep_alive") && fixture.interception_commands == 0,
+        "Mouse-opened catalog search must remain local.");
+    click(ui, frame, "Enter Arm once");
+    frame = ui.render(120, 40);
+    require(fixture.interception_commands == 0, "The visible Arm action must first review the selected rule.");
+    click(ui, frame, "Enter Arm once");
+    require(fixture.interception_commands == 1 && fixture.intercept.armed, "Confirming the visible Arm action must invoke the existing control layer once.");
 }
 
 void test_held_packet_action_strip() {
@@ -2200,6 +2248,7 @@ int main() {
     test_entity_row_selection();
     test_packet_byte_mouse_navigation();
     test_repeater_and_intercept_direct_controls();
+    test_interception_browser_mouse_selection();
     test_held_packet_action_strip();
     test_document_mouse_caret();
     test_script_mouse_caret();

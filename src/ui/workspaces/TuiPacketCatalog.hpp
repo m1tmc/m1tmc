@@ -16,6 +16,8 @@ public:
     bool set_protocol(std::string_view text);
     void follow_session();
     void cycle_phase();
+    void set_phase(ProtocolState state);
+    void select_packet(PacketDirection direction, std::int32_t identifier);
     void cycle_direction();
     void clear_filters();
     void navigate(int offset);

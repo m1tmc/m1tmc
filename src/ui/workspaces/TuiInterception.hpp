@@ -4,6 +4,7 @@
 
 #include "control/InterceptionWorkspace.hpp"
 #include "ui/components/TuiLayout.hpp"
+#include "ui/workspaces/TuiPacketCatalog.hpp"
 #include "ui/components/TuiTextInput.hpp"
 
 namespace m1tmc {
@@ -12,6 +13,9 @@ class TuiInterception {
 public:
     explicit TuiInterception(InterceptionWorkspaceAccess access = {});
     void refresh(std::optional<std::uint64_t> session);
+    void refresh_browser(const std::vector<SessionSnapshot>& sessions, std::optional<std::uint64_t> selected_session);
+    void navigate(int offset);
+    void browser_scroll_to(std::size_t offset, bool reveal = true);
     void open(const PacketHistoryEntry* selected = nullptr);
     void key(unsigned char value);
     void paste_character(unsigned char value);
@@ -30,6 +34,12 @@ public:
     std::string message;
 
 private:
+    TuiPacketCatalog catalog;
+    std::optional<std::int32_t> browser_protocol;
+    std::size_t browser_offset = 0;
+    bool reveal_browser_selection = true;
+    bool searching = false;
+    void prepare_target();
     TuiTextInput text_input;
     void reload();
     void confirm(InterceptionAction action);

@@ -55,8 +55,57 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
     reload();
 }
 
+void TuiInterception::refresh_browser(const std::vector<SessionSnapshot>& sessions, optional<uint64_t> selected_session) {
+    optional<int32_t> protocol;
+    for (const auto& current : sessions) {
+        if (current.number == selected_session) {
+            protocol = current.protocol;
+        }
+    }
+    const bool changed = session != selected_session || browser_protocol != protocol;
+    refresh(selected_session);
+    catalog.refresh(sessions, selected_session);
+    if (changed) {
+        cancel_input();
+        browser_protocol = protocol;
+        catalog.set_search("");
+        catalog.set_phase(ProtocolState::Play);
+        browser_offset = 0;
+        reveal_browser_selection = true;
+        rule = "c2s ";
+        prepare_target();
+    }
+}
+
+void TuiInterception::prepare_target() {
+    const auto entry = catalog.selected_packet();
+    if (browser_protocol && entry) {
+        const auto previous = parse_interception_rule(rule);
+        rule = selector(entry->context.direction, entry->identifier) + " " +
+            to_string(previous ? previous->timeout_ms : DEFAULT_INTERCEPTION_TIMEOUT_MS);
+    }
+}
+
+void TuiInterception::navigate(int offset) {
+    if (workspace.held || input_active()) {
+        scroll(offset);
+        return;
+    }
+    catalog.navigate(offset);
+    reveal_browser_selection = true;
+    prepare_target();
+}
+
+void TuiInterception::browser_scroll_to(size_t offset, bool reveal) {
+    browser_offset = offset;
+    reveal_browser_selection = reveal;
+}
+
 void TuiInterception::reload() {
     workspace = session && access.snapshot ? access.snapshot(*session) : InterceptionSnapshot{};
+    if (searching && workspace.held) {
+        cancel_input();
+    }
     const auto sequence = workspace.held ? workspace.held->sequence : 0;
     if (sequence != 0 && sequence != described_sequence && !input_active()) {
         message.clear();
@@ -94,6 +143,11 @@ void TuiInterception::open(const PacketHistoryEntry* selected) {
     cancel_input();
     if (selected) {
         rule = selector(selected->context.direction, selected->packet.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
+        catalog.clear_filters();
+        catalog.set_phase(ProtocolState::Play);
+        catalog.select_packet(selected->context.direction, selected->packet.identifier);
+        browser_offset = 0;
+        reveal_browser_selection = true;
     } else if (workspace.armed || workspace.held) {
         rule = selector(workspace.direction, workspace.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
     }
@@ -111,10 +165,11 @@ string TuiInterception::summary() const {
 }
 
 bool TuiInterception::input_active() const {
-    return editing.has_value() || confirmation.has_value();
+    return searching || editing.has_value() || confirmation.has_value();
 }
 
 void TuiInterception::cancel_input() {
+    searching = false;
     editing.reset();
     confirmation.reset();
     input.clear();
@@ -146,6 +201,10 @@ void TuiInterception::paste_character(unsigned char value) {
         limit = MAXIMUM_HEX_EDIT_CHARACTERS;
     } else if (editing == InterceptionAction::EditField) {
         limit = MAXIMUM_FIELD_EDIT_CHARACTERS;
+    }
+    if (searching) {
+        text_input.append(input, value, 64, TuiTextLines::Whitespace);
+        return;
     }
     if (!editing || (rule_form && rule_field == RuleField::None)) {
         return;
@@ -437,6 +496,54 @@ void TuiInterception::key(unsigned char value) {
         message = "Cancelled. Interception unchanged.";
         return;
     }
+    if (searching) {
+        if (value == '\r' || value == '\n') {
+            if (catalog.set_search(input)) {
+                searching = false;
+                browser_offset = 0;
+                reveal_browser_selection = true;
+                prepare_target();
+            } else {
+                message = catalog.message;
+            }
+        } else if (value == TERMINAL_KEY_CLEAR) {
+            input.clear();
+            text_input.reset();
+        } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
+            text_input.backspace(input);
+        } else {
+            paste_character(value);
+        }
+        return;
+    }
+    if (!workspace.held && !input_active()) {
+        if (value == '/') {
+            searching = true;
+            input = catalog.search_text();
+            text_input.reset();
+            return;
+        }
+        if (value == 'd' || value == 'C') {
+            if (value == 'd') {
+                catalog.cycle_direction();
+            } else {
+                catalog.clear_filters();
+                catalog.set_phase(ProtocolState::Play);
+            }
+            browser_offset = 0;
+            reveal_browser_selection = true;
+            prepare_target();
+            return;
+        }
+        if (value == 'j' || value == 'k') {
+            navigate(value == 'j' ? 1 : -1);
+            return;
+        }
+        if (value == '\r' || value == '\n') {
+            key('a');
+            return;
+        }
+    }
     if (rule_form) {
         rule_key(value);
         return;
@@ -510,7 +617,7 @@ string TuiInterception::input_label() const {
 
 string TuiInterception::confirmation_label() const {
     if (*confirmation == InterceptionAction::Drop) {
-        return "DROP";
+        return "DROP HELD PACKET | RELEASE FOLLOWING";
     }
     if (*confirmation == InterceptionAction::Disable) {
         return workspace.held ? "DISABLE | FORWARD ORIGINAL" : "DISABLE RULE";
@@ -522,7 +629,7 @@ void TuiInterception::scroll_to(size_t offset) {
     detail_offset = offset;
 }
 
-TuiPage TuiInterception::render(size_t, size_t columns) const {
+TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     TuiPage page;
     page.investigation = true;
     page.title = session ? "Intercept | current connection" : "Intercept | waiting for a connection";
@@ -622,6 +729,59 @@ TuiPage TuiInterception::render(size_t, size_t columns) const {
         page.prompt = "Enter: " + confirmation_label() + " | reviewed packet sequence " + to_string(confirmed_sequence);
         page.shortcuts = {"Enter confirm | Esc cancel | Minecraft acceptance is not confirmed"};
         page.actions = {{"Enter Confirm", '\r', true, false, *confirmation == InterceptionAction::Drop}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+    }
+    if (!workspace.held && !rule_form) {
+        const auto browser = catalog.render(columns, rows, {});
+        page.secondary = page.primary;
+        if (workspace.ready) {
+            page.secondary.lines.clear();
+        }
+        page.secondary.title = workspace.armed ? "Active interception | waiting" : "Interception target | local";
+        const auto target = parse_interception_rule(rule);
+        page.secondary.lines.push_back("Prepared target: " + (target ? selector(target->direction, target->identifier) : string("manual ID required")));
+        if (target) {
+            const MinecraftPacket packet{target->identifier, {}};
+            const PacketContext context{browser_protocol.value_or(0), ProtocolState::Play, target->direction};
+            page.secondary.lines.push_back("Timeout: " + to_string(target->timeout_ms) + " ms after a match");
+            page.secondary.lines.push_back(packet_name(packet, context));
+        }
+        if (workspace.armed) {
+            page.secondary.lines.insert(page.secondary.lines.begin(), "Armed target: " + selector(workspace.direction, workspace.identifier));
+            page.secondary.lines.push_back("Browsing prepares another target; it does not change the armed rule.");
+        }
+        page.secondary.lines.push_back("One match only. Timeout or Disable forwards originals.");
+        page.secondary.offset = detail_offset;
+        page.primary = browser.primary;
+        if (!page.primary.selected && !page.primary.lines.empty()) {
+            page.primary.lines.front() = browser_protocol ? "No matching catalog types. C clears filters; a enters a manual rule." : page.primary.lines.front();
+        }
+        if (!browser_protocol) {
+            page.primary.lines = {"Select a connection with a known protocol to browse packet types."};
+            page.primary.selected.reset();
+            page.primary.selectable = false;
+        }
+        page.primary.preserve_viewport = true;
+        page.primary.offset = browser_offset;
+        page.primary.reveal_selection = reveal_browser_selection;
+        page.primary.focused = true;
+        page.resizable = true;
+        page.stacked = columns < 110;
+        page.primary_columns = columns / 2;
+        page.primary_rows = std::min(size_t{6}, std::max(size_t{1}, tui_panel_rows(page, rows) / 3));
+        if (browser_protocol && browser.status.size() > 1) {
+            page.status.push_back(browser.status.back());
+            page.status_tones.push_back(TuiTone::Muted);
+        }
+        page.shortcuts = {"Arrows select target | Enter reviews arm | { } settings details"};
+        if (!input_active()) {
+            page.actions = {{"Enter Arm once", '\r', configure && target.has_value(), false, true}, {"/ Search", '/'}, {"d Direction", 'd'},
+                {"C Clear", 'C'}, {"R Settings", 'R', configure}, {"a Manual rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
+        }
+        if (searching) {
+            page.prompt = "Search name or hex ID: " + tui_text_tail(input, columns > 25 ? columns - 25 : 0) + '_';
+            page.shortcuts = {"Enter applies search | Esc cancels"};
+            page.actions = {{"Enter Search", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        }
     }
     return page;
 }
