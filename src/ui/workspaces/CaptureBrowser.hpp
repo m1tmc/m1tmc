@@ -86,6 +86,7 @@ private:
     bool detail_view = false;
     bool help_view = false;
     bool statistics_view = false;
+    TuiListViewports list_viewports;
     TuiPage displayed;
     TuiPageAreas areas;
     TuiActionBar action_bar;

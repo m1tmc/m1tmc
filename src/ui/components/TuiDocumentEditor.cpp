@@ -265,6 +265,14 @@ void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
     }
 }
 
+bool TuiDocumentEditor::select_row(size_t row) {
+    if (!active || editing || row >= paths.size()) {
+        return false;
+    }
+    selected = row;
+    return true;
+}
+
 TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
     TuiPage page;
     string kind = "Packet JSON";
@@ -300,6 +308,9 @@ TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
     } else {
         page.primary.lines = paths;
         page.primary.wrap = false;
+        page.primary.selectable = true;
+        page.primary.list_key = "document.paths";
+        page.primary.list_generation = source.id;
         page.primary.selected = selected;
         page.shortcuts = {"Arrows or j/k select a value | Enter opens the complete document | Nothing sent"};
         page.actions = {{"Enter Open", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};

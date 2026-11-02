@@ -276,7 +276,11 @@ Element styled_line(const string& contents, const vector<TuiTextRange>& ranges, 
 
 Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area, bool investigation) {
     const bool text_area = panel.text_area || panel.caret.has_value();
-    const size_t width = text_area ? columns : std::max(columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
+    const size_t heading_rows = !panel.heading.empty() && rows > 1 ? 1 : 0;
+    const size_t visible = rows > heading_rows ? rows - heading_rows : 1;
+    const bool scrollbar = tui_selectable_list(panel) && panel.total_rows.value_or(panel.lines.size()) > visible;
+    const size_t content_columns = columns > 1 && scrollbar ? columns - 1 : columns;
+    const size_t width = text_area ? content_columns : std::max(content_columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
     vector<size_t> source_rows;
     vector<vector<TuiTextRange>> wrapped_highlights;
@@ -332,20 +336,10 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     const auto& lines = panel.wrap ? wrapped : panel.lines;
     const auto& highlights = panel.wrap ? wrapped_highlights : panel.highlights;
     const auto& styles = panel.wrap ? wrapped_styles : panel.styles;
-    const size_t heading_rows = !panel.heading.empty() && rows > 1 ? 1 : 0;
-    const size_t visible = rows > heading_rows ? rows - heading_rows : 1;
-    size_t first = min(panel.offset, lines.size() > visible ? lines.size() - visible : 0);
-    if ((panel.double_click_opens || panel.preserve_viewport) && panel.selected && panel.reveal_selection) {
-        if (*panel.selected < first) {
-            first = *panel.selected;
-        } else if (*panel.selected - first >= visible) {
-            first = *panel.selected - visible + 1;
-        }
-    } else if (!panel.preserve_viewport && panel.selected && *panel.selected >= visible) {
-        first = *panel.selected - visible + 1;
-    }
+    const size_t count = panel.total_rows.value_or(lines.size());
+    const size_t first = tui_list_first_row(panel, visible, count);
     Elements content;
-    for (size_t row = first; row < lines.size() && row - first < visible; ++row) {
+    for (size_t row = first >= panel.line_offset ? first - panel.line_offset : 0; row < lines.size() && row + panel.line_offset - first < visible; ++row) {
         const auto contents = terminal_text(lines[row], width);
         auto row_styles = row < styles.size() ? styles[row] : vector<TuiStyledRange>{};
         if (panel.packet_colors && !panel.wrap && !text_area && row < panel.packet_labels.size() && panel.packet_labels[row]) {
@@ -360,7 +354,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
         if (panel.divider_row == source_row) {
             line = hbox({text(contents), text(" "), separator() | flex}) | color(tui_tone_color(TuiTone::Muted));
         }
-        if (panel.highlight_selected_row && panel.selected && row == *panel.selected && !text_area) {
+        if (panel.highlight_selected_row && panel.selected && row + panel.line_offset == *panel.selected && !text_area) {
             line = hbox({line, filler()}) | bold | bgcolor(tui_colors().selection);
         }
         content.push_back(line);
@@ -373,9 +367,28 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     if (area) {
         area->source_rows = move(source_rows);
         area->first_row = first;
-        area->visible_rows = min(visible, lines.size() > first ? lines.size() - first : 0);
-        area->maximum_offset = lines.size() > visible ? lines.size() - visible : 0;
+        area->visible_rows = min(visible, count > first ? count - first : 0);
+        area->maximum_offset = count > visible ? count - visible : 0;
         body = body | reflect(area->box);
+    }
+    if (scrollbar) {
+        const size_t thumb_rows = std::max(size_t{1}, visible * visible / count);
+        const size_t thumb_start = first * (visible - thumb_rows) / (count - visible);
+        Elements track;
+        const bool ascii = ftxui::Terminal::GetQuirks().ComponentAscii();
+        for (size_t row = 0; row < visible; ++row) {
+            const bool thumb = row >= thumb_start && row - thumb_start < thumb_rows;
+            track.push_back(text(thumb ? (ascii ? "#" : "┃") : (ascii ? ":" : "│")) |
+                color(tui_tone_color(thumb ? TuiTone::Value : TuiTone::Muted)));
+        }
+        auto bar = vbox(track) | size(ftxui::WIDTH, ftxui::EQUAL, 1);
+        if (area) {
+            area->thumb_start = thumb_start;
+            area->thumb_rows = thumb_rows;
+            area->track_rows = visible;
+            bar = bar | reflect(area->scrollbar);
+        }
+        body = hbox({body | flex, bar});
     }
     if (heading_rows) {
         body = vbox({text(terminal_text(panel.heading, width)) | color(tui_tone_color(TuiTone::Muted)), body | flex});
@@ -439,6 +452,147 @@ optional<size_t> TuiPanelArea::row_at(int x, int y) const {
         return {};
     }
     return first_row + row;
+}
+
+bool tui_selectable_list(const TuiPanel& panel) {
+    return panel.selectable && !panel.wrap && !panel.text_area && !panel.caret;
+}
+
+size_t tui_list_first_row(const TuiPanel& panel, size_t visible, size_t count) {
+    size_t first = min(panel.offset, count > visible ? count - visible : 0);
+    if (panel.selected && (!tui_selectable_list(panel) || panel.reveal_selection)) {
+        if (tui_selectable_list(panel)) {
+            const auto selected = min(*panel.selected, count ? count - 1 : 0);
+            if (selected < first) {
+                first = selected;
+            } else if (selected - first >= visible) {
+                first = selected - visible + 1;
+            }
+        } else if (*panel.selected >= visible) {
+            first = *panel.selected - visible + 1;
+        }
+    }
+    return min(first, count > visible ? count - visible : 0);
+}
+
+size_t TuiPanelArea::scrollbar_offset(int y, int grab) const {
+    const auto travel = track_rows > thumb_rows ? track_rows - thumb_rows : 0;
+    if (!travel) {
+        return 0;
+    }
+    const auto position = std::clamp(y - scrollbar.y_min - grab, 0, static_cast<int>(travel));
+    return static_cast<size_t>(position) * maximum_offset / travel;
+}
+
+namespace {
+
+string list_row_identity(const string& row) {
+    return row.starts_with("> ") || row.starts_with("  ") ? row.substr(2) : row;
+}
+
+}
+
+string TuiListViewports::key(const TuiPanel& panel, const string& context) const {
+    return context + '/' + (panel.list_key.empty() ? panel.title.substr(0, panel.title.find(" |")) : panel.list_key);
+}
+
+void TuiListViewports::apply(TuiPanel& panel, const string& context) {
+    if (!tui_selectable_list(panel)) {
+        return;
+    }
+    auto& state = lists[key(panel, context)];
+    if (state.generation != panel.list_generation) {
+        state = {};
+        state.generation = panel.list_generation;
+    }
+    if (!state.reveal && !state.anchor.empty() && !panel.total_rows) {
+        for (size_t row = 0; row < panel.lines.size(); ++row) {
+            if (list_row_identity(panel.lines[row]) == state.anchor) {
+                state.offset = row;
+                break;
+            }
+        }
+    }
+    if (panel.selected && state.selected != panel.selected && (panel.total_rows || (*panel.selected >= panel.line_offset &&
+        *panel.selected - panel.line_offset < panel.lines.size() && list_row_identity(panel.lines[*panel.selected - panel.line_offset]) != state.selected_row))) {
+        state.reveal = true;
+    }
+    panel.offset = panel.follow_selection ? 0 : state.offset;
+    panel.reveal_selection = panel.follow_selection || state.reveal;
+}
+
+void TuiListViewports::remember(const TuiPanel& panel, const TuiPanelArea& area, const string& context) {
+    if (!tui_selectable_list(panel)) {
+        return;
+    }
+    auto& state = lists[key(panel, context)];
+    state.offset = area.first_row;
+    state.selected = panel.selected;
+    state.selected_row = panel.selected && *panel.selected >= panel.line_offset && *panel.selected - panel.line_offset < panel.lines.size()
+        ? list_row_identity(panel.lines[*panel.selected - panel.line_offset]) : string{};
+    state.reveal = false;
+    state.anchor.clear();
+    if (area.first_row >= panel.line_offset && area.first_row - panel.line_offset < panel.lines.size()) {
+        state.anchor = list_row_identity(panel.lines[area.first_row - panel.line_offset]);
+    }
+}
+
+void TuiListViewports::reveal(const TuiPanel& panel, const string& context) {
+    if (tui_selectable_list(panel)) {
+        auto& state = lists[key(panel, context)];
+        state.reveal = true;
+        state.anchor.clear();
+    }
+}
+
+void TuiListViewports::scroll_to(const TuiPanel& panel, size_t offset, const string& context) {
+    auto& state = lists[key(panel, context)];
+    state.offset = offset;
+    state.reveal = false;
+    state.anchor.clear();
+}
+
+bool TuiListViewports::mouse(const TuiPanel& panel, const TuiPanelArea& area, const ftxui::Mouse& mouse, const string& context) {
+    if (!tui_selectable_list(panel)) {
+        return false;
+    }
+    auto& state = lists[key(panel, context)];
+    if (mouse.shift || mouse.meta || mouse.control) {
+        state.dragging = false;
+        return false;
+    }
+    if (state.dragging) {
+        if (mouse.motion == ftxui::Mouse::Released) {
+            state.dragging = false;
+        } else if (mouse.button == ftxui::Mouse::Left) {
+            const auto travel = area.track_rows > area.thumb_rows ? area.track_rows - area.thumb_rows : 1;
+            const auto offset = static_cast<long long>(state.drag_offset) +
+                static_cast<long long>(mouse.y - state.drag_y) * static_cast<long long>(area.maximum_offset) / static_cast<long long>(travel);
+            scroll_to(panel, static_cast<size_t>(std::clamp(offset, 0LL, static_cast<long long>(area.maximum_offset))), context);
+        }
+        return true;
+    }
+    if (area.track_rows && area.scrollbar.Contain(mouse.x, mouse.y) && mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
+        const auto row = static_cast<size_t>(mouse.y - area.scrollbar.y_min);
+        state.dragging = row >= area.thumb_start && row - area.thumb_start < area.thumb_rows;
+        state.drag_y = mouse.y;
+        state.drag_offset = area.first_row;
+        if (!state.dragging) {
+            scroll_to(panel, area.scrollbar_offset(mouse.y, static_cast<int>(area.thumb_rows / 2)), context);
+        }
+        return true;
+    }
+    return false;
+}
+
+void TuiListViewports::clear() {
+    lists.clear();
+}
+
+void TuiListViewports::cancel_drag() {
+    for (auto& [key, state] : lists) {
+        state.dragging = false;
+    }
 }
 
 size_t TuiPanelArea::scroll_offset(int amount) const {

@@ -9,8 +9,10 @@
 #include <ftxui/screen/box.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,7 +101,11 @@ struct TuiPanel {
     std::optional<TuiTextCursor> caret;
     std::size_t first_column = 0;
     bool double_click_opens = false;
-    bool preserve_viewport = false;
+    std::string list_key;
+    std::uint64_t list_generation = 0;
+    bool follow_selection = false;
+    std::optional<std::size_t> total_rows;
+    std::size_t line_offset = 0;
     bool reveal_selection = true;
     bool text_area = false;
     bool packet_colors = false;
@@ -119,8 +125,42 @@ struct TuiPanelArea {
     std::size_t visible_rows = 0;
     std::size_t maximum_offset = 0;
     std::vector<std::size_t> source_rows;
+    ftxui::Box scrollbar;
+    std::size_t thumb_start = 0;
+    std::size_t thumb_rows = 0;
+    std::size_t track_rows = 0;
+    std::size_t scrollbar_offset(int y, int grab = 0) const;
     std::optional<std::size_t> row_at(int x, int y) const;
     std::size_t scroll_offset(int amount) const;
+};
+
+bool tui_selectable_list(const TuiPanel& panel);
+std::size_t tui_list_first_row(const TuiPanel& panel, std::size_t visible, std::size_t count);
+
+class TuiListViewports {
+public:
+    void apply(TuiPanel& panel, const std::string& context);
+    void remember(const TuiPanel& panel, const TuiPanelArea& area, const std::string& context);
+    void reveal(const TuiPanel& panel, const std::string& context);
+    void scroll_to(const TuiPanel& panel, std::size_t offset, const std::string& context);
+    bool mouse(const TuiPanel& panel, const TuiPanelArea& area, const ftxui::Mouse& mouse, const std::string& context);
+    void cancel_drag();
+    void clear();
+
+private:
+    struct Viewport {
+        std::uint64_t generation = 0;
+        std::size_t offset = 0;
+        bool reveal = true;
+        std::string anchor;
+        std::optional<std::size_t> selected;
+        std::string selected_row;
+        bool dragging = false;
+        int drag_y = 0;
+        std::size_t drag_offset = 0;
+    };
+    std::string key(const TuiPanel& panel, const std::string& context) const;
+    std::map<std::string, Viewport> lists;
 };
 
 struct TuiPageAreas {

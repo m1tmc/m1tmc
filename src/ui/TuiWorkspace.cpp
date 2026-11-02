@@ -86,6 +86,18 @@ string TuiWorkspace::layout_key() const {
     return string(names[static_cast<size_t>(page)]);
 }
 
+void TuiWorkspace::pause_following() {
+    if (page == Page::Packets && model.packet_list_visible() && model.packet_view != TuiPacketView::Catalog) {
+        model.paused = true;
+    } else if (page == Page::Logs) {
+        log_view.navigate(0, logs);
+    }
+}
+
+string TuiWorkspace::list_context(bool secondary) const {
+    return std::to_string(static_cast<size_t>(page)) + (secondary ? "/secondary" : "/primary");
+}
+
 bool TuiWorkspace::packet_colors_enabled() const {
     const char* no_color = std::getenv("NO_COLOR");
     return preferences.packet_colors && (!no_color || !*no_color);
@@ -121,6 +133,7 @@ void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t row
 }
 
 void TuiWorkspace::cancel_drag() {
+    list_viewports.cancel_drag();
     if (!pane_drag) {
         return;
     }
@@ -206,7 +219,11 @@ std::optional<std::uint64_t> TuiWorkspace::selected_session() const {
 
 void TuiWorkspace::refresh() {
     view_dirty = true;
+    const auto previous_session = model.session;
     model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history, page == Page::Scripts ? scripts.execution_protocol() : std::nullopt);
+    if (previous_session != model.session) {
+        list_viewports.clear();
+    }
     catalog.refresh(model.sessions, model.session);
     scripts.refresh(model.session);
     repeater.refresh(model.session);
@@ -400,6 +417,7 @@ void TuiWorkspace::back() {
 }
 
 void TuiWorkspace::navigate(int offset) {
+    list_viewports.reveal(displayed.primary, list_context());
     toolbar_focused = false;
     cancel_drag();
     file_click.reset();
@@ -464,6 +482,9 @@ void TuiWorkspace::escape(string_view sequence) {
             return;
         }
         toolbar_focused = false;
+    }
+    if (terminal_vertical_step(sequence)) {
+        list_viewports.reveal(displayed.primary, list_context());
     }
     constexpr array<string_view, 9> function_keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
     constexpr array<string_view, 4> alternate_keys{"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"};
@@ -961,6 +982,7 @@ bool TuiWorkspace::editing_script() const {
 }
 
 bool TuiWorkspace::key(unsigned char value) {
+    list_viewports.cancel_drag();
     if (pane_drag) {
         cancel_drag();
         if (value == TERMINAL_KEY_ESCAPE) {
@@ -1036,6 +1058,7 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
     if (value == '\t' && page != Page::Server && page != Page::Campaigns) {
+        list_viewports.clear();
         model.next_session();
         inspector.close();
         mutations.close();
@@ -1371,7 +1394,6 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
         render_rows = rows;
     }
     if (view_dirty) {
-        const auto previous_primary = move(displayed.primary);
         const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
         const size_t previous_action_rows = action_bar.rows(render_columns) + 1 + (displayed.action_toolbar ? displayed.shortcuts.size() : 0);
         const size_t reserved = navigation_rows + previous_action_rows;
@@ -1387,22 +1409,15 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
             action_bar.set(displayed.actions, displayed.action_toolbar);
             section_bar.set(displayed.sections);
         }
-        if (displayed.primary.double_click_opens && previous_primary.double_click_opens && displayed.primary.title == previous_primary.title &&
-            displayed.primary.lines == previous_primary.lines) {
-            displayed.primary.offset = previous_primary.offset;
-        }
+        list_viewports.apply(displayed.primary, list_context());
+        list_viewports.apply(displayed.secondary, list_context(true));
         view_dirty = false;
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
-    if (displayed.primary.preserve_viewport) {
-        if (page == Page::Intercept) {
-            intercept.browser_scroll_to(areas.primary.first_row, displayed.primary.reveal_selection);
-        } else {
-            model.list_offset = areas.primary.first_row;
-        }
-    }
-    if (displayed.primary.double_click_opens) {
+    list_viewports.remember(displayed.primary, areas.primary, list_context());
+    list_viewports.remember(displayed.secondary, areas.secondary, list_context(true));
+    if (tui_selectable_list(displayed.primary)) {
         displayed.primary.offset = areas.primary.first_row;
     }
     if (file_click &&
@@ -1466,6 +1481,13 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         file_click.reset();
         return;
     }
+    if (!help && (list_viewports.mouse(displayed.primary, areas.primary, *mouse, list_context()) ||
+            list_viewports.mouse(displayed.secondary, areas.secondary, *mouse, list_context(true)))) {
+        file_click.reset();
+        pause_following();
+        view_dirty = true;
+        return;
+    }
     if (drag_mouse(*mouse)) {
         return;
     }
@@ -1494,23 +1516,21 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
         file_click.reset();
-        if (mouse->motion != Mouse::Pressed || input_active() || view_dirty) {
+        if (mouse->motion != Mouse::Pressed || (input_active() && !tui_selectable_list(displayed.primary)) || view_dirty) {
             return;
         }
         const int amount = mouse->button == Mouse::WheelUp ? -1 : 1;
-        if (areas.secondary.box.Contain(mouse->x, mouse->y) && areas.secondary.visible_rows > 0) {
+        if (tui_selectable_list(displayed.secondary) && (areas.secondary.box.Contain(mouse->x, mouse->y) || (areas.secondary.track_rows && areas.secondary.scrollbar.Contain(mouse->x, mouse->y)))) {
+            list_viewports.scroll_to(displayed.secondary, areas.secondary.scroll_offset(amount), list_context(true));
+            view_dirty = true;
+        } else if (areas.secondary.box.Contain(mouse->x, mouse->y) && areas.secondary.visible_rows > 0) {
             scroll_details(amount);
-        } else if (areas.primary.box.Contain(mouse->x, mouse->y) && areas.primary.visible_rows > 0) {
+        } else if ((areas.primary.box.Contain(mouse->x, mouse->y) || (areas.primary.track_rows && areas.primary.scrollbar.Contain(mouse->x, mouse->y))) && areas.primary.visible_rows > 0) {
             if (displayed.primary.wrap && !displayed.primary.selectable) {
                 scroll_details(amount);
-            } else if (displayed.primary.preserve_viewport) {
-                if (page == Page::Intercept) {
-                    intercept.browser_scroll_to(areas.primary.scroll_offset(amount), false);
-                } else {
-                    model.paused = true;
-                    model.reveal_selection = false;
-                    model.list_offset = areas.primary.scroll_offset(amount);
-                }
+            } else if (tui_selectable_list(displayed.primary)) {
+                list_viewports.scroll_to(displayed.primary, areas.primary.scroll_offset(amount), list_context());
+                pause_following();
                 view_dirty = true;
             } else {
                 navigate(amount);
@@ -1540,6 +1560,7 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         const auto row = areas.primary.row_at(mouse->x, mouse->y);
         if (row && ((mutations.visible && mutations.select_control_row(*row)) ||
                 (!mutations.visible && ((page == Page::Repeater && repeater.select_field_row(*row)) || (page == Page::Intercept && intercept.select_rule_row(*row)))))) {
+            list_viewports.reveal(displayed.primary, list_context());
             view_dirty = true;
             return;
         }

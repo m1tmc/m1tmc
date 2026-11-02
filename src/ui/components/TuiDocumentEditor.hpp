@@ -16,6 +16,7 @@ public:
     void key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);
+    bool select_row(std::size_t row);
     bool place_cursor(std::size_t line, std::size_t column);
     std::expected<std::vector<std::byte>, std::string> apply() const;
     bool matches(const PacketDraft& draft) const;

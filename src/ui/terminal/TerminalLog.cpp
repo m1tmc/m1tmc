@@ -116,6 +116,7 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
     page.primary.wrap = false;
     page.primary.focused = true;
     page.primary.selectable = !frozen.lines.empty();
+    page.primary.follow_selection = !paused;
     offset = std::min(offset, frozen.lines.empty() ? size_t{0} : frozen.lines.size() - 1);
     for (const auto& line : frozen.lines) {
         string level = "--";

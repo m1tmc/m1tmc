@@ -112,6 +112,9 @@ bool TuiRepeater::reviewed_draft_matches() const {
 }
 
 bool TuiRepeater::select_field_row(size_t row) {
+    if (document.active) {
+        return document.select_row(row);
+    }
     if (input_mode != InputMode::FieldSelection || row >= fields.fields.size()) {
         return false;
     }
@@ -557,6 +560,8 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.secondary.offset = 0;
         page.primary.selected = selected_field;
         page.primary.selectable = true;
+        page.primary.list_key = "fields";
+        page.primary.list_generation = draft->id;
         for (const auto& field : fields.fields) {
             const bool writable = field.encoding && !packet_field_value_type(*field.encoding).empty();
             page.primary.lines.push_back(terminal_text(field.path, 1024) + " = " + terminal_text(field.value, 1024) + (writable ? "" : " [read-only]"));

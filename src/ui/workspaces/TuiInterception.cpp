@@ -69,8 +69,6 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
         fields = {};
         original_fields = {};
         selected_field = 0;
-        field_offset = 0;
-        reveal_field = true;
         comparing = false;
         description = {};
         message.clear();
@@ -93,8 +91,6 @@ void TuiInterception::refresh_browser(const std::vector<SessionSnapshot>& sessio
         browser_protocol = protocol;
         catalog.set_search("");
         catalog.set_phase(ProtocolState::Play);
-        browser_offset = 0;
-        reveal_browser_selection = true;
         rule = "c2s ";
         prepare_target();
     }
@@ -112,7 +108,6 @@ void TuiInterception::prepare_target() {
 void TuiInterception::navigate(int offset) {
     if (workspace.held && !comparing && !fields.fields.empty() && !input_active()) {
         selected_field = static_cast<size_t>(clamp(static_cast<long long>(selected_field) + offset, 0LL, static_cast<long long>(fields.fields.size() - 1)));
-        reveal_field = true;
         detail_offset = 0;
         return;
     }
@@ -121,18 +116,7 @@ void TuiInterception::navigate(int offset) {
         return;
     }
     catalog.navigate(offset);
-    reveal_browser_selection = true;
     prepare_target();
-}
-
-void TuiInterception::browser_scroll_to(size_t offset, bool reveal) {
-    if (workspace.held && !comparing && !fields.fields.empty()) {
-        field_offset = offset;
-        reveal_field = reveal;
-    } else {
-        browser_offset = offset;
-        reveal_browser_selection = reveal;
-    }
 }
 
 void TuiInterception::reload() {
@@ -164,8 +148,6 @@ void TuiInterception::reload() {
         original_fields = {};
         if (new_packet) {
             selected_field = 0;
-            field_offset = 0;
-            reveal_field = true;
         }
         described_sequence = sequence;
         detail_offset = 0;
@@ -202,8 +184,6 @@ void TuiInterception::open(const PacketHistoryEntry* selected) {
         catalog.clear_filters();
         catalog.set_phase(ProtocolState::Play);
         catalog.select_packet(selected->context.direction, selected->packet.identifier);
-        browser_offset = 0;
-        reveal_browser_selection = true;
     } else if (workspace.armed || workspace.held) {
         rule = selector(workspace.direction, workspace.identifier) + " unlimited selected";
     }
@@ -588,8 +568,6 @@ void TuiInterception::key(unsigned char value) {
         if (value == '\r' || value == '\n') {
             if (catalog.set_search(input)) {
                 searching = false;
-                browser_offset = 0;
-                reveal_browser_selection = true;
                 prepare_target();
             } else {
                 message = catalog.message;
@@ -634,8 +612,6 @@ void TuiInterception::key(unsigned char value) {
                 catalog.clear_filters();
                 catalog.set_phase(ProtocolState::Play);
             }
-            browser_offset = 0;
-            reveal_browser_selection = true;
             prepare_target();
             return;
         }
@@ -818,13 +794,12 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     }
     if (workspace.held && !comparing && !fields.fields.empty()) {
         page.primary = {};
+        page.primary.list_key = "held-fields";
+        page.primary.list_generation = workspace.held->sequence;
         page.primary.title = workspace.edited ? "Packet fields | EDITED locally" : "Held original packet | fields";
         page.primary.wrap = false;
         page.primary.selectable = true;
         page.primary.selected = selected_field;
-        page.primary.preserve_viewport = true;
-        page.primary.offset = field_offset;
-        page.primary.reveal_selection = reveal_field;
         page.primary.focused = true;
         for (const auto& field : fields.fields) {
             const bool writable = fields.status == StructuredDecodeStatus::Complete && field.encoding && !packet_field_value_type(*field.encoding).empty();
@@ -930,9 +905,6 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
             page.primary.selected.reset();
             page.primary.selectable = false;
         }
-        page.primary.preserve_viewport = true;
-        page.primary.offset = browser_offset;
-        page.primary.reveal_selection = reveal_browser_selection;
         page.primary.focused = true;
         page.resizable = true;
         page.stacked = columns < 110;

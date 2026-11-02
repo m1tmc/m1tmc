@@ -349,9 +349,103 @@ void test_packet_connection_presentation() {
         "Tab navigation must identify the newly selected client session.");
 }
 
+void test_shared_list_viewports_and_scrollbars() {
+    const auto previous_quirks = ftxui::Terminal::GetQuirks();
+    for (const bool ascii : {false, true}) {
+        auto quirks = previous_quirks;
+        quirks.SetComponentAscii(ascii);
+        ftxui::Terminal::SetQuirks(quirks);
+        for (const std::size_t width : {79, 119, 159}) {
+            m1tmc::TuiListViewports viewports;
+            TuiPage page;
+            page.primary.title = "Items";
+            page.primary.wrap = false;
+            page.primary.selectable = true;
+            page.primary.selected = 50;
+            page.secondary = page.primary;
+            page.secondary.title = "Other items";
+            page.secondary.selected = 0;
+            for (int row = 0; row < 100; ++row) {
+                page.primary.lines.push_back("item " + std::to_string(row));
+                page.secondary.lines.push_back("other " + std::to_string(row));
+            }
+            TuiPageAreas areas;
+            std::size_t height = 30;
+            const auto render = [&] {
+                viewports.apply(page.primary, "primary");
+                viewports.apply(page.secondary, "secondary");
+                const auto frame = m1tmc::render_tui_page(page, width, height, &areas);
+                viewports.remember(page.primary, areas.primary, "primary");
+                viewports.remember(page.secondary, areas.secondary, "secondary");
+                return frame;
+            };
+            const auto frame = render();
+            const auto first = areas.primary.first_row;
+            const auto visible = areas.primary.visible_rows;
+            require(areas.primary.track_rows == visible && areas.primary.thumb_rows == std::max(std::size_t{1}, visible * visible / 100),
+                "Scrollbar geometry must use the actual viewport and proportional thumb size.");
+            require(frame.contains(ascii ? "#" : "┃"), "Scrollbar glyphs must follow the established ASCII/Unicode setting.");
+            require(!areas.primary.row_at(areas.primary.scrollbar.x_min, areas.primary.scrollbar.y_min), "Scrollbar cells must not hit a list row.");
+            page.primary.selected = first + visible / 2;
+            viewports.reveal(page.primary, "primary");
+            render();
+            require(areas.primary.first_row == first, "Selecting a visible middle row must leave the viewport stationary.");
+            page.primary.selected = first + visible;
+            viewports.reveal(page.primary, "primary");
+            render();
+            require(areas.primary.first_row == first + 1, "Keyboard navigation must scroll only one row beyond the bottom edge.");
+            viewports.scroll_to(page.primary, 0, "primary");
+            render();
+            render();
+            require(areas.primary.first_row == 0 && *page.primary.selected == first + visible, "Manual scrolling must retain an offscreen selection without snapping back.");
+            ftxui::Mouse mouse;
+            mouse.button = ftxui::Mouse::Left;
+            mouse.motion = ftxui::Mouse::Pressed;
+            mouse.x = areas.primary.scrollbar.x_min;
+            mouse.y = areas.primary.scrollbar.y_max;
+            require(viewports.mouse(page.primary, areas.primary, mouse, "primary"), "The track must accept clicks through shared mouse handling.");
+            render();
+            require(areas.primary.first_row > 0 && areas.secondary.first_row == 0, "Track clicks must scroll the correct list independently.");
+            const auto selected = page.primary.selected;
+            mouse.y = areas.primary.scrollbar.y_min + static_cast<int>(areas.primary.thumb_start);
+            require(viewports.mouse(page.primary, areas.primary, mouse, "primary"), "The thumb must accept a drag gesture.");
+            const auto drag_offset = areas.primary.first_row;
+            mouse.motion = ftxui::Mouse::Moved;
+            viewports.mouse(page.primary, areas.primary, mouse, "primary");
+            render();
+            require(areas.primary.first_row == drag_offset, "A thumb drag without vertical movement must not quantize or jump the viewport.");
+            mouse.y = areas.primary.scrollbar.y_min;
+            viewports.mouse(page.primary, areas.primary, mouse, "primary");
+            mouse.motion = ftxui::Mouse::Released;
+            viewports.mouse(page.primary, areas.primary, mouse, "primary");
+            render();
+            require(areas.primary.first_row == 0 && page.primary.selected == selected, "Thumb dragging must change only the viewport.");
+            viewports.scroll_to(page.primary, 20, "primary");
+            render();
+            page.primary.lines.insert(page.primary.lines.begin(), "inserted item");
+            render();
+            require(areas.primary.first_row == 21, "Inserting before the viewport must preserve its top-row identity.");
+            height = 24;
+            render();
+            require(areas.primary.first_row == 21 && areas.primary.track_rows == areas.primary.visible_rows,
+                "Resizing must retain a valid viewport and update scrollbar geometry.");
+            page.primary.lines.resize(2);
+            page.primary.selected = 0;
+            render();
+            require(areas.primary.first_row == 0 && areas.primary.track_rows == 0, "Shrinking to a fully visible list must clamp the offset and remove the scrollbar.");
+            page.primary.text_area = true;
+            page.primary.lines.resize(100, "editor text");
+            render();
+            require(areas.primary.track_rows == 0, "Text editors must not acquire list scrollbar semantics.");
+        }
+    }
+    ftxui::Terminal::SetQuirks(previous_quirks);
+}
+
 }
 
 int main() {
+    test_shared_list_viewports_and_scrollbars();
     test_preferences();
     test_packet_connection_presentation();
     test_packet_colors();

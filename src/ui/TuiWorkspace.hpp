@@ -118,6 +118,9 @@ private:
     unsigned char filter_kind = 0;
     std::string filter_text;
     std::string notice;
+    void pause_following();
+    std::string list_context(bool secondary = false) const;
+    TuiListViewports list_viewports;
     TuiPage displayed;
     TuiPageAreas areas;
     std::optional<FileClick> file_click;

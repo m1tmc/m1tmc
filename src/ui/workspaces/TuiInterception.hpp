@@ -16,7 +16,6 @@ public:
     void refresh(std::optional<std::uint64_t> session);
     void refresh_browser(const std::vector<SessionSnapshot>& sessions, std::optional<std::uint64_t> selected_session);
     void navigate(int offset);
-    void browser_scroll_to(std::size_t offset, bool reveal = true);
     void open(const PacketHistoryEntry* selected = nullptr);
     void key(unsigned char value);
     void paste_character(unsigned char value);
@@ -37,16 +36,12 @@ public:
 private:
     TuiPacketCatalog catalog;
     std::optional<std::int32_t> browser_protocol;
-    std::size_t browser_offset = 0;
-    bool reveal_browser_selection = true;
     bool searching = false;
     void prepare_target();
     void edit_selected_field();
     PacketFieldMap fields;
     PacketFieldMap original_fields;
     std::size_t selected_field = 0;
-    std::size_t field_offset = 0;
-    bool reveal_field = true;
     std::optional<PacketFieldRange> typed_field;
     TuiTextInput text_input;
     void reload();

@@ -57,8 +57,6 @@ public:
     PacketHistoryFilter filter;
     std::size_t selected = 0;
     std::size_t detail_offset = 0;
-    std::size_t list_offset = 0;
-    bool reveal_selection = true;
     bool paused = false;
     std::string message;
 

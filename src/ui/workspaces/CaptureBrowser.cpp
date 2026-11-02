@@ -102,6 +102,7 @@ TerminalView CaptureBrowser::view() {
 }
 
 void CaptureBrowser::filter() {
+    list_viewports.reveal(displayed.primary, "capture/primary");
     view_dirty = true;
     matches.clear();
     candidates.clear();
@@ -261,6 +262,7 @@ const CapturedPacket* CaptureBrowser::payload() const {
 }
 
 void CaptureBrowser::back() {
+    list_viewports.cancel_drag();
     view_dirty = true;
     if (editing != Input::None) {
         editing = Input::None;
@@ -286,6 +288,7 @@ void CaptureBrowser::back() {
 }
 
 void CaptureBrowser::navigate(int amount) {
+    list_viewports.reveal(displayed.primary, "capture/primary");
     view_dirty = true;
     if (editing != Input::None) {
         return;
@@ -315,6 +318,7 @@ void CaptureBrowser::escape(string_view sequence) {
         mouse(sequence);
         return;
     }
+    list_viewports.cancel_drag();
     view_dirty = true;
     if (inspector.visible) {
         inspector.escape(sequence);
@@ -759,9 +763,12 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     if (!detail_view && !help_view && !statistics_view && !comparison_view) {
         const size_t visible = page.stacked ? min(size_t{4}, std::max(size_t{1}, tui_panel_rows(page, rows) / 3)) : tui_panel_rows(page, rows);
         page.primary_rows = visible;
-        const size_t first = selected >= visible ? selected - visible + 1 : 0;
-        page.primary.selected = selected - first;
+        page.primary.selected = selected;
         page.primary.selectable = true;
+        page.primary.total_rows = matches.size();
+        list_viewports.apply(page.primary, "capture/primary");
+        const size_t first = tui_list_first_row(page.primary, visible, matches.size());
+        page.primary.line_offset = first;
         for (size_t row = first; row < matches.size() && row - first < visible; ++row) {
             const auto& entry = index.entries()[matches[row]];
             page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' +
@@ -834,6 +841,7 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
     drawable = false;
     advance_search();
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
+        list_viewports.cancel_drag();
         return "m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit";
     }
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
@@ -856,6 +864,8 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
+    list_viewports.remember(displayed.primary, areas.primary, "capture/primary");
+    list_viewports.remember(displayed.secondary, areas.secondary, "capture/secondary");
     if (inspector.visible) {
         auto& panel = displayed.secondary.title.empty() ? displayed.primary : displayed.secondary;
         const auto& area = displayed.secondary.title.empty() ? areas.primary : areas.secondary;
@@ -892,6 +902,12 @@ void CaptureBrowser::mouse(string_view sequence) {
     }
     auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows);
     if (!mouse) {
+        list_viewports.cancel_drag();
+        return;
+    }
+    if (editing == Input::None && (list_viewports.mouse(displayed.primary, areas.primary, *mouse, "capture/primary") ||
+            list_viewports.mouse(displayed.secondary, areas.secondary, *mouse, "capture/secondary"))) {
+        view_dirty = true;
         return;
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
@@ -901,9 +917,12 @@ void CaptureBrowser::mouse(string_view sequence) {
         const int amount = mouse->button == Mouse::WheelUp ? -1 : 1;
         if (areas.secondary.box.Contain(mouse->x, mouse->y) && areas.secondary.visible_rows > 0) {
             scroll_details(amount);
-        } else if (areas.primary.box.Contain(mouse->x, mouse->y) && areas.primary.visible_rows > 0) {
+        } else if ((areas.primary.box.Contain(mouse->x, mouse->y) || (areas.primary.track_rows && areas.primary.scrollbar.Contain(mouse->x, mouse->y))) && areas.primary.visible_rows > 0) {
             if (displayed.primary.wrap && !displayed.primary.selectable) {
                 scroll_details(amount);
+            } else if (tui_selectable_list(displayed.primary)) {
+                list_viewports.scroll_to(displayed.primary, areas.primary.scroll_offset(amount), "capture/primary");
+                view_dirty = true;
             } else {
                 navigate(amount);
             }

@@ -1801,6 +1801,22 @@ void test_packet_list_viewport() {
     require(mouse_at(frame, std::to_string(top + 1) + " c2s", 0) == top_position,
         "Keyboard navigation above the viewport must reveal the preceding packet at the top row.");
 
+    const auto thumb = mouse_at(frame, "┃", 0);
+    string first_packet;
+    for (uint64_t sequence = packet_count; sequence > 0; --sequence) {
+        const auto candidate = std::to_string(sequence) + " c2s";
+        if (contains(screen_lines(frame), " " + candidate)) {
+            first_packet = mouse_at(frame, candidate, 0);
+            break;
+        }
+    }
+    require(!first_packet.empty(), "The packet viewport must contain a visible row for scrollbar interaction.");
+    const auto track_click = thumb.substr(0, thumb.rfind(';') + 1) + first_packet.substr(first_packet.rfind(';') + 1);
+    ui.mouse(track_click);
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "80 c2s") && contains(screen_lines(frame), "#" + std::to_string(top + 1) + " | c2s"),
+        "Clicking the packet scrollbar must move the viewport without selecting a packet or resuming Follow Live.");
+
     ui.key(' ');
     ui.refresh();
     frame = ui.render(120, 30);
