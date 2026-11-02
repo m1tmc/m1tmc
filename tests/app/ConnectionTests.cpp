@@ -8,10 +8,8 @@
 #include <ftxui/screen/terminal.hpp>
 
 #include <array>
-#include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <regex>
 
 namespace {
@@ -81,16 +79,24 @@ void test_settings_validation() {
     require(!parse_proxy_settings(settings), "The local listener must use a numeric IP address.");
 
     settings.listen_address = "127.0.0.1";
-    for (const auto* host : {"mc.example.net:25570", "https://mc.example.net", "mc.example.net/path", "mc.example.net ", "[::1]"}) {
+    for (const auto* host : {"mc.example.net:25570", "https://mc.example.net", "mc.example.net/path", "mc.example.net ", "[::1]", "[::1]:25565",
+             "[2001:db8::1]", "[fe80::1%3]:25565"}) {
         settings.server_address = host;
         const auto invalid = parse_proxy_settings(settings);
 
-        require(!invalid && invalid.error().contains("separately"), "Pasted URLs and host:port values must explain the separate server fields before DNS lookup.");
-    }
-    settings.server_address = "2001:db8::1";
-    const auto ipv6 = parse_proxy_settings(settings);
+        require(!invalid && invalid.error().contains("separately"), "Settings must explain separate host and port fields before DNS lookup: " + string(host));
+        const std::array<string_view, 6> cli{"--mode", "relay", "127.0.0.1", "25565", host, "25565"};
+        const auto invalid_cli = m1tmc::parse_proxy_options(cli);
 
-    require(ipv6 && ipv6->target_host == settings.server_address, "An unbracketed IPv6 destination must remain valid.");
+        require(!invalid_cli && invalid_cli.error().contains("separately"), "CLI must explain separate host and port fields before DNS lookup: " + string(host));
+    }
+    for (const auto* host : {"localhost", "mc.example.net", "127.0.0.1", "::1", "2001:db8::1", "::ffff:192.0.2.1", "fe80::1%3"}) {
+        settings.server_address = host;
+        const auto valid = parse_proxy_settings(settings);
+
+        require(valid && valid->target_host == settings.server_address && valid->target_port == 25565,
+            "Hostnames, IPv4 and bare IPv6 addresses must preserve the separately supplied server port.");
+    }
 
     settings.server_address = "localhost";
     settings.mode = "agent-intercept";
@@ -99,11 +105,6 @@ void test_settings_validation() {
     const auto missing_agent = parse_proxy_settings(settings);
 
     require(!missing_agent && missing_agent.error().contains("-Dm1tmc.agent.socket"), "A missing agent socket must explain the matching Minecraft JVM argument.");
-
-    const std::array<string_view, 6> cli{"--mode", "relay", "127.0.0.1", "25565", "mc.example.net:25570", "25565"};
-    const auto invalid_cli = m1tmc::parse_proxy_options(cli);
-
-    require(!invalid_cli && invalid_cli.error().contains("separately"), "CLI and interactive setup must share the host/port diagnostic.");
 
     settings.mode = "relay";
     settings.capture_enabled = true;
@@ -699,24 +700,14 @@ void test_capture_controls_and_setup_modes() {
 }
 
 int main() {
-    const auto run_test = [](string_view name, void (*test)()) {
-        std::cerr << "RUN " << name << std::endl;
-        try {
-            test();
-        } catch (const std::exception& error) {
-            std::cerr << "FAIL " << name << ": " << error.what() << std::endl;
-            throw;
-        }
-        std::cerr << "PASS " << name << std::endl;
-    };
     ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
-    run_test("settings_validation", test_settings_validation);
-    run_test("settings_files", test_settings_files);
-    run_test("connection_keyboard_and_paste", test_connection_keyboard_and_paste);
-    run_test("first_connection_help", test_first_connection_help);
-    run_test("navigation_and_mouse", test_navigation_and_mouse);
-    run_test("settings_controls_and_lifecycle", test_settings_controls_and_lifecycle);
-    run_test("home_session_states_and_layouts", test_home_session_states_and_layouts);
-    run_test("compact_mode_selection", test_compact_mode_selection);
-    run_test("capture_controls_and_setup_modes", test_capture_controls_and_setup_modes);
+    test_settings_validation();
+    test_settings_files();
+    test_connection_keyboard_and_paste();
+    test_first_connection_help();
+    test_navigation_and_mouse();
+    test_settings_controls_and_lifecycle();
+    test_home_session_states_and_layouts();
+    test_compact_mode_selection();
+    test_capture_controls_and_setup_modes();
 }

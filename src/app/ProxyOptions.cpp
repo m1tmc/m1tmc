@@ -113,8 +113,8 @@ expected<void, string> set_proxy_endpoints(ProxyOptions& options, span<const str
         return unexpected("Minecraft address (local listen address) must be an IP address, such as 127.0.0.1.");
     }
     const auto host = endpoints[2];
-    if (host.empty() || host.find_first_of(" /\\\t\r\n") != string_view::npos) {
-        return unexpected("Enter only the Minecraft server hostname or IP address, without a URL, path or spaces. Set its port separately.");
+    if (host.empty() || host.find_first_of(" /\\\t\r\n[]") != string_view::npos) {
+        return unexpected("Enter only the Minecraft server hostname or IP address, without a URL, path, spaces or brackets. Set its port separately.");
     }
     if (host.find(':') != string_view::npos) {
         const auto target_address = boost::asio::ip::make_address(host, error);
