@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "ui/workspaces/TuiRepeater.hpp"
+#include "ui/components/TuiFieldInput.hpp"
 
 #include "codec/Hex.hpp"
 #include "control/PacketHex.hpp"
@@ -325,9 +326,7 @@ void TuiRepeater::edit_key(unsigned char value) {
                 return;
             }
             const auto& field = fields.fields[selected_field];
-            const bool text = field.encoding && (field.encoding->kind == "string" || field.encoding->kind == "nbt_string");
-            const auto value = text ? nlohmann::json(input).dump() : input;
-            if (!change_selected(DraftAction::EditField, {}, field.path + "=" + value)) {
+            if (!change_selected(DraftAction::EditField, {}, tui_field_expression(field, input))) {
                 return;
             }
         } else {
@@ -386,29 +385,12 @@ void TuiRepeater::key(unsigned char value) {
                     message = "This structural or opaque field has no supported encoder. Choose an editable field.";
                     return;
                 }
-                input = field.value;
-                if (field.encoding->kind == "string" || field.encoding->kind == "nbt_string") {
-                    const auto text = read_packet_document(input_source->packet, input_source->context, field.path);
-                    if (!text) {
-                        message = text.error();
-                        return;
-                    }
-                    const auto decoded = nlohmann::json::parse(text->text, nullptr, false);
-                    if (text->format == PacketDocumentFormat::Json) {
-                        input = text->text;
-                    } else if (decoded.is_string()) {
-                        input = decoded.get<string>();
-                    } else {
-                        message = "This string requires the typed document editor (J).";
-                        return;
-                    }
-                } else {
-                    for (const auto& [number, label] : field.encoding->choices) {
-                        if (field.value == label + " (" + number + ")") {
-                            input = label;
-                        }
-                    }
+                const auto value = tui_field_input(input_source->packet, input_source->context, field);
+                if (!value) {
+                    message = value.error();
+                    return;
                 }
+                input = *value;
                 text_input.reset();
                 input_mode = InputMode::FieldEdit;
                 message.clear();

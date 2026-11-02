@@ -3,6 +3,8 @@
 #include "ui/workspaces/TuiInterception.hpp"
 
 #include "control/PacketHex.hpp"
+#include "protocol/PacketFieldEditor.hpp"
+#include "ui/components/TuiFieldInput.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketInjection.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -52,6 +54,11 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
         rule = "c2s ";
         detail_offset = 0;
         described_sequence = 0;
+        fields = {};
+        original_fields = {};
+        selected_field = 0;
+        field_offset = 0;
+        reveal_field = true;
         comparing = false;
         description = {};
         message.clear();
@@ -91,6 +98,12 @@ void TuiInterception::prepare_target() {
 }
 
 void TuiInterception::navigate(int offset) {
+    if (workspace.held && !comparing && !fields.fields.empty() && !input_active()) {
+        selected_field = static_cast<size_t>(clamp(static_cast<long long>(selected_field) + offset, 0LL, static_cast<long long>(fields.fields.size() - 1)));
+        reveal_field = true;
+        detail_offset = 0;
+        return;
+    }
     if (workspace.held || input_active()) {
         scroll(offset);
         return;
@@ -101,8 +114,13 @@ void TuiInterception::navigate(int offset) {
 }
 
 void TuiInterception::browser_scroll_to(size_t offset, bool reveal) {
-    browser_offset = offset;
-    reveal_browser_selection = reveal;
+    if (workspace.held && !comparing && !fields.fields.empty()) {
+        field_offset = offset;
+        reveal_field = reveal;
+    } else {
+        browser_offset = offset;
+        reveal_browser_selection = reveal;
+    }
 }
 
 void TuiInterception::reload() {
@@ -128,6 +146,15 @@ void TuiInterception::reload() {
         message = "Held packet changed or expired; edit cancelled. Edits were not sent.";
     }
     if (sequence != described_sequence || described_revision != workspace.edit_revision || described_comparing != comparing) {
+        const string selected_path = selected_field < fields.fields.size() ? fields.fields[selected_field].path : string{};
+        const bool new_packet = described_sequence != sequence;
+        fields = {};
+        original_fields = {};
+        if (new_packet) {
+            selected_field = 0;
+            field_offset = 0;
+            reveal_field = true;
+        }
         described_sequence = sequence;
         detail_offset = 0;
         described_revision = workspace.edit_revision;
@@ -137,6 +164,19 @@ void TuiInterception::reload() {
             const auto& original = workspace.held->packet;
             const auto& current = workspace.edited ? *workspace.edited : original;
             const auto& context = workspace.held->context;
+            fields = make_packet_field_map(current, context);
+            original_fields = make_packet_field_map(original, context);
+            if (!new_packet) {
+                for (size_t index = 0; index < fields.fields.size(); ++index) {
+                    if (fields.fields[index].path == selected_path) {
+                        selected_field = index;
+                        break;
+                    }
+                }
+            }
+            if (!fields.fields.empty()) {
+                selected_field = std::min(selected_field, fields.fields.size() - 1);
+            }
             description = comparing ? tui_packet_comparison(original, current, context) : tui_packet_details(current, context);
         }
     }
@@ -174,6 +214,7 @@ bool TuiInterception::input_active() const {
 
 void TuiInterception::cancel_input() {
     searching = false;
+    typed_field.reset();
     editing.reset();
     confirmation.reset();
     input.clear();
@@ -295,7 +336,7 @@ void TuiInterception::apply_edit() {
         }
         command.payload = *payload;
     } else {
-        command.expression = input;
+        command.expression = typed_field ? tui_field_expression(*typed_field, input) : input;
     }
     const bool was_armed = workspace.armed;
     editing.reset();
@@ -308,6 +349,7 @@ void TuiInterception::apply_edit() {
     if (command.action != InterceptionAction::Arm && unchanged) {
         editing = command.action;
     } else if (command.action != InterceptionAction::Arm && workspace.held && workspace.held->sequence == input_sequence) {
+        typed_field.reset();
         message.clear();
     } else if (command.action == InterceptionAction::Arm && !was_armed && workspace.armed &&
         workspace.direction == command.direction && workspace.identifier == command.identifier) {
@@ -350,6 +392,7 @@ void TuiInterception::held_packet_key(unsigned char value) {
         message = result;
         return;
     }
+    typed_field.reset();
     input_overflow = false;
     text_input.reset();
     input_sequence = workspace.held->sequence;
@@ -364,6 +407,28 @@ void TuiInterception::held_packet_key(unsigned char value) {
         input.clear();
         message.clear();
     }
+}
+
+void TuiInterception::edit_selected_field() {
+    reload();
+    if (!workspace.ready || !workspace.held || fields.status != StructuredDecodeStatus::Complete || selected_field >= fields.fields.size()) {
+        message = "This packet has no complete editable field layout. Use raw hex editing.";
+        return;
+    }
+    const auto& field = fields.fields[selected_field];
+    const auto value = tui_field_input(workspace.edited ? *workspace.edited : workspace.held->packet, workspace.held->context, field);
+    if (!value) {
+        message = value.error();
+        return;
+    }
+    typed_field = field;
+    input = *value;
+    input_sequence = workspace.held->sequence;
+    input_revision = workspace.edit_revision;
+    input_overflow = false;
+    text_input.reset();
+    editing = InterceptionAction::EditField;
+    message.clear();
 }
 
 string TuiInterception::configured_rule() const {
@@ -578,6 +643,10 @@ void TuiInterception::key(unsigned char value) {
         edit_key(value);
         return;
     }
+    if (workspace.held && !comparing && (value == '\r' || value == '\n')) {
+        edit_selected_field();
+        return;
+    }
     if (value == 'e' || value == 'E' || value == 'r' || value == 'c') {
         held_packet_key(value);
         return;
@@ -628,7 +697,7 @@ string TuiInterception::input_label() const {
     if (*editing == InterceptionAction::Edit) {
         return "Hex: ";
     }
-    return "Field: ";
+    return typed_field ? "Set " + typed_field->path + " = " : "Field: ";
 }
 
 string TuiInterception::confirmation_label() const {
@@ -711,11 +780,60 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         page.sections = {{"f Forward", 'f', available}, {"e Edit hex", 'e', available}, {"d Drop", 'd', available, false, true}};
         page.sections_after_status = true;
     }
-    page.actions = {{"E Field", 'E', held}, {"u Bytes", 'u', held},
+    page.actions = {{"E Expression", 'E', held}, {"u Bytes", 'u', held},
         {comparing ? "c Show edited" : "c Compare", 'c', held, comparing}, {"r Reset", 'r', held && workspace.edited.has_value()},
         {"x Disable", 'x', workspace.ready && (workspace.armed || held)}};
     if (!workspace.held) {
         page.actions = {{"R Configure rule", 'R', configure}, {"a Advanced rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
+    }
+    if (workspace.held && !comparing && !fields.fields.empty()) {
+        page.primary = {};
+        page.primary.title = workspace.edited ? "Packet fields | EDITED locally" : "Held original packet | fields";
+        page.primary.wrap = false;
+        page.primary.selectable = true;
+        page.primary.selected = selected_field;
+        page.primary.preserve_viewport = true;
+        page.primary.offset = field_offset;
+        page.primary.reveal_selection = reveal_field;
+        page.primary.focused = true;
+        for (const auto& field : fields.fields) {
+            const bool writable = fields.status == StructuredDecodeStatus::Complete && field.encoding && !packet_field_value_type(*field.encoding).empty();
+            bool modified = false;
+            for (const auto& original : original_fields.fields) {
+                if (original.path == field.path) {
+                    modified = original.value != field.value;
+                    break;
+                }
+            }
+            page.primary.lines.push_back(field.path + " = " + terminal_text(field.value, 1024) + (modified ? " [modified]" : "") + (writable ? "" : " [read-only]"));
+            page.primary.styles.push_back({{0, page.primary.lines.back().size(), modified ? TuiTone::Modified : writable ? TuiTone::Field : TuiTone::Muted}});
+        }
+        const auto& field = fields.fields[selected_field];
+        page.secondary.title = "Selected field";
+        page.secondary.lines = {"Field: " + field.path, "Type: " + field.type};
+        for (const auto& original : original_fields.fields) {
+            if (original.path == field.path) {
+                page.secondary.lines.push_back("Original: " + original.value);
+                break;
+            }
+        }
+        page.secondary.lines.push_back("Current: " + field.value);
+        const bool writable = fields.status == StructuredDecodeStatus::Complete && field.encoding && !packet_field_value_type(*field.encoding).empty();
+        if (writable) {
+            for (const auto& [number, label] : field.encoding->choices) {
+                page.secondary.lines.push_back(label + " (" + number + ")");
+            }
+            page.secondary.lines.push_back(packet_field_value_type(*field.encoding) == "boolean" ? "Values: true or false" : "Enter edits locally; strings need no quotes.");
+        } else {
+            page.secondary.lines.push_back("Structural or unsupported encoding; use raw hex editing.");
+        }
+        page.secondary.offset = detail_offset;
+        page.stacked = columns < 110;
+        page.primary_columns = columns / 2;
+        page.primary_rows = std::min(size_t{4}, std::max(size_t{1}, tui_panel_rows(page, rows) / 3));
+        page.resizable = true;
+        page.shortcuts = {"Arrows select fields | Enter edits locally | { } field details"};
+        page.actions.insert(page.actions.begin(), {"Enter Edit value", '\r', held && writable && !input_active()});
     }
     if (rule_form) {
         page.primary.title = "Rule settings | local";

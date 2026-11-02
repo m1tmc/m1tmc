@@ -3,6 +3,7 @@
 #pragma once
 
 #include "control/InterceptionWorkspace.hpp"
+#include "protocol/PacketFieldMap.hpp"
 #include "ui/components/TuiLayout.hpp"
 #include "ui/workspaces/TuiPacketCatalog.hpp"
 #include "ui/components/TuiTextInput.hpp"
@@ -40,6 +41,13 @@ private:
     bool reveal_browser_selection = true;
     bool searching = false;
     void prepare_target();
+    void edit_selected_field();
+    PacketFieldMap fields;
+    PacketFieldMap original_fields;
+    std::size_t selected_field = 0;
+    std::size_t field_offset = 0;
+    bool reveal_field = true;
+    std::optional<PacketFieldRange> typed_field;
     TuiTextInput text_input;
     void reload();
     void confirm(InterceptionAction action);

@@ -3,6 +3,9 @@
 #include "TestSupport.hpp"
 #include "ui/TuiTestSupport.hpp"
 #include "control/PacketHex.hpp"
+#include "protocol/PacketCatalog.hpp"
+
+#include <algorithm>
 #include "control/PacketInterception.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/workspaces/TuiInterception.hpp"
@@ -167,7 +170,7 @@ void test_arm_and_inspect() {
     view.refresh(2);
     const auto screen = render_test_page(view.render(24, 120), 120, 24);
 
-    require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId: 7"),
+    require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId = 7"),
         "Panel must show the held outgoing packet and decoded fields.");
     require(contains(screen, "1/4096 frames") && contains(screen, "Hold until released"), "Panel must expose real limits and the unlimited hold mode.");
 
@@ -621,6 +624,147 @@ void test_catalog_target_selection() {
     require(fixture.commands.size() == 2, "Unavailable interception must never issue an arm command.");
 }
 
+void select_held_field(TuiInterception& view, string_view path) {
+    const auto page = view.render(40, 120);
+    for (std::size_t index = 0; index < page.primary.lines.size(); ++index) {
+        if (page.primary.lines[index].starts_with(string(path) + " = ")) {
+            view.navigate(static_cast<int>(index) - static_cast<int>(*page.primary.selected));
+            return;
+        }
+    }
+    throw std::runtime_error("Missing held field: " + string(path));
+}
+
+void set_held_field(TuiInterception& view, string_view path, string_view value) {
+    select_held_field(view, path);
+    view.key('\r');
+    require(view.input_active(), "An editable field must open a contextual value editor.");
+    view.key(21);
+    for (const auto character : value) {
+        view.paste_character(character);
+    }
+    view.key('\r');
+    require(!view.input_active(), "A valid local field edit must finish without forwarding.");
+}
+
+void test_interactive_held_fields() {
+    const auto catalog = m1tmc::packet_catalog(C2S.protocol_version);
+    const auto sign = std::find_if(catalog.begin(), catalog.end(), [](const auto& entry) {
+        return entry.name == "update_sign" && entry.context.direction == C2S.direction;
+    });
+    require(sign != catalog.end(), "The sign fixture must use the protocol catalog's real packet ID.");
+    MinecraftPacket packet{sign->identifier, vector<byte>(9)};
+    for (const auto* text : {"first", "second", "third", "fourth"}) {
+        const auto bytes = m1tmc::test::encode_minecraft_string(text);
+        packet.payload.insert(packet.payload.end(), bytes.begin(), bytes.end());
+    }
+    Fixture fixture;
+    require(fixture.queue.arm(C2S.direction, packet.identifier, std::nullopt).has_value(), "The sign fixture must arm an unlimited hold.");
+    fixture.queue.offer(packet, C2S, 42, {byte{1}}, fixture.now);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    for (const auto width : {80, 120, 160}) {
+        const auto page = view.render(30, width);
+        require(page.primary.selectable && contains(render_test_page(page, width, 30), "Selected field"), "Held fields and context must fit narrow and normal layouts.");
+    }
+    select_held_field(view, "text1");
+    view.key('\r');
+    require(view.render(30, 120).prompt.contains("first") && !view.render(30, 120).prompt.contains("\"first\""), "String editors must prefill plain text without JSON quotes.");
+    view.key(27);
+    set_held_field(view, "text1", "new \"text\" é");
+    set_held_field(view, "text2", "another line");
+    set_held_field(view, "isFrontText", "true");
+    const auto edited = *fixture.queue.edited();
+    require(edited.payload[8] == byte{1} && std::equal(packet.payload.begin(), packet.payload.begin() + 8, edited.payload.begin()),
+        "Sequential text and boolean edits must preserve packed location bytes.");
+    require(fixture.queue.head() && fixture.output.empty() && contains(view.render(30, 120).primary.lines, "[modified]"), "Edits must stay local and visibly marked.");
+    view.key('c');
+    require(contains(view.render(40, 120).primary.lines, "text1:") && contains(view.render(40, 120).primary.lines, "text2:"), "Comparison must retain both sequential modifications.");
+    view.key('c');
+    select_held_field(view, "text1.length");
+    const auto before = fixture.commands.size();
+    view.key('\r');
+    require(!view.input_active() && fixture.commands.size() == before && !view.render(30, 120).message.empty(), "Structural length fields must explain why they cannot be edited.");
+    select_held_field(view, "text1");
+    view.key('\r');
+    require(fixture.queue.edit_field(42, "text2=\"external\"").has_value(), "A concurrent local revision must be representable.");
+    view.key('\r');
+    require(!view.input_active() && fixture.commands.size() == before, "A stale typed editor must not apply after the held revision changes.");
+    view.key('r');
+    require(!fixture.queue.edited(), "Reset must restore all original fields.");
+    view.key('\r');
+    view.refresh(3);
+    view.key('\r');
+    require(fixture.commands.size() == before + 1, "Changing sessions must cancel the pending value editor without applying it.");
+}
+
+void test_nested_array_field_editing() {
+    const auto catalog = m1tmc::packet_catalog(C2S.protocol_version);
+    const auto entry = std::find_if(catalog.begin(), catalog.end(), [](const auto& item) {
+        return item.name == "window_click" && item.context.direction == C2S.direction;
+    });
+    require(entry != catalog.end(), "The nested fixture must use a catalog-defined packet.");
+    const MinecraftPacket packet{entry->identifier,
+        {byte{1}, byte{1}, byte{0}, byte{16}, byte{0}, byte{0}, byte{1}, byte{0}, byte{16}, byte{0}, byte{1}, byte{0x90}, byte{7}, byte{2}, byte{0}, byte{0}}};
+    Fixture fixture;
+    require(fixture.queue.arm(C2S.direction, packet.identifier, std::nullopt).has_value(), "The nested fixture must arm.");
+    fixture.queue.offer(packet, C2S, 42, {byte{1}}, fixture.now);
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    set_held_field(view, "changedSlots[0].location", "17");
+    auto expected = packet.payload;
+    expected[8] = byte{17};
+    require(fixture.queue.edited()->payload == expected, "Array field paths must reach the existing encoder without changing unrelated bytes.");
+    select_held_field(view, "changedSlots.length");
+    const auto count = fixture.commands.size();
+    view.key('\r');
+    require(!view.input_active() && fixture.commands.size() == count, "Structural array counts must remain read-only.");
+    view.key('d');
+    require(fixture.queue.head().has_value(), "Drop must require confirmation even after typed edits.");
+    view.key('\r');
+    require(!fixture.queue.head(), "Confirmed Drop must resolve the edited hold through the existing control layer.");
+}
+
+void test_interactive_numeric_enum_and_bits() {
+    for (const bool enumeration : {false, true}) {
+        Fixture fixture;
+        const PacketContext context{C2S.protocol_version, ProtocolState::Play, enumeration ? PacketDirection::ServerToClient : C2S.direction};
+        MinecraftPacket packet = enumeration ? MinecraftPacket{0x0a, {byte{1}, byte{0}}} : MinecraftPacket{0x1d, vector<byte>(25)};
+        if (!enumeration) {
+            packet.payload.back() = byte{0x82};
+        }
+        require(fixture.queue.arm(context.direction, packet.identifier, std::nullopt).has_value(), "Typed fixture must arm.");
+        fixture.queue.offer(packet, context, 42, {byte{1}}, fixture.now);
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        if (enumeration) {
+            select_held_field(view, "difficulty");
+            require(contains(view.render(30, 120).secondary.lines, "hard"), "Enum editors must expose schema-provided named choices.");
+            set_held_field(view, "difficulty", "hard");
+            require(fixture.queue.edited()->payload == vector<byte>{byte{3}, byte{0}}, "Named enum input must use the existing encoder and preserve other fields.");
+        } else {
+            select_held_field(view, "x");
+            view.key('\r');
+            view.key(21);
+            for (const auto value : string("nan")) {
+                view.key(value);
+            }
+            view.key('\r');
+            require(view.input_active() && !fixture.queue.edited(), "Invalid numeric input must remain correctable without changing bytes.");
+            view.key(27);
+            set_held_field(view, "x", "101.5");
+            set_held_field(view, "flags.onGround", "true");
+            require(fixture.queue.edited()->payload.back() == byte{0x83}, "Nested bitfield editing must preserve reserved and neighboring bits.");
+        }
+        select_held_field(view, enumeration ? "difficulty" : "x");
+        view.key('\r');
+        const auto count = fixture.commands.size();
+        fixture.queue.disable();
+        view.key('\r');
+        require(!view.input_active() && fixture.commands.size() == count, "Releasing a hold must cancel its pending typed editor.");
+    }
+}
+
 }
 
 int main() {
@@ -634,6 +778,9 @@ int main() {
     test_oversized_input_requires_explicit_clearing();
     test_release_status_preserves_the_written_packet_identity();
     test_held_editing();
+    test_interactive_held_fields();
+    test_interactive_numeric_enum_and_bits();
+    test_nested_array_field_editing();
     test_field_prompt_preserves_unicode_at_the_viewport_edge();
     test_arm_and_inspect();
     test_catalog_target_selection();

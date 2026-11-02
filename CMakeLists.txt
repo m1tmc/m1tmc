@@ -282,6 +282,7 @@ if(M1TMC_BUILD_TUI)
         src/ui/workspaces/TuiPacketCatalog.cpp
         src/ui/workspaces/TuiRepeater.cpp
         src/ui/workspaces/TuiScripts.cpp
+        src/ui/components/TuiFieldInput.cpp
         src/ui/components/TuiTextInput.cpp
         src/ui/TuiWorkspace.cpp
     )

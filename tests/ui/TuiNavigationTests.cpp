@@ -485,6 +485,7 @@ void test_interception_cancellation() {
     require(fixture.interception_commands == 1, "Cancelled held-packet confirmation must not release anything.");
 
     ui.back();
+    ui.back();
 
     require(fixture.intercept.held && contains(screen_lines(ui.render(80, 24)), "HELD #77"),
         "Leaving Intercept must keep the hold and show its status on the packet screen.");
@@ -2054,6 +2055,30 @@ void test_interception_browser_mouse_selection() {
     require(fixture.interception_commands == 1 && fixture.intercept.armed, "Confirming the visible Arm action must invoke the existing control layer once.");
 }
 
+void test_held_field_mouse_selection() {
+    Fixture fixture;
+    fixture.intercept.held = PacketHistoryEntry{42, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x1d, vector<byte>(25)}, false};
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[2]);
+    auto frame = ui.render(120, 40);
+    ui.navigate(4);
+    frame = ui.render(120, 40);
+    const auto position = mouse_at(frame, "y = 0", 0);
+    ui.mouse(position);
+    frame = ui.render(120, 40);
+    require(mouse_at(frame, "y = 0", 0) == position && contains(screen_lines(frame), "Field: y") && fixture.interception_commands == 0,
+        "Mouse field selection must preserve the viewport, update context and issue no control command.");
+    ui.key('\r');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "Set y = 0") && fixture.interception_commands == 0,
+        "Enter must open a prefilled value editor that remains usable at minimum width.");
+    ui.key(27);
+    ui.escape("\x1b[B");
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Field: z"), "Keyboard navigation must select the neighboring decoded field.");
+}
+
 void test_held_packet_action_strip() {
     for (const size_t width : {80, 120, 160}) {
         Fixture fixture;
@@ -2249,6 +2274,7 @@ int main() {
     test_packet_byte_mouse_navigation();
     test_repeater_and_intercept_direct_controls();
     test_interception_browser_mouse_selection();
+    test_held_field_mouse_selection();
     test_held_packet_action_strip();
     test_document_mouse_caret();
     test_script_mouse_caret();
