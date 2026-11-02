@@ -68,8 +68,30 @@ jobs:
           cmake --build build-windows --config Release --parallel 2 --target @targets
 
       - name: Test native Community
+        id: native_tests
         run: |
           ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui|tui_text_input|terminal_io|platform_files|capture_input|entity_alias|capture_reader|capture_opening|crypto|compression|agent_protocol|agent_session|agent_key_receiver|proxy_stream|network_delay|network_delay_scheduler|javascript)_tests$'
+
+      - name: Temporary Windows connection crash diagnostics
+        if: ${{ failure() && steps.native_tests.outcome == 'failure' }}
+        timeout-minutes: 3
+        run: |
+          $failures = 'build-windows/Testing/Temporary/LastTestsFailed.log'
+          if (!(Test-Path $failures) -or !(Select-String -Path $failures -Pattern '^\d+:connection_tests$' -Quiet)) {
+            Write-Output 'connection_tests was not a failed test; no diagnostic rerun is needed.'
+            exit 0
+          }
+          $debugger = Get-Command cdb.exe -ErrorAction SilentlyContinue
+          $debuggerPath = if ($debugger) { $debugger.Source } else { "${env:ProgramFiles(x86)}/Windows Kits/10/Debuggers/x64/cdb.exe" }
+          if (Test-Path $debuggerPath) {
+            & $debuggerPath -c 'sxe 0xc0000409; g; .exr -1; kb; q' "$PWD/build-windows/Release/m1tmc_connection_tests.exe"
+            $debuggerExit = $LASTEXITCODE
+            Write-Output "CDB exit code: $debuggerExit. The original CTest failure remains fatal."
+          } else {
+            Write-Output 'CDB is unavailable; rerunning only connection_tests with verbose case output.'
+            ctest --test-dir build-windows -C Release --verbose --timeout 30 --repeat until-fail:3 -R '^connection_tests$'
+          }
+          exit 1
 
       - name: Build and test the Java agent on Windows
         working-directory: agent

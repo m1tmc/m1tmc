@@ -8,8 +8,10 @@
 #include <ftxui/screen/terminal.hpp>
 
 #include <array>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <regex>
 
 namespace {
@@ -697,14 +699,24 @@ void test_capture_controls_and_setup_modes() {
 }
 
 int main() {
+    const auto run_test = [](string_view name, void (*test)()) {
+        std::cerr << "RUN " << name << std::endl;
+        try {
+            test();
+        } catch (const std::exception& error) {
+            std::cerr << "FAIL " << name << ": " << error.what() << std::endl;
+            throw;
+        }
+        std::cerr << "PASS " << name << std::endl;
+    };
     ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
-    test_settings_validation();
-    test_settings_files();
-    test_connection_keyboard_and_paste();
-    test_first_connection_help();
-    test_navigation_and_mouse();
-    test_settings_controls_and_lifecycle();
-    test_home_session_states_and_layouts();
-    test_compact_mode_selection();
-    test_capture_controls_and_setup_modes();
+    run_test("settings_validation", test_settings_validation);
+    run_test("settings_files", test_settings_files);
+    run_test("connection_keyboard_and_paste", test_connection_keyboard_and_paste);
+    run_test("first_connection_help", test_first_connection_help);
+    run_test("navigation_and_mouse", test_navigation_and_mouse);
+    run_test("settings_controls_and_lifecycle", test_settings_controls_and_lifecycle);
+    run_test("home_session_states_and_layouts", test_home_session_states_and_layouts);
+    run_test("compact_mode_selection", test_compact_mode_selection);
+    run_test("capture_controls_and_setup_modes", test_capture_controls_and_setup_modes);
 }
