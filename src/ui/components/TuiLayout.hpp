@@ -98,6 +98,8 @@ struct TuiPanel {
     std::optional<TuiTextCursor> caret;
     std::size_t first_column = 0;
     bool double_click_opens = false;
+    bool preserve_viewport = false;
+    bool reveal_selection = true;
     bool text_area = false;
     bool packet_colors = false;
     std::vector<std::optional<TuiPacketLabel>> packet_labels;

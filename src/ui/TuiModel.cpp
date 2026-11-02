@@ -158,6 +158,8 @@ const SessionSnapshot* TuiModel::find_session(uint64_t number) const {
 
 void TuiModel::reset_view() {
     history = {};
+    list_offset = 0;
+    reveal_selection = true;
     selected = 0;
     detail_offset = 0;
     paused = false;
@@ -226,6 +228,7 @@ void TuiModel::move_selection(int offset) {
         return;
     }
     paused = true;
+    reveal_selection = true;
     detail_offset = 0;
     if (history.entries.empty()) {
         return;
@@ -245,6 +248,8 @@ void TuiModel::toggle_pause() {
     }
     paused = !paused;
     if (!paused) {
+        list_offset = 0;
+        reveal_selection = true;
         selected = 0;
     }
 }
@@ -841,6 +846,9 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
+    page.primary.offset = list_offset;
+    page.primary.preserve_viewport = true;
+    page.primary.reveal_selection = reveal_selection;
     size_t sequence_width = 3;
     size_t identifier_width = 4;
     size_t size_width = 3;

@@ -1360,6 +1360,9 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     }
     auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
     Render(screen, root->Render());
+    if (displayed.primary.preserve_viewport) {
+        model.list_offset = areas.primary.first_row;
+    }
     if (displayed.primary.double_click_opens) {
         displayed.primary.offset = areas.primary.first_row;
     }
@@ -1461,6 +1464,11 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         } else if (areas.primary.box.Contain(mouse->x, mouse->y) && areas.primary.visible_rows > 0) {
             if (displayed.primary.wrap && !displayed.primary.selectable) {
                 scroll_details(amount);
+            } else if (displayed.primary.preserve_viewport) {
+                model.paused = true;
+                model.reveal_selection = false;
+                model.list_offset = areas.primary.scroll_offset(amount);
+                view_dirty = true;
             } else {
                 navigate(amount);
             }

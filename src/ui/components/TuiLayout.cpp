@@ -335,13 +335,13 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     const size_t heading_rows = !panel.heading.empty() && rows > 1 ? 1 : 0;
     const size_t visible = rows > heading_rows ? rows - heading_rows : 1;
     size_t first = min(panel.offset, lines.size() > visible ? lines.size() - visible : 0);
-    if (panel.double_click_opens && panel.selected) {
+    if ((panel.double_click_opens || panel.preserve_viewport) && panel.selected && panel.reveal_selection) {
         if (*panel.selected < first) {
             first = *panel.selected;
         } else if (*panel.selected - first >= visible) {
             first = *panel.selected - visible + 1;
         }
-    } else if (panel.selected && *panel.selected >= visible) {
+    } else if (!panel.preserve_viewport && panel.selected && *panel.selected >= visible) {
         first = *panel.selected - visible + 1;
     }
     Elements content;

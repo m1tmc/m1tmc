@@ -1738,6 +1738,72 @@ void test_small_terminal_and_row_selection() {
         "Draft creation must use the mouse-selected packet and send nothing.");
 }
 
+void test_packet_list_viewport() {
+    Fixture fixture;
+    constexpr uint64_t packet_count = 80;
+    for (uint64_t sequence = 2; sequence <= packet_count; ++sequence) {
+        fixture.history.record(packet(sequence, 0));
+    }
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.render(120, 30);
+    ui.navigate(35);
+    auto frame = ui.render(120, 30);
+    vector<uint64_t> visible;
+    for (uint64_t sequence = packet_count; sequence > 0; --sequence) {
+        if (contains(screen_lines(frame), " " + std::to_string(sequence) + " c2s")) {
+            visible.push_back(sequence);
+        }
+    }
+    require(visible.size() > 4, "The packet viewport fixture must contain several visible rows.");
+    const auto middle = visible[visible.size() / 2];
+    const auto label = std::to_string(middle) + " c2s";
+    const auto position = mouse_at(frame, label, 0);
+    ui.mouse(position);
+    frame = ui.render(120, 30);
+    require(mouse_at(frame, label, 0) == position, "Selecting a visible middle packet must preserve its screen position.");
+    require(contains(screen_lines(frame), "#" + std::to_string(middle) + " | c2s"),
+        "Mouse selection must update packet details.");
+    require(contains(screen_lines(frame), ">  " + label), "Mouse selection must highlight the selected packet.");
+
+    fixture.history.record(packet(packet_count + 1, 0));
+    ui.refresh();
+    frame = ui.render(120, 30);
+    require(mouse_at(frame, label, 0) == position, "New traffic must not move a paused packet viewport.");
+
+    ui.mouse(mouse_at(frame, label, 65));
+    frame = ui.render(120, 30);
+    require(mouse_at(frame, label, 0) != position, "The mouse wheel must scroll the packet viewport.");
+    require(contains(screen_lines(frame), "#" + std::to_string(middle) + " | c2s"),
+        "Manual scrolling must preserve the selected packet and its details.");
+
+    const auto bottom = visible.back() - 1;
+    ui.navigate(static_cast<int>(middle - bottom));
+    frame = ui.render(120, 30);
+    const auto boundary = std::to_string(bottom) + " c2s";
+    const auto before = mouse_at(frame, boundary, 0);
+    ui.escape("\x1b[B");
+    frame = ui.render(120, 30);
+    const auto after = mouse_at(frame, std::to_string(bottom - 1) + " c2s", 0);
+    require(after == before, "Keyboard navigation below the viewport must reveal the next packet at the bottom row.");
+    require(contains(screen_lines(frame), "#" + std::to_string(bottom - 1) + " | c2s"),
+        "Keyboard navigation must update packet details.");
+
+    const auto top = visible.front() - 2;
+    ui.navigate(static_cast<int>(bottom - 1) - static_cast<int>(top));
+    frame = ui.render(120, 30);
+    const auto top_position = mouse_at(frame, std::to_string(top) + " c2s", 0);
+    ui.escape("\x1b[A");
+    frame = ui.render(120, 30);
+    require(mouse_at(frame, std::to_string(top + 1) + " c2s", 0) == top_position,
+        "Keyboard navigation above the viewport must reveal the preceding packet at the top row.");
+
+    ui.key(' ');
+    ui.refresh();
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "#81 | c2s"), "Follow Live must return to the newest packet.");
+}
+
 void test_pane_scrolling_and_boundaries() {
     Fixture fixture;
     auto opaque = packet(2, 0);
@@ -2129,6 +2195,7 @@ int main() {
     test_nested_byte_navigation();
     test_operational_navigation();
     test_small_terminal_and_row_selection();
+    test_packet_list_viewport();
     test_pane_scrolling_and_boundaries();
     test_entity_row_selection();
     test_packet_byte_mouse_navigation();
