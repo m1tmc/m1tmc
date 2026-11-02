@@ -273,11 +273,11 @@ void test_first_connection_help() {
 
     require(help.contains("-javaagent:") && help.contains("Direct Connection") && help.contains("127.0.0.1:25565"),
         "Setup help must show the agent argument and the actual Minecraft connection address.");
-    require(help.contains("README.md") && help.contains("Configure server") && help.contains("3  Start proxy"), "The complete basic guide must fit the supported terminal size.");
+    require(help.contains("README.md") && help.contains("Configure server") && help.contains("3  Start"), "The complete basic guide must fit the supported terminal size.");
     require(starts == 0, "Reading setup help must never start networking.");
     for (const size_t width : {79, 119, 159}) {
         const auto frame = connection.render(width, 24);
-        require(frame.contains("1  Configure") && frame.contains("2  Prepare") && frame.contains("3  Start proxy") && frame.contains("-javaagent:"),
+        require(frame.contains("1  Configure") && frame.contains("2  Prepare") && frame.contains("3  Start") && frame.contains("-javaagent:"),
             "Setup must retain the three steps and exact agent argument at supported widths.");
     }
 
@@ -287,10 +287,11 @@ void test_first_connection_help() {
 
     snapshot.state = ProxyConnectionState::Listening;
     snapshot.listen = "127.0.0.1:25566";
+    snapshot.server = "play.example.net:25565";
     connection.refresh();
     const auto navigation = connection.render_navigation(79);
 
-    require(navigation.contains("LISTENING") && navigation.contains(snapshot.listen), "The Minecraft address must stay visible above the workbench after startup.");
+    require(navigation.contains("LISTENING") && navigation.contains(snapshot.server) && !navigation.contains(snapshot.listen), "The Workbench header must show the upstream server instead of the local join address.");
 
     connection.key('?');
 
@@ -304,23 +305,30 @@ void test_first_connection_help() {
     require(connection.render(119, 28).contains(" | Play"), "Setup must show Play only when observed in the selected session.");
 }
 
-string mouse_at(const string& frame, string_view label, int flags) {
+string mouse_at(const string& frame, string_view label, int flags, bool last = false) {
     const auto plain = regex_replace(frame, regex("\x1b\\[[0-9;]*m"), "");
     size_t row = 1;
     size_t start = 0;
+    string position;
     while (start < plain.size()) {
         const auto end = plain.find('\n', start);
         const auto line = plain.substr(start, end - start);
         const auto column = line.find(label);
         if (column != string::npos) {
             const int x = ftxui::string_width(line.substr(0, column)) + 1;
-            return "\x1b[<" + to_string(flags) + ';' + to_string(x) + ';' + to_string(row) + 'M';
+            position = "\x1b[<" + to_string(flags) + ';' + to_string(x) + ';' + to_string(row) + 'M';
+            if (!last) {
+                return position;
+            }
         }
         if (end == string::npos) {
             break;
         }
         start = end + 1;
         ++row;
+    }
+    if (!position.empty()) {
+        return position;
     }
     throw runtime_error("Mouse test could not find a visible control: " + string(label));
 }
@@ -366,11 +374,11 @@ void test_navigation_and_mouse() {
 
     require(connection.render(100, 28) == initial, "Hover highlighting must clear when the pointer leaves the button.");
 
-    connection.escape(mouse_at(initial, "Start proxy", 32));
+    connection.escape(mouse_at(initial, "Start", 32));
 
     require(starts == 0, "Moving with the left button down must not activate Start.");
 
-    const auto start_press = mouse_at(initial, "Start proxy", 0);
+    const auto start_press = mouse_at(initial, "Start", 0);
     auto start_release = start_press;
     start_release.back() = 'm';
     connection.escape(start_press);
@@ -415,7 +423,7 @@ void test_navigation_and_mouse() {
 
 void click(TuiConnection& connection, string_view label, size_t columns = 119, size_t rows = 28) {
     const auto frame = connection.render(columns, rows);
-    auto pressed = mouse_at(frame, label, 0);
+    auto pressed = mouse_at(frame, label, 0, label == "Start");
     auto released = pressed;
     released.back() = 'm';
     connection.escape(pressed);
@@ -496,7 +504,7 @@ void test_settings_controls_and_lifecycle() {
     click(connection, "Save settings");
     require(saves == 1 && load_proxy_settings(file)->server_address == "mc.example.net" && connection.render(119, 28).contains("Saved | Valid"),
         "Save must persist through the existing format and show the confirmed saved state.");
-    click(connection, "Start proxy");
+    click(connection, "Start");
     require(starts == 1 && started.server_address == "mc.example.net" && !connection.workspace_visible(), "Settings Start must use the reviewed values and wait for Listening.");
     snapshot.state = ProxyConnectionState::Listening;
     connection.refresh();
@@ -510,13 +518,13 @@ void test_settings_controls_and_lifecycle() {
         "A failed save must preserve both the saved configuration and the running proxy.");
     fail_save = false;
     click(connection, "Save settings");
-    require(starts == 1 && snapshot.server == "mc.example.net:25565" && connection.render(119, 28).contains("Stop proxy to apply edits"),
+    require(starts == 1 && snapshot.server == "mc.example.net:25565" && connection.render(119, 28).contains("Stop to apply edits"),
         "Saving while listening must not restart or reconfigure the running proxy.");
     connection.home();
     frame = connection.render(119, 28);
     require(frame.contains("mc.example.net:25565") && !frame.contains("next.example.net:25565"), "Home must show the actual running destination instead of unsent edits.");
     connection.stop();
-    click(connection, "Start proxy");
+    click(connection, "Start");
     require(starts == 2 && started.server_address == "next.example.net", "The next explicit start must apply the saved edits.");
     connection.stop();
     access.settings = *load_proxy_settings(file);
@@ -553,7 +561,7 @@ void test_compact_mode_selection() {
     connection.configure();
     for (const size_t width : {59, 79, 119, 159}) {
         const auto frame = connection.render(width, 24);
-        require(frame.contains("Inspect (Java agent)") && frame.contains("Relay (no agent)") && frame.contains("Inspect (offline server)"),
+        require(frame.contains("Inspect (Java agent)") && frame.contains("Forward only (no agent)") && frame.contains("Inspect (offline server)"),
             "All three modes must remain visible without expanding a dropdown.");
     }
     click(connection, "Inspect (offline server)");
@@ -576,13 +584,13 @@ void test_compact_mode_selection() {
     require(starts == 0, "Disabled Settings Start must not execute during startup.");
     connection.home();
     click(connection, "Start disabled");
-    require(starts == 0 && connection.render(79, 24).contains("Stop proxy"), "Home must disable Start and enable Stop during startup.");
+    require(starts == 0 && connection.render(79, 24).contains("Stop"), "Home must disable Start and enable Stop during startup.");
     snapshot.state = ProxyConnectionState::Listening;
     snapshot.listen = "127.0.0.1:25565";
     snapshot.message = "Proxy listening. Connect Minecraft to " + snapshot.listen + '.';
     connection.refresh();
     require(!connection.render(79, 24).contains("Proxy listening. Connect Minecraft"), "Listening feedback must use the state and address overview without a repeated footer.");
-    click(connection, "Stop proxy");
+    click(connection, "Stop");
     require(stops == 1 && connection.render(79, 24).contains("Stop disabled"), "Explicit Stop must restore stopped action availability.");
 }
 
@@ -607,7 +615,7 @@ void test_home_session_states_and_layouts() {
     TuiConnection connection(access);
     for (const size_t width : {79, 119, 159}) {
         auto frame = connection.render(width, 24);
-        require(frame.contains("Destination server") && frame.contains("Not configured") && frame.contains("Configure") && frame.contains("Setup help"),
+        require(frame.contains("Minecraft server") && frame.contains("Not configured") && frame.contains("Configure") && frame.contains("Setup help"),
             "Fresh Home must expose the missing server and direct setup actions at every supported width.");
         click(connection, "Start disabled", width, 24);
         require(starts == 0, "A fresh setup must not expose an enabled Start action before a server is entered.");
@@ -631,7 +639,7 @@ void test_home_session_states_and_layouts() {
     }
     connection.configure();
     auto frame = connection.render(79, 24);
-    require(frame.contains("Server connection") && frame.contains("Local proxy") && frame.contains("Capture") && frame.contains("Save settings"),
+    require(frame.contains("Server connection") && frame.contains("Minecraft connection") && frame.contains("Capture") && frame.contains("Save settings"),
         "Basic settings must expose coherent groups and pinned actions.");
     click(connection, "Show advanced settings", 79, 24);
     frame = connection.render(79, 24);
@@ -682,10 +690,10 @@ void test_capture_controls_and_setup_modes() {
     connection.home();
     connection.key('?');
     frame = connection.render(119, 28);
-    require(frame.contains("No Java agent") && !frame.contains("-javaagent:") && frame.contains("Configure server") && frame.contains("Start proxy"),
+    require(frame.contains("No Java agent") && !frame.contains("-javaagent:") && frame.contains("Configure server") && frame.contains("Start"),
         "Relay setup must expose direct actions without irrelevant agent instructions.");
     click(connection, "Configure server", 119, 28);
-    require(connection.render(119, 28).contains("Destination host"), "Setup Configure must open the existing Settings inputs.");
+    require(connection.render(119, 28).contains("Server address"), "Setup Configure must open the existing Settings inputs.");
     access.settings.mode = "offline-intercept";
     TuiConnection offline(access);
     offline.key('?');
@@ -694,7 +702,55 @@ void test_capture_controls_and_setup_modes() {
     offline.key('\t');
     offline.key('\t');
     offline.key('\r');
-    require(offline.render(119, 28).contains("Destination host"), "Keyboard focus must reach the setup Configure action.");
+    require(offline.render(119, 28).contains("Server address"), "Keyboard focus must reach the setup Configure action.");
+}
+
+void test_workbench_server_identity() {
+    ProxyConnectionSnapshot snapshot;
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.settings.server_address = "edited.example.net";
+    access.snapshot = [&] {
+        return snapshot;
+    };
+    access.start = [](const ProxySettings&) -> expected<void, string> {
+        return {};
+    };
+    access.stop = [] {};
+    TuiConnection connection(access);
+    snapshot.listen = "127.0.0.1:25566";
+    for (const auto* server : {"play.example.net:25565", "[2001:db8::1]:25570"}) {
+        snapshot.server = server;
+        for (const size_t width : {79, 119, 159}) {
+            snapshot.state = ProxyConnectionState::Starting;
+            connection.refresh();
+            auto header = connection.render_navigation(width);
+            require(header.contains("STARTING") && header.contains(server), "Startup must identify the applied server before a client connects.");
+            snapshot.state = ProxyConnectionState::Listening;
+            connection.refresh();
+            header = connection.render_navigation(width);
+            require(header.contains("LISTENING") && header.contains(server) && !header.contains(snapshot.listen) && !header.contains("edited.example.net"),
+                "Workbench must retain the applied server endpoint rather than local or edited addresses.");
+            connection.home();
+            auto home = connection.render(width, 28);
+            require(home.contains("Join from Minecraft") && home.contains(snapshot.listen) && home.contains("waiting for Minecraft"),
+                "Home must distinguish the local join address and waiting listener from the investigated server.");
+            m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+            connection.refresh(session, 1);
+            home = connection.render(width, 28);
+            require(home.contains(" | Play") && !home.contains("waiting for Minecraft"), "Observed Play must replace the waiting state.");
+            connection.key('?');
+            const auto help = connection.render(width, 28);
+            require(help.contains("Direct Connection") && help.contains(snapshot.listen) && help.contains(server),
+                "Setup help must show both the actual server and local Direct Connection address.");
+        }
+    }
+    snapshot.server = "a-very-long-minecraft-server-name.example.net:25565";
+    connection.refresh();
+    require(connection.render_navigation(79).contains("LISTENING"), "A long server name must not hide essential listener status on narrow terminals.");
+    snapshot = {};
+    connection.refresh();
+    require(connection.render_navigation(79).contains("STOPPED"), "Stopping must clear the running status.");
 }
 
 }
@@ -705,6 +761,7 @@ int main() {
     test_settings_files();
     test_connection_keyboard_and_paste();
     test_first_connection_help();
+    test_workbench_server_identity();
     test_navigation_and_mouse();
     test_settings_controls_and_lifecycle();
     test_home_session_states_and_layouts();

@@ -142,7 +142,7 @@ vector<string> TuiWorkspace::help_lines() const {
     }
     lines.insert(lines.end(),
         {"", "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Entities, F5 Server,",
-            "F6 Scripts, F7 Runs, F8 Status, F9 Logs. F10 Home; F11 Settings; F12 Stop proxy.", "Tab changes the live connection only when a choice is needed.",
+            "F6 Scripts, F7 Runs, F8 Status, F9 Logs. F10 Home; F11 Settings; F12 Stop.", "Tab changes the live connection only when a choice is needed.",
             "Paste into editors: use the terminal paste command (bracketed paste supported).",
             "Ctrl+C or Ctrl+D exits. F12 stops the proxy and returns Home.",
             "Outside editors, q stops to Home; without Home navigation, q exits.",

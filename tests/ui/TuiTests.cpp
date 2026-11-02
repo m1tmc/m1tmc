@@ -299,7 +299,7 @@ void test_packet_status_and_pane_layout() {
     model.refresh({session}, empty);
     page = model.render(79, 24);
 
-    require(contains_line(page.status, "Relay mode") && contains_line(page.secondary.lines, "without packet inspection"),
+    require(contains_line(page.status, "Forward only") && contains_line(page.secondary.lines, "without packet inspection"),
         "Relay sessions must explain why packet history is unavailable.");
 
     session.inspecting = true;

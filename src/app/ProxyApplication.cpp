@@ -244,9 +244,9 @@ void ProxyApplication::start_ui(ProxyConnectionAccess connection) {
     const auto read_status = [this] {
         auto lines = status_lines();
         if (proxy) {
-            lines.insert(lines.begin(), "Proxy listener: listening | " + proxy->listen_endpoint().address().to_string() + ':' + to_string(proxy->listen_endpoint().port()));
+            lines.insert(lines.begin(), "Connection status: listening | " + connection_status.listen);
         } else {
-            lines.insert(lines.begin(), connection_status.state == ProxyConnectionState::Starting ? "Proxy listener: starting" : "Proxy listener: stopped");
+            lines.insert(lines.begin(), connection_status.state == ProxyConnectionState::Starting ? "Connection status: starting" : "Connection status: stopped");
             if (connection_status.state == ProxyConnectionState::Stopped && !connection_status.message.empty() && connection_status.message != "Proxy stopped.") {
                 lines.push_back("Proxy error: " + connection_status.message);
             }

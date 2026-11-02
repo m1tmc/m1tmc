@@ -322,10 +322,38 @@ void test_divider_geometry() {
     require(!areas.divider_at(10, areas.primary_frame.y_max), "Read-only inspector layouts and editor surfaces must be able to disable divider capture.");
 }
 
+void test_packet_connection_presentation() {
+    m1tmc::TuiModel model;
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+    session.client_address = "127.0.0.1:60748";
+    model.sessions = {session};
+    model.session = session.number;
+    for (const size_t width : {79, 119, 159}) {
+        auto page = model.render(width, 28);
+        require(page.status.front() == "Play | protocol 772 | Sending: ready", "Ordinary packet inspection must show phase and readiness without an ephemeral client port.");
+        const auto frame = m1tmc::render_tui_page(page, width, 28);
+        require(frame.contains("Play | protocol 772 | Sending: ready") && !frame.contains(session.client_address),
+            "Packet status must remain legible at supported terminal widths.");
+    }
+    require(std::ranges::any_of(model.status_lines(), [&](const auto& line) { return line.contains(session.client_address); }),
+        "Technical status must retain the selected client's endpoint.");
+    session.number = 8;
+    session.client_address = "127.0.0.1:60749";
+    model.sessions.push_back(session);
+    auto page = model.render(120, 28);
+    require(page.status[1].contains("Connection 1 of 2") && page.status[1].contains("Session #7"),
+        "Multiple clients must retain distinct selected session identities.");
+    model.next_session();
+    page = model.render(120, 28);
+    require(page.status[1].contains("Connection 2 of 2") && page.status[1].contains("Session #8"),
+        "Tab navigation must identify the newly selected client session.");
+}
+
 }
 
 int main() {
     test_preferences();
+    test_packet_connection_presentation();
     test_packet_colors();
     test_investigation_styles_and_fallbacks();
     test_packet_columns_and_preview();

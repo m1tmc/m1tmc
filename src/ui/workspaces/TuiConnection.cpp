@@ -108,7 +108,7 @@ string endpoint(const string& host, const string& port) {
 
 string mode_label(string_view mode) {
     if (mode == "relay") {
-        return "Relay | encrypted Play stays opaque";
+        return "Forward only | encrypted Play stays opaque";
     }
     if (mode == "offline-intercept") {
         return "Inspection | offline servers only";
@@ -219,8 +219,8 @@ void TuiConnection::build_navigation() {
 void TuiConnection::build_home() {
     auto action_style = tui_button_style();
     action_style.transform = [](const EntryState& state) { return tui_button_label(state, true); };
-    start_button = Button("Start proxy", [this] { start(); }, action_style);
-    stop_button = Button("Stop proxy", [this] { stop(); }, action_style);
+    start_button = Button("Start", [this] { start(); }, action_style);
+    stop_button = Button("Stop", [this] { stop(); }, action_style);
     settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
     help_button = Button("Setup help", [this] { select_page(Page::Help); }, tui_button_style());
     capture_button = Button(
@@ -245,7 +245,7 @@ void TuiConnection::build_home() {
 }
 
 void TuiConnection::build_settings() {
-    server_input = input(settings.server_address, "Server host, e.g. mc.example.net (no port)");
+    server_input = input(settings.server_address, "Server address, e.g. mc.example.net (no port)");
     server_port_input = input(settings.server_port, "Server port");
     listen_input = input(settings.listen_address, "Local IP address");
     listen_port_input = input(settings.listen_port, "Local port");
@@ -273,7 +273,7 @@ void TuiConnection::build_settings() {
     save_button = Button("Save settings", [this] { save(); }, tui_button_style());
     auto action_style = tui_button_style();
     action_style.transform = [](const EntryState& state) { return tui_button_label(state, true); };
-    apply_button = Button("Start proxy", [this] { start(); }, action_style);
+    apply_button = Button("Start", [this] { start(); }, action_style);
     back_button = Button("Home", [this] { home(); }, tui_button_style());
 
     auto capture_fields = Vertical({capture_path_input});
@@ -297,7 +297,7 @@ void TuiConnection::build_components() {
     build_settings();
     setup_buttons = {
         Button("Configure server", [this] { configure(); }, tui_button_style()),
-        Button("Start proxy", [this] { start(); }, tui_button_style()),
+        Button("Start", [this] { start(); }, tui_button_style()),
         Button("Open Workbench", [this] { select_page(Page::Workbench); }, tui_button_style()),
         Button("Home", [this] { home(); }, tui_button_style())};
     setup_controls = Horizontal({setup_buttons[0],
@@ -310,12 +310,27 @@ void TuiConnection::build_components() {
     root = Renderer(controls, [this] { return screen_view(); });
 }
 
+string TuiConnection::server_endpoint() const {
+    if (current.state != ProxyConnectionState::Stopped) {
+        if (!current.server.empty()) {
+            return current.server;
+        }
+        if (applied_settings) {
+            return endpoint(applied_settings->server_address, applied_settings->server_port);
+        }
+    }
+    return settings.server_address.empty() ? "Not configured" : endpoint(settings.server_address, settings.server_port);
+}
+
 Element TuiConnection::navigation_view() {
     string state = "STOPPED";
     if (current.state == ProxyConnectionState::Starting) {
         state = "STARTING";
     } else if (current.state == ProxyConnectionState::Listening) {
-        state = "LISTENING | Minecraft: " + current.listen;
+        state = "LISTENING";
+    }
+    if (current.state != ProxyConnectionState::Stopped) {
+        state += " | Server: " + server_endpoint();
     }
     auto brand = text(" m1tmc ") | bold | color(tui_tone_color(TuiTone::Accent));
     TuiTone status_tone = TuiTone::Muted;
@@ -324,7 +339,7 @@ Element TuiConnection::navigation_view() {
     } else if (current.state == ProxyConnectionState::Starting) {
         status_tone = TuiTone::Modified;
     }
-    auto status = text(state + " ") | color(tui_tone_color(status_tone));
+    auto status = text(state + " ") | color(tui_tone_color(status_tone)) | ftxui::flex_shrink;
     auto bar = hbox({brand, navigation->Render(), filler(), status});
     return tui_shell(vbox({bar, separator() | dim}));
 }
@@ -360,13 +375,10 @@ Element TuiConnection::screen_view() {
 
 Element TuiConnection::home_view() {
     const bool running = current.state != ProxyConnectionState::Stopped;
-    string server = settings.server_address.empty() ? "Not configured" : endpoint(settings.server_address, settings.server_port);
+    const string server = server_endpoint();
     string listen = endpoint(settings.listen_address, settings.listen_port);
     string active_mode = settings.mode;
     if (running) {
-        if (!current.server.empty()) {
-            server = current.server;
-        }
         if (!current.listen.empty()) {
             listen = current.listen;
         }
@@ -394,14 +406,14 @@ Element TuiConnection::home_view() {
         }
     }
     Elements lines{text(" Home | Minecraft protocol workstation") | bold | color(tui_tone_color(TuiTone::Accent)), separator() | dim,
-        value("Destination server", server, TuiTone::Field),
-        value(running ? "Connect Minecraft" : "Local proxy address", listen, TuiTone::Accent),
-        value("Mode", mode_label(active_mode), TuiTone::Type), value("Proxy listener", listener, listener_tone)};
+        value("Minecraft server", server, TuiTone::Field),
+        value("Join from Minecraft", listen, TuiTone::Accent),
+        value("Mode", mode_label(active_mode), TuiTone::Type), value("Connection status", listener, listener_tone)};
     if (running && session) {
         lines.push_back(value("Minecraft session", "#" + std::to_string(session->number) + " | " + session->connection_label(),
             session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified));
         if (!session->inspecting) {
-            lines.push_back(value("Inspection", "Relay | encrypted traffic is opaque", TuiTone::Muted));
+            lines.push_back(value("Inspection", "Forward only | encrypted traffic is opaque", TuiTone::Muted));
         }
     } else {
         lines.push_back(value("Minecraft session", running && connections != 0 ? std::to_string(connections) + " connections | select in Workbench" : "No client connected", TuiTone::Muted));
@@ -422,9 +434,9 @@ Element TuiConnection::help_view() {
     const bool running = current.state != ProxyConnectionState::Stopped;
     const auto listen = running && !current.listen.empty() ? current.listen : endpoint(settings.listen_address, settings.listen_port);
     const auto active_mode = running && !current.mode.empty() ? current.mode : settings.mode;
-    const auto server = running && !current.server.empty() ? current.server : endpoint(settings.server_address, settings.server_port);
+    const auto server = server_endpoint();
     Elements lines{text(" First connection") | bold | color(tui_tone_color(TuiTone::Accent)), separator() | dim,
-        group("1  Configure the destination"), value("Minecraft server", settings.server_address.empty() && !running ? "Not configured" : server, TuiTone::Field),
+        group("1  Configure the server"), value("Minecraft server", server, TuiTone::Field),
         group("2  Prepare Minecraft"), value("Connection mode", mode_label(active_mode), TuiTone::Type)};
     if (active_mode == "agent-intercept") {
         lines.push_back(value("Agent JAR", "share/m1tmc/m1tmc-agent.jar", TuiTone::Field));
@@ -441,9 +453,9 @@ Element TuiConnection::help_view() {
         lines.push_back(text(active_mode == "relay" ? "No Java agent. Encrypted traffic is forwarded, not inspected." :
             "No Java agent. Use a server configured for offline login.") | color(tui_tone_color(TuiTone::Muted)));
     }
-    lines.push_back(group("3  Start proxy, then join Minecraft"));
+    lines.push_back(group("3  Start, then join Minecraft"));
     lines.push_back(value("Direct Connection", listen, TuiTone::Accent));
-    lines.push_back(value("Proxy listener", current.state == ProxyConnectionState::Listening ? "Listening" : running ? "Starting" : "Stopped"));
+    lines.push_back(value("Connection status", current.state == ProxyConnectionState::Listening ? "Listening" : running ? "Starting" : "Stopped"));
     lines.push_back(value("Minecraft session", running && session ? session->connection_label() : "No selected client session"));
     lines.push_back(setup_controls->Render());
     lines.push_back(text("F9 Logs: failures | F8 Status | README.md: launcher/socket details") | color(tui_tone_color(TuiTone::Muted)));
@@ -473,17 +485,17 @@ Element TuiConnection::settings_view() {
         text(settings_status()) | color(tui_tone_color(status_tone))})};
     if (current.state != ProxyConnectionState::Stopped) {
         lines.push_back(text(applied_settings && same_settings(settings, *applied_settings)
-                ? "Running with these settings" : "Running settings unchanged | Stop proxy to apply edits") | color(tui_tone_color(TuiTone::Modified)));
+                ? "Running with these settings" : "Running settings unchanged | Stop to apply edits") | color(tui_tone_color(TuiTone::Modified)));
     } else {
-        lines.push_back(text("Proxy stopped | Start uses these values") | color(tui_tone_color(TuiTone::Muted)));
+        lines.push_back(text("Stopped | Start uses these values") | color(tui_tone_color(TuiTone::Muted)));
     }
     if (checked_settings && same_settings(settings, *checked_settings) && !validation_error.empty()) {
         lines.push_back(paragraph(validation_error) | bold | color(tui_tone_color(TuiTone::Error)));
     }
     lines.push_back(group("Server connection"));
-    lines.push_back(field("Destination host", server_input));
+    lines.push_back(field("Server address", server_input));
     lines.push_back(field("Server port", server_port_input));
-    lines.push_back(group("Local proxy"));
+    lines.push_back(group("Minecraft connection"));
     lines.push_back(field("Local port", listen_port_input));
     lines.push_back(field("Mode", mode_input));
     lines.push_back(group("Capture"));
@@ -535,7 +547,7 @@ void TuiConnection::start() {
         return;
     }
     applied_settings = settings;
-    notice = "Starting proxy...";
+    notice = "Starting...";
     refresh();
 }
 
@@ -635,7 +647,7 @@ void TuiConnection::configure() {
 void TuiConnection::stop() {
     access.stop();
     home();
-    notice = "Proxy stopped. Configure it or start again.";
+    notice = "Stopped. Configure the server or start again.";
     notice_error = false;
     refresh();
 }

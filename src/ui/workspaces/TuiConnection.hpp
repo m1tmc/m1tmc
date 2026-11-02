@@ -49,6 +49,7 @@ private:
     void build_settings();
     ftxui::Component navigation_button(std::string label, Page destination);
     ftxui::Component input(std::string& value, std::string placeholder);
+    std::string server_endpoint() const;
     ftxui::Element navigation_view();
     ftxui::Element home_view();
     ftxui::Element help_view();
@@ -81,7 +82,7 @@ private:
     int mode = AgentIntercept;
     int payload = FullPayload;
     int direction = BothDirections;
-    std::vector<std::string> modes{"Inspect (Java agent)", "Relay (no agent)", "Inspect (offline server)"};
+    std::vector<std::string> modes{"Inspect (Java agent)", "Forward only (no agent)", "Inspect (offline server)"};
     std::vector<std::string> payloads{"Full bytes", "Metadata only"};
     std::vector<std::string> directions{"Both", "To server", "To client"};
     std::vector<ftxui::Component> inputs;

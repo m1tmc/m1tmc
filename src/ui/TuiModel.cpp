@@ -557,13 +557,13 @@ vector<string> TuiModel::connection_status() const {
     vector<string> lines;
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
-        lines.push_back(current->connection_label() +
+        lines.push_back(current->phase_label() +
             (current->ready               ? " | Sending: ready"
                     : current->inspecting ? " | Sending: unavailable"
-                                          : " | Relay mode"));
+                                          : " | Forward only"));
         if (sessions.size() > 1) {
             lines.push_back("Connection " + to_string(static_cast<size_t>(current - sessions.data()) + 1) + " of " + to_string(sessions.size()) +
-                " | Tab chooses another connection");
+                " | Session #" + to_string(current->number) + " | Tab chooses another connection");
         }
     } else {
         lines.push_back(
@@ -578,6 +578,7 @@ vector<string> TuiModel::status_lines() const {
     lines.insert(lines.end(), connection.begin(), connection.end());
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
+        lines.push_back("Session #" + to_string(current->number) + " | " + current->connection_label());
         lines.push_back(
             "Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode"));
         lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));

@@ -347,9 +347,24 @@ void test_capture_cannot_be_overwritten() {
     require(!service.begin_start(settings), "An existing capture must also be rejected before starting DNS.");
 }
 
+void test_server_display_endpoints() {
+    for (const auto* host : {"localhost", "2001:db8::1"}) {
+        ConnectionService service;
+        ProxySettings settings;
+        settings.mode = "relay";
+        settings.server_address = host;
+        settings.server_port = "25570";
+        require(service.begin_start(settings).has_value(), "A valid server must enter startup before resolution completes.");
+        const string expected = settings.server_address == "localhost" ? "localhost:25570" : "[2001:db8::1]:25570";
+        require(service.snapshot().server == expected, "The connection snapshot must preserve configured hostnames and bracket IPv6 addresses with their port.");
+        service.stop_proxy();
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
+    test_server_display_endpoints();
     test_script_results_survive_stop();
     test_chunk_loading_does_not_overflow_workflow_events();
     if (argc == 2 && std::string_view(argv[1]) == "--scripts-only") {

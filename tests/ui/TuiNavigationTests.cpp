@@ -265,7 +265,7 @@ void test_navigation_and_help() {
 
 void test_operational_navigation() {
     Fixture fixture;
-    fixture.status_lines = {"Proxy listener: listening | 127.0.0.1:25566", "Capture: FAILED", "File: capture.jsonl",
+    fixture.status_lines = {"Connection status: listening | 127.0.0.1:25566", "Capture: FAILED", "File: capture.jsonl",
         "Records: 10 | filtered events: 0", "Output events dropped: 3 | sink failures: 1"};
     auto ui = fixture.workspace();
     ui.refresh();
@@ -273,7 +273,7 @@ void test_operational_navigation() {
     auto frame = ui.render(120, 30);
     require(contains(screen_lines(frame), "Inspection: encrypted Play ready") && !contains(screen_lines(frame), "Packet retention and display"),
         "Status must separate usable encrypted inspection from optional retention diagnostics.");
-    require(contains(screen_lines(frame), "Proxy listener: listening") && contains(screen_lines(frame), "Capture: FAILED") &&
+    require(contains(screen_lines(frame), "Connection status: listening") && contains(screen_lines(frame), "Capture: FAILED") &&
             contains(screen_lines(frame), "Output events dropped: 3") && !contains(screen_lines(frame), "Records: 10"),
         "Operational failures must stay visible in the summary while detailed capture counters remain available through diagnostics.");
 
@@ -288,7 +288,7 @@ void test_operational_navigation() {
             contains(screen_lines(frame), "Packet sending: unavailable"),
         "Encrypted relay traffic must not appear inspectable or injection-ready.");
     fixture.sessions.clear();
-    fixture.status_lines = {"Proxy listener: stopped", "Proxy error: Address already in use.", "Capture: off"};
+    fixture.status_lines = {"Connection status: stopped", "Proxy error: Address already in use.", "Capture: off"};
     ui.refresh();
     require(contains(screen_lines(ui.render(120, 30)), "Proxy error: Address already in use.") && contains(screen_lines(ui.render(120, 30)), "No active"), "Status must not retain the disconnected session's inspection readiness.");
 

@@ -659,7 +659,8 @@ expected<void, string> ConnectionService::begin_start(const ProxySettings& setti
     const auto listen_host = options.listen.address().is_v6() ? '[' + listen_address + ']' : listen_address;
     connection_status = {};
     connection_status.state = ProxyConnectionState::Starting;
-    connection_status.server = options.target_host + ':' + to_string(options.target_port);
+    const auto server_host = options.target_host.find(':') == string::npos ? options.target_host : '[' + options.target_host + ']';
+    connection_status.server = server_host + ':' + to_string(options.target_port);
     connection_status.listen = listen_host + ':' + to_string(options.listen.port());
     connection_status.message = "Resolving server address...";
     connection_status.mode = settings.mode;
@@ -715,7 +716,7 @@ void ConnectionService::finish_start(const UpstreamTarget& target) {
         proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
     } catch (const system_error& error) {
         if (error.code() == address_in_use) {
-            throw runtime_error("Local proxy port " + to_string(options.listen.port()) + " is already in use. Choose another Listen port in Settings.");
+            throw runtime_error("Local port " + to_string(options.listen.port()) + " is already in use. Choose another Local port in Settings.");
         }
         throw;
     }
