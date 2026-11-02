@@ -867,7 +867,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
         tui_highlight_packet(page.primary, index, packet_name(history.entries[index].packet, history.entries[index].context));
     }
     if (history.entries.empty()) {
-        page.primary.lines = {bookmarks_only ? "No matching pins." : "No packets in this view. (._.)"};
+        page.primary.lines = {bookmarks_only ? "No matching pins. Pins expire with their connection." : !summary.empty() ? "No packets match these display filters." : "No packets observed yet."};
         page.primary.selected.reset();
         page.primary.selectable = false;
     }

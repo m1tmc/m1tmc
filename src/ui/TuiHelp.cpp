@@ -2,17 +2,43 @@
 
 #include "ui/TuiWorkspace.hpp"
 
+#include <algorithm>
+
 namespace m1tmc {
 
 using std::string;
 using std::vector;
 
 vector<string> TuiWorkspace::help_lines() const {
-    vector<string> lines{"Arrows select; Enter/double-click opens. Esc goes back; ? closes help.", "Mouse: click selects, wheel scrolls, drag borders resizes.",
-        "Right-click a list item or Shift+F10: contextual Actions; Esc dismisses.",
-        "Shift+Tab focuses actions; Tab cycles; Enter activates; Esc returns to the list.",
-        "Copy details requests OSC 52 clipboard support from the terminal.",
-        "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.", ""};
+    const auto reference = help_reference();
+    if (help_section == 2) {
+        return reference;
+    }
+    vector<string> lines;
+    if (help_section == 0) {
+        lines = {"Arrows select; Enter opens. Esc or ? returns to your workspace.",
+            "Click selects; double-click opens. Wheel scrolls.",
+            "Shift+Tab focuses actions; Tab cycles them; Enter activates.",
+            "Right-click a row or Shift+F10 opens its Actions.", "", "Current workflow"};
+    } else {
+        lines = {"Current workflow", ""};
+    }
+    const size_t beginning = 0;
+    size_t end = beginning;
+    while (end < reference.size() && reference[end] != "Application navigation") {
+        ++end;
+    }
+    const size_t count = help_section == 0 ? std::min(size_t{4}, end - beginning) : end - beginning;
+    lines.insert(lines.end(), reference.begin() + beginning, reference.begin() + beginning + count);
+    if (help_section == 0) {
+        lines.push_back("");
+        lines.push_back("2 Workflow: more controls | 3 Reference: shortcuts and technical details");
+    }
+    return lines;
+}
+
+vector<string> TuiWorkspace::help_reference() const {
+    vector<string> lines;
     if (mutations.visible && !byte_inspector_visible()) {
         lines.insert(lines.end(),
             {"Packet experiments", "M in Repeater opens a local source snapshot. Opening sends nothing.",
@@ -80,10 +106,6 @@ vector<string> TuiWorkspace::help_lines() const {
                         "e/E: hex/manual expression. c: compare. r: reset. u: inspect bytes.", "Saving an edit stays local; f then Enter forwards edited bytes.",
                         "x then Enter disables and releases original buffered traffic.", "Preserve order buffers later packets in the held direction.",
                         "Timed expiry, overflow or disable forwards originals and discards edits.", "Esc changes the UI only; an armed rule or hold remains active."});
-                if (!intercept.message.empty()) {
-                    lines.push_back("");
-                    lines.push_back(intercept.message);
-                }
                 break;
             case Page::Scripts:
                 lines.insert(lines.end(),
@@ -141,7 +163,7 @@ vector<string> TuiWorkspace::help_lines() const {
                 break;
             case Page::Logs:
                 lines.insert(lines.end(),
-                    {"Application-wide proxy logs; includes all sessions.", "Up/k: older lines. Down/j: newer. PgUp/PgDn: page.",
+                    {"Application logs; includes all sessions.", "Up/k: older lines. Down/j: newer. PgUp/PgDn: page.",
                         "Space: live/pause. [ ]: full selected line. g or Esc: packets.", "Pausing freezes this view; logging and forwarding continue.",
                         "The buffer keeps 256 completed lines, up to 512 characters each.",
                         "Only explicit ERROR/WARN/INFO prefixes supply severity.",
@@ -156,7 +178,11 @@ vector<string> TuiWorkspace::help_lines() const {
         }
     }
     lines.insert(lines.end(),
-        {"", "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Entities, F5 Server,",
+        {"", "Application navigation", "Mouse: click selects, wheel scrolls, drag borders resizes.",
+            "Right-click a row or Shift+F10: Actions; Esc dismisses.",
+            "Shift+Tab focuses actions; Tab cycles; Enter activates.",
+            "Copy details requests OSC 52 clipboard support from the terminal.",
+            "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.", "Navigation: F1 Packets, F2 Repeater, F3 Intercept, F4 Entities, F5 Server,",
             "F6 Scripts, F7 Runs, F8 Status, F9 Logs. F10 Home; F11 Settings; F12 Stop.", "Tab changes the live connection only when a choice is needed.",
             "Paste into editors: use the terminal paste command (bracketed paste supported).",
             "Ctrl+C or Ctrl+D exits. F12 stops the proxy and returns Home.",

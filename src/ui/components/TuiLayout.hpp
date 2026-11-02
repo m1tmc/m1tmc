@@ -202,6 +202,7 @@ public:
     TuiActionBar& operator=(const TuiActionBar&) = delete;
     void set(const std::vector<TuiAction>& actions, bool toolbar = false);
     void focus_next(bool reverse = false, bool from_start = false);
+    bool activate_focused();
     std::size_t rows(std::size_t columns) const;
     ftxui::Element render(std::size_t columns) const;
     ftxui::Element render_vertical() const;
@@ -209,6 +210,7 @@ public:
 
 private:
     bool toolbar = false;
+    bool focus_valid = false;
     std::function<void(unsigned char)> activate;
     std::vector<TuiAction> actions;
     std::vector<std::string> labels;

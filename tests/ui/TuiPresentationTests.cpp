@@ -178,7 +178,7 @@ void test_investigation_styles_and_fallbacks() {
         }
     }
     ftxui::Terminal::SetQuirks(previous);
-    require(m1tmc::tui_button_row_count({"▸ Bytes", "世界"}, 15) == 1, "Action wrapping must count terminal columns rather than UTF-8 bytes.");
+    require(m1tmc::tui_button_row_count({"▸ Bytes", "世界"}, 16) == 1, "Action wrapping must count terminal columns rather than UTF-8 bytes.");
 }
 
 void test_packet_columns_and_preview() {
@@ -563,6 +563,40 @@ void test_context_menu_overlay() {
     }
 }
 
+void test_tall_context_menu() {
+    unsigned char activated = 0;
+    m1tmc::TuiContextMenu menu([&](unsigned char value) { activated = value; });
+    std::vector<m1tmc::TuiAction> actions;
+    for (unsigned char index = 1; index <= 30; ++index) {
+        actions.push_back({"Operation " + std::to_string(index), index});
+    }
+    menu.open(actions, 79, 23);
+    for (int index = 1; index < 30; ++index) {
+        menu.key('j');
+    }
+    auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(80), ftxui::Dimension::Fixed(24));
+    ftxui::Render(screen, menu.render(ftxui::text("Background"), 80, 24));
+    require(screen.ToString().contains("Operation 30"), "A clipped context menu must scroll to keep its focused action visible.");
+    menu.key('\r');
+    require(activated == 30 && !menu.visible(), "The revealed menu item must activate once and dismiss the overlay.");
+}
+
+void test_action_focus_changes() {
+    unsigned calls = 0;
+    m1tmc::TuiActionBar bar([&](unsigned char) { ++calls; });
+    bar.set({{"Open", 'o'}, {"Delete", 'x', true, false, true}}, true);
+    bar.focus_next(false, true);
+    require(bar.activate_focused() && calls == 1, "An explicitly focused action must activate.");
+    bar.set({{"Open", 'o'}, {"Delete", 'x', false, false, true}}, true);
+    require(bar.activate_focused() && calls == 2, "Availability changes must retain focus on the same enabled action.");
+    bar.set({{"Delete", 'x', true, false, true}}, true);
+    require(!bar.activate_focused() && calls == 2, "Removing the focused action must never activate its replacement.");
+    bar.focus_next(false, true);
+    require(bar.activate_focused() && calls == 3, "The replacement must require explicit focus before activation.");
+    require(m1tmc::tui_button_row_count({"One", "Two"}, 10) == 2,
+        "Action wrapping must account for the visible gap between adjacent buttons.");
+}
+
 }
 
 int main() {
@@ -570,6 +604,8 @@ int main() {
     test_context_menu_opaque_background();
     test_context_menu_overlay();
     test_preferences();
+    test_action_focus_changes();
+    test_tall_context_menu();
     test_packet_connection_presentation();
     test_packet_colors();
     test_investigation_styles_and_fallbacks();

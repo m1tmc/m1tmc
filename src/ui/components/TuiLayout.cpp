@@ -850,11 +850,11 @@ size_t tui_button_row_count(const vector<string>& labels, size_t columns) {
     size_t width = 0;
     for (const auto& label : labels) {
         const size_t button_width = static_cast<size_t>(std::max(0, string_width(label))) + 2;
-        if (width && width + button_width > columns) {
+        if (width && width + 1 + button_width > columns) {
             ++count;
             width = 0;
         }
-        width += button_width;
+        width += button_width + (width ? 1 : 0);
     }
     return count;
 }
@@ -865,13 +865,16 @@ Element tui_button_rows(const vector<Component>& buttons, const vector<string>& 
     size_t width = 0;
     for (size_t index = 0; index < buttons.size(); ++index) {
         const size_t button_width = static_cast<size_t>(std::max(0, string_width(labels[index]))) + 2;
-        if (width && width + button_width > columns) {
+        if (width && width + 1 + button_width > columns) {
             rows.push_back(hbox(current));
             current.clear();
             width = 0;
         }
+        if (!current.empty()) {
+            current.push_back(text(" "));
+        }
         current.push_back(buttons[index]->Render());
-        width += button_width;
+        width += button_width + (width ? 1 : 0);
     }
     if (!current.empty()) {
         rows.push_back(hbox(current));
@@ -886,6 +889,14 @@ void TuiActionBar::set(const vector<TuiAction>& next, bool next_toolbar) {
     if (actions == next && toolbar == next_toolbar) {
         return;
     }
+    std::optional<TuiAction> focused;
+    for (size_t index = 0; index < buttons.size(); ++index) {
+        if (focus_valid && buttons[index]->Focused()) {
+            focused = actions[index];
+            break;
+        }
+    }
+    focus_valid = false;
     actions = next;
     toolbar = next_toolbar;
     buttons.clear();
@@ -895,9 +906,9 @@ void TuiActionBar::set(const vector<TuiAction>& next, bool next_toolbar) {
         Component button;
         if (action.enabled) {
             auto style = tui_button_style();
-            style.transform = [active = action.active, dangerous = action.dangerous, primary = action.primary, framed = toolbar](const EntryState& state) {
+            style.transform = [active = action.active, dangerous = action.dangerous, primary = action.primary || action.key == '\r', framed = toolbar](const EntryState& state) {
                 auto label = tui_button_label(state, active || framed, dangerous);
-                if (primary && !state.focused) {
+                if (primary && !dangerous && !state.focused) {
                     label = label | bold | color(tui_tone_color(TuiTone::Value));
                 }
                 return label;
@@ -909,6 +920,10 @@ void TuiActionBar::set(const vector<TuiAction>& next, bool next_toolbar) {
         buttons.push_back(button);
         labels.push_back(action.label);
         controls->Add(button);
+        if (focused && action.enabled && action.key == focused->key && action.label == focused->label) {
+            button->TakeFocus();
+            focus_valid = true;
+        }
     }
 }
 
@@ -927,9 +942,14 @@ void TuiActionBar::focus_next(bool reverse, bool from_start) {
         const auto index = reverse ? (start + buttons.size() - step) % buttons.size() : (start + step) % buttons.size();
         if (buttons[index]->Focusable()) {
             buttons[index]->TakeFocus();
+            focus_valid = true;
             return;
         }
     }
+}
+
+bool TuiActionBar::activate_focused() {
+    return focus_valid && controls->OnEvent(ftxui::Event::Return);
 }
 
 size_t TuiActionBar::rows(size_t columns) const {
@@ -1016,7 +1036,7 @@ Element TuiContextMenu::render(Element background, size_t columns, size_t rows) 
     const auto menu_height = std::min(count + 2, rows);
     const auto left = std::clamp(x, 0, static_cast<int>(columns - menu_width));
     const auto top = std::clamp(y, 0, static_cast<int>(rows - menu_height));
-    auto menu = window(text("Actions"), actions.render_vertical()) | color(tui_tone_color(TuiTone::Accent)) | bgcolor(tui_colors().surface) | ftxui::clear_under |
+    auto menu = window(text("Actions"), actions.render_vertical() | ftxui::yframe | ftxui::vscroll_indicator) | color(tui_tone_color(TuiTone::Accent)) | bgcolor(tui_colors().surface) | ftxui::clear_under |
         size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(menu_width)) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(menu_height)) | reflect(box);
     auto overlay = vbox({ftxui::emptyElement() | size(ftxui::HEIGHT, ftxui::EQUAL, top),
         hbox({ftxui::emptyElement() | size(ftxui::WIDTH, ftxui::EQUAL, left), menu, filler()}), filler()});

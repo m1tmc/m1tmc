@@ -306,7 +306,7 @@ void TuiWorkspace::pause_following() {
 }
 
 string TuiWorkspace::list_context(bool secondary) const {
-    return std::to_string(static_cast<size_t>(page)) + (secondary ? "/secondary" : "/primary");
+    return std::to_string(static_cast<size_t>(page)) + (help ? "/help/" + to_string(help_section) : "") + (secondary ? "/secondary" : "/primary");
 }
 
 bool TuiWorkspace::packet_colors_enabled() const {
@@ -489,6 +489,31 @@ bool TuiWorkspace::input_active() const {
     }
 }
 
+void TuiWorkspace::suspend() {
+    context_menu.close();
+    menu_binding.reset();
+    cancel_drag();
+    file_click.reset();
+    toolbar_focused = false;
+    drawable = false;
+    view_dirty = true;
+}
+
+void TuiWorkspace::show_help(bool visible) {
+    if (visible && !help) {
+        previous_info_offset = info_offset;
+        help_section = 0;
+        info_offset = 0;
+    } else if (!visible && help) {
+        info_offset = previous_info_offset;
+    }
+    help = visible;
+    context_menu.close();
+    menu_binding.reset();
+    toolbar_focused = false;
+    view_dirty = true;
+}
+
 void TuiWorkspace::select_page(Page next) {
     context_menu.close();
     menu_binding.reset();
@@ -616,7 +641,7 @@ void TuiWorkspace::back() {
         return;
     }
     if (help) {
-        help = false;
+        show_help(false);
         return;
     }
     if (inspector.visible) {
@@ -720,7 +745,7 @@ void TuiWorkspace::escape(string_view sequence) {
     cancel_drag();
     file_click.reset();
     view_dirty = true;
-    if (displayed.action_toolbar && !help && !input_active() && !byte_inspector_visible() && !mutations.visible) {
+    if (displayed.action_toolbar && (help || (!input_active() && !byte_inspector_visible() && !mutations.visible))) {
         if (sequence == "\x1b[Z" || (toolbar_focused && (sequence == "\x1b[C" || sequence == "\x1b[D"))) {
             action_bar.focus_next(toolbar_focused && sequence != "\x1b[C", !toolbar_focused);
             toolbar_focused = true;
@@ -1273,7 +1298,7 @@ bool TuiWorkspace::key(unsigned char value) {
             return false;
         }
         if (value == '\r' || value == '\n') {
-            action_bar.component()->OnEvent(Event::Return);
+            action_bar.activate_focused();
             return false;
         }
     }
@@ -1308,8 +1333,20 @@ bool TuiWorkspace::key(unsigned char value) {
             notice = packet_colors_enabled() ? "Packet-family colors enabled." : "Packet-family colors disabled (preference or NO_COLOR).";
             save_preferences();
         } else if (value == '?') {
-            help = true;
+            show_help(true);
+        }
+        return false;
+    }
+    if (help) {
+        if (value == '?' || value == 'q') {
+            show_help(false);
+        } else if ((value >= '1' && value <= '3') || value == '\t') {
+            help_section = value == '\t' ? (help_section + 1) % 3 : value - '1';
             info_offset = 0;
+        } else if (value == 'j' || value == ']') {
+            navigate(5);
+        } else if (value == 'k' || value == '[') {
+            navigate(-5);
         }
         return false;
     }
@@ -1321,8 +1358,7 @@ bool TuiWorkspace::key(unsigned char value) {
         return true;
     }
     if (value == '?') {
-        help = !help;
-        info_offset = 0;
+        show_help(!help);
         return false;
     }
     if (value == '\t' && page != Page::Server && page != Page::Campaigns) {
@@ -1402,7 +1438,7 @@ bool TuiWorkspace::key(unsigned char value) {
 TuiPage TuiWorkspace::render_info(size_t, size_t) {
     TuiPage page_view;
     page_view.title = help ? "Help | current workspace" : "Status | connection and capture";
-    page_view.primary.title = help ? "Workspace controls" : "Connection and capture status";
+    page_view.primary.title = help ? (help_section == 0 ? "Essentials" : help_section == 1 ? "Workflow" : "Reference") : "Connection and capture status";
     page_view.investigation = !help;
     page_view.primary.lines = help ? help_lines() : status_diagnostics ? model.status_lines() : model.connection_status();
     if (!help) {
@@ -1447,10 +1483,14 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
         page_view.actions.push_back({"i Packets", 'i'});
     }
     if (help) {
+        page_view.shortcuts = {"Arrows / wheel scroll | Tab help section | Esc returns to workspace"};
+        page_view.sections = {{"1 Essentials", '1', true, help_section == 0}, {"2 Workflow", '2', true, help_section == 1},
+            {"3 Reference", '3', true, help_section == 2}};
         page_view.actions.front().label = "? Close help";
         if (!byte_inspector_visible() && !mutations.visible) {
             page_view.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
         }
+
     }
     return page_view;
 }
@@ -1540,11 +1580,11 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
             "Movement faded cyan | Entities vintage red | Inventory sage | Chat brass | World mauve",
             "Connection gray | NO_COLOR disables packet colors | Esc closes controls"};
     }
-    if (!notice.empty()) {
+    if (!help && !notice.empty()) {
         result.message = notice;
     }
     const auto held = intercept.summary();
-    if (page != Page::Intercept && !held.empty()) {
+    if (!help && page != Page::Intercept && !held.empty()) {
         result.status.insert(result.status.begin(), held);
         if (!result.status_tones.empty()) {
             result.status_tones.insert(result.status_tones.begin(), TuiTone::Modified);
@@ -1556,6 +1596,27 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     if (!context_actions(result).empty()) {
         result.actions.push_back({"Shift+F10 Actions", TERMINAL_KEY_ACTIONS});
     }
+    for (auto& hint : result.shortcuts) {
+        string remaining;
+        size_t beginning = 0;
+        while (beginning < hint.size()) {
+            const auto end = hint.find(" | ", beginning);
+            const auto part = hint.substr(beginning, end == string::npos ? string::npos : end - beginning);
+            const bool redundant = std::ranges::any_of(result.actions, [&part](const TuiAction& action) { return action.label == part; });
+            if (!redundant) {
+                if (!remaining.empty()) {
+                    remaining += " | ";
+                }
+                remaining += part;
+            }
+            if (end == string::npos) {
+                break;
+            }
+            beginning = end + 3;
+        }
+        hint = move(remaining);
+    }
+    std::erase(result.shortcuts, string{});
     result.action_toolbar = true;
     if (!help && !input_active() && !result.actions.empty() &&
         (result.shortcuts.empty() || !result.shortcuts.front().starts_with("Shift+Tab"))) {
@@ -1688,6 +1749,8 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     }
     rows -= top_rows;
     if (render_columns != columns || render_rows != rows) {
+        context_menu.close();
+        menu_binding.reset();
         cancel_drag();
         file_click.reset();
         view_dirty = true;

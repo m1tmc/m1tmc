@@ -190,6 +190,40 @@ void assert_layout(const vector<string>& screen, size_t rows, size_t columns) {
     }
 }
 
+void test_help_and_shell_suspension() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.render(120, 30);
+    const auto selected = ui.selected_session();
+    ui.key('?');
+    auto frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Essentials") && contains(screen_lines(frame), "3 Reference"),
+        "Help must begin with a compact overview and visible access to advanced reference.");
+    ui.escape("\x1b[Z");
+    ui.key('\r');
+    require(!contains(screen_lines(ui.render(120, 30)), "Help | current workspace"),
+        "Help actions must support the same keyboard focus and activation as workspace actions.");
+    ui.key('?');
+    ui.render(120, 30);
+    ui.key('\t');
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "[2 Workflow]") && ui.selected_session() == selected,
+        "Tab in Help must navigate help sections without changing the selected Minecraft session.");
+    require(!ui.key('q') && !contains(screen_lines(ui.render(120, 30)), "Help | current workspace"),
+        "Quit within Help must dismiss Help and preserve the workspace.");
+    ui.escape("\x1b[21;2~");
+    require(contains(screen_lines(ui.render(120, 30)), "Send to Repeater"), "The fixture must expose packet Actions.");
+    ui.suspend();
+    require(!contains(screen_lines(ui.render(120, 30)), "Send to Repeater") && ui.selected_session() == selected,
+        "Leaving Workbench for Home or Settings must discard transient menus and retain session selection.");
+    ui.escape("\x1b[21;2~");
+    ui.render(120, 30);
+    require(!contains(screen_lines(ui.render(80, 24)), "Send to Repeater"), "Resizing must dismiss old menu geometry and click targets.");
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0,
+        "Help and shell transitions must not execute live operations.");
+}
+
 void test_navigation_and_help() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -221,6 +255,7 @@ void test_navigation_and_help() {
             require(contains(help, "No probes are sent"), "Server help must state its passive behavior.");
         }
         if (index == 0) {
+            ui.key('3');
             ui.navigate(1000);
             help = screen_lines(ui.render(80, 24));
             assert_layout(help, 24, 80);
@@ -917,7 +952,7 @@ void test_packet_filter_controls_and_pins() {
     ui.refresh();
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No packets in this view."),
+    require(contains(screen_lines(frame), "No packets match these display filters."),
         "Combining ID and direction filters must show an empty list without selecting a placeholder row.");
 
     click(ui, frame, "Ctrl+F Done");
@@ -980,7 +1015,7 @@ void test_packet_subsections() {
     ui.refresh();
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No packets in this view."), "Hiding must remove the selected type from Live.");
+    require(contains(screen_lines(frame), "No packets match these display filters."), "Hiding must remove the selected type from Live.");
 
     click(ui, frame, "2 Hidden");
     ui.refresh();
@@ -2497,6 +2532,7 @@ int main() {
     test_packet_context_transfers();
     test_field_actions_override_toolbar_focus();
     test_navigation_and_help();
+    test_help_and_shell_suspension();
     test_packet_navigation_preserves_csi_and_ss3_key_sequences();
     test_remaining_workspace_layouts();
     test_mouse_navigation_and_actions();

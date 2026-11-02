@@ -675,6 +675,13 @@ void test_home_session_states_and_layouts() {
         require(connection.render(width, 24).contains("2 connections | select in Workbench"), "Multiple unselected clients must not be presented as one invented selected session.");
         connection.stop();
     }
+    snapshot.state = ProxyConnectionState::Listening;
+    m1tmc::SessionSnapshot selected{7, m1tmc::ProtocolState::Play, 772, true, true};
+    connection.refresh(selected, 2);
+    const auto multiple = connection.render(119, 28);
+    require(multiple.contains("2 clients connected") && multiple.contains("Active connections") && multiple.contains(" | Play"),
+        "Home must show the total client count alongside the selected session's actual Play phase.");
+    connection.stop();
     connection.configure();
     auto frame = connection.render(79, 24);
     require(frame.contains("Connection") && frame.contains("Capture") && frame.contains("Appearance") && frame.contains("Logging") && frame.contains("Save settings"),

@@ -277,7 +277,27 @@ void TuiConnection::build_home() {
     auto workbench = Maybe(home_workbench_button, [this] { return workbench_available(); });
     auto disabled_workbench = Maybe(unavailable("Open Workbench"), [this] { return !workbench_available(); });
     auto primary = Horizontal({start_control, disabled_start, stop_control, workbench, disabled_workbench, settings_button});
-    home_controls = Vertical({primary, Horizontal({capture_button, help_button, quit_button})});
+    auto primary_view = Renderer(primary, [this, can_start, disabled_start, disabled_workbench] {
+        vector<Component> buttons;
+        vector<string> labels;
+        if (current.state == ProxyConnectionState::Stopped) {
+            buttons.push_back(can_start() ? start_button : disabled_start);
+            labels.push_back(can_start() ? "Start" : "Start disabled");
+        } else {
+            buttons.push_back(stop_button);
+            labels.push_back("Stop");
+        }
+        buttons.push_back(workbench_available() ? home_workbench_button : disabled_workbench);
+        labels.push_back("Open Workbench");
+        buttons.push_back(settings_button);
+        labels.push_back("Configure");
+        return tui_button_rows(buttons, labels, mouse_columns);
+    });
+    auto secondary = Horizontal({capture_button, help_button, quit_button});
+    auto secondary_view = Renderer(secondary, [this] {
+        return tui_button_rows({capture_button, help_button, quit_button}, {"Open capture", "Setup help", "Quit"}, mouse_columns);
+    });
+    home_controls = Vertical({primary_view, secondary_view});
 }
 
 void TuiConnection::build_settings() {
@@ -517,13 +537,16 @@ Element TuiConnection::home_view() {
         listener = "LISTENING | waiting for Minecraft";
         listener_tone = TuiTone::Value;
         if (connections != 0) {
-            listener = "LISTENING";
+            listener = "LISTENING | " + std::to_string(connections) + (connections == 1 ? " client connected" : " clients connected");
         }
     }
     Elements lines{text(" Home | Minecraft protocol workstation") | bold | color(tui_tone_color(TuiTone::Accent)), separator() | dim,
         value("Minecraft server", server, TuiTone::Field),
         value("Join from Minecraft", listen, TuiTone::Accent),
         value("Mode", mode_label(active_mode), TuiTone::Type), value("Connection status", listener, listener_tone)};
+    if (running && connections > 1) {
+        lines.push_back(value("Active connections", std::to_string(connections) + " | Tab selects in Workbench", TuiTone::Value));
+    }
     if (running && session) {
         lines.push_back(value("Minecraft session", "#" + std::to_string(session->number) + " | " + session->connection_label(),
             session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified));

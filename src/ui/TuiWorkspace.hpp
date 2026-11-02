@@ -33,6 +33,7 @@ public:
     void set_preferences_file(std::filesystem::path file);
     TuiPreferencesAccess preferences_access();
     void cancel_drag();
+    void suspend();
     void refresh();
     std::optional<std::uint64_t> selected_session() const;
     bool editing_script() const;
@@ -105,6 +106,8 @@ private:
     bool handle_navigation_key(unsigned char value);
     void handle_page_key(unsigned char value);
     std::vector<std::string> help_lines() const;
+    std::vector<std::string> help_reference() const;
+    void show_help(bool visible);
     TuiPage render_info(std::size_t rows, std::size_t columns);
     TuiPage active_view(std::size_t rows, std::size_t columns);
     void build_controls();
@@ -130,6 +133,8 @@ private:
     TerminalLogView log_view;
     Page page = Page::Packets;
     bool help = false;
+    int help_section = 0;
+    std::size_t previous_info_offset = 0;
     bool layout_controls = false;
     TuiPreferences preferences;
     std::optional<TuiPreferences> saved_preferences;

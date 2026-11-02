@@ -142,17 +142,17 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             workspace->escape(escape_sequence);
         } else if (!pasting && connection && escape_sequence == "\x1b[21~") {
             if (workspace) {
-                workspace->cancel_drag();
+                workspace->suspend();
             }
             connection->home();
         } else if (!pasting && connection && escape_sequence == "\x1b[23~") {
             if (workspace) {
-                workspace->cancel_drag();
+                workspace->suspend();
             }
             connection->configure();
         } else if (!pasting && connection && escape_sequence == "\x1b[24~") {
             if (workspace) {
-                workspace->cancel_drag();
+                workspace->suspend();
             }
             connection->stop();
         } else if (!pasting && escape_sequence.starts_with("\x1b[<")) {
@@ -161,7 +161,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 if (connection->workspace_visible()) {
                     workspace->mouse(escape_sequence, TuiConnection::NAVIGATION_ROWS);
                 } else if (workspace) {
-                    workspace->cancel_drag();
+                    workspace->suspend();
                 }
             } else if (view.escape) {
                 view.escape(escape_sequence);
