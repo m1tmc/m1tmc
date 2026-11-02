@@ -214,6 +214,7 @@ add_library(m1tmc_workbench STATIC
     src/control/PacketMutationArchive.cpp
     src/control/PacketMutationInspection.cpp
     src/control/PacketReplacement.cpp
+    src/control/ProxyConnection.cpp
     src/capture/CaptureAnalysis.cpp
     src/capture/CaptureComparison.cpp
     src/capture/CaptureIndex.cpp

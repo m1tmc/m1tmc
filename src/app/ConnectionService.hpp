@@ -22,7 +22,8 @@ public:
     ConnectionService(const ConnectionService&) = delete;
     ConnectionService& operator=(const ConnectionService&) = delete;
     boost::asio::io_context& io_context() { return context; }
-    std::expected<void, std::string> begin_start(const ProxySettings& settings, PlayLogMode log = PlayLogMode::All);
+    std::expected<void, std::string> begin_start(const ProxySettings& settings);
+    std::expected<void, std::string> begin_start(const ProxySettings& settings, PlayLogMode log);
     void stop_proxy();
     std::expected<void, std::string> set_network_delay(const SessionSnapshot& binding, std::optional<std::uint64_t> c2s,
         std::optional<std::uint64_t> s2c, std::function<bool()> valid);
@@ -89,6 +90,7 @@ protected:
     ProxyConnectionSnapshot connection_status;
 
 private:
+    std::expected<void, std::string> begin_start_with_log(const ProxySettings& settings, std::optional<PlayLogMode> log);
     ProxyServer::PacketObserver packet_observer;
     BlockObserver block_observer;
     void configure_block_observer();

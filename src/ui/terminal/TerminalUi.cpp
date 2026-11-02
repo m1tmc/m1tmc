@@ -433,7 +433,13 @@ TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnaps
     InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, ProxyConnectionAccess connection)
     : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception), move(scripts))) {
     if (connection.start) {
-        state->connection = make_unique<TuiConnection>(move(connection));
+        TuiPreferencesAccess preferences;
+        preferences.read = [owner = state.get()] { return owner->workspace->preferences_access().read(); };
+        preferences.save = [owner = state.get()](const TuiPreferences& updated) {
+            return owner->workspace->preferences_access().save(updated);
+        };
+        preferences.file = default_tui_preferences_path();
+        state->connection = make_unique<TuiConnection>(move(connection), move(preferences));
     }
     state->initialize();
 }

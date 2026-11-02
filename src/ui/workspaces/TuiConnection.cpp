@@ -14,6 +14,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <charconv>
+#include <cstdint>
 #include <utility>
 
 namespace m1tmc {
@@ -28,8 +31,6 @@ using ftxui::Component;
 using ftxui::dim;
 using ftxui::Menu;
 using ftxui::MenuOption;
-using ftxui::Radiobox;
-using ftxui::RadioboxOption;
 using ftxui::Element;
 using ftxui::Elements;
 using ftxui::EntryState;
@@ -94,12 +95,43 @@ Component unavailable(string label) {
     return Renderer([label = move(label)] { return text(" " + label + " ") | color(tui_tone_color(TuiTone::Muted)) | dim; });
 }
 
-bool same_settings(const ProxySettings& left, const ProxySettings& right) {
-    return left.server_address == right.server_address && left.server_port == right.server_port && left.listen_address == right.listen_address &&
-        left.listen_port == right.listen_port && left.mode == right.mode && left.agent_socket == right.agent_socket &&
-        left.capture_enabled == right.capture_enabled && left.capture_path == right.capture_path && left.capture_payload == right.capture_payload &&
-        left.capture_direction == right.capture_direction && left.capture_packets == right.capture_packets &&
-        left.capture_maximum_bytes == right.capture_maximum_bytes;
+bool active_settings_match(const ProxySettings& left, const ProxySettings& right) {
+    if (left.server_address != right.server_address || left.server_port != right.server_port || left.listen_address != right.listen_address ||
+        left.listen_port != right.listen_port || left.mode != right.mode || left.play_log != right.play_log || left.capture_enabled != right.capture_enabled) {
+        return false;
+    }
+    if (left.mode == "agent-intercept" && left.agent_socket != right.agent_socket) {
+        return false;
+    }
+    return !left.capture_enabled || (left.capture_path == right.capture_path && left.capture_payload == right.capture_payload &&
+        left.capture_direction == right.capture_direction && left.capture_packets == right.capture_packets && left.capture_maximum_bytes == right.capture_maximum_bytes);
+}
+
+string capture_limit_label(string_view input) {
+    std::uint64_t bytes = 0;
+    const auto parsed = std::from_chars(input.data(), input.data() + input.size(), bytes);
+    if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size()) {
+        return {};
+    }
+    if (bytes == 0) {
+        return "Unlimited";
+    }
+    constexpr array<std::pair<std::uint64_t, string_view>, 3> units{{{1073741824, "GiB"}, {1048576, "MiB"}, {1024, "KiB"}}};
+    for (const auto& [scale, unit] : units) {
+        if (bytes >= scale) {
+            string label = std::to_string(bytes / scale) + " " + string(unit);
+            if (bytes % scale != 0) {
+                const auto remainder = bytes % scale;
+                label += " + " + std::to_string(remainder) + (remainder == 1 ? " byte" : " bytes");
+            }
+            return label;
+        }
+    }
+    return std::to_string(bytes) + " bytes";
+}
+
+string pane_percent(std::optional<size_t> percent) {
+    return percent ? std::to_string(*percent) : "auto";
 }
 
 string endpoint(const string& host, const string& port) {
@@ -118,33 +150,29 @@ string mode_label(string_view mode) {
 
 }
 
-TuiConnection::TuiConnection(ProxyConnectionAccess access) : access(move(access)), settings(this->access.settings), notice(this->access.message) {
+TuiConnection::TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access)
+    : access(move(access)), settings(this->access.settings), initial_settings(settings), preferences_access(move(preferences_access)), notice(this->access.message) {
     captures = std::make_unique<TuiCaptureFiles>(CaptureInspectionOptions{}, true);
     notice_error = !notice.empty();
     if (this->access.settings_saved) {
         saved_settings = settings;
         checked_settings = settings;
     }
-    if (settings.mode == "relay") {
-        mode = Relay;
-    } else if (settings.mode == "offline-intercept") {
-        mode = OfflineIntercept;
+    for (const auto& view : TUI_PANE_VIEWS) {
+        if (view.supports_panes) {
+            pane_views.push_back(view);
+            pane_labels.emplace_back(view.label);
+        }
     }
-    if (settings.capture_payload == "metadata") {
-        payload = MetadataOnly;
-    }
-    if (settings.capture_direction == "c2s") {
-        direction = ClientToServer;
-    } else if (settings.capture_direction == "s2c") {
-        direction = ServerToClient;
-    }
+    load_choices();
+    load_preferences();
     build_components();
     refresh();
 }
 
 TuiConnection::~TuiConnection() = default;
 
-Component TuiConnection::input(string& contents, string placeholder) {
+Component TuiConnection::input(string& contents, string placeholder, SettingsCategory category) {
     auto style = InputOption::Default();
     style.multiline = false;
     auto component = Input(&contents, move(placeholder), style);
@@ -152,10 +180,14 @@ Component TuiConnection::input(string& contents, string placeholder) {
     input_states.push_back(state);
     auto control = CatchEvent(component, [this, &contents, component, state](Event event) { return input_event(component, contents, *state, event); });
     inputs.push_back(control);
+    input_categories.push_back(category);
     return control;
 }
 
 bool TuiConnection::input_event(const Component& component, string& contents, TuiTextInput& state, Event event) {
+    if (event.is_character() || event == Event::Backspace || event == Event::Delete) {
+        settings_edited();
+    }
     if (event == Event::Special(string(1, TERMINAL_KEY_CLEAR))) {
         contents.clear();
         state.reset();
@@ -185,12 +217,17 @@ bool TuiConnection::input_event(const Component& component, string& contents, Tu
     return true;
 }
 
-bool TuiConnection::inputs_ready() {
+bool TuiConnection::inputs_ready(bool appearance) {
     for (size_t index = 0; index < input_states.size(); ++index) {
+        const bool appearance_input = input_categories[index] == Appearance;
+        if (appearance_input != appearance) {
+            continue;
+        }
         if (!input_states[index]->ready()) {
             notice = input_states[index]->error();
             notice_error = true;
             configure();
+            category = input_categories[index];
             inputs[index]->TakeFocus();
             return false;
         }
@@ -244,50 +281,127 @@ void TuiConnection::build_home() {
 }
 
 void TuiConnection::build_settings() {
-    server_input = input(settings.server_address, "Server address, e.g. mc.example.net (no port)");
+    server_input = input(settings.server_address, "mc.example.net (no port)");
     server_port_input = input(settings.server_port, "Server port");
     listen_input = input(settings.listen_address, "Local IP address");
     listen_port_input = input(settings.listen_port, "Local port");
     agent_input = input(settings.agent_socket, "Java agent socket path");
-    capture_path_input = input(settings.capture_path, "New .jsonl file path");
-    packets_input = input(settings.capture_packets, "all or comma-separated packet IDs");
-    limit_input = input(settings.capture_maximum_bytes, "Maximum bytes; 0 is unlimited");
-    auto mode_style = RadioboxOption::Simple();
-    mode_style.transform = [](const EntryState& state) {
-        auto label = text(string(state.state ? "(*) " : "( ) ") + state.label) |
-            color(tui_tone_color(state.state ? TuiTone::Value : TuiTone::Muted));
+    capture_path_input = input(settings.capture_path, "New .jsonl file path", Capture);
+    packets_input = input(settings.capture_packets, "all or comma-separated packet IDs", Capture);
+    limit_input = input(settings.capture_maximum_bytes, "Maximum bytes; 0 is unlimited", Capture);
+    width_input = input(pane_width, "auto", Appearance);
+    height_input = input(pane_height, "auto", Appearance);
+    auto choice_style = MenuOption::Vertical();
+    choice_style.entries_option.transform = [](const EntryState& state) {
+        auto label = text(string(state.active ? "(*) " : "( ) ") + state.label) |
+            color(tui_tone_color(state.active ? TuiTone::Value : TuiTone::Muted));
         if (state.focused) {
             label = label | bold | underlined | color(tui_tone_color(TuiTone::Accent));
         }
         return label;
     };
-    mode_input = Radiobox(&modes, &mode, mode_style);
-    auto capture_style = MenuOption::Horizontal();
-    capture_style.entries_option.transform = mode_style.transform;
-    payload_input = Menu(&payloads, &payload, capture_style);
-    direction_input = Menu(&directions, &direction, capture_style);
-    capture_input = Checkbox("Record Play packets", &settings.capture_enabled);
-    advanced_input = Checkbox("Show advanced settings", &advanced);
-    validate_button = Button("Check settings", [this] { validate_settings(); }, tui_button_style());
+    choice_style.on_change = [this] { settings_edited(); };
+    mode_input = Menu(&modes, &mode, choice_style);
+    payload_input = Menu(&payloads, &payload, choice_style);
+    direction_input = Menu(&directions, &direction, choice_style);
+    log_input = Menu(&log_modes, &log_mode, choice_style);
+    auto capture_style = ftxui::CheckboxOption::Simple();
+    capture_style.on_change = [this] {
+        capture_input->TakeFocus();
+        settings_edited();
+    };
+    capture_input = Checkbox("Record Play packets", &settings.capture_enabled, capture_style);
+    auto color_style = ftxui::CheckboxOption::Simple();
+    color_style.on_change = [this] {
+        colors_input->TakeFocus();
+        settings_edited();
+    };
+    colors_input = Checkbox("Packet-family colors", &preferences.packet_colors, color_style);
+    auto pane_style = MenuOption::Vertical();
+    pane_style.entries_option.transform = [](const EntryState& state) { return tui_button_label(state, state.active); };
+    pane_style.on_change = [this] {
+        if (!store_pane()) {
+            pane_index = editing_pane;
+            pane_open = false;
+            return;
+        }
+        load_pane();
+    };
+    pane_style.on_enter = [this] {
+        pane_open = false;
+        pane_selector->TakeFocus();
+    };
+    auto pane_menu = Menu(&pane_labels, &pane_index, pane_style);
+    pane_list = CatchEvent(pane_menu, [this, pane_menu](Event event) {
+        if (event.is_mouse() && event.mouse().button == Mouse::Left && event.mouse().motion == Mouse::Pressed &&
+            pane_list_area.Contain(event.mouse().x, event.mouse().y)) {
+            pane_menu->OnEvent(event);
+            if (pane_open) {
+                pane_open = false;
+                pane_selector->TakeFocus();
+            }
+            return true;
+        }
+        return false;
+    });
+    pane_selector = Button(&pane_title, [this] {
+        pane_open = !pane_open;
+        if (pane_open) {
+            pane_list->TakeFocus();
+        }
+    }, tui_button_style());
+    auto pane_controls = Vertical({pane_selector, Maybe(pane_list, &pane_open)});
+    auto pane_view = Renderer(pane_controls, [this] {
+        if (pane_open) {
+            return vbox({pane_selector->Render(), pane_list->Render() | yframe | size(ftxui::HEIGHT, ftxui::LESS_THAN, 6) | ftxui::reflect(pane_list_area)});
+        }
+        return pane_selector->Render();
+    });
+    pane_input = CatchEvent(pane_view, [this](Event event) {
+        if (pane_open && event == Event::Escape) {
+            pane_open = false;
+            pane_selector->TakeFocus();
+            return true;
+        }
+        return false;
+    });
+    auto category_style = MenuOption::Horizontal();
+    category_style.entries_option.transform = [this](const EntryState& state) {
+        auto label = state;
+        if (category_pending(state.index)) {
+            label.label += "*";
+        }
+        return tui_button_label(label, state.active);
+    };
+    category_style.on_change = [this] {
+        pane_open = false;
+        settings_scroll.reset();
+        notice.clear();
+        notice_error = false;
+    };
+    category_menu = Menu(&categories, &category, category_style);
+    validate_button = Button("Check", [this] { validate_settings(); }, tui_button_style());
     save_button = Button("Save settings", [this] { save(); }, tui_button_style());
-    auto action_style = tui_button_style();
-    action_style.transform = [](const EntryState& state) { return tui_button_label(state, true); };
-    apply_button = Button("Start", [this] { start(); }, action_style);
+    discard_button = Button("Discard", [this] { discard_settings(); }, tui_button_style());
+    reset_button = Button("Defaults", [this] { reset_category(); }, tui_button_style());
     back_button = Button("Home", [this] { home(); }, tui_button_style());
-
-    auto capture_fields = Vertical({capture_path_input});
-    auto agent_field = Maybe(agent_input, [this] { return mode == AgentIntercept; });
-    auto packet_field = Maybe(packets_input, &settings.capture_enabled);
-    auto limit_field = Maybe(limit_input, &settings.capture_enabled);
-    auto advanced_fields = Vertical({listen_input, agent_field, Maybe(payload_input, &settings.capture_enabled),
-        Maybe(direction_input, &settings.capture_enabled), packet_field, limit_field});
-    auto check = Maybe(validate_button, [this] { return static_cast<bool>(access.validate); });
-    auto disabled_check = Maybe(unavailable("Check settings"), [this] { return !access.validate; });
-    auto apply = Maybe(apply_button, [this] { return current.state == ProxyConnectionState::Stopped; });
-    auto disabled_apply = Maybe(unavailable("Start disabled"), [this] { return current.state != ProxyConnectionState::Stopped; });
-    settings_actions = Horizontal({check, disabled_check, save_button, apply, disabled_apply, back_button});
-    settings_controls = Vertical({server_input, server_port_input, listen_port_input, mode_input, capture_input,
-        Maybe(capture_fields, &settings.capture_enabled), advanced_input, Maybe(advanced_fields, &advanced), settings_actions});
+    auto check = Maybe(validate_button, [this] { return category != Appearance && static_cast<bool>(access.validate); });
+    auto discard = Maybe(discard_button, [this] { return can_discard(); });
+    auto disabled_discard = Maybe(unavailable("Discard"), [this] { return !can_discard(); });
+    auto action_controls = Horizontal({save_button, discard, disabled_discard, reset_button, check, back_button});
+    settings_actions = Renderer(action_controls, [this, check, discard, disabled_discard] {
+        return hbox({save_button->Render(), text(" "), discard->Render(), disabled_discard->Render(), text(" "),
+            reset_button->Render(), text(" "), check->Render(), text(" "), back_button->Render()});
+    });
+    auto connection_fields = Vertical({server_input, server_port_input, listen_port_input, listen_input, mode_input,
+        Maybe(agent_input, [this] { return mode == AgentIntercept; })});
+    auto capture_fields = Vertical({capture_input, Maybe(Vertical({capture_path_input, payload_input, direction_input, packets_input, limit_input}),
+        &settings.capture_enabled)});
+    auto appearance_fields = Vertical({colors_input, pane_input, width_input, height_input});
+    settings_controls = Vertical({category_menu, Maybe(connection_fields, [this] { return category == Connection; }),
+        Maybe(capture_fields, [this] { return category == Capture; }),
+        Maybe(appearance_fields, [this] { return category == Appearance && static_cast<bool>(preferences_access.save); }),
+        Maybe(log_input, [this] { return category == Logging; }), settings_actions});
 }
 
 void TuiConnection::build_components() {
@@ -355,6 +469,8 @@ Element TuiConnection::screen_view() {
     Elements contents{navigation_view(), body | flex};
     if (page == Page::Settings) {
         contents.push_back(separator() | dim);
+        contents.push_back(paragraph(category == Appearance ? "Save / Discard: Appearance only | Defaults: all appearance" :
+            "Save / Discard: Connection, Capture, Logging | Defaults: current category") | color(tui_tone_color(TuiTone::Muted)));
         contents.push_back(settings_actions->Render());
     }
     if (!notice.empty()) {
@@ -367,7 +483,7 @@ Element TuiConnection::screen_view() {
     }
     auto shortcuts = paragraph(page == Page::Home || page == Page::Help
             ? " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select | ? Setup help"
-            : " F10 Home  F11 Settings  F12 Stop | Tab focus  Enter select  Esc back") | color(tui_tone_color(TuiTone::Muted));
+            : " Tab/Shift+Tab focus | Arrows choose | Enter/Space select | Esc Home") | color(tui_tone_color(TuiTone::Muted));
     contents.push_back(shortcuts);
     return tui_shell(vbox(move(contents)));
 }
@@ -420,9 +536,12 @@ Element TuiConnection::home_view() {
     lines.push_back(value("Capture", capture, current.state == ProxyConnectionState::Listening && capture != "Off" ? TuiTone::Value : TuiTone::Muted));
     string configuration = settings_status();
     if (running && applied_settings) {
-        configuration += same_settings(settings, *applied_settings) ? " | Active" : " | Restart required";
+        configuration += active_settings_match(settings, *applied_settings) ? " | Active" : " | Restart required";
     }
-    lines.push_back(value("Settings", configuration, TuiTone::Muted));
+    if (!running && (!saved_settings || settings != *saved_settings)) {
+        configuration += " | Start uses edits";
+    }
+    lines.push_back(value("Connection settings", configuration, TuiTone::Muted));
     lines.push_back(separator() | dim);
     lines.push_back(home_controls->Render());
     lines.push_back(filler());
@@ -444,7 +563,7 @@ Element TuiConnection::help_view() {
         lines.push_back(text("Restart Minecraft; use the same OS user as m1tmc.") | color(tui_tone_color(TuiTone::Muted)));
         const auto socket = running && !current.agent_socket.empty() ? current.agent_socket : settings.agent_socket;
         if (socket.empty()) {
-            lines.push_back(text("Set Agent socket in Settings > Show advanced settings.") | color(tui_tone_color(TuiTone::Error)));
+            lines.push_back(text("Set Agent socket in Settings > Connection.") | color(tui_tone_color(TuiTone::Error)));
         } else if (socket != default_agent_socket().string()) {
             lines.push_back(paragraph("\"-Dm1tmc.agent.socket=" + terminal_text(socket, MAXIMUM_INPUT_CHARACTERS) + "\"") | color(tui_tone_color(TuiTone::Field)));
         }
@@ -464,10 +583,10 @@ Element TuiConnection::help_view() {
 string TuiConnection::settings_status() const {
     string status = "Not saved";
     if (saved_settings) {
-        status = same_settings(settings, *saved_settings) ? "Saved" : "Unsaved changes";
+        status = settings == *saved_settings ? "Saved" : "Unsaved changes";
     }
-    if (checked_settings && same_settings(settings, *checked_settings)) {
-        status += validation_error.empty() ? " | Valid" : " | Invalid";
+    if (checked_settings && settings == *checked_settings) {
+        status += validation_error.empty() ? " | Valid inputs" : " | Invalid inputs";
     } else {
         status += " | Not checked";
     }
@@ -475,50 +594,87 @@ string TuiConnection::settings_status() const {
 }
 
 Element TuiConnection::settings_view() {
-    const bool checked = checked_settings && same_settings(settings, *checked_settings);
-    auto status_tone = TuiTone::Muted;
-    if (checked) {
-        status_tone = validation_error.empty() ? TuiTone::Value : TuiTone::Error;
-    }
-    Elements lines{hbox({text(" Settings | ") | bold | color(tui_tone_color(TuiTone::Accent)),
-        text(settings_status()) | color(tui_tone_color(status_tone))})};
-    if (current.state != ProxyConnectionState::Stopped) {
-        lines.push_back(text(applied_settings && same_settings(settings, *applied_settings)
-                ? "Running with these settings" : "Running settings unchanged | Stop to apply edits") | color(tui_tone_color(TuiTone::Modified)));
+    const bool appearance = category == Appearance;
+    const bool checked = checked_settings && settings == *checked_settings;
+    auto status_tone = checked && !appearance ? (validation_error.empty() ? TuiTone::Value : TuiTone::Error) : TuiTone::Muted;
+    Elements heading{hbox({text(appearance ? " Settings | Appearance: " : " Settings | Startup: ") | bold | color(tui_tone_color(TuiTone::Accent)),
+        text(appearance ? preferences_status() : settings_status()) | color(tui_tone_color(status_tone))}), category_menu->Render()};
+    Elements lines;
+    if (appearance) {
+        lines.push_back(paragraph("Appearance saves separately; Save applies it now and on future launches.") | color(tui_tone_color(TuiTone::Muted)));
+        if (!preferences_access.save) {
+            lines.push_back(paragraph("Workbench preferences are unavailable in this view.") | color(tui_tone_color(TuiTone::Error)));
+        } else {
+            lines.push_back(colors_input->Render());
+            const char* no_color = std::getenv("NO_COLOR");
+            if (no_color && *no_color) {
+                lines.push_back(text("NO_COLOR currently overrides packet colors.") | color(tui_tone_color(TuiTone::Modified)));
+            }
+            lines.push_back(group("Pane proportions"));
+            lines.push_back(hbox({text("Workspace") | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted)),
+                pane_input->Render() | size(ftxui::WIDTH, ftxui::LESS_THAN, 29)}));
+            lines.push_back(field("Left pane width %", width_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 8));
+            lines.push_back(field("Top pane height %", height_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 8));
+            lines.push_back(paragraph("10-90 or auto. Left width when side by side; top height when stacked.") | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(paragraph("Workbench: drag a divider or use Ctrl+L. Contextual changes save immediately.") | color(tui_tone_color(TuiTone::Muted)));
+            if (!preferences_error.empty()) {
+                lines.push_back(paragraph(preferences_error) | color(tui_tone_color(TuiTone::Error)));
+            }
+        }
     } else {
-        lines.push_back(text("Stopped | Start uses these values") | color(tui_tone_color(TuiTone::Muted)));
-    }
-    if (checked_settings && same_settings(settings, *checked_settings) && !validation_error.empty()) {
-        lines.push_back(paragraph(validation_error) | bold | color(tui_tone_color(TuiTone::Error)));
-    }
-    lines.push_back(group("Server connection"));
-    lines.push_back(field("Server address", server_input));
-    lines.push_back(field("Server port", server_port_input));
-    lines.push_back(group("Minecraft connection"));
-    lines.push_back(field("Local port", listen_port_input));
-    lines.push_back(field("Mode", mode_input));
-    lines.push_back(group("Capture"));
-    lines.push_back(capture_input->Render() | color(tui_tone_color(settings.capture_enabled ? TuiTone::Value : TuiTone::Muted)));
-    if (settings.capture_enabled) {
-        lines.push_back(field("Output file (manual)", capture_path_input));
-    }
-    lines.push_back(advanced_input->Render() | color(tui_tone_color(advanced_input->Focused() ? TuiTone::Accent : TuiTone::Muted)));
-    if (advanced) {
-        lines.push_back(field("Listen address", listen_input));
-        if (mode == AgentIntercept) {
-            lines.push_back(field("Agent socket", agent_input));
+        if (current.state != ProxyConnectionState::Stopped) {
+            lines.push_back(paragraph(applied_settings && active_settings_match(settings, *applied_settings) ? "Running with these settings" :
+                "Running settings unchanged | Stop to apply edits; Start again, then reconnect Minecraft.") | color(tui_tone_color(TuiTone::Modified)));
+        } else {
+            lines.push_back(paragraph("Stopped | Start uses these values; Save keeps them for next launch.") | color(tui_tone_color(TuiTone::Muted)));
         }
-        if (settings.capture_enabled) {
-            lines.push_back(field("Payload", payload_input));
-            lines.push_back(field("Direction", direction_input));
-            lines.push_back(field("Packet IDs", packets_input));
-            lines.push_back(field("Maximum bytes", limit_input));
+        if (checked && !validation_error.empty()) {
+            lines.push_back(paragraph(validation_error) | bold | color(tui_tone_color(TuiTone::Error)));
+        }
+        if (category == Connection) {
+            lines.push_back(field("Server address", server_input));
+            lines.push_back(field("Server port", server_port_input));
+            lines.push_back(field("Local port", listen_port_input));
+            lines.push_back(field("Listen address", listen_input));
+            lines.push_back(field("Mode", mode_input));
+            if (mode == AgentIntercept) {
+                lines.push_back(field("Agent socket", agent_input));
+                lines.push_back(paragraph("Socket changes also require updating Minecraft's JVM argument and restarting Minecraft. Setup help is on Home.") |
+                    color(tui_tone_color(TuiTone::Muted)));
+            }
+        } else if (category == Capture) {
+            lines.push_back(capture_input->Render());
+            if (settings.capture_enabled) {
+                lines.push_back(field("Output file", capture_path_input));
+                lines.push_back(field("Payload", payload_input));
+                lines.push_back(field("Direction", direction_input));
+                lines.push_back(field("Packet IDs", packets_input));
+                lines.push_back(field("Maximum bytes", limit_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 22));
+                lines.push_back(value("Size limit", capture_limit_label(settings.capture_maximum_bytes), TuiTone::Value));
+                lines.push_back(paragraph("New files only; existing recordings are never overwritten. Enter exact bytes; 0 is unlimited.") |
+                    color(tui_tone_color(TuiTone::Muted)));
+            } else {
+                lines.push_back(paragraph("Records Play traffic to JSONL after Start. Capture filters do not affect the Workbench packet list.") |
+                    color(tui_tone_color(TuiTone::Muted)));
+            }
+        } else if (category == Logging) {
+            lines.push_back(field("Play packet log", log_input));
+            lines.push_back(paragraph("F9 Logs: choose packet detail volume. Important omits routine high-volume traffic. Connection messages and errors remain visible.") |
+                color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(paragraph("Logging does not change packet capture or retained Workbench history.") | color(tui_tone_color(TuiTone::Muted)));
         }
     }
-    if (!access.settings_path.empty()) {
-        lines.push_back(paragraph("Save to: " + terminal_text(access.settings_path, MAXIMUM_INPUT_CHARACTERS)) | color(tui_tone_color(TuiTone::Muted)));
+    const auto file = appearance ? preferences_access.file.string() : access.settings_path;
+    if (!file.empty()) {
+        lines.push_back(text("File: " + terminal_text(file, MAXIMUM_INPUT_CHARACTERS)) | color(tui_tone_color(TuiTone::Muted)));
     }
-    return vbox(move(lines)) | yframe | flex;
+
+    auto details = vbox(move(lines));
+    if (settings_scroll) {
+        details = details | ftxui::focusPosition(0, *settings_scroll);
+    }
+    heading.push_back(details | ftxui::reflect(settings_document_area) | ftxui::vscroll_indicator | yframe | flex | ftxui::reflect(settings_viewport_area));
+    return vbox(move(heading));
 }
 
 void TuiConnection::update_choices() {
@@ -530,11 +686,217 @@ void TuiConnection::update_choices() {
         settings.capture_payload = "metadata";
     }
     settings.capture_direction = direction_values[static_cast<size_t>(direction)];
+    constexpr array<string_view, 3> log_values{"all", "important", "none"};
+    settings.play_log = log_values[static_cast<size_t>(log_mode)];
+}
+
+void TuiConnection::settings_edited() {
+    notice.clear();
+    notice_error = false;
+}
+
+void TuiConnection::load_choices() {
+    mode = AgentIntercept;
+    if (settings.mode == "relay") {
+        mode = Relay;
+    } else if (settings.mode == "offline-intercept") {
+        mode = OfflineIntercept;
+    }
+    payload = settings.capture_payload == "metadata" ? MetadataOnly : FullPayload;
+    direction = BothDirections;
+    if (settings.capture_direction == "c2s") {
+        direction = ClientToServer;
+    } else if (settings.capture_direction == "s2c") {
+        direction = ServerToClient;
+    }
+    log_mode = 0;
+    if (settings.play_log == "important") {
+        log_mode = 1;
+    } else if (settings.play_log == "none") {
+        log_mode = 2;
+    }
+}
+
+void TuiConnection::load_preferences() {
+    if (preferences_access.read) {
+        const auto snapshot = preferences_access.read();
+        preferences = snapshot.current;
+        saved_preferences = snapshot.saved;
+        preferences_error = snapshot.error;
+    }
+    opened_preferences = preferences;
+    load_pane();
+}
+
+void TuiConnection::load_pane() {
+    editing_pane = pane_index;
+    pane_title = string(pane_views[static_cast<size_t>(pane_index)].label);
+    const auto key = string(pane_views[static_cast<size_t>(pane_index)].key);
+    const auto found = preferences.panes.find(key);
+    const auto size = found == preferences.panes.end() ? TuiPaneSize{} : found->second;
+    pane_width = pane_percent(size.width_percent);
+    pane_height = pane_percent(size.height_percent);
+}
+
+bool TuiConnection::store_pane() {
+    const auto width = parse_tui_pane_percent(pane_width);
+    const auto height = parse_tui_pane_percent(pane_height);
+    if (!width || !height) {
+        notice = string(!width ? "Width: " : "Height: ") + (!width ? width.error() : height.error());
+        notice_error = true;
+        (!width ? width_input : height_input)->TakeFocus();
+        return false;
+    }
+    const auto key = string(pane_views[static_cast<size_t>(editing_pane)].key);
+    if (!*width && !*height) {
+        preferences.panes.erase(key);
+    } else {
+        preferences.panes[key] = {*width, *height};
+    }
+    return true;
+}
+
+bool TuiConnection::preferences_edited() const {
+    for (size_t index = 0; index < input_states.size(); ++index) {
+        if (input_categories[index] == Appearance && !input_states[index]->ready()) {
+            return true;
+        }
+    }
+    const auto key = string(pane_views[static_cast<size_t>(editing_pane)].key);
+    const auto found = opened_preferences.panes.find(key);
+    const auto size = found == opened_preferences.panes.end() ? TuiPaneSize{} : found->second;
+    return preferences != opened_preferences || pane_width != pane_percent(size.width_percent) || pane_height != pane_percent(size.height_percent);
+}
+
+bool TuiConnection::category_pending(int selected) const {
+    if (selected == Appearance) {
+        return preferences_edited();
+    }
+    for (size_t index = 0; index < input_states.size(); ++index) {
+        if (input_categories[index] == selected && !input_states[index]->ready()) {
+            return true;
+        }
+    }
+    const auto& baseline = saved_settings ? *saved_settings : initial_settings;
+    if (selected == Connection) {
+        return settings.server_address != baseline.server_address || settings.server_port != baseline.server_port ||
+            settings.listen_address != baseline.listen_address || settings.listen_port != baseline.listen_port ||
+            settings.mode != baseline.mode || settings.agent_socket != baseline.agent_socket;
+    }
+    if (selected == Capture) {
+        return settings.capture_enabled != baseline.capture_enabled || settings.capture_path != baseline.capture_path ||
+            settings.capture_payload != baseline.capture_payload || settings.capture_direction != baseline.capture_direction ||
+            settings.capture_packets != baseline.capture_packets || settings.capture_maximum_bytes != baseline.capture_maximum_bytes;
+    }
+    return settings.play_log != baseline.play_log;
+}
+
+bool TuiConnection::can_discard() const {
+    if (category == Appearance) {
+        return preferences_edited();
+    }
+    for (size_t index = 0; index < input_states.size(); ++index) {
+        if (input_categories[index] != Appearance && !input_states[index]->ready()) {
+            return true;
+        }
+    }
+    return category_pending(Connection) || category_pending(Capture) || category_pending(Logging);
+}
+
+string TuiConnection::preferences_status() const {
+    if (!saved_preferences) {
+        return preferences_edited() ? "Unsaved changes" : "Active values | Not saved";
+    }
+    const auto key = string(pane_views[static_cast<size_t>(editing_pane)].key);
+    const auto found = saved_preferences->panes.find(key);
+    const auto size = found == saved_preferences->panes.end() ? TuiPaneSize{} : found->second;
+    const bool saved = preferences == *saved_preferences && pane_width == pane_percent(size.width_percent) && pane_height == pane_percent(size.height_percent);
+    if (saved) {
+        return "Saved | Active";
+    }
+    return preferences_edited() ? "Unsaved changes | Not applied" : "Active values | Not saved";
+}
+
+void TuiConnection::discard_settings() {
+    if (category == Appearance) {
+        load_preferences();
+    } else {
+        settings = saved_settings.value_or(initial_settings);
+        load_choices();
+    }
+    for (size_t index = 0; index < input_states.size(); ++index) {
+        if ((input_categories[index] == Appearance) == (category == Appearance)) {
+            input_states[index]->reset();
+        }
+    }
+    notice = "Edits discarded.";
+    notice_error = false;
+}
+
+void TuiConnection::reset_category() {
+    const auto defaults = default_proxy_settings();
+    if (category == Connection) {
+        settings.server_address = defaults.server_address;
+        settings.server_port = defaults.server_port;
+        settings.listen_address = defaults.listen_address;
+        settings.listen_port = defaults.listen_port;
+        settings.mode = defaults.mode;
+        settings.agent_socket = defaults.agent_socket;
+    } else if (category == Capture) {
+        settings.capture_enabled = defaults.capture_enabled;
+        settings.capture_path = defaults.capture_path;
+        settings.capture_payload = defaults.capture_payload;
+        settings.capture_direction = defaults.capture_direction;
+        settings.capture_packets = defaults.capture_packets;
+        settings.capture_maximum_bytes = defaults.capture_maximum_bytes;
+    } else if (category == Logging) {
+        settings.play_log = defaults.play_log;
+    } else {
+        preferences = TuiPreferences{};
+        load_pane();
+    }
+    load_choices();
+    for (size_t index = 0; index < input_states.size(); ++index) {
+        if (input_categories[index] == category) {
+            input_states[index]->reset();
+        }
+    }
+    notice = "Category defaults restored in the editor. Save to keep them; Discard to undo.";
+    notice_error = false;
+}
+
+vector<Component> TuiConnection::category_controls() const {
+    if (category == Connection) {
+        vector<Component> controls{server_input, server_port_input, listen_port_input, listen_input, mode_input};
+        if (mode == AgentIntercept) {
+            controls.push_back(agent_input);
+        }
+        return controls;
+    }
+    if (category == Capture) {
+        vector<Component> controls{capture_input};
+        if (settings.capture_enabled) {
+            controls.insert(controls.end(), {capture_path_input, payload_input, direction_input, packets_input, limit_input});
+        }
+        return controls;
+    }
+    if (category == Appearance && preferences_access.save) {
+        return {colors_input, pane_input, width_input, height_input};
+    }
+    if (category == Logging) {
+        return {log_input};
+    }
+    return {};
 }
 
 void TuiConnection::start() {
-    if (current.state != ProxyConnectionState::Stopped || !validate_settings()) {
-        configure();
+    if (current.state != ProxyConnectionState::Stopped) {
+        return;
+    }
+    if (!validate_settings()) {
+        if (page != Page::Settings) {
+            configure();
+        }
         return;
     }
     const auto started = access.start(settings);
@@ -551,6 +913,25 @@ void TuiConnection::start() {
 }
 
 void TuiConnection::save() {
+    if (category == Appearance) {
+        if (!preferences_access.save || !inputs_ready(true) || !store_pane()) {
+            return;
+        }
+        if (preferences_access.read && preferences_access.read().current != opened_preferences) {
+            notice = "Workbench preferences changed. Discard these edits to load the current values before saving.";
+            notice_error = true;
+            return;
+        }
+        const auto saved = preferences_access.save(preferences);
+        notice_error = !saved;
+        notice = saved ? "Appearance saved and active." : saved.error();
+        if (saved) {
+            opened_preferences = preferences;
+            saved_preferences = preferences;
+            preferences_error.clear();
+        }
+        return;
+    }
     if (!validate_settings()) {
         return;
     }
@@ -561,7 +942,13 @@ void TuiConnection::save() {
         return;
     }
     saved_settings = settings;
-    notice.clear();
+    if (current.state == ProxyConnectionState::Stopped) {
+        notice = "Saved for next launch. Start uses these values.";
+    } else if (applied_settings && active_settings_match(settings, *applied_settings)) {
+        notice = "Saved. The current connection already uses these values.";
+    } else {
+        notice = "Saved for next Start. Stop, Start again, then reconnect Minecraft.";
+    }
 }
 
 bool TuiConnection::validate_settings() {
@@ -626,10 +1013,16 @@ void TuiConnection::select_page(Page destination) {
     if (page == Page::Capture && destination != Page::Capture) {
         captures->cancel_loading();
     }
+    const bool entering_settings = page != Page::Settings && destination == Page::Settings;
+    pane_open = false;
     page = destination;
+    settings_scroll.reset();
     open_when_ready = false;
     if (page == Page::Settings) {
-        server_input->TakeFocus();
+        if (entering_settings && !preferences_edited()) {
+            load_preferences();
+        }
+        category_menu->TakeFocus();
     } else if (page == Page::Home || page == Page::Help) {
         home_button->TakeFocus();
     }
@@ -641,6 +1034,8 @@ void TuiConnection::home() {
 
 void TuiConnection::configure() {
     select_page(Page::Settings);
+    category = Connection;
+    server_input->TakeFocus();
 }
 
 void TuiConnection::stop() {
@@ -652,6 +1047,7 @@ void TuiConnection::stop() {
 }
 
 bool TuiConnection::key(unsigned char value) {
+    settings_scroll.reset();
     if (value == '?' && (page == Page::Home || page == Page::Help)) {
         select_page(page == Page::Home ? Page::Help : Page::Home);
         return quit;
@@ -686,31 +1082,22 @@ bool TuiConnection::key(unsigned char value) {
 }
 
 void TuiConnection::move_focus(bool reverse) {
+    settings_scroll.reset();
     vector<Component> controls{home_button, navigation_settings_button};
     if (workbench_available()) {
         controls.push_back(workbench_button);
     }
     if (page == Page::Settings) {
-        controls.insert(controls.end(), {server_input, server_port_input, listen_port_input, mode_input, capture_input});
-        if (settings.capture_enabled) {
-            controls.push_back(capture_path_input);
-        }
-        controls.push_back(advanced_input);
-        if (advanced) {
-            controls.push_back(listen_input);
-            if (mode == AgentIntercept) {
-                controls.push_back(agent_input);
-            }
-            if (settings.capture_enabled) {
-                controls.insert(controls.end(), {payload_input, direction_input, packets_input, limit_input});
-            }
-        }
-        if (access.validate) {
-            controls.push_back(validate_button);
-        }
+        controls.push_back(category_menu);
+        const auto fields = category_controls();
+        controls.insert(controls.end(), fields.begin(), fields.end());
         controls.push_back(save_button);
-        if (current.state == ProxyConnectionState::Stopped) {
-            controls.push_back(apply_button);
+        if (can_discard()) {
+            controls.push_back(discard_button);
+        }
+        controls.push_back(reset_button);
+        if (category != Appearance && access.validate) {
+            controls.push_back(validate_button);
         }
         controls.push_back(back_button);
     } else if (page == Page::Help) {
@@ -773,6 +1160,22 @@ void TuiConnection::mouse_event(string_view sequence) {
     if (!mouse) {
         return;
     }
+    if (page == Page::Settings && pane_open && pane_list_area.Contain(mouse->x, mouse->y) &&
+        (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown)) {
+        pane_list->OnEvent(Event::Mouse(sequence, *mouse));
+        return;
+    }
+    if (page == Page::Settings && settings_viewport_area.Contain(mouse->x, mouse->y) &&
+        (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown)) {
+        const int center = (settings_viewport_area.y_min + settings_viewport_area.y_max) / 2;
+        const int position = center - settings_document_area.y_min;
+        const int amount = mouse->button == Mouse::WheelUp ? -3 : 3;
+        settings_scroll = std::clamp(position + amount, 0, std::max(0, settings_document_area.y_max - settings_document_area.y_min));
+        return;
+    }
+    if (mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed) {
+        settings_scroll.reset();
+    }
     root->OnEvent(Event::Mouse(sequence, *mouse));
 }
 
@@ -784,6 +1187,7 @@ void TuiConnection::escape(string_view sequence) {
     } else if (sequence.starts_with("\x1b[<") && (sequence.ends_with('M') || sequence.ends_with('m'))) {
         mouse_event(sequence);
     } else {
+        settings_scroll.reset();
         root->OnEvent(Event::Special(sequence));
     }
 }

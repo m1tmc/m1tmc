@@ -2,7 +2,11 @@
 
 #include "TestSupport.hpp"
 #include "app/ProxySettings.hpp"
+#include "app/ConnectionService.hpp"
 #include "ui/workspaces/TuiConnection.hpp"
+#include "ui/TuiWorkspace.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
@@ -126,6 +130,24 @@ void test_settings_validation() {
     require(!parse_proxy_settings(settings), "Control characters must not enter terminal settings or connection labels.");
 }
 
+class LogService : public m1tmc::ConnectionService {
+public:
+    m1tmc::PlayLogMode log_mode() const { return options.play_log; }
+};
+
+void test_saved_logging_at_start() {
+    LogService service;
+    auto settings = relay_settings();
+    settings.server_address = "127.0.0.1";
+    settings.play_log = "important";
+    require(service.begin_start(settings).has_value() && service.log_mode() == m1tmc::PlayLogMode::Important,
+        "Interactive startup must use the saved logging choice without waiting for the network.");
+    service.stop_proxy();
+    require(service.begin_start(settings, m1tmc::PlayLogMode::None).has_value() && service.log_mode() == m1tmc::PlayLogMode::None,
+        "Explicit logging overrides used by other clients must retain their behavior.");
+    service.stop_proxy();
+}
+
 void test_settings_files() {
     Directory directory;
     const auto file = directory.root / "config" / "settings.json";
@@ -138,6 +160,7 @@ void test_settings_files() {
     settings.capture_enabled = true;
     settings.capture_path = "records/session with spaces.jsonl";
     settings.listen_port = "25566";
+    settings.play_log = "important";
 
     require(save_proxy_settings(file, settings).has_value(), "Saving valid settings must create the user settings directory.");
 
@@ -145,6 +168,8 @@ void test_settings_files() {
 
     require(loaded && loaded->mode == settings.mode && loaded->capture_enabled && loaded->capture_path == settings.capture_path,
         "Settings must survive a save/load round trip.");
+    require(loaded->play_log == "important" && parse_proxy_settings(*loaded)->play_log == m1tmc::PlayLogMode::Important,
+        "Saved logging choices must reach connection options without the CLI TUI override.");
     require(loaded->listen_port == "25566", "A saved custom listener port must survive a change to application defaults.");
 
     settings.server_port = "0";
@@ -160,6 +185,15 @@ void test_settings_files() {
 
     require(save_proxy_settings(file, settings).has_value(), "A valid update must replace the settings atomically.");
     require(load_proxy_settings(file)->server_address == "another-server", "The updated settings must be readable immediately.");
+
+    auto legacy = nlohmann::json::parse(std::ifstream(file));
+    legacy.erase("play_log");
+    std::ofstream(file) << legacy.dump();
+    require(load_proxy_settings(file)->play_log == "all", "Existing settings without logging preferences must preserve interactive logging defaults.");
+    legacy["play_log"] = "verbose";
+    std::ofstream(file) << legacy.dump();
+    require(!load_proxy_settings(file), "Unknown logging choices must be rejected through the shared option parser.");
+    require(save_proxy_settings(file, settings).has_value(), "The fixture must recover with a valid configuration.");
 
     for (const auto& entry : std::filesystem::directory_iterator(file.parent_path())) {
         require(entry.path() == file, "A completed save must not leave temporary files behind.");
@@ -375,11 +409,11 @@ void test_navigation_and_mouse() {
 
     require(connection.render(100, 28) == initial, "Hover highlighting must clear when the pointer leaves the button.");
 
-    connection.escape(mouse_at(initial, "Start", 32));
+    connection.escape(mouse_at(initial, "[Start]", 32));
 
     require(starts == 0, "Moving with the left button down must not activate Start.");
 
-    const auto start_press = mouse_at(initial, "Start", 0);
+    const auto start_press = mouse_at(initial, "[Start]", 0);
     auto start_release = start_press;
     start_release.back() = 'm';
     connection.escape(start_press);
@@ -424,7 +458,8 @@ void test_navigation_and_mouse() {
 
 void click(TuiConnection& connection, string_view label, size_t columns = 119, size_t rows = 28) {
     const auto frame = connection.render(columns, rows);
-    auto pressed = mouse_at(frame, label, 0, label == "Start");
+    const string button_label = "[" + string(label) + "]";
+    auto pressed = mouse_at(frame, frame.contains(button_label) ? button_label : label, 0);
     auto released = pressed;
     released.back() = 'm';
     connection.escape(pressed);
@@ -481,7 +516,7 @@ void test_settings_controls_and_lifecycle() {
     };
     TuiConnection connection(access);
     replace_host(connection, "https://mc.example.net");
-    click(connection, "Check settings");
+    click(connection, "Check");
     auto frame = connection.render(119, 28);
     require(frame.contains("Invalid") && frame.contains("without a URL") && starts == 0 && saves == 0,
         "Check must reuse the parser without starting or saving, and display its host diagnostic.");
@@ -491,7 +526,7 @@ void test_settings_controls_and_lifecycle() {
     connection.key('\t');
     connection.key(21);
     connection.key('0');
-    click(connection, "Check settings");
+    click(connection, "Check");
     require(connection.render(119, 28).contains("Server port must be an integer"), "Port validation must retain the shared diagnostic.");
     connection.configure();
     connection.key('\t');
@@ -499,14 +534,15 @@ void test_settings_controls_and_lifecycle() {
     for (const unsigned char character : string("25565")) {
         connection.key(character);
     }
-    click(connection, "Check settings");
+    click(connection, "Check");
     require(connection.render(119, 28).contains("Not saved | Valid") && starts == 0 && saves == 0,
         "Checking valid configuration must not imply it was saved or applied.");
     click(connection, "Save settings");
     require(saves == 1 && load_proxy_settings(file)->server_address == "mc.example.net" && connection.render(119, 28).contains("Saved | Valid"),
         "Save must persist through the existing format and show the confirmed saved state.");
+    connection.home();
     click(connection, "Start");
-    require(starts == 1 && started.server_address == "mc.example.net" && !connection.workspace_visible(), "Settings Start must use the reviewed values and wait for Listening.");
+    require(starts == 1 && started.server_address == "mc.example.net" && !connection.workspace_visible(), "Home Start must use the reviewed values and wait for Listening.");
     snapshot.state = ProxyConnectionState::Listening;
     connection.refresh();
     require(connection.workspace_visible(), "A successful start must preserve automatic Workbench entry.");
@@ -572,6 +608,7 @@ void test_compact_mode_selection() {
     connection.key('\t');
     connection.key('\t');
     connection.key('\t');
+    connection.key('\t');
     connection.escape("\x1b[H");
     connection.escape("\x1b[B");
     connection.key('\r');
@@ -579,9 +616,9 @@ void test_compact_mode_selection() {
     require(load_proxy_settings(file)->mode == "relay" && starts == 0, "Keyboard selection must persist Relay without starting the proxy.");
     snapshot.state = ProxyConnectionState::Starting;
     connection.refresh();
-    require(connection.render(79, 24).contains("Start disabled"), "Settings must disable Start during startup.");
-    click(connection, "Start disabled");
-    require(starts == 0, "Disabled Settings Start must not execute during startup.");
+    require(!connection.render(79, 24).contains("[Start]") && connection.render(79, 24).contains("Save settings"),
+        "Settings must keep configuration editable during startup and leave Start on Home.");
+    require(starts == 0, "Opening and editing settings during startup must not execute anything.");
     connection.home();
     require(starts == 0 && !connection.render(79, 24).contains("[Start]") && connection.render(79, 24).contains("[Stop]"),
         "Starting Home must offer Stop without an unavailable Start action.");
@@ -640,16 +677,14 @@ void test_home_session_states_and_layouts() {
     }
     connection.configure();
     auto frame = connection.render(79, 24);
-    require(frame.contains("Server connection") && frame.contains("Minecraft connection") && frame.contains("Capture") && frame.contains("Save settings"),
-        "Basic settings must expose coherent groups and pinned actions.");
-    click(connection, "Show advanced settings", 79, 24);
-    frame = connection.render(79, 24);
-    require(frame.contains("Listen address") && frame.contains("Agent socket") && frame.contains("Save settings"),
-        "Advanced fields must remain local, accessible and accompanied by the save action.");
+    require(frame.contains("Connection") && frame.contains("Capture") && frame.contains("Appearance") && frame.contains("Logging") && frame.contains("Save settings"),
+        "Settings must expose meaningful categories with pinned actions.");
+    require(frame.contains("Listen address") && frame.contains("Agent socket"), "Connection fields must be discoverable without an advanced switch.");
+    click(connection, "Capture", 79, 24);
     click(connection, "Record Play packets", 79, 24);
     frame = connection.render(79, 24);
-    require(frame.contains("Output file (manual)") && frame.contains("Payload") && frame.contains("Direction") && starts == 0,
-        "Capture options must be progressively exposed without starting recording or networking.");
+    require(frame.contains("Output file") && frame.contains("Payload") && frame.contains("Direction") && starts == 0,
+        "Capture options must be directly editable without starting recording or networking.");
 }
 
 void test_capture_controls_and_setup_modes() {
@@ -670,13 +705,14 @@ void test_capture_controls_and_setup_modes() {
     access.save = [&](const auto& settings) { return save_proxy_settings(file, settings); };
     TuiConnection connection(access);
     connection.configure();
+    click(connection, "Capture", 119, 40);
     auto frame = connection.render(119, 40);
-    require(frame.contains("Output file (manual)") && !frame.contains("Metadata only") && !frame.contains("Packet IDs"),
-        "Basic capture settings must expose the chosen output file and hide advanced options.");
-    click(connection, "Show advanced settings", 119, 40);
+    require(frame.contains("Output file") && frame.contains("Metadata only") && frame.contains("Packet IDs"),
+        "Capture settings must expose the file, payload and filters together.");
     click(connection, "Metadata only", 119, 40);
     click(connection, "To client", 119, 40);
-    connection.escape("\x1b[D");
+    connection.escape("\x1b[A");
+    connection.key('\r');
     click(connection, "Save settings", 119, 40);
     auto saved = load_proxy_settings(file);
     require(saved && saved->capture_payload == "metadata" && saved->capture_direction == "c2s" && saved->capture_path == "recording.jsonl" && starts == 0,
@@ -686,8 +722,10 @@ void test_capture_controls_and_setup_modes() {
         require(frame.contains("Metadata only") && frame.contains("To server") && !frame.contains("╭"),
             "Capture choices must stay visible without dropdown boxes at supported widths.");
     }
-    click(connection, "Show advanced settings", 119, 40);
-    require(!connection.render(119, 40).contains("Metadata only"), "Unchecking advanced must hide capture options without resetting them.");
+    click(connection, "Connection", 119, 40);
+    require(!connection.render(119, 40).contains("Metadata only"), "Changing category must hide unrelated controls without resetting them.");
+    click(connection, "Capture", 119, 40);
+    require(connection.render(119, 40).contains("(*) Metadata only"), "Returning to Capture must preserve its selection.");
     connection.home();
     connection.key('?');
     frame = connection.render(119, 28);
@@ -704,6 +742,238 @@ void test_capture_controls_and_setup_modes() {
     offline.key('\t');
     offline.key('\r');
     require(offline.render(119, 28).contains("Server address"), "Keyboard focus must reach the setup Configure action.");
+}
+
+void replace_focused_input(TuiConnection& connection, string_view value) {
+    connection.key(21);
+    for (const unsigned char character : value) {
+        connection.key(character);
+    }
+}
+
+void test_settings_discard_defaults_and_logging() {
+    Directory directory;
+    const auto file = directory.root / "settings.json";
+    ProxyConnectionSnapshot snapshot;
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.settings.capture_path = "remembered.jsonl";
+    access.settings_saved = true;
+    access.snapshot = [&] { return snapshot; };
+    access.stop = [&] { snapshot = {}; };
+    unsigned starts = 0;
+    access.start = [&](const ProxySettings&) -> expected<void, string> {
+        ++starts;
+        snapshot.state = ProxyConnectionState::Listening;
+        return {};
+    };
+    access.save = [&](const ProxySettings& settings) { return save_proxy_settings(file, settings); };
+    access.validate = [](const ProxySettings& settings) -> expected<void, string> {
+        const auto parsed = parse_proxy_settings(settings);
+        return parsed ? expected<void, string>{} : unexpected(parsed.error());
+    };
+    TuiConnection connection(access);
+    replace_host(connection, "pending.example.net");
+    click(connection, "Logging");
+    click(connection, "Important packets");
+    require(connection.render(119, 28).contains("Unsaved changes"), "Radio choices must mark the configuration as edited immediately.");
+    click(connection, "Discard");
+    require(connection.render(119, 28).contains("(*) All packets"), "Discard must restore all connection configuration edits, including other categories.");
+    click(connection, "Connection");
+    require(!connection.render(119, 28).contains("pending.example.net"), "Discard must restore the saved server address.");
+    click(connection, "Capture");
+    click(connection, "Defaults");
+    require(!connection.render(119, 28).contains("Output file") && starts == 0, "Defaults must stage capture defaults without recording or starting.");
+    click(connection, "Discard");
+    click(connection, "Record Play packets");
+    require(connection.render(119, 28).contains("remembered.jsonl"), "Discard must retain disabled capture options too.");
+    click(connection, "Discard");
+    connection.home();
+    click(connection, "Start");
+    connection.configure();
+    click(connection, "Logging");
+    click(connection, "No packet logs");
+    click(connection, "Save settings");
+    require(load_proxy_settings(file)->play_log == "none" && starts == 1 && connection.render(119, 28).contains("reconnect Minecraft"),
+        "Saving logging while listening must preserve the listener and explain the next-Start requirement.");
+    click(connection, "Defaults");
+    require(connection.render(119, 28).contains("(*) All packets") && load_proxy_settings(file)->play_log == "none",
+        "Resetting a category must leave saved values untouched until Save.");
+    click(connection, "Discard");
+    require(connection.render(119, 28).contains("(*) No packet logs"), "Discard must undo a staged category reset.");
+}
+
+void test_settings_keyboard_categories_and_scrolling() {
+    Directory directory;
+    const auto file = directory.root / "settings.json";
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.snapshot = [] { return ProxyConnectionSnapshot{}; };
+    access.save = [&](const ProxySettings& settings) { return save_proxy_settings(file, settings); };
+    TuiConnection connection(access);
+    connection.configure();
+    connection.escape("\x1b[Z");
+    connection.escape("\x1b[C");
+    require(connection.render(79, 24).contains("Record Play packets") && !connection.render(79, 24).contains("Server address"),
+        "Shift+Tab must reach category navigation, where arrows select the category without editing a field.");
+    connection.key('\t');
+    connection.key(' ');
+    connection.key('\t');
+    replace_focused_input(connection, "keyboard.jsonl");
+    connection.key('\t');
+    connection.escape("\x1b[B");
+    connection.key('\r');
+    connection.render(59, 18);
+    for (int step = 0; step < 5; ++step) {
+        connection.escape("\x1b[<65;5;10M");
+        connection.render(59, 18);
+    }
+    auto frame = connection.render(59, 18);
+    require(frame.contains("Maximum bytes") && frame.contains("Save settings"), "Mouse-wheel scrolling must reveal lower settings while actions stay pinned.");
+    click(connection, "Save settings", 59, 18);
+    const auto saved = load_proxy_settings(file);
+    require(saved && saved->capture_enabled && saved->capture_path == "keyboard.jsonl" && saved->capture_payload == "metadata" && saved->capture_direction == "both",
+        "Category focus, checkbox toggling and radio navigation must persist correctly; scrolling must not change choices.");
+    connection.key(27);
+    require(connection.render(79, 24).contains("Home | Minecraft"), "Escape must leave Settings without stopping the application.");
+}
+
+void test_settings_shared_appearance() {
+    Directory directory;
+    const auto file = directory.root / "workbench.json";
+    m1tmc::TuiPreferences initial;
+    initial.panes["packets.live"] = {65, 40};
+    initial.panes["packets.catalog"] = {35, {}};
+    require(m1tmc::save_tui_preferences(file, initial).has_value(), "The shared preference fixture must be writable.");
+    m1tmc::TerminalLog logs;
+    m1tmc::TuiWorkspace workspace({}, {}, {}, {}, {}, {}, logs);
+    workspace.set_preferences_file(file);
+    ProxyConnectionAccess access;
+    access.settings = default_proxy_settings();
+    access.snapshot = [] { return ProxyConnectionSnapshot{}; };
+    unsigned saves = 0;
+    access.save = [&](const ProxySettings&) -> expected<void, string> {
+        ++saves;
+        return unexpected("An unconfigured server must not block appearance preferences.");
+    };
+    TuiConnection connection(access, workspace.preferences_access());
+    connection.configure();
+    click(connection, "Appearance");
+    for (const size_t width : {59, 79, 119, 159}) {
+        require(connection.render(width, 24).contains("Packet-family colors") && connection.render(width, 24).contains("Save settings"),
+            "Appearance controls and actions must fit practical terminal widths.");
+    }
+    click(connection, "Packet-family colors");
+    require(workspace.preferences_access().read().current.packet_colors && m1tmc::load_tui_preferences(file)->packet_colors,
+        "A staged color change must affect neither the active workbench nor the saved file.");
+    connection.key('\t');
+    connection.key('\t');
+    replace_focused_input(connection, "9");
+    click(connection, "Save settings");
+    require(connection.render(119, 28).contains("Width:") && workspace.preferences_access().read().current == initial,
+        "Invalid percentages must focus the offending field and leave active preferences unchanged.");
+    click(connection, "Packets: live");
+    click(connection, "Repeater");
+    require(connection.render(119, 28).contains("Width:") && connection.render(119, 28).contains("[Packets: live]"),
+        "Invalid pane edits must prevent changing views and keep focus on the offending field.");
+    replace_focused_input(connection, "70");
+    connection.key('\t');
+    replace_focused_input(connection, "auto");
+    connection.key(27);
+    connection.configure();
+    click(connection, "Appearance");
+    require(connection.render(119, 28).contains("70"), "Leaving Settings must preserve staged pane edits until explicit Save or Discard.");
+    click(connection, "Save settings");
+    auto saved = m1tmc::load_tui_preferences(file);
+    require(saved && !saved->packet_colors && saved->panes.at("packets.live").width_percent == 70 && !saved->panes.at("packets.live").height_percent &&
+        saved->panes.at("packets.catalog") == initial.panes.at("packets.catalog") && workspace.preferences_access().read().current == *saved && saves == 0,
+        "Appearance must save independently of first-run connection setup and immediately update the authoritative workbench preferences.");
+    require(connection.render(119, 28).contains("Saved | Active"), "Appearance must distinguish a successful save and application from staged edits.");
+    click(connection, "Packet-family colors");
+    require(connection.render(119, 28).contains("Unsaved changes") && !connection.render(119, 28).contains("Appearance saved and active."),
+        "Further edits must clear stale save feedback and show their current persistence state.");
+    click(connection, "Packet-family colors");
+    click(connection, "Packets: live");
+    click(connection, "Repeater");
+    connection.key('\t');
+    replace_focused_input(connection, "60");
+    click(connection, "Repeater");
+    connection.escape("\x1b[B");
+    connection.key('\r');
+    require(connection.render(119, 28).contains("[Interception]"), "Pane selection must support keyboard navigation from a mouse-selected view.");
+    click(connection, "Save settings");
+    saved = m1tmc::load_tui_preferences(file);
+    require(saved->panes.at("repeater").width_percent == 60 && saved->panes.at("packets.live").width_percent == 70,
+        "Switching pane views must retain independent staged proportions until Save.");
+    click(connection, "Interception");
+    connection.escape("\x1b[H");
+    connection.key('\r');
+    click(connection, "Defaults");
+    require(workspace.preferences_access().read().current == *saved, "Appearance defaults must remain staged.");
+    click(connection, "Discard");
+    require(connection.render(119, 28).contains("70"), "Discard must reload actual current preferences, including pane sizes.");
+    connection.home();
+    auto contextual = *saved;
+    contextual.packet_colors = true;
+    contextual.panes["packets.live"].width_percent = 55;
+    require(workspace.preferences_access().save(contextual).has_value(), "The workbench fixture must accept contextual preference changes.");
+    connection.configure();
+    click(connection, "Appearance");
+    require(connection.render(119, 28).contains("55"), "Opening Settings must pick up contextual workbench changes.");
+    click(connection, "Packet-family colors");
+    contextual.panes["packets.catalog"].width_percent = 45;
+    require(workspace.preferences_access().save(contextual).has_value(), "The conflict fixture must persist a newer contextual value.");
+    click(connection, "Save settings");
+    require(connection.render(119, 28).contains("preferences changed") && m1tmc::load_tui_preferences(file) == contextual,
+        "A stale Settings draft must never overwrite newer contextual preferences.");
+    click(connection, "Discard");
+    click(connection, "Packet-family colors");
+    std::filesystem::remove(file);
+    std::filesystem::create_directory(file);
+    click(connection, "Save settings");
+    require(workspace.preferences_access().read().current == contextual && connection.render(119, 28).contains("Unsaved changes"),
+        "A failed appearance save must retain the draft without claiming it was applied or saved.");
+    std::filesystem::remove(file);
+    click(connection, "Save settings");
+    require(!workspace.preferences_access().read().current.packet_colors, "Retrying a failed appearance save must apply the retained draft.");
+}
+
+void test_settings_finishing_feedback() {
+    ProxyConnectionAccess access;
+    access.settings = relay_settings();
+    access.settings.capture_enabled = true;
+    access.settings.capture_path = "recording.jsonl";
+    access.settings_saved = true;
+    access.snapshot = [] { return ProxyConnectionSnapshot{}; };
+    ProxySettings saved;
+    access.save = [&](const ProxySettings& settings) -> expected<void, string> {
+        saved = settings;
+        return {};
+    };
+    TuiConnection connection(access);
+    connection.configure();
+    auto frame = connection.render(119, 28);
+    require(!frame.contains("[Discard]") && frame.contains("Defaults: current category"),
+        "An unchanged configuration must show a disabled Discard and explain the reset scope.");
+    replace_focused_input(connection, "pending.example.net");
+    frame = connection.render(119, 28);
+    require(frame.contains("Connection*") && !frame.contains("Capture*") && frame.contains("[Discard]"),
+        "Pending markers must identify the edited category and enable Discard.");
+    click(connection, "Capture");
+    frame = connection.render(119, 28);
+    require(frame.contains("64 MiB") && frame.contains("67108864") && frame.contains("Connection*"),
+        "Capture must present readable sizes alongside the exact editable byte count and retain other pending markers.");
+    click(connection, "67108864");
+    replace_focused_input(connection, "67108865");
+    require(connection.render(119, 28).contains("64 MiB + 1 byte"), "A byte remainder must remain exact in the readable limit.");
+    click(connection, "Save settings");
+    require(saved.capture_maximum_bytes == "67108865" && saved.server_address == "pending.example.net" &&
+        !connection.render(119, 28).contains("Capture*"), "Saving the shared configuration must preserve byte precision and clear pending markers.");
+    click(connection, "67108865");
+    replace_focused_input(connection, "0");
+    require(connection.render(119, 28).contains("Unlimited"), "Zero bytes must retain its unlimited meaning.");
+    click(connection, "Discard");
+    require(connection.render(119, 28).contains("67108865"), "Discard must restore the exact saved byte count.");
 }
 
 void test_workbench_server_identity() {
@@ -760,6 +1030,7 @@ int main() {
     ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
     test_settings_validation();
     test_settings_files();
+    test_saved_logging_at_start();
     test_connection_keyboard_and_paste();
     test_first_connection_help();
     test_workbench_server_identity();
@@ -768,4 +1039,8 @@ int main() {
     test_home_session_states_and_layouts();
     test_compact_mode_selection();
     test_capture_controls_and_setup_modes();
+    test_settings_discard_defaults_and_logging();
+    test_settings_shared_appearance();
+    test_settings_keyboard_categories_and_scrolling();
+    test_settings_finishing_feedback();
 }

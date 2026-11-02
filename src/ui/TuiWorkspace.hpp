@@ -31,6 +31,7 @@ public:
     void set_fingerprint(FingerprintWorkspaceAccess access);
     void set_mutations(MutationWorkspaceAccess access, std::filesystem::path script_directory);
     void set_preferences_file(std::filesystem::path file);
+    TuiPreferencesAccess preferences_access();
     void cancel_drag();
     void refresh();
     std::optional<std::uint64_t> selected_session() const;
@@ -88,6 +89,7 @@ private:
     bool packet_colors_enabled() const;
     void apply_preferences(TuiPage& result, std::size_t columns, std::size_t rows) const;
     void save_preferences();
+    std::expected<void, std::string> persist_preferences(const TuiPreferences& updated);
     bool drag_mouse(const ftxui::Mouse& mouse);
     void update_drag(const ftxui::Mouse& mouse);
     bool input_active() const;
@@ -130,6 +132,8 @@ private:
     bool help = false;
     bool layout_controls = false;
     TuiPreferences preferences;
+    std::optional<TuiPreferences> saved_preferences;
+    std::string preferences_error;
     std::filesystem::path preferences_file;
     std::optional<PaneDrag> pane_drag;
     std::size_t info_offset = 0;

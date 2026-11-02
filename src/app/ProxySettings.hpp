@@ -9,7 +9,6 @@
 
 namespace m1tmc {
 
-ProxySettings default_proxy_settings();
 std::filesystem::path default_proxy_settings_path();
 std::expected<ProxyOptions, std::string> parse_proxy_settings(const ProxySettings& settings);
 std::expected<ProxySettings, std::string> load_proxy_settings(const std::filesystem::path& file);

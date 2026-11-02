@@ -57,6 +57,14 @@ void test_preferences() {
     require(save_tui_preferences(file, preferences).has_value() && load_tui_preferences(file) == preferences,
         "Pane orientations, per-view sizes and the color toggle must round-trip independently.");
 
+    const auto saved_text = read(file);
+    std::ofstream(file) << R"({"version":1})";
+    require(load_tui_preferences(file) == TuiPreferences{}, "Missing optional appearance values must use defaults.");
+    std::ofstream(file) << saved_text;
+    require(m1tmc::parse_tui_pane_percent("auto")->has_value() == false && !m1tmc::parse_tui_pane_percent("91") &&
+        !m1tmc::parse_tui_pane_percent("40.5") && *m1tmc::parse_tui_pane_percent("65") == 65,
+        "Pane edits must support automatic sizing and share the persisted percentage bounds.");
+
     const auto previous = read(file);
     auto invalid = preferences;
     invalid.panes["packets.live"].width_percent = 0;

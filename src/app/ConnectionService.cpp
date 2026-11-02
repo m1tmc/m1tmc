@@ -637,7 +637,15 @@ void ConnectionService::stop_proxy() {
     on_stopped();
 }
 
+expected<void, string> ConnectionService::begin_start(const ProxySettings& settings) {
+    return begin_start_with_log(settings, {});
+}
+
 expected<void, string> ConnectionService::begin_start(const ProxySettings& settings, PlayLogMode log) {
+    return begin_start_with_log(settings, log);
+}
+
+expected<void, string> ConnectionService::begin_start_with_log(const ProxySettings& settings, std::optional<PlayLogMode> log) {
     if (connection_status.state != ProxyConnectionState::Stopped) {
         return unexpected("Stop the current proxy before starting another.");
     }
@@ -654,7 +662,9 @@ expected<void, string> ConnectionService::begin_start(const ProxySettings& setti
     }
     parsed->script_path = options.script_path;
     options = move(*parsed);
-    options.play_log = log;
+    if (log) {
+        options.play_log = *log;
+    }
     const auto listen_address = options.listen.address().to_string();
     const auto listen_host = options.listen.address().is_v6() ? '[' + listen_address + ']' : listen_address;
     connection_status = {};

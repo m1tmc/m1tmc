@@ -248,30 +248,53 @@ void TuiWorkspace::set_preferences_file(std::filesystem::path file) {
     preferences_file = move(file);
     const auto loaded = load_tui_preferences(preferences_file);
     preferences = loaded ? *loaded : TuiPreferences{};
+    saved_preferences.reset();
+    std::error_code error;
+    if (loaded && std::filesystem::is_regular_file(preferences_file, error)) {
+        saved_preferences = preferences;
+    }
+    preferences_error = loaded ? "" : loaded.error();
     if (!loaded) {
-        notice = loaded.error() + " Using defaults.";
+        notice = preferences_error + " Using defaults.";
     }
     view_dirty = true;
+}
+
+TuiPreferencesAccess TuiWorkspace::preferences_access() {
+    return {
+        [this] { return TuiPreferencesSnapshot{preferences, saved_preferences, preferences_error}; },
+        [this](const TuiPreferences& updated) -> std::expected<void, string> {
+            const auto saved = persist_preferences(updated);
+            if (!saved) {
+                return saved;
+            }
+            cancel_drag();
+            preferences = updated;
+            view_dirty = true;
+            return {};
+        },
+        preferences_file};
 }
 
 string TuiWorkspace::layout_key() const {
     if (page == Page::Packets) {
         if (model.packet_view == TuiPacketView::Catalog) {
-            return "packets.catalog";
+            return string(tui_layout_key(TuiLayoutView::Catalog));
         }
         if (model.packet_view == TuiPacketView::Hidden) {
-            return "packets.hidden";
+            return string(tui_layout_key(TuiLayoutView::Hidden));
         }
         if (model.packet_view == TuiPacketView::Watchlist) {
-            return model.packet_list_visible() ? "packets.watched" : "packets.watchlist";
+            return model.packet_list_visible() ? string(tui_layout_key(TuiLayoutView::Watched)) : string(tui_layout_key(TuiLayoutView::Watchlist));
         }
         if (model.bookmarks_only) {
-            return "packets.pins";
+            return string(tui_layout_key(TuiLayoutView::Pins));
         }
-        return model.filters_visible ? "packets.filters" : "packets.live";
+        return model.filters_visible ? string(tui_layout_key(TuiLayoutView::Filters)) : string(tui_layout_key(TuiLayoutView::Packets));
     }
-    constexpr array<string_view, 9> names{"packets.live", "repeater", "intercept", "entities", "server", "scripts", "runs", "status", "logs"};
-    return string(names[static_cast<size_t>(page)]);
+    constexpr array<TuiLayoutView, 9> views{TuiLayoutView::Packets, TuiLayoutView::Repeater, TuiLayoutView::Interception,
+        TuiLayoutView::Entities, TuiLayoutView::Server, TuiLayoutView::Scripts, TuiLayoutView::Runs, TuiLayoutView::Status, TuiLayoutView::Logs};
+    return string(tui_layout_key(views[static_cast<size_t>(page)]));
 }
 
 void TuiWorkspace::pause_following() {
@@ -291,13 +314,21 @@ bool TuiWorkspace::packet_colors_enabled() const {
     return preferences.packet_colors && (!no_color || !*no_color);
 }
 
-void TuiWorkspace::save_preferences() {
-    if (preferences_file.empty()) {
-        return;
-    }
-    const auto saved = save_tui_preferences(preferences_file, preferences);
+std::expected<void, string> TuiWorkspace::persist_preferences(const TuiPreferences& updated) {
+    const auto saved = save_tui_preferences(preferences_file, updated);
     if (!saved) {
-        notice = "Using preferences for this workbench; save failed: " + saved.error();
+        preferences_error = saved.error();
+        return saved;
+    }
+    saved_preferences = updated;
+    preferences_error.clear();
+    return {};
+}
+
+void TuiWorkspace::save_preferences() {
+    const auto saved = persist_preferences(preferences);
+    if (!saved) {
+        notice = "Using preferences for this workbench; save failed: " + preferences_error;
     }
 }
 
@@ -348,7 +379,7 @@ void TuiWorkspace::update_drag(const Mouse& mouse) {
     const int first = drag.stacked ? coordinate - drag.grab_offset - drag.primary.y_min - 1 : coordinate - drag.grab_offset - drag.primary.x_min + 1;
     const int minimum = drag.stacked ? 1 : 24;
     const int clamped = std::clamp(first, minimum, total - minimum);
-    const auto percent = static_cast<size_t>(std::clamp((clamped * 100 + total - 1) / total, 10, 90));
+    const auto percent = static_cast<size_t>(std::clamp((clamped * 100 + total - 1) / total, static_cast<int>(MINIMUM_PANE_PERCENT), static_cast<int>(MAXIMUM_PANE_PERCENT)));
     auto& size = preferences.panes[drag.view];
     (drag.stacked ? size.height_percent : size.width_percent) = percent;
     drag.changed = true;

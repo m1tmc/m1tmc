@@ -37,12 +37,6 @@ bool valid_setting(string_view value) {
 
 }
 
-ProxySettings default_proxy_settings() {
-    ProxySettings settings;
-    settings.agent_socket = default_agent_socket().string();
-    return settings;
-}
-
 path default_proxy_settings_path() {
     const auto directory = configuration_directory();
     return directory.empty() ? path{} : directory / "settings.json";
@@ -54,7 +48,7 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
     }
     const vector<string_view> values{settings.server_address, settings.server_port, settings.listen_address, settings.listen_port, settings.mode,
         settings.agent_socket, settings.capture_path, settings.capture_payload, settings.capture_direction, settings.capture_packets,
-        settings.capture_maximum_bytes};
+        settings.capture_maximum_bytes, settings.play_log};
     if (!std::ranges::all_of(values, valid_setting)) {
         return unexpected("Settings must contain at most 4096 characters per field and no control characters.");
     }
@@ -64,7 +58,7 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
     if (settings.capture_enabled && settings.capture_path.empty()) {
         return unexpected("Choose a capture file path in Settings.");
     }
-    vector<string_view> arguments{"--mode", settings.mode, "--tui", "on"};
+    vector<string_view> arguments{"--mode", settings.mode, "--play-log", settings.play_log};
     if (settings.mode == "agent-intercept") {
         arguments.insert(arguments.end(), {"--agent-socket", settings.agent_socket});
     }
@@ -74,7 +68,11 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
                 "--capture-packets", settings.capture_packets, "--capture-max-bytes", settings.capture_maximum_bytes});
     }
     arguments.insert(arguments.end(), {settings.listen_address, settings.listen_port, settings.server_address, settings.server_port});
-    return parse_proxy_options(arguments);
+    auto parsed = parse_proxy_options(arguments);
+    if (parsed) {
+        parsed->tui = true;
+    }
+    return parsed;
 }
 
 expected<ProxySettings, string> load_proxy_settings(const path& file) {
@@ -116,6 +114,7 @@ expected<ProxySettings, string> load_proxy_settings(const path& file) {
         settings.capture_direction = document.value("capture_direction", settings.capture_direction);
         settings.capture_packets = document.value("capture_packets", settings.capture_packets);
         settings.capture_maximum_bytes = document.value("capture_maximum_bytes", settings.capture_maximum_bytes);
+        settings.play_log = document.value("play_log", settings.play_log);
         const auto parsed = parse_proxy_settings(settings);
         if (!parsed) {
             return unexpected("Saved settings are invalid: " + parsed.error());
@@ -150,6 +149,7 @@ expected<void, string> save_proxy_settings(const path& file, const ProxySettings
         document["capture_direction"] = settings.capture_direction;
         document["capture_packets"] = settings.capture_packets;
         document["capture_maximum_bytes"] = settings.capture_maximum_bytes;
+        document["play_log"] = settings.play_log;
         data = document.dump(2) + '\n';
     } catch (const json::exception&) {
         return unexpected("Settings contain invalid text.");

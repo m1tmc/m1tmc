@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 
@@ -26,7 +27,7 @@ constexpr size_t MAXIMUM_PREFERENCE_BYTES = 16384;
 constexpr size_t MAXIMUM_PANE_VIEWS = 32;
 
 bool valid_percent(optional<size_t> value) {
-    return !value || (*value >= 10 && *value <= 90);
+    return !value || (*value >= MINIMUM_PANE_PERCENT && *value <= MAXIMUM_PANE_PERCENT);
 }
 
 bool valid_view(const string& name) {
@@ -41,6 +42,18 @@ bool valid_view(const string& name) {
     return true;
 }
 
+}
+
+expected<optional<size_t>, string> parse_tui_pane_percent(std::string_view text) {
+    if (text.empty() || text == "auto") {
+        return optional<size_t>{};
+    }
+    size_t percent = 0;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), percent);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !valid_percent(percent)) {
+        return unexpected("Enter a whole percentage from 10 to 90, or auto for the default layout.");
+    }
+    return optional<size_t>{percent};
 }
 
 path default_tui_preferences_path() {
@@ -73,20 +86,23 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
     }
     try {
         const auto document = json::parse(text);
-        if (!document.is_object() || document.at("version") != 1 || !document.at("packet_colors").is_boolean() || !document.at("panes").is_object() ||
-            document.at("panes").size() > MAXIMUM_PANE_VIEWS) {
+        if (!document.is_object() || document.at("version") != 1) {
             return unexpected("Workbench preferences use an invalid or unsupported format.");
         }
         TuiPreferences preferences;
-        preferences.packet_colors = document.at("packet_colors").get<bool>();
-        for (const auto& [name, value] : document.at("panes").items()) {
+        preferences.packet_colors = document.value("packet_colors", true);
+        const auto panes = document.value("panes", json::object());
+        if (!panes.is_object() || panes.size() > MAXIMUM_PANE_VIEWS) {
+            return unexpected("Invalid workbench pane preferences.");
+        }
+        for (const auto& [name, value] : panes.items()) {
             if (!valid_view(name) || !value.is_object()) {
                 return unexpected("Invalid workbench pane preferences.");
             }
             TuiPaneSize size;
             for (const auto& [key, number] : value.items()) {
-                if ((key != "width_percent" && key != "height_percent") || !number.is_number_unsigned() || number.get<size_t>() < 10 ||
-                    number.get<size_t>() > 90) {
+                if ((key != "width_percent" && key != "height_percent") || !number.is_number_unsigned() || number.get<size_t>() < MINIMUM_PANE_PERCENT ||
+                    number.get<size_t>() > MAXIMUM_PANE_PERCENT) {
                     return unexpected("Pane proportions must be integers from 10 to 90 percent.");
                 }
                 const auto percent = number.get<size_t>();

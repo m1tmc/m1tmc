@@ -5,9 +5,11 @@
 #include "control/ProxyConnection.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "ui/components/TuiTextInput.hpp"
+#include "ui/TuiPreferences.hpp"
 
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
+#include <ftxui/screen/box.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -21,7 +23,7 @@ class TuiConnection {
 public:
     static constexpr std::size_t NAVIGATION_ROWS = 2;
 
-    explicit TuiConnection(ProxyConnectionAccess access);
+    explicit TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access = {});
     ~TuiConnection();
     void refresh(std::optional<SessionSnapshot> session = {}, std::size_t connections = 0);
     bool workspace_visible() const;
@@ -37,18 +39,19 @@ public:
 
 private:
     enum class Page { Home, Settings, Workbench, Capture, Help };
+    enum SettingsCategory { Connection, Capture, Appearance, Logging };
     enum Mode { AgentIntercept, Relay, OfflineIntercept };
     enum Payload { FullPayload, MetadataOnly };
     enum Direction { BothDirections, ClientToServer, ServerToClient };
 
     bool input_event(const ftxui::Component& component, std::string& contents, TuiTextInput& state, ftxui::Event event);
-    bool inputs_ready();
+    bool inputs_ready(bool appearance = false);
     void build_components();
     void build_navigation();
     void build_home();
     void build_settings();
     ftxui::Component navigation_button(std::string label, Page destination);
-    ftxui::Component input(std::string& value, std::string placeholder);
+    ftxui::Component input(std::string& value, std::string placeholder, SettingsCategory category = Connection);
     std::string server_endpoint() const;
     ftxui::Element navigation_view();
     ftxui::Element home_view();
@@ -62,11 +65,41 @@ private:
     bool validate_settings();
     std::string settings_status() const;
     void update_choices();
+    void load_choices();
+    void settings_edited();
+    void discard_settings();
+    void reset_category();
+    void load_preferences();
+    void load_pane();
+    bool store_pane();
+    std::vector<ftxui::Component> category_controls() const;
+    std::string preferences_status() const;
+    bool preferences_edited() const;
+    bool category_pending(int selected) const;
+    bool can_discard() const;
     void move_focus(bool reverse);
     void mouse_event(std::string_view sequence);
 
     ProxyConnectionAccess access;
     ProxySettings settings;
+    ProxySettings initial_settings;
+    TuiPreferencesAccess preferences_access;
+    TuiPreferences preferences;
+    TuiPreferences opened_preferences;
+    std::optional<TuiPreferences> saved_preferences;
+    std::string preferences_error;
+    std::string pane_width;
+    std::string pane_height;
+    std::string pane_title;
+    int pane_index = 0;
+    int editing_pane = 0;
+    bool pane_open = false;
+    int category = Connection;
+    int log_mode = 0;
+    std::vector<std::string> categories{"Connection", "Capture", "Appearance", "Logging"};
+    std::vector<std::string> log_modes{"All packets", "Important packets", "No packet logs"};
+    std::vector<std::string> pane_labels;
+    std::vector<TuiPaneView> pane_views;
     ProxyConnectionSnapshot current;
     std::optional<SessionSnapshot> session;
     std::size_t connections = 0;
@@ -76,7 +109,6 @@ private:
     std::string validation_error;
     std::string notice;
     bool notice_error = false;
-    bool advanced = false;
     bool open_when_ready = false;
     Page page = Page::Home;
     int mode = AgentIntercept;
@@ -86,6 +118,7 @@ private:
     std::vector<std::string> payloads{"Full bytes", "Metadata only"};
     std::vector<std::string> directions{"Both", "To server", "To client"};
     std::vector<ftxui::Component> inputs;
+    std::vector<SettingsCategory> input_categories;
     std::vector<std::shared_ptr<TuiTextInput>> input_states;
     ftxui::Component navigation;
     ftxui::Component home_controls;
@@ -104,7 +137,6 @@ private:
     ftxui::Component home_workbench_button;
     ftxui::Component settings_actions;
     ftxui::Component validate_button;
-    ftxui::Component apply_button;
     ftxui::Component save_button;
     ftxui::Component back_button;
     ftxui::Component server_input;
@@ -119,8 +151,21 @@ private:
     ftxui::Component direction_input;
     ftxui::Component packets_input;
     ftxui::Component limit_input;
-    ftxui::Component advanced_input;
+    ftxui::Component category_menu;
+    ftxui::Component colors_input;
+    ftxui::Component pane_input;
+    ftxui::Component pane_selector;
+    ftxui::Component pane_list;
+    ftxui::Box pane_list_area;
+    ftxui::Component width_input;
+    ftxui::Component height_input;
+    ftxui::Component log_input;
+    ftxui::Component discard_button;
+    ftxui::Component reset_button;
     ftxui::Component root;
+    std::optional<int> settings_scroll;
+    ftxui::Box settings_document_area;
+    ftxui::Box settings_viewport_area;
     bool quit = false;
     std::size_t mouse_columns = 0;
     std::size_t mouse_rows = 0;
