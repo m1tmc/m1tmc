@@ -2014,7 +2014,7 @@ void test_interception_browser_mouse_selection() {
     ui.escape(keys[2]);
     for (const size_t width : {80, 120, 160}) {
         const auto frame = ui.render(width, 24);
-        require(contains(screen_lines(frame), "Known packet types") && contains(screen_lines(frame), "Timeout:"),
+        require(contains(screen_lines(frame), "Known packet types") && contains(screen_lines(frame), "Hold until released"),
             "The browser and prepared timeout must remain visible at minimum terminal height.");
     }
     ui.render(120, 40);

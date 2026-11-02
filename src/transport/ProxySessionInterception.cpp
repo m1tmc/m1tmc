@@ -41,14 +41,15 @@ InterceptionSnapshot ProxySession::interception_snapshot() {
     snapshot.direction = interception.direction();
     snapshot.identifier = interception.identifier();
     snapshot.held = interception.head();
+    snapshot.hold_mode = interception.hold_mode();
     snapshot.edited = interception.edited();
     snapshot.edit_revision = interception.revision();
     snapshot.frames = interception.queued_frames();
     snapshot.bytes = interception.queued_bytes();
     snapshot.maximum_frames = interception.frame_limit();
     snapshot.maximum_bytes = interception.byte_limit();
-    if (snapshot.held) {
-        const auto remaining = interception.deadline() - PacketInterception::Clock::now();
+    if (snapshot.held && interception.deadline()) {
+        const auto remaining = *interception.deadline() - PacketInterception::Clock::now();
         snapshot.remaining_ms = max<int64_t>(0, duration_cast<milliseconds>(remaining).count());
     }
     snapshot.last_decision = last_interception_decision;
@@ -69,13 +70,17 @@ void ProxySession::cancel_interception_timeout() {
 }
 
 void ProxySession::schedule_interception_timeout() {
-    if (connection_closed || !interception.head()) {
+    cancel_interception_timeout();
+    if (connection_closed || !interception.head() || !interception.deadline()) {
         return;
     }
-    interception_timer.expires_at(interception.deadline());
+    const auto deadline = *interception.deadline();
+    const auto sequence = interception.head()->sequence;
+    interception_timer.expires_at(deadline);
     const shared_ptr<ProxySession> session = shared_from_this();
-    interception_timer.async_wait([session](const error_code& error) {
-        if (!error) {
+    interception_timer.async_wait([session, sequence, deadline](const error_code& error) {
+        if (!error && session->interception.head() && session->interception.head()->sequence == sequence &&
+            session->interception.deadline() == deadline) {
             session->expire_interception();
         }
     });
@@ -607,16 +612,20 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
             if (is_play_state_transition_packet(command.identifier, context)) {
                 return "Protocol state-transition packets cannot be held or edited.";
             }
-            const auto armed = interception.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
+            const optional<milliseconds> timeout = command.hold_mode == InterceptionHoldMode::UntilReleased
+                ? std::nullopt : optional<milliseconds>{milliseconds(command.timeout_ms)};
+            const auto armed = interception.arm(command.direction, command.identifier, timeout);
             if (!armed) {
                 return armed.error();
             }
-            return "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet before interception.";
+            cancel_interception_timeout();
+            return "One-shot interception armed. A configured timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet before interception.";
         }
         case InterceptionAction::Disable:
             if (interception.head()) {
                 return release_interception(interception.head()->sequence, InterceptionRelease::Disable);
             }
+            cancel_interception_timeout();
             interception.clear();
             return "Interception disabled.";
         case InterceptionAction::Forward:

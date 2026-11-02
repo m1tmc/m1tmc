@@ -36,6 +36,10 @@ string selector(PacketDirection direction, int32_t identifier) {
     return output.str();
 }
 
+string timeout_argument(const InterceptionCommand& command) {
+    return command.hold_mode == InterceptionHoldMode::UntilReleased ? "unlimited" : to_string(command.timeout_ms);
+}
+
 }
 
 TuiInterception::TuiInterception(InterceptionWorkspaceAccess access) : access(move(access)) {
@@ -82,7 +86,7 @@ void TuiInterception::prepare_target() {
     if (browser_protocol && entry) {
         const auto previous = parse_interception_rule(rule);
         rule = selector(entry->context.direction, entry->identifier) + " " +
-            to_string(previous ? previous->timeout_ms : DEFAULT_INTERCEPTION_TIMEOUT_MS);
+            (previous ? timeout_argument(*previous) : "unlimited");
     }
 }
 
@@ -142,21 +146,21 @@ void TuiInterception::open(const PacketHistoryEntry* selected) {
     visible = true;
     cancel_input();
     if (selected) {
-        rule = selector(selected->context.direction, selected->packet.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
+        rule = selector(selected->context.direction, selected->packet.identifier) + " unlimited";
         catalog.clear_filters();
         catalog.set_phase(ProtocolState::Play);
         catalog.select_packet(selected->context.direction, selected->packet.identifier);
         browser_offset = 0;
         reveal_browser_selection = true;
     } else if (workspace.armed || workspace.held) {
-        rule = selector(workspace.direction, workspace.identifier) + " " + to_string(MAXIMUM_INTERCEPTION_TIMEOUT_MS);
+        rule = selector(workspace.direction, workspace.identifier) + " unlimited";
     }
     message.clear();
 }
 
 string TuiInterception::summary() const {
     if (workspace.held) {
-        return "HELD #" + to_string(workspace.held->sequence) + " | " + to_string(workspace.remaining_ms) + " ms";
+        return "HELD #" + to_string(workspace.held->sequence) + " | " + (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? string("Hold until released") : to_string(workspace.remaining_ms) + " ms");
     }
     if (workspace.armed) {
         return "ARMED " + selector(workspace.direction, workspace.identifier);
@@ -363,7 +367,7 @@ void TuiInterception::held_packet_key(unsigned char value) {
 }
 
 string TuiInterception::configured_rule() const {
-    return string(rule_direction == PacketDirection::ClientToServer ? "c2s " : "s2c ") + rule_identifier + " " + rule_timeout;
+    return string(rule_direction == PacketDirection::ClientToServer ? "c2s " : "s2c ") + rule_identifier + " " + (rule_hold_mode == InterceptionHoldMode::UntilReleased ? "unlimited" : rule_timeout);
 }
 
 void TuiInterception::configure_rule() {
@@ -376,6 +380,7 @@ void TuiInterception::configure_rule() {
     rule_direction = parsed ? parsed->direction : PacketDirection::ClientToServer;
     rule_identifier = parsed ? selector(parsed->direction, parsed->identifier).substr(4) : "";
     rule_timeout = to_string(parsed ? parsed->timeout_ms : DEFAULT_INTERCEPTION_TIMEOUT_MS);
+    rule_hold_mode = parsed ? parsed->hold_mode : InterceptionHoldMode::UntilReleased;
     rule_form = true;
     rule_field = RuleField::None;
     selected_rule_row = rule_identifier.empty() ? 1 : 0;
@@ -387,7 +392,7 @@ void TuiInterception::configure_rule() {
 }
 
 bool TuiInterception::select_rule_row(size_t row) {
-    if (!rule_form || rule_field != RuleField::None || row > 2) {
+    if (!rule_form || rule_field != RuleField::None || row > 3) {
         return false;
     }
     selected_rule_row = row;
@@ -400,9 +405,9 @@ void TuiInterception::escape(std::string_view sequence) {
         return;
     }
     if (sequence == "\x1b[Z") {
-        selected_rule_row = (selected_rule_row + 2) % 3;
+        selected_rule_row = (selected_rule_row + 3) % 4;
     } else if (const auto step = terminal_vertical_step(sequence)) {
-        selected_rule_row = static_cast<size_t>(clamp(static_cast<int>(selected_rule_row) + *step, 0, 2));
+        selected_rule_row = static_cast<size_t>(clamp(static_cast<int>(selected_rule_row) + *step, 0, 3));
     }
 }
 
@@ -437,6 +442,7 @@ void TuiInterception::rule_key(unsigned char value) {
                     return;
                 }
                 rule_timeout = to_string(checked->timeout_ms);
+                rule_hold_mode = checked->hold_mode;
             }
             rule_field = RuleField::None;
             input.clear();
@@ -456,11 +462,13 @@ void TuiInterception::rule_key(unsigned char value) {
         return;
     }
     if (value == '\t') {
-        selected_rule_row = (selected_rule_row + 1) % 3;
+        selected_rule_row = (selected_rule_row + 1) % 4;
     } else if (value == 'j' || value == 'k') {
-        selected_rule_row = static_cast<size_t>(clamp(static_cast<int>(selected_rule_row) + (value == 'k' ? -1 : 1), 0, 2));
+        selected_rule_row = static_cast<size_t>(clamp(static_cast<int>(selected_rule_row) + (value == 'k' ? -1 : 1), 0, 3));
     } else if (value == 'd' || ((value == '\r' || value == '\n') && selected_rule_row == 0)) {
         rule_direction = rule_direction == PacketDirection::ClientToServer ? PacketDirection::ServerToClient : PacketDirection::ClientToServer;
+    } else if (value == 'H' || ((value == '\r' || value == '\n') && selected_rule_row == 3)) {
+        rule_hold_mode = rule_hold_mode == InterceptionHoldMode::Timed ? InterceptionHoldMode::UntilReleased : InterceptionHoldMode::Timed;
     } else if (value == 'I' || value == 'T' || value == '\r' || value == '\n') {
         if (value == 'I') {
             selected_rule_row = 1;
@@ -517,6 +525,14 @@ void TuiInterception::key(unsigned char value) {
         return;
     }
     if (!workspace.held && !input_active()) {
+        if (value == 'H') {
+            const auto target = parse_interception_rule(rule);
+            if (target) {
+                rule = selector(target->direction, target->identifier) + " " +
+                    (target->hold_mode == InterceptionHoldMode::Timed ? string("unlimited") : to_string(DEFAULT_INTERCEPTION_TIMEOUT_MS));
+            }
+            return;
+        }
         if (value == '/') {
             searching = true;
             input = catalog.search_text();
@@ -638,13 +654,14 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         state += " | " + selector(workspace.held->context.direction, workspace.held->packet.identifier) + " | " +
             packet_name(workspace.held->packet, workspace.held->context);
     } else if (workspace.armed) {
-        state += " | " + selector(workspace.direction, workspace.identifier);
+        state += " | " + selector(workspace.direction, workspace.identifier) +
+            (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? " | Hold until released" : " | Timed hold");
     }
     page.status.push_back(state);
     page.status_tones.push_back(workspace.held || workspace.armed ? TuiTone::Modified : workspace.ready ? TuiTone::Value : TuiTone::Muted);
-    const bool held = workspace.ready && workspace.held.has_value() && workspace.remaining_ms > 0;
+    const bool held = workspace.ready && workspace.held.has_value() && (workspace.hold_mode == InterceptionHoldMode::UntilReleased || workspace.remaining_ms > 0);
     if (workspace.held) {
-        page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | auto-forward in " + to_string(workspace.remaining_ms) + " ms");
+        page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | " + (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? string("Hold until released") : "auto-forward in " + to_string(workspace.remaining_ms) + " ms"));
         page.status_tones.push_back(TuiTone::Modified);
         page.status.push_back("Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) +
             "/" + to_string(workspace.maximum_bytes) + " bytes");
@@ -686,7 +703,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     }
     page.message_tone = editing && !message.empty() ? TuiTone::Error : TuiTone::Modified;
     if (workspace.held || workspace.armed) {
-        page.shortcuts = {"Timeout or Disable forwards originals | { } details | Esc leaves rule active"};
+        page.shortcuts = {"Overflow/Disable forwards originals | Timed holds also expire | { } details"};
     }
     const bool configure = session && workspace.ready && !workspace.held;
     if (workspace.held) {
@@ -703,17 +720,18 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     if (rule_form) {
         page.primary.title = "Rule settings | local";
         page.primary.lines = {string("Direction   ") + (rule_direction == PacketDirection::ClientToServer ? "c2s | to server" : "s2c | to client"),
-            "Packet ID   " + (rule_identifier.empty() ? string("not selected") : rule_identifier), "Timeout     " + rule_timeout + " ms"};
+            "Packet ID   " + (rule_identifier.empty() ? string("not selected") : rule_identifier), "Timeout     " + rule_timeout + " ms",
+            string("Hold mode   ") + (rule_hold_mode == InterceptionHoldMode::UntilReleased ? "Hold until released" : "Timed hold")};
         page.primary.styles = {{{12, page.primary.lines[0].size() - 12, TuiTone::Field}},
-            {{12, page.primary.lines[1].size() - 12, TuiTone::Type}}, {{12, page.primary.lines[2].size() - 12, TuiTone::Modified}}};
+            {{12, page.primary.lines[1].size() - 12, TuiTone::Type}}, {{12, page.primary.lines[2].size() - 12, TuiTone::Modified}}, {{12, page.primary.lines[3].size() - 12, TuiTone::Field}}};
         page.primary.selected = selected_rule_row;
         page.primary.wrap = false;
         page.primary.compact = true;
         page.shortcuts = {"Arrows select | Enter edits | Esc cancels setup"};
-        page.actions = {{"d Direction", 'd'}, {"I Packet ID", 'I'}, {"T Timeout", 'T'}, {"a Arm once", 'a', configure && !rule_identifier.empty(), false, true},
+        page.actions = {{"d Direction", 'd'}, {"I Packet ID", 'I'}, {"T Timeout", 'T'}, {"H Hold mode", 'H'}, {"a Arm once", 'a', configure && !rule_identifier.empty(), false, true},
             {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
         if (rule_field != RuleField::None) {
-            const string label = rule_field == RuleField::Identifier ? "Packet ID: " : "Timeout ms: ";
+            const string label = rule_field == RuleField::Identifier ? "Packet ID: " : "Timeout ms or unlimited: ";
             const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
             page.prompt = label + tui_text_tail(input, available) + '_';
             page.shortcuts = {"Enter saves setting | Ctrl+U clear | Esc back"};
@@ -742,14 +760,15 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         if (target) {
             const MinecraftPacket packet{target->identifier, {}};
             const PacketContext context{browser_protocol.value_or(0), ProtocolState::Play, target->direction};
-            page.secondary.lines.push_back("Timeout: " + to_string(target->timeout_ms) + " ms after a match");
+            page.secondary.lines.push_back(target->hold_mode == InterceptionHoldMode::UntilReleased ? "Hold until released" : "Timed hold | Timeout: " + to_string(target->timeout_ms) + " ms after a match");
             page.secondary.lines.push_back(packet_name(packet, context));
         }
         if (workspace.armed) {
-            page.secondary.lines.insert(page.secondary.lines.begin(), "Armed target: " + selector(workspace.direction, workspace.identifier));
+            page.secondary.lines.insert(page.secondary.lines.begin(), "Armed target: " + selector(workspace.direction, workspace.identifier) +
+                (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? " | Hold until released" : " | Timed hold"));
             page.secondary.lines.push_back("Browsing prepares another target; it does not change the armed rule.");
         }
-        page.secondary.lines.push_back("One match only. Timeout or Disable forwards originals.");
+        page.secondary.lines.push_back("One match only. Overflow/Disable forwards originals; timed holds also expire.");
         page.secondary.offset = detail_offset;
         page.primary = browser.primary;
         if (!page.primary.selected && !page.primary.lines.empty()) {
@@ -775,7 +794,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         page.shortcuts = {"Arrows select target | Enter reviews arm | { } settings details"};
         if (!input_active()) {
             page.actions = {{"Enter Arm once", '\r', configure && target.has_value(), false, true}, {"/ Search", '/'}, {"d Direction", 'd'},
-                {"C Clear", 'C'}, {"R Settings", 'R', configure}, {"a Manual rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
+                {"C Clear", 'C'}, {"H Hold mode", 'H', configure}, {"R Settings", 'R', configure}, {"a Manual rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
         }
         if (searching) {
             page.prompt = "Search name or hex ID: " + tui_text_tail(input, columns > 25 ? columns - 25 : 0) + '_';

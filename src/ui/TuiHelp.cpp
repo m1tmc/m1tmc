@@ -63,11 +63,12 @@ vector<string> TuiWorkspace::help_lines() const {
                     {"One-shot interception", "Arrows: prepare a Play packet target; selection never arms.",
                         "/: search name or hex ID. d: direction filter. C: clear filters.",
                         "Enter reviews the target; Enter again arms once. R: settings.",
-                        "a: manual rule, e.g. c2s 0x34 30000. Timeout is ms (default 5000).",
+                        "H: Hold until released / Timed hold. R: edit timeout and mode.",
+                        "a: manual rule, e.g. c2s 0x34 unlimited or c2s 0x34 5000.",
                         "Enter arms. Matching uses the original outgoing packet.", "f/d: forward/drop held head, then Enter to confirm.",
                         "e/E: hex/field edit. c: compare. r: reset. u: inspect bytes.", "Saving an edit stays local; f then Enter forwards edited bytes.",
                         "x then Enter disables and releases original buffered traffic.", "A hold blocks its direction, including later nonmatching packets.",
-                        "Timeout/overflow/disable forwards originals and discards edits.", "Esc changes the UI only; an armed rule or hold remains active."});
+                        "Timed expiry, overflow or disable forwards originals and discards edits.", "Esc changes the UI only; an armed rule or hold remains active."});
                 if (!intercept.message.empty()) {
                     lines.push_back("");
                     lines.push_back(intercept.message);

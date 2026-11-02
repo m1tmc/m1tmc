@@ -27,7 +27,7 @@ using std::chrono::milliseconds;
 PacketInterception::PacketInterception(size_t maximum_frames, size_t maximum_bytes) : maximum_frames(maximum_frames), maximum_bytes(maximum_bytes) {
 }
 
-expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, milliseconds selected_timeout) {
+expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, optional<milliseconds> selected_timeout) {
     if (held_packet) {
         return unexpected("A packet is already held; forward, drop, or disable interception first.");
     }
@@ -35,8 +35,8 @@ expected<void, string> PacketInterception::arm(PacketDirection direction, int32_
     if (identifier < 0 || !valid_direction) {
         return unexpected("Invalid interception direction or packet ID.");
     }
-    if (selected_timeout < std::chrono::milliseconds(MINIMUM_INTERCEPTION_TIMEOUT_MS) ||
-        selected_timeout > std::chrono::milliseconds(MAXIMUM_INTERCEPTION_TIMEOUT_MS)) {
+    if (selected_timeout && (*selected_timeout < std::chrono::milliseconds(MINIMUM_INTERCEPTION_TIMEOUT_MS) ||
+        *selected_timeout > std::chrono::milliseconds(MAXIMUM_INTERCEPTION_TIMEOUT_MS))) {
         return unexpected("Interception timeout must be 100..30000 milliseconds.");
     }
 
@@ -73,7 +73,7 @@ InterceptionResult PacketInterception::offer(
 
     if (first_match) {
         held_packet = PacketHistoryEntry{sequence, context, packet, false};
-        expires = now + timeout;
+        expires = timeout ? optional<Clock::time_point>{now + *timeout} : nullopt;
         rule_armed = false;
     }
     buffered_bytes += frame.size();
@@ -186,6 +186,7 @@ vector<byte> PacketInterception::disable() {
 }
 
 void PacketInterception::clear() {
+    expires.reset();
     held_frames.clear();
     held_packet.reset();
     edited_packet.reset();
@@ -201,13 +202,16 @@ bool PacketInterception::armed() const {
     return rule_armed;
 }
 bool PacketInterception::expired(Clock::time_point now) const {
-    return held_packet && now >= expires;
+    return held_packet && expires && now >= *expires;
 }
 const optional<PacketHistoryEntry>& PacketInterception::head() const {
     return held_packet;
 }
-PacketInterception::Clock::time_point PacketInterception::deadline() const {
+optional<PacketInterception::Clock::time_point> PacketInterception::deadline() const {
     return expires;
+}
+InterceptionHoldMode PacketInterception::hold_mode() const {
+    return timeout ? InterceptionHoldMode::Timed : InterceptionHoldMode::UntilReleased;
 }
 size_t PacketInterception::frame_limit() const {
     return maximum_frames;

@@ -80,7 +80,8 @@ struct Fixture {
         result.bytes = queue.queued_bytes();
         result.maximum_frames = queue.frame_limit();
         result.maximum_bytes = queue.byte_limit();
-        result.remaining_ms = queue.head() ? std::chrono::duration_cast<milliseconds>(queue.deadline() - now).count() : 0;
+        result.hold_mode = queue.hold_mode();
+        result.remaining_ms = queue.deadline() ? std::chrono::duration_cast<milliseconds>(*queue.deadline() - now).count() : 0;
         result.last_decision = last;
         result.last_write = last_write;
         return result;
@@ -95,7 +96,7 @@ struct Fixture {
             return "Held packet changed; nothing applied.";
         }
         if (command.action == InterceptionAction::Arm) {
-            const auto result = queue.arm(command.direction, command.identifier, milliseconds(command.timeout_ms));
+            const auto result = queue.arm(command.direction, command.identifier, command.hold_mode == m1tmc::InterceptionHoldMode::UntilReleased ? std::nullopt : std::optional<milliseconds>{milliseconds(command.timeout_ms)});
             return result ? "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms." : result.error();
         }
         if (command.action == InterceptionAction::Edit || command.action == InterceptionAction::EditField || command.action == InterceptionAction::Reset) {
@@ -145,7 +146,7 @@ void test_arm_and_inspect() {
     view.key('a');
 
     require(
-        view.input_active() && contains(render_test_page(view.render(24, 120), 120, 24), "c2s 0x34 30000"), "Selected packet must prefill a reviewable rule.");
+        view.input_active() && contains(render_test_page(view.render(24, 120), 120, 24), "c2s 0x34 unlimited"), "Selected packet must prefill a reviewable rule.");
 
     view.key(27);
 
@@ -156,7 +157,7 @@ void test_arm_and_inspect() {
 
     require(fixture.commands.size() == 1 && fixture.queue.armed(), "Enter should arm exactly once.");
     require(view.render(24, 120).message.empty(), "An armed snapshot must replace the earlier arming notice.");
-    require(fixture.commands.back().identifier == 52 && fixture.commands.back().timeout_ms == 30000 && fixture.commands.back().direction == C2S.direction,
+    require(fixture.commands.back().identifier == 52 && fixture.commands.back().hold_mode == m1tmc::InterceptionHoldMode::UntilReleased && fixture.commands.back().direction == C2S.direction,
         "Rule must preserve selector and timeout.");
 
     view.key('a');
@@ -168,7 +169,7 @@ void test_arm_and_inspect() {
 
     require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId: 7"),
         "Panel must show the held outgoing packet and decoded fields.");
-    require(contains(screen, "1/4096 frames") && contains(screen, "30000 ms"), "Panel must expose real limits and deadline.");
+    require(contains(screen, "1/4096 frames") && contains(screen, "Hold until released"), "Panel must expose real limits and the unlimited hold mode.");
 
     auto page = view.render(24, 120);
     require(page.sections_after_status && page.sections.size() == 3 && page.sections[0].enabled && page.sections[2].dangerous,
@@ -445,9 +446,9 @@ void test_structured_rule_setup() {
     view.key('R');
     auto page = view.render(24, 80);
 
-    require(view.input_active() && page.primary.compact && page.primary.lines.size() == 3 && fixture.commands.empty(),
+    require(view.input_active() && page.primary.compact && page.primary.lines.size() == 4 && fixture.commands.empty(),
         "Opening rule controls must show focused local settings without arming.");
-    require(contains(page.primary.lines, "0x34") && contains(page.primary.lines, "30000 ms"), "Structured settings must preserve the selected packet and timeout.");
+    require(contains(page.primary.lines, "0x34") && contains(page.primary.lines, "Hold until released"), "Structured settings must preserve the selected packet and timeout.");
     view.key('d');
     view.key('I');
     view.key(21);
@@ -531,6 +532,39 @@ void test_rule_controls_require_explicit_values() {
         "Cancelling an empty timeout edit must preserve the last visible default for explicit arming.");
 }
 
+void test_hold_mode_controls() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.open(&SELECTED);
+    require(contains(view.render(24, 120).secondary.lines, "Hold until released"), "F3 must prefer unlimited holds for interactive inspection.");
+    view.key('H');
+    require(contains(view.render(24, 120).secondary.lines, "Timed hold"), "The hold-mode action must select a real timed hold.");
+    view.key('H');
+    view.key('R');
+    require(view.select_rule_row(3) && contains(view.render(24, 120).primary.lines, "Timed hold"),
+        "The structured mode row must select timed interception without arming.");
+    view.key('H');
+    view.key('a');
+    fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}}, fixture.now);
+    fixture.now += milliseconds(60000);
+    view.refresh(2);
+    auto page = view.render(24, 120);
+    require(contains(page.status, "Hold until released") && !contains(page.status, "auto-forward in"), "Unlimited held packets must show no artificial countdown.");
+    require(page.sections.front().enabled, "Forward and editing actions must remain enabled without a countdown.");
+    view.key('e');
+    view.key(21);
+    view.key('0');
+    view.key('0');
+    view.key('0');
+    view.key('5');
+    view.key('\r');
+    require(fixture.queue.edited().has_value(), "Unlimited held packets must remain editable after thirty seconds.");
+    view.key('f');
+    view.key('\r');
+    require(!fixture.queue.head(), "Explicit Forward must release the unlimited hold after confirmation.");
+}
+
 void test_catalog_target_selection() {
     Fixture fixture;
     TuiInterception view(fixture.access());
@@ -603,6 +637,7 @@ int main() {
     test_field_prompt_preserves_unicode_at_the_viewport_edge();
     test_arm_and_inspect();
     test_catalog_target_selection();
+    test_hold_mode_controls();
     test_confirmations();
     test_stale_confirmations();
     test_disable_confirmation_during_match();

@@ -20,6 +20,8 @@ inline constexpr std::uint64_t MINIMUM_INTERCEPTION_TIMEOUT_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_INTERCEPTION_TIMEOUT_MS = 30000;
 inline constexpr std::uint64_t DEFAULT_INTERCEPTION_TIMEOUT_MS = 5000;
 
+enum class InterceptionHoldMode { Timed, UntilReleased };
+
 enum class InterceptionStep { Pass, Held, Buffered, TimeoutForward, OverflowForward };
 
 struct InterceptionResult {
@@ -31,7 +33,7 @@ class PacketInterception {
 public:
     using Clock = std::chrono::steady_clock;
     explicit PacketInterception(std::size_t maximum_frames = 4096, std::size_t maximum_bytes = 1024 * 1024);
-    std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::chrono::milliseconds timeout);
+    std::expected<void, std::string> arm(PacketDirection direction, std::int32_t identifier, std::optional<std::chrono::milliseconds> timeout);
     InterceptionResult offer(
         const MinecraftPacket& packet, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame, Clock::time_point now);
     std::expected<std::vector<std::byte>, std::string> release(std::uint64_t sequence, bool drop);
@@ -47,7 +49,8 @@ public:
     bool armed() const;
     bool expired(Clock::time_point now) const;
     const std::optional<PacketHistoryEntry>& head() const;
-    Clock::time_point deadline() const;
+    std::optional<Clock::time_point> deadline() const;
+    InterceptionHoldMode hold_mode() const;
     std::size_t frame_limit() const;
     std::size_t byte_limit() const;
     std::size_t queued_frames() const;
@@ -62,11 +65,11 @@ private:
     bool rule_armed = false;
     PacketDirection selected_direction = PacketDirection::ClientToServer;
     std::int32_t selected_identifier = 0;
-    std::chrono::milliseconds timeout{DEFAULT_INTERCEPTION_TIMEOUT_MS};
+    std::optional<std::chrono::milliseconds> timeout{std::chrono::milliseconds(DEFAULT_INTERCEPTION_TIMEOUT_MS)};
     std::optional<PacketHistoryEntry> held_packet;
     std::optional<MinecraftPacket> edited_packet;
     std::uint64_t edit_revision = 0;
-    Clock::time_point expires{};
+    std::optional<Clock::time_point> expires;
     std::deque<std::vector<std::byte>> held_frames;
     std::size_t buffered_bytes = 0;
     std::size_t maximum_frames;

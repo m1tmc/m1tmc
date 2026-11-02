@@ -186,14 +186,46 @@ void test_disconnect_and_old_deadline() {
 
     require(!queue.head() && !queue.edited() && queue.queued_frames() == 0 && queue.queued_bytes() == 0 && queue.revision() == 0,
         "Close must clear the held frame, edits, followers and revision.");
-    require(!queue.expired(old_deadline) && !queue.forward(1, nullopt), "A delayed timeout or command must not release a closed hold.");
+    require(!queue.expired(*old_deadline) && !queue.forward(1, nullopt), "A delayed timeout or command must not release a closed hold.");
     require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "A fresh lifecycle must arm independently.");
 
     queue.offer(SLOT, C2S, 2, {byte{2}}, NOW + milliseconds(1000));
 
-    require(!queue.expired(old_deadline), "An old timer callback must not expire a newer hold early.");
+    require(!queue.expired(*old_deadline), "An old timer callback must not expire a newer hold early.");
     require(!queue.edit_field(1, "slotId=3") && queue.head()->sequence == 2, "An old edit must not touch a fresh hold.");
     require(queue.release(2, true)->empty() && !queue.head(), "Dropping a lone head must produce no socket bytes.");
+}
+
+void test_unlimited_holds() {
+    for (const auto action : {m1tmc::InterceptionAction::Forward, m1tmc::InterceptionAction::Drop, m1tmc::InterceptionAction::Disable}) {
+        PacketInterception queue;
+        require(queue.arm(C2S.direction, SLOT.identifier, nullopt).has_value(), "An unlimited hold must arm explicitly without a duration.");
+        queue.offer(SLOT, C2S, 1, {byte{1}}, NOW);
+        queue.offer(SLOT, C2S, 2, {byte{2}}, NOW + milliseconds(60000));
+        require(queue.head() && !queue.deadline() && !queue.expired(NOW + std::chrono::hours(24)),
+            "Unlimited holds must have no deadline and remain held beyond the former maximum.");
+        const auto output = action == m1tmc::InterceptionAction::Disable ? queue.disable() : *queue.release(1, action == m1tmc::InterceptionAction::Drop);
+        require(output == (action == m1tmc::InterceptionAction::Drop ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}) && !queue.head(),
+            "Forward, Drop and Disable must release an unlimited hold and its ordered followers.");
+    }
+    PacketInterception queue(1, 16);
+    require(queue.arm(C2S.direction, SLOT.identifier, nullopt).has_value(), "Overflow fixture must arm without a deadline.");
+    queue.offer(SLOT, C2S, 3, {byte{3}}, NOW);
+    require(queue.edit_field(3, "slotId=8").has_value(), "Unlimited holds must support local editing.");
+    const auto overflow = queue.offer(SLOT, C2S, 4, {byte{4}}, NOW + milliseconds(60000));
+    require(overflow.step == InterceptionStep::OverflowForward && overflow.output == vector<byte>{byte{3}, byte{4}} && !queue.head(),
+        "Buffer overflow must forward original traffic even after an unlimited hold was edited.");
+    require(queue.arm(C2S.direction, SLOT.identifier, milliseconds(100)).has_value(), "Timed mode must remain available.");
+    queue.offer(SLOT, C2S, 5, {byte{5}}, NOW);
+    const auto old_deadline = queue.deadline();
+    queue.disable();
+    require(queue.arm(C2S.direction, SLOT.identifier, nullopt).has_value(), "A timed hold must be replaceable with an unlimited hold.");
+    queue.offer(SLOT, C2S, 6, {byte{6}}, NOW);
+    require(!queue.expired(*old_deadline) && queue.head()->sequence == 6, "An old timed deadline must not expire the later unlimited hold.");
+    queue.clear();
+    require(!queue.head() && !queue.deadline() && queue.queued_bytes() == 0 && !queue.armed(), "Disconnect cleanup must discard unlimited holds and pending bytes.");
+    const auto parsed = m1tmc::parse_interception_rule("s2c 0x34 unlimited");
+    require(parsed && parsed->hold_mode == m1tmc::InterceptionHoldMode::UntilReleased, "Manual parsing must explicitly represent unlimited mode.");
 }
 
 void test_edit_lifecycle() {
@@ -324,6 +356,7 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 int main() {
     test_disconnect_and_old_deadline();
     test_edit_lifecycle();
+    test_unlimited_holds();
     test_small_packet_burst();
     test_rules();
     test_hold_and_release();

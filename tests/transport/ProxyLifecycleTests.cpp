@@ -377,6 +377,35 @@ void test_quiet_replacement_timeout_and_cancel() {
     require(completions == 2, "Shutdown and a canceled replacement timer must complete the request only once.");
 }
 
+void test_manual_hold_timer_replacement() {
+    Fixture fixture;
+    fixture.enter_play();
+    InterceptionCommand command{InterceptionAction::Arm, C2S, 0x34};
+    command.timeout_ms = 100;
+    require(fixture.server.interception_command(1, command).contains("armed"), "A timed hold must arm before timer replacement.");
+    const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
+    fixture.client_packet(original);
+    fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
+    auto held = fixture.server.interception_snapshot(1);
+    InterceptionCommand release{InterceptionAction::Forward};
+    release.sequence = held.held->sequence;
+    fixture.server.interception_command(1, release);
+    fixture.expect_upstream(original);
+    command.hold_mode = m1tmc::InterceptionHoldMode::UntilReleased;
+    require(fixture.server.interception_command(1, command).contains("armed"), "Unlimited mode must arm after canceling a timed hold.");
+    fixture.client_packet(original);
+    fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
+    const auto sequence = fixture.server.interception_snapshot(1).held->sequence;
+    pump(fixture.context, milliseconds(150));
+    held = fixture.server.interception_snapshot(1);
+    require(held.held && held.held->sequence == sequence && held.hold_mode == m1tmc::InterceptionHoldMode::UntilReleased,
+        "A canceled timer must not release a later unlimited hold.");
+    fixture.server.stop();
+    fixture.context.restart();
+    fixture.context.run();
+    require(fixture.server.session_snapshots().empty(), "Disconnect must clean up an unlimited hold without waiting for a timer.");
+}
+
 void test_disconnect_has_absolute_deadline() {
     ProxyTimeouts timeouts;
     timeouts.write = milliseconds(500);
@@ -510,6 +539,7 @@ int main() {
     test_disconnect_drains_queued_writes();
     test_disconnect_has_absolute_deadline();
     test_quiet_replacement_timeout_and_cancel();
+    test_manual_hold_timer_replacement();
     test_session_lifetime_after_stop();
     test_connect_timeout_and_refusal();
 }

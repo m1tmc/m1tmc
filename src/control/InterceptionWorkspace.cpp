@@ -24,7 +24,7 @@ expected<InterceptionCommand, string> parse_interception_rule(string_view text) 
     istringstream input{string(text)};
     string direction, identifier, timeout, extra;
     if (!(input >> direction >> identifier)) {
-        return unexpected("Use <c2s|s2c> <packet-id> [100..30000 timeout-ms].");
+        return unexpected("Use <c2s|s2c> <packet-id> [100..30000 timeout-ms|unlimited].");
     }
     const auto selector = parse_packet_selector(direction, identifier);
     if (!selector) {
@@ -34,7 +34,9 @@ expected<InterceptionCommand, string> parse_interception_rule(string_view text) 
     InterceptionCommand command{InterceptionAction::Arm};
     command.direction = selector->direction;
     command.identifier = selector->identifier;
-    if (input >> timeout) {
+    if (input >> timeout && timeout == "unlimited") {
+        command.hold_mode = InterceptionHoldMode::UntilReleased;
+    } else if (!timeout.empty()) {
         const auto parsed = from_chars(timeout.data(), timeout.data() + timeout.size(), command.timeout_ms);
         const bool complete_number = parsed.ec == errc{} && parsed.ptr == timeout.data() + timeout.size();
         if (!complete_number || command.timeout_ms < MINIMUM_INTERCEPTION_TIMEOUT_MS || command.timeout_ms > MAXIMUM_INTERCEPTION_TIMEOUT_MS) {
