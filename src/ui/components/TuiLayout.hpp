@@ -42,6 +42,7 @@ struct TuiAction {
     bool enabled = true;
     bool active = false;
     bool dangerous = false;
+    bool primary = false;
     bool operator==(const TuiAction&) const = default;
 };
 
@@ -150,6 +151,7 @@ struct TuiPage {
     std::vector<TuiAction> actions;
     std::vector<TuiAction> sections;
     bool sections_after_status = false;
+    bool action_toolbar = false;
 };
 
 class TuiActionBar {
@@ -157,12 +159,14 @@ public:
     explicit TuiActionBar(std::function<void(unsigned char)> activate);
     TuiActionBar(const TuiActionBar&) = delete;
     TuiActionBar& operator=(const TuiActionBar&) = delete;
-    void set(const std::vector<TuiAction>& actions);
+    void set(const std::vector<TuiAction>& actions, bool toolbar = false);
+    void focus_next(bool reverse = false, bool from_start = false);
     std::size_t rows(std::size_t columns) const;
     ftxui::Element render(std::size_t columns) const;
     ftxui::Component component() const;
 
 private:
+    bool toolbar = false;
     std::function<void(unsigned char)> activate;
     std::vector<TuiAction> actions;
     std::vector<std::string> labels;

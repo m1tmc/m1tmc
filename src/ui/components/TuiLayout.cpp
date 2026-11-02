@@ -727,11 +727,12 @@ Element tui_button_rows(const vector<Component>& buttons, const vector<string>& 
 TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(move(activate)), controls(Horizontal({})) {
 }
 
-void TuiActionBar::set(const vector<TuiAction>& next) {
-    if (actions == next) {
+void TuiActionBar::set(const vector<TuiAction>& next, bool next_toolbar) {
+    if (actions == next && toolbar == next_toolbar) {
         return;
     }
     actions = next;
+    toolbar = next_toolbar;
     buttons.clear();
     labels.clear();
     controls->DetachAllChildren();
@@ -739,16 +740,40 @@ void TuiActionBar::set(const vector<TuiAction>& next) {
         Component button;
         if (action.enabled) {
             auto style = tui_button_style();
-            style.transform = [active = action.active, dangerous = action.dangerous](const EntryState& state) {
-                return tui_button_label(state, active, dangerous);
+            style.transform = [active = action.active, dangerous = action.dangerous, primary = action.primary, framed = toolbar](const EntryState& state) {
+                auto label = tui_button_label(state, active || framed, dangerous);
+                if (primary && !state.focused) {
+                    label = label | bold | color(tui_tone_color(TuiTone::Value));
+                }
+                return label;
             };
             button = Button(action.label, [this, value = action.key] { activate(value); }, style);
         } else {
-            button = Renderer([label = action.label] { return text(' ' + label + ' ') | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface) | dim; });
+            button = Renderer([label = action.label, framed = toolbar] { return text(framed ? '[' + label + ']' : ' ' + label + ' ') | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface) | dim; });
         }
         buttons.push_back(button);
         labels.push_back(action.label);
         controls->Add(button);
+    }
+}
+
+void TuiActionBar::focus_next(bool reverse, bool from_start) {
+    if (buttons.empty()) {
+        return;
+    }
+    size_t start = reverse ? 0 : buttons.size() - 1;
+    for (size_t index = 0; index < buttons.size(); ++index) {
+        if (!from_start && buttons[index]->Focused()) {
+            start = index;
+            break;
+        }
+    }
+    for (size_t step = 1; step <= buttons.size(); ++step) {
+        const auto index = reverse ? (start + buttons.size() - step) % buttons.size() : (start + step) % buttons.size();
+        if (buttons[index]->Focusable()) {
+            buttons[index]->TakeFocus();
+            return;
+        }
     }
 }
 

@@ -175,8 +175,10 @@ void test_arm_and_inspect() {
     require(contains(screen, "1/4096 frames") && contains(screen, "Hold until released"), "Panel must expose real limits and the unlimited hold mode.");
 
     auto page = view.render(24, 120);
-    require(page.sections_after_status && page.sections.size() == 3 && page.sections[0].enabled && page.sections[2].dangerous,
-        "Held actions must reuse the focusable strip with an explicit destructive Drop control.");
+    require(page.action_toolbar && page.sections.empty() &&
+            std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'f' && action.enabled && action.primary; }) &&
+            std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'd' && action.dangerous; }),
+        "Held actions must use the bottom toolbar with a primary Forward and distinct Drop control.");
     require(page.message.empty(), "A held snapshot must not retain an obsolete arming instruction.");
     auto inspected = view.inspection_packet();
 
@@ -554,7 +556,7 @@ void test_hold_mode_controls() {
     view.refresh(2);
     auto page = view.render(24, 120);
     require(contains(page.status, "Hold until released") && !contains(page.status, "auto-forward in"), "Unlimited held packets must show no artificial countdown.");
-    require(page.sections.front().enabled, "Forward and editing actions must remain enabled without a countdown.");
+    require(page.actions.front().enabled, "Forward and editing actions must remain enabled without a countdown.");
     view.key('e');
     view.key(21);
     view.key('0');

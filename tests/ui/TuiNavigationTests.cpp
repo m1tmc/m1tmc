@@ -2064,11 +2064,13 @@ void test_held_field_mouse_selection() {
     auto frame = ui.render(120, 40);
     ui.navigate(4);
     frame = ui.render(120, 40);
+    const auto toolbar_position = mouse_at(frame, "f Forward unchanged", 0);
     const auto position = mouse_at(frame, "y = 0", 0);
     ui.mouse(position);
     frame = ui.render(120, 40);
     require(mouse_at(frame, "y = 0", 0) == position && contains(screen_lines(frame), "Field: y") && fixture.interception_commands == 0,
         "Mouse field selection must preserve the viewport, update context and issue no control command.");
+    require(mouse_at(frame, "f Forward unchanged", 0) == toolbar_position, "Changing the selected field must keep the action toolbar anchored.");
     ui.key('\r');
     frame = ui.render(80, 24);
     require(contains(screen_lines(frame), "Set y = 0") && fixture.interception_commands == 0,
@@ -2087,16 +2089,14 @@ void test_held_packet_action_strip() {
         ui.refresh();
         ui.escape(keys[2]);
         auto frame = ui.render(width, 24);
-        require(frame.find("auto-forward in") < frame.find("f Forward") && frame.find("d Drop") < frame.find("Held original packet"),
-            "Held decisions must appear beside the deadline, above packet details.");
+        require(frame.find("Held original packet") < frame.find("f Forward") && frame.find("d Drop") < frame.find("Shift+Tab actions"),
+            "Held actions must appear below packet content and above the shortcut footer.");
         click(ui, frame, "f Forward");
         frame = ui.render(width, 24);
         require(contains(screen_lines(frame), "Enter: FORWARD ORIGINAL") && fixture.interception_commands == 0,
             "Mouse Forward must open the existing explicit confirmation and send nothing.");
-        click(ui, frame, "d Drop");
-        frame = ui.render(width, 24);
-        require(contains(screen_lines(frame), "Enter: FORWARD ORIGINAL") && fixture.interception_commands == 0,
-            "Decision controls must be disabled while another decision is being confirmed.");
+        require(!contains(screen_lines(frame), "d Drop") && fixture.interception_commands == 0,
+            "Release controls must be replaced by confirmation actions while a decision is pending.");
         ui.key(27);
         frame = ui.render(width, 24);
         click(ui, frame, "e Edit hex");
@@ -2120,6 +2120,49 @@ void test_held_packet_action_strip() {
         click(ui, frame, "Enter Confirm");
         require(fixture.interception_commands == 1 && !fixture.intercept.held, "Only explicit confirmation may dispatch the held decision.");
     }
+}
+
+void test_interception_toolbar_focus() {
+    Fixture fixture;
+    fixture.intercept.held = PacketHistoryEntry{42, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{7}}}, false};
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.escape(keys[2]);
+    auto frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "[f Forward unchanged]") && contains(screen_lines(frame), "[r Reset]"),
+        "Primary release and disabled Reset must appear as recognizable compact controls.");
+    const auto before = frame;
+    ui.mouse(mouse_at(frame, "e Edit hex", 35));
+    frame = ui.render(120, 30);
+    require(frame != before && fixture.interception_commands == 0, "Toolbar hover must provide visual feedback without activating an action.");
+    ui.escape("\x1b[Z");
+    ui.render(120, 30);
+    ui.escape("\x1b[C");
+    ui.render(120, 30);
+    ui.key(27);
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "slotId = 7") && fixture.intercept.held, "Leaving toolbar focus must retain the held packet and field editor.");
+    ui.key('\r');
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Set slotId = 7"), "Enter outside toolbar focus must continue to edit the selected field.");
+    ui.key(27);
+    fixture.intercept.edited = m1tmc::MinecraftPacket{0x34, {byte{0}, byte{5}}};
+    ++fixture.intercept.edit_revision;
+    ui.refresh();
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "[f Forward edited]"), "Local modifications must give Forward contextual wording.");
+    click(ui, frame, "f Forward edited");
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "FORWARD EDITED") && fixture.interception_commands == 0, "Edited Forward must retain its explicit confirmation.");
+    ui.key(27);
+    ui.render(120, 30);
+    ui.escape("\x1b[Z");
+    ui.render(120, 30);
+    ui.key('\t');
+    ui.render(120, 30);
+    ui.key('\r');
+    require(fixture.interception_commands == 0 && fixture.intercept.held && contains(screen_lines(ui.render(120, 30)), "FORWARD EDITED"),
+        "Keyboard toolbar activation must open the existing release confirmation without sending.");
 }
 
 void test_entity_row_selection() {
@@ -2276,6 +2319,7 @@ int main() {
     test_interception_browser_mouse_selection();
     test_held_field_mouse_selection();
     test_held_packet_action_strip();
+    test_interception_toolbar_focus();
     test_document_mouse_caret();
     test_script_mouse_caret();
     test_filter_cancellation();

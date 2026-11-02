@@ -249,6 +249,7 @@ bool TuiWorkspace::input_active() const {
 
 void TuiWorkspace::select_page(Page next) {
     cancel_drag();
+    toolbar_focused = false;
     layout_controls = false;
     file_click.reset();
     view_dirty = true;
@@ -399,6 +400,7 @@ void TuiWorkspace::back() {
 }
 
 void TuiWorkspace::navigate(int offset) {
+    toolbar_focused = false;
     cancel_drag();
     file_click.reset();
     view_dirty = true;
@@ -455,6 +457,14 @@ void TuiWorkspace::escape(string_view sequence) {
     cancel_drag();
     file_click.reset();
     view_dirty = true;
+    if (displayed.action_toolbar && !help && !input_active() && !byte_inspector_visible() && !mutations.visible) {
+        if (sequence == "\x1b[Z" || (toolbar_focused && (sequence == "\x1b[C" || sequence == "\x1b[D"))) {
+            action_bar.focus_next(toolbar_focused && sequence != "\x1b[C", !toolbar_focused);
+            toolbar_focused = true;
+            return;
+        }
+        toolbar_focused = false;
+    }
     constexpr array<string_view, 9> function_keys{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~"};
     constexpr array<string_view, 4> alternate_keys{"\x1b[11~", "\x1b[12~", "\x1b[13~", "\x1b[14~"};
     for (size_t index = 0; index < function_keys.size(); ++index) {
@@ -962,6 +972,21 @@ bool TuiWorkspace::key(unsigned char value) {
     if (value == TERMINAL_KEY_QUIT) {
         return true;
     }
+    if (toolbar_focused && displayed.action_toolbar) {
+        if (value == '\t') {
+            action_bar.focus_next();
+            return false;
+        }
+        toolbar_focused = false;
+        if (value == TERMINAL_KEY_ESCAPE) {
+            navigation_controls->TakeFocus();
+            return false;
+        }
+        if (value == '\r' || value == '\n') {
+            action_bar.component()->OnEvent(Event::Return);
+            return false;
+        }
+    }
     if (value == TERMINAL_KEY_ESCAPE) {
         back();
         return false;
@@ -1303,14 +1328,24 @@ void TuiWorkspace::scroll_details(int amount) {
 
 Element TuiWorkspace::screen_view() {
     const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
-    const size_t action_rows = action_bar.rows(render_columns) + 1;
+    const size_t action_rows = action_bar.rows(render_columns) + 1 + (displayed.action_toolbar ? displayed.shortcuts.size() : 0);
     const size_t reserved = navigation_rows + action_rows;
     const size_t content_rows = render_rows > reserved ? render_rows - reserved : 1;
     auto sections = section_bar.render(render_columns);
     auto context_actions = displayed.sections_after_status ? sections : nullptr;
-    return tui_shell(vbox({tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator() | dim,
+    auto body = displayed.action_toolbar ? displayed : TuiPage{};
+    if (displayed.action_toolbar) {
+        body.shortcuts.clear();
+    }
+    ftxui::Elements contents{tui_button_rows(navigation_buttons, navigation_labels, render_columns), separator() | dim,
         displayed.sections_after_status ? ftxui::emptyElement() : sections,
-        tui_page_body(displayed, render_columns, content_rows, &areas, context_actions) | flex, separator() | dim, action_bar.render(render_columns)}));
+        tui_page_body(displayed.action_toolbar ? body : displayed, render_columns, content_rows, &areas, context_actions) | flex, separator() | dim, action_bar.render(render_columns)};
+    if (displayed.action_toolbar) {
+        for (const auto& shortcut : displayed.shortcuts) {
+            contents.push_back(ftxui::text(terminal_text(shortcut, render_columns)) | color(tui_tone_color(TuiTone::Muted)));
+        }
+    }
+    return tui_shell(vbox(contents));
 }
 
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
@@ -1338,18 +1373,18 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     if (view_dirty) {
         const auto previous_primary = move(displayed.primary);
         const size_t navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
-        const size_t previous_action_rows = action_bar.rows(render_columns) + 1;
+        const size_t previous_action_rows = action_bar.rows(render_columns) + 1 + (displayed.action_toolbar ? displayed.shortcuts.size() : 0);
         const size_t reserved = navigation_rows + previous_action_rows;
         const size_t content_rows = rows > reserved ? rows - reserved : 1;
         displayed = active_view(content_rows, columns);
-        action_bar.set(displayed.actions);
+        action_bar.set(displayed.actions, displayed.action_toolbar);
         section_bar.set(displayed.sections);
-        const size_t current_action_rows = action_bar.rows(render_columns) + 1;
+        const size_t current_action_rows = action_bar.rows(render_columns) + 1 + (displayed.action_toolbar ? displayed.shortcuts.size() : 0);
         const size_t current_navigation_rows = tui_button_row_count(navigation_labels, render_columns) + 1 + section_bar.rows(render_columns);
         if (current_action_rows != previous_action_rows || current_navigation_rows != navigation_rows) {
             const size_t current_reserved = current_navigation_rows + current_action_rows;
             displayed = active_view(rows > current_reserved ? rows - current_reserved : 1, columns);
-            action_bar.set(displayed.actions);
+            action_bar.set(displayed.actions, displayed.action_toolbar);
             section_bar.set(displayed.sections);
         }
         if (displayed.primary.double_click_opens && previous_primary.double_click_opens && displayed.primary.title == previous_primary.title &&

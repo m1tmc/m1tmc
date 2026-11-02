@@ -717,6 +717,7 @@ void TuiInterception::scroll_to(size_t offset) {
 TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     TuiPage page;
     page.investigation = true;
+    page.action_toolbar = true;
     page.title = session ? "Intercept | current connection" : "Intercept | waiting for a connection";
     string state = "State: " + state_label();
     if (workspace.held) {
@@ -772,17 +773,19 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     }
     page.message_tone = editing && !message.empty() ? TuiTone::Error : TuiTone::Modified;
     if (workspace.held || workspace.armed) {
-        page.shortcuts = {"Overflow/Disable forwards originals | Timed holds also expire | { } details"};
+        page.shortcuts = {"Shift+Tab actions | { } details | Overflow/Disable forwards originals"};
     }
     const bool configure = session && workspace.ready && !workspace.held;
-    if (workspace.held) {
-        const bool available = held && !input_active();
-        page.sections = {{"f Forward", 'f', available}, {"e Edit hex", 'e', available}, {"d Drop", 'd', available, false, true}};
-        page.sections_after_status = true;
-    }
-    page.actions = {{"E Expression", 'E', held}, {"u Bytes", 'u', held},
-        {comparing ? "c Show edited" : "c Compare", 'c', held, comparing}, {"r Reset", 'r', held && workspace.edited.has_value()},
-        {"x Disable", 'x', workspace.ready && (workspace.armed || held)}};
+    const bool available = held && !input_active();
+    page.actions = {
+        {workspace.edited ? "f Forward edited" : "f Forward unchanged", 'f', available, false, false, true},
+        {"d Drop", 'd', available, false, true},
+        {"e Edit hex", 'e', available},
+        {comparing ? "c Show edited" : "c Compare", 'c', available, comparing},
+        {"r Reset", 'r', available && workspace.edited.has_value()},
+        {"u Bytes", 'u', available},
+        {"E Expression", 'E', available},
+        {"x Disable", 'x', workspace.ready && (workspace.armed || held) && !input_active()}};
     if (!workspace.held) {
         page.actions = {{"R Configure rule", 'R', configure}, {"a Advanced rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
     }
@@ -832,7 +835,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         page.primary_columns = columns / 2;
         page.primary_rows = std::min(size_t{4}, std::max(size_t{1}, tui_panel_rows(page, rows) / 3));
         page.resizable = true;
-        page.shortcuts = {"Arrows select fields | Enter edits locally | { } field details"};
+        page.shortcuts = {"Shift+Tab actions | Arrows fields | Enter edits locally | { } details"};
         page.actions.insert(page.actions.begin(), {"Enter Edit value", '\r', held && writable && !input_active()});
     }
     if (rule_form) {
@@ -909,7 +912,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
             page.status.push_back(browser.status.back());
             page.status_tones.push_back(TuiTone::Muted);
         }
-        page.shortcuts = {"Arrows select target | Enter reviews arm | { } settings details"};
+        page.shortcuts = {"Shift+Tab actions | Arrows select target | Enter reviews arm | { } details"};
         if (!input_active()) {
             page.actions = {{"Enter Arm once", '\r', configure && target.has_value(), false, true}, {"/ Search", '/'}, {"d Direction", 'd'},
                 {"C Clear", 'C'}, {"H Hold mode", 'H', configure}, {"R Settings", 'R', configure}, {"a Manual rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};

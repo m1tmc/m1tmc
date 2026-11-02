@@ -131,6 +131,7 @@ private:
     std::size_t render_rows = 0;
     bool view_dirty = true;
     bool drawable = false;
+    bool toolbar_focused = false;
 };
 
 }
