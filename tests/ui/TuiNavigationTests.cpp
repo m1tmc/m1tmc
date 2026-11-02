@@ -440,6 +440,7 @@ void test_editor_and_send_cancellation() {
         "Byte-editor cancellation must preserve the draft and inspector.");
 
     ui.back();
+    ui.back();
     ui.escape(keys[1]);
     ui.key('J');
 
@@ -991,7 +992,7 @@ void test_packet_subsections() {
 
     require(fixture.drafts.snapshot().empty(), "Packet shortcuts on type lists must never use a stale packet selection.");
 
-    click(ui, frame, "3 Watchlist");
+    click(ui, ui.render(80, 24), "3 Watchlist");
     frame = ui.render(80, 24);
 
     require(contains(screen_lines(frame), "[3 Watchlist]") && contains(screen_lines(frame), "Watched types | 1/32"),
@@ -1965,7 +1966,7 @@ void test_repeater_and_intercept_direct_controls() {
     click(ui, frame, "n Draft selected packet");
     require(fixture.drafts.snapshot().size() == 1 && fixture.sends == 0, "The empty Repeater must create a local draft through its existing packet action.");
     frame = ui.render(120, 40);
-    click(ui, frame, "E Fields");
+    click(ui, frame, "Enter Fields");
     frame = ui.render(120, 40);
     click(ui, frame, "slotId = 0");
     frame = ui.render(120, 40);
@@ -2209,6 +2210,10 @@ void test_entity_row_selection() {
     click(ui, frame, "Fox");
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "Type: Fox"), "Clicking a visible entity must select its details through the existing row navigation.");
+    ui.key('\r');
+    require(contains(screen_lines(ui.render(120, 40)), "Entity events"), "Enter must open the selected entity timeline.");
+    ui.key(27);
+    require(contains(screen_lines(ui.render(120, 40)), "Type: Fox"), "Esc must return from a timeline to the same selected entity.");
     ui.escape("\x1b[A");
     require(contains(screen_lines(ui.render(120, 40)), "Type: Zombie"), "Keyboard navigation must preserve the same entity selection model.");
 }
@@ -2333,7 +2338,7 @@ void test_packet_context_transfers() {
         require(fixture.drafts.edit(1, {byte{0}, byte{5}}).has_value(), "The draft must support an existing local edit before opening Actions.");
         ui.refresh();
         ui.render(width, 30);
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         frame = ui.render(width, 30);
         require(contains(screen_lines(frame), "[Fields]"), "Repeater Actions must expose existing item editing operations.");
         require(fixture.drafts.edit(1, {byte{0}, byte{6}}).has_value(), "A same-size concurrent draft edit must be representable.");
@@ -2350,41 +2355,87 @@ void test_packet_context_transfers() {
             "Intercept transfer must prepare the clicked type without arming.");
         ui.escape(keys[0]);
         ui.render(width, 30);
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         frame = ui.render(width, 30);
         click(ui, frame, "[Pin]");
         ui.render(width, 30);
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         frame = ui.render(width, 30);
         require(contains(screen_lines(frame), "[Unpin]"), "Pin Actions must reflect the selected packet's current pin state.");
         click(ui, frame, "[Unpin]");
         ui.render(width, 30);
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         frame = ui.render(width, 30);
-        require(contains(screen_lines(frame), "Copy packet details"), "Ctrl+A must expose the same Actions without right-click support.");
+        require(contains(screen_lines(frame), "Copy packet details"), "Shift+F10 must expose the same Actions without right-click support.");
         click(ui, frame, "Copy packet details");
         frame = ui.render(width, 30);
         require(frame.contains("\x1b]52;c;") && frame.contains("\x07") && contains(screen_lines(frame), "terminal support required"),
             "Copy must issue a bounded OSC 52 request and report its terminal dependency honestly.");
         require(!ui.render(width, 30).contains("\x1b]52;c;"), "A clipboard request must be emitted only once.");
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         ui.render(width, 30);
         fixture.sessions.back().protocol_generation++;
         ui.refresh();
         frame = ui.render(width, 30);
         require(!contains(screen_lines(frame), "Send to Repeater"), "A protocol-generation change must invalidate a packet context menu.");
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         frame = ui.render(width, 30);
         ui.key(27);
         require(!contains(screen_lines(ui.render(width, 30)), "Send to Repeater"), "Esc must dismiss Actions without leaving the packet list.");
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         ui.render(width, 30);
         fixture.sessions.clear();
         ui.refresh();
-        ui.key(1);
+        ui.escape("\x1b[21;2~");
         frame = ui.render(width, 30);
         require(!contains(screen_lines(frame), "Send to Repeater") && fixture.sends == 0 && fixture.interception_commands == 0,
             "Unavailable sessions must not expose executable packet transfers.");
+    }
+}
+
+void test_shared_workspace_interactions() {
+    for (const std::size_t width : {80, 120, 160}) {
+        Fixture fixture;
+        auto ui = fixture.workspace();
+        ui.refresh();
+        auto frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "[Shift+F10 Actions]") && !contains(screen_lines(frame), "Ctrl+A"),
+            "Actions must be a visible control with an editing-safe keyboard alternative.");
+        ui.key(1);
+        require(!contains(screen_lines(ui.render(width, 30)), "Copy packet details"), "Ctrl+A must not open item Actions.");
+        click(ui, frame, "1 c2s");
+        frame = ui.render(width, 30);
+        ui.mouse(mouse_at(frame, "1 c2s", 0));
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "Payload offset"), "Double-clicking a packet must open its existing byte inspector without sending.");
+        ui.key(27);
+        ui.key('n');
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "[Enter Fields]") && !contains(screen_lines(frame), "[E Fields]"),
+            "Repeater must expose one primary field action while retaining its legacy shortcut.");
+        ui.escape("\x1b[Z");
+        ui.render(width, 30);
+        ui.key('\r');
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "Packet fields"), "Keyboard toolbar activation must open draft fields without sending.");
+        ui.key('\r');
+        ui.escape("\x1b[21;2~");
+        frame = ui.render(width, 30);
+        require(contains(screen_lines(frame), "Set slotId") && !contains(screen_lines(frame), "[Edit value]"),
+            "Actions must not interrupt a field editor or replace its input context.");
+        ui.key(27);
+        ui.render(width, 30);
+        require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0,
+            "Selection, inspection, field preparation and cancellation must perform no network operation.");
+        for (const auto key : keys) {
+            ui.escape(key);
+            frame = ui.render(width, 30);
+            assert_layout(screen_lines(frame), 30, width);
+            require(contains(screen_lines(frame), "Shift+Tab actions"), "Every workspace must expose keyboard access to its action toolbar.");
+            ui.escape("\x1b[Z");
+            ui.render(width, 30);
+            ui.key(27);
+        }
     }
 }
 
@@ -2398,7 +2449,7 @@ void test_field_actions_override_toolbar_focus() {
     ui.escape("\x1b[Z");
     ui.key('\t');
     ui.render(120, 30);
-    ui.key(1);
+    ui.escape("\x1b[21;2~");
     auto frame = ui.render(120, 30);
     require(contains(screen_lines(frame), "[Edit value]"), "Held field Actions must offer the selected field's editor.");
     ui.key('\r');
@@ -2410,6 +2461,7 @@ void test_field_actions_override_toolbar_focus() {
 }
 
 int main() {
+    test_shared_workspace_interactions();
     test_packet_context_transfers();
     test_field_actions_override_toolbar_focus();
     test_navigation_and_help();

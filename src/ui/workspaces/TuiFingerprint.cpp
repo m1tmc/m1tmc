@@ -471,6 +471,14 @@ void TuiFingerprint::open_request() {
     }
 }
 
+bool TuiFingerprint::go_back() {
+    if (!inspector.visible && view == View::Findings) {
+        return false;
+    }
+    back();
+    return true;
+}
+
 void TuiFingerprint::back() {
     if (inspector.visible) {
         inspector.close();

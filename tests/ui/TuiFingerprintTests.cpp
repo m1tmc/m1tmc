@@ -628,8 +628,8 @@ void test_owned_packets_and_read_only_bytes() {
     require(contains(screen, "Bytes |") && contains(screen, "state=configuration"),
         "Configuration byte inspection must identify its actual state and custom-payload envelope.");
 
-    browser.key('u');
-    browser.key('b');
+    require(browser.go_back(), "Esc must first close byte inspection without leaving its packet.");
+    require(browser.go_back(), "Esc must then return to the supporting evidence list.");
     select_evidence(browser, ProtocolState::Play);
     const auto evidence_id = browser.selected_evidence()->id;
     browser.key('u');

@@ -613,6 +613,14 @@ void TuiEntities::packet_key(unsigned char value) {
     }
 }
 
+bool TuiEntities::go_back() {
+    if (!inspector.visible && !packet_view && !history_id) {
+        return false;
+    }
+    key('b');
+    return true;
+}
+
 void TuiEntities::key(unsigned char value) {
     if (editing_alias) {
         alias_key(value);

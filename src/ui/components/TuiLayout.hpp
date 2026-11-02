@@ -19,7 +19,7 @@
 
 namespace m1tmc {
 
-inline constexpr unsigned char TERMINAL_KEY_ACTIONS = 1;
+inline constexpr unsigned char TERMINAL_KEY_ACTIONS = 129;
 inline constexpr unsigned char TERMINAL_KEY_ESCAPE = 27;
 inline constexpr unsigned char TERMINAL_KEY_INTERRUPT = 3;
 inline constexpr unsigned char TERMINAL_KEY_QUIT = 4;

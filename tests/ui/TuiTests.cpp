@@ -647,6 +647,7 @@ void test_repeater() {
     repeater.key('\r');
 
     require(fixture.sent == 0, "Cancelling send must not send a packet.");
+    repeater.key(27);
 
     repeater.key('s');
     repeater.paste_character('\r');
@@ -657,6 +658,7 @@ void test_repeater() {
     repeater.key('\r');
 
     require(fixture.sent == 1, "A confirmation must send exactly once.");
+    repeater.key(27);
 
     repeater.key('c');
     auto screen = render_test_page(repeater.render(24, 100), 100, 24);
@@ -683,9 +685,10 @@ void test_repeater() {
     require(fixture.store.find(1)->packet.payload[1] == byte{0}, "Pasting must not save an edit.");
 
     repeater.refresh(2);
+    require(!repeater.input_active(), "Session changes must cancel pending edits.");
     repeater.key('\r');
-
-    require(!repeater.input_active() && fixture.store.find(1)->packet.payload[1] == byte{0}, "Session changes must cancel pending edits.");
+    require(fixture.store.find(1)->packet.payload[1] == byte{0}, "Enter after a session change must not apply the cancelled payload.");
+    repeater.key(27);
 
     repeater.key('s');
     repeater.refresh(std::nullopt);

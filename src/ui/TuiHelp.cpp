@@ -8,8 +8,9 @@ using std::string;
 using std::vector;
 
 vector<string> TuiWorkspace::help_lines() const {
-    vector<string> lines{"Arrows select; { } scroll details. Esc goes back; ? closes help.", "Mouse: click selects, wheel scrolls, drag borders resizes.",
-        "Right-click a list item or Ctrl+A: contextual Actions; Esc dismisses.",
+    vector<string> lines{"Arrows select; Enter/double-click opens. Esc goes back; ? closes help.", "Mouse: click selects, wheel scrolls, drag borders resizes.",
+        "Right-click a list item or Shift+F10: contextual Actions; Esc dismisses.",
+        "Shift+Tab focuses actions; Tab cycles; Enter activates; Esc returns to the list.",
         "Copy details requests OSC 52 clipboard support from the terminal.",
         "Copy: terminal selection/copy shortcut; Shift+drag in most terminals.", ""};
     if (mutations.visible && !byte_inspector_visible()) {
@@ -52,7 +53,7 @@ vector<string> TuiWorkspace::help_lines() const {
             case Page::Repeater:
                 lines.insert(lines.end(),
                     {"Repeater: edit a local snapshot, then explicitly send it once.", "s then Enter: send once. Editing and resetting send nothing.",
-                        "F1 Packets, select a packet, then n creates a draft here.", "Arrows/j/k: draft. [ ]: details. u: inspect or edit bytes.",
+                        "F1 Packets, select a packet, then n creates a draft here.", "Arrows/j/k: draft. Enter: fields. [ ]: details. u: bytes.",
                         "E: choose a field, Enter, edit its value. e: hex. J: NBT/text or JSON.",
                         "Field values: enter text without quotes; choose true/false for booleans.",
                         "Documents: arrows/Home/End/Delete; Enter newline; Ctrl+S apply.", "Ctrl+U clears; Ctrl+R restores. Esc cancels document edits.",

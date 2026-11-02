@@ -283,7 +283,8 @@ void test_first_connection_help() {
 
     connection.key(27);
 
-    require(connection.render(79, 24).contains("Start disabled"), "Escape must return from setup help to Home.");
+    require(connection.render(79, 24).contains("Home | Minecraft") && connection.render(79, 24).contains("Not configured") && starts == 0,
+        "Escape must return from setup help to an unconfigured Home without starting networking.");
 
     snapshot.state = ProxyConnectionState::Listening;
     snapshot.listen = "127.0.0.1:25566";
@@ -556,8 +557,7 @@ void test_compact_mode_selection() {
         return save_proxy_settings(file, settings);
     };
     TuiConnection connection(access);
-    click(connection, "Stop disabled");
-    require(stops == 0, "Disabled Stop must not execute while stopped.");
+    require(!connection.render(79, 24).contains("[Stop]") && stops == 0, "Stopped Home must offer Start without a redundant Stop action.");
     connection.configure();
     for (const size_t width : {59, 79, 119, 159}) {
         const auto frame = connection.render(width, 24);
@@ -583,15 +583,16 @@ void test_compact_mode_selection() {
     click(connection, "Start disabled");
     require(starts == 0, "Disabled Settings Start must not execute during startup.");
     connection.home();
-    click(connection, "Start disabled");
-    require(starts == 0 && connection.render(79, 24).contains("Stop"), "Home must disable Start and enable Stop during startup.");
+    require(starts == 0 && !connection.render(79, 24).contains("[Start]") && connection.render(79, 24).contains("[Stop]"),
+        "Starting Home must offer Stop without an unavailable Start action.");
     snapshot.state = ProxyConnectionState::Listening;
     snapshot.listen = "127.0.0.1:25565";
     snapshot.message = "Proxy listening. Connect Minecraft to " + snapshot.listen + '.';
     connection.refresh();
     require(!connection.render(79, 24).contains("Proxy listening. Connect Minecraft"), "Listening feedback must use the state and address overview without a repeated footer.");
     click(connection, "Stop");
-    require(stops == 1 && connection.render(79, 24).contains("Stop disabled"), "Explicit Stop must restore stopped action availability.");
+    require(stops == 1 && connection.render(79, 24).contains("[Start]") && !connection.render(79, 24).contains("[Stop]"),
+        "Explicit Stop must restore Start and remove the irrelevant Stop action.");
 }
 
 void test_home_session_states_and_layouts() {

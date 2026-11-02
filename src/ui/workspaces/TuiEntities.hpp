@@ -28,6 +28,7 @@ public:
     void refresh(std::optional<std::uint64_t> session);
     void close();
     void key(unsigned char value);
+    bool go_back();
     void escape(std::string_view sequence);
     void paste_character(unsigned char value);
     void navigate(int offset);

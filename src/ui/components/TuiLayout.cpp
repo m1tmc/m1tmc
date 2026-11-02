@@ -837,7 +837,7 @@ Element tui_button_label(const EntryState& state, bool selected, bool dangerous)
 ButtonOption tui_button_style() {
     ButtonOption style;
     style.transform = [](const EntryState& state) {
-        return tui_button_label(state);
+        return tui_button_label(state, true);
     };
     return style;
 }

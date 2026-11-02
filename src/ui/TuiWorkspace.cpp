@@ -314,7 +314,8 @@ void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t row
     }
     const auto& size = found->second;
     if (result.stacked && size.height_percent) {
-        result.primary_rows = std::max(size_t{1}, tui_panel_rows(result, rows) * *size.height_percent / 100);
+        const auto body_rows = rows + (result.action_toolbar ? result.shortcuts.size() : 0);
+        result.primary_rows = std::max(size_t{1}, tui_panel_rows(result, body_rows) * *size.height_percent / 100);
     } else if (!result.stacked && size.width_percent) {
         result.primary_columns = columns * *size.width_percent / 100;
     }
@@ -606,6 +607,9 @@ void TuiWorkspace::back() {
     if (page == Page::Packets && model.back_packet_view()) {
         return;
     }
+    if ((page == Page::Entities && entities.go_back()) || (page == Page::Server && fingerprint.go_back())) {
+        return;
+    }
     select_page(Page::Packets);
     model.message.clear();
 }
@@ -666,6 +670,12 @@ void TuiWorkspace::navigate(int offset) {
 }
 
 void TuiWorkspace::escape(string_view sequence) {
+    if (sequence == "\x1b[21;2~") {
+        if (context_menu.visible() || !context_actions(displayed).empty()) {
+            key(TERMINAL_KEY_ACTIONS);
+        }
+        return;
+    }
     if (context_menu.visible()) {
         if (terminal_vertical_step(sequence) || sequence == "\x1b[Z") {
             context_menu.escape(sequence);
@@ -1501,7 +1511,24 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result.actions.push_back({"? Help", '?'});
     }
     if (!context_actions(result).empty()) {
-        result.actions.push_back({"Ctrl+A Actions", TERMINAL_KEY_ACTIONS});
+        result.actions.push_back({"Shift+F10 Actions", TERMINAL_KEY_ACTIONS});
+    }
+    result.action_toolbar = true;
+    if (!help && !input_active() && !result.actions.empty() &&
+        (result.shortcuts.empty() || !result.shortcuts.front().starts_with("Shift+Tab"))) {
+        if (result.shortcuts.empty()) {
+            result.shortcuts.push_back("Shift+Tab actions");
+        } else {
+            result.shortcuts.front().insert(0, "Shift+Tab actions | ");
+        }
+    }
+    if (!input_active() && tui_selectable_list(result.primary)) {
+        result.primary.double_click_opens = result.primary.double_click_opens || std::ranges::any_of(result.actions, [](const TuiAction& action) {
+            return action.key == '\r' && action.enabled;
+        });
+        if (page == Page::Packets && model.packet_list_visible() && model.packet_view != TuiPacketView::Catalog) {
+            result.primary.double_click_opens = true;
+        }
     }
     apply_preferences(result, columns, rows);
     return result;
@@ -1842,7 +1869,9 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (mouse->motion == Mouse::Pressed) {
         file_click.reset();
     }
-    root->OnEvent(Event::Mouse(sequence, *mouse));
+    if (!view_dirty) {
+        root->OnEvent(Event::Mouse(sequence, *mouse));
+    }
 }
 
 }

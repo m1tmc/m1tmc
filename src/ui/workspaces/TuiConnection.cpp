@@ -236,11 +236,10 @@ void TuiConnection::build_home() {
     const auto can_stop = [this] { return current.state != ProxyConnectionState::Stopped; };
     auto start_control = Maybe(start_button, can_start);
     auto stop_control = Maybe(stop_button, can_stop);
-    auto disabled_start = Maybe(unavailable("Start disabled"), [can_start] { return !can_start(); });
-    auto disabled_stop = Maybe(unavailable("Stop disabled"), [can_stop] { return !can_stop(); });
+    auto disabled_start = Maybe(unavailable("Start disabled"), [this, can_start] { return current.state == ProxyConnectionState::Stopped && !can_start(); });
     auto workbench = Maybe(home_workbench_button, [this] { return workbench_available(); });
     auto disabled_workbench = Maybe(unavailable("Open Workbench"), [this] { return !workbench_available(); });
-    auto primary = Horizontal({start_control, disabled_start, stop_control, disabled_stop, workbench, disabled_workbench, settings_button});
+    auto primary = Horizontal({start_control, disabled_start, stop_control, workbench, disabled_workbench, settings_button});
     home_controls = Vertical({primary, Horizontal({capture_button, help_button, quit_button})});
 }
 

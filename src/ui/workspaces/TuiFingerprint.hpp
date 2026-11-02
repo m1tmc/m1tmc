@@ -23,6 +23,7 @@ public:
     void close();
     void refresh();
     void key(unsigned char value);
+    bool go_back();
     void escape(std::string_view sequence);
     void navigate(int offset);
     void paste_character(unsigned char value);
