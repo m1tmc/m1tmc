@@ -38,6 +38,7 @@ public:
 private:
     TuiPacketCatalog catalog;
     std::optional<std::int32_t> browser_protocol;
+    std::optional<SessionSnapshot> browser_connection;
     bool searching = false;
     void prepare_target();
     void edit_selected_field();
@@ -56,6 +57,7 @@ private:
     void rule_key(unsigned char value);
     std::string configured_rule() const;
     std::string state_label() const;
+    bool payload_modified() const;
     std::string input_label() const;
     std::string confirmation_label() const;
     InterceptionWorkspaceAccess access;
@@ -66,6 +68,7 @@ private:
     std::uint64_t described_sequence = 0;
     std::uint64_t described_revision = 0;
     std::uint64_t confirmed_revision = 0;
+    std::optional<InterceptionCommand> confirmed_rule;
     std::uint64_t input_sequence = 0;
     std::uint64_t input_revision = 0;
     bool comparing = false;

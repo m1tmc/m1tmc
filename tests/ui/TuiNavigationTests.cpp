@@ -1339,7 +1339,7 @@ void test_remaining_workspace_layouts() {
     ui.escape(keys[2]);
     auto frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "Known packet types") && contains(screen_lines(frame), "Enter Arm once"),
+    require(contains(screen_lines(frame), "Known packet types") && contains(screen_lines(frame), "Enter Review rule"),
         "An idle Intercept view must expose packet selection and an explicit Arm action.");
 
     require(!contains(screen_lines(frame), "f Forward"), "An empty Intercept view must not offer a held-packet decision.");
@@ -1549,7 +1549,7 @@ void test_packet_and_repeater_responsive_layout() {
     ui.escape(keys[1]);
     auto frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No drafts in this session.") && contains(screen_lines(frame), "v Open packets"),
+    require(contains(screen_lines(frame), "No local drafts for this connection.") && contains(screen_lines(frame), "v Open packets"),
         "An empty Repeater must offer a readable first-draft workflow and a clickable packet-list action.");
 
     click(ui, frame, "v Open packets");
@@ -2113,7 +2113,7 @@ void test_interception_browser_mouse_selection() {
     frame = ui.render(120, 40);
     require(contains(screen_lines(frame), "keep_alive") && fixture.interception_commands == 0,
         "Mouse-opened catalog search must remain local.");
-    click(ui, frame, "Enter Arm once");
+    click(ui, frame, "Enter Review rule");
     frame = ui.render(120, 40);
     require(fixture.interception_commands == 0, "The visible Arm action must first review the selected rule.");
     click(ui, frame, "Enter Arm once");

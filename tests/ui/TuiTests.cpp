@@ -781,6 +781,47 @@ void test_repeater() {
     require(!statuses.back().written.has_value(), "An evicted completion must not update another send.");
 }
 
+void test_repeater_availability_and_neighbor() {
+    DraftFixture fixture;
+    bool corrupt = false;
+    auto access = fixture.access();
+    const auto snapshot = access.snapshot;
+    access.snapshot = [&](uint64_t session) {
+        auto result = snapshot(session);
+        if (corrupt && !result.drafts.empty()) {
+            result.drafts.front().packet.payload = {byte{0}};
+        }
+        return result;
+    };
+    m1tmc::TuiRepeater repeater(access);
+    repeater.refresh(1);
+    const PacketHistoryEntry source{7, {772, ProtocolState::Play, PacketDirection::ClientToServer}, {0x34, {byte{0}, byte{0}}}, false};
+    repeater.create(source);
+    repeater.key('s');
+    repeater.refresh(1, false);
+    require(!repeater.input_active(), "Losing readiness must cancel a pending send review.");
+    repeater.key('s');
+    repeater.key('\r');
+    require(fixture.sent == 0 && contains_line(repeater.render(30, 120).status, "Send unavailable"), "Unavailable send controls and shortcuts must never transmit.");
+    repeater.key(27);
+    repeater.refresh(1, true);
+    corrupt = true;
+    repeater.refresh(1, true);
+    const auto invalid = repeater.render(30, 120);
+    require(contains_line(invalid.status, "failed validation") && contains_line(invalid.status, "Send unavailable"), "Malformed drafts must reuse engine validation and explain why sending is unavailable.");
+    repeater.key('s');
+    require(!repeater.input_active() && fixture.sent == 0, "Invalid draft review must not proceed to a send confirmation.");
+    corrupt = false;
+    repeater.refresh(1, true);
+    repeater.create(source);
+    repeater.create(source);
+    repeater.key('x');
+    require(repeater.inspection_draft()->id == 2, "Deleting the final draft must select its nearest neighbor rather than jump to the first draft.");
+    const auto page = repeater.render(30, 120);
+    require(contains_line(page.status, "Draft #2 | Session #1 | Unchanged") && page.primary_columns < 120 / 2,
+        "The selected draft must show its identity and local state while leaving room for editing details.");
+}
+
 void test_repeater_send_feedback() {
     DraftFixture fixture;
     auto access = fixture.access();
@@ -2277,6 +2318,7 @@ int main(int count, char** arguments) {
     test_packet_empty_states();
         test_repeater();
     test_repeater_send_feedback();
+    test_repeater_availability_and_neighbor();
     test_repeater_reviewed_payload_guards();
         test_analysis_filters_and_bookmarks();
         test_packet_status_and_pane_layout();

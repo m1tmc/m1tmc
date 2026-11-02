@@ -13,7 +13,7 @@ namespace m1tmc {
 class TuiRepeater {
 public:
     explicit TuiRepeater(DraftWorkspaceAccess access = {});
-    void refresh(std::optional<std::uint64_t> session);
+    void refresh(std::optional<std::uint64_t> session, bool ready = true);
     void create(const PacketHistoryEntry& entry);
     void move_selection(int offset);
     void scroll(int offset);
@@ -55,6 +55,7 @@ private:
     std::optional<std::uint64_t> selected;
     std::size_t detail_offset = 0;
     bool comparing = false;
+    bool send_ready = false;
     InputMode input_mode = InputMode::None;
     std::string input;
     PacketFieldMap fields;

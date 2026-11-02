@@ -6,11 +6,13 @@
 #include "codec/Hex.hpp"
 #include "control/PacketHex.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/PacketInjection.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "ui/components/TuiLayout.hpp"
 
 #include <nlohmann/json.hpp>
+#include <ftxui/screen/string.hpp>
 
 #include <algorithm>
 #include <iomanip>
@@ -134,6 +136,10 @@ bool TuiRepeater::comparison_visible() const {
 }
 
 void TuiRepeater::reload() {
+    size_t previous_index = 0;
+    if (const auto* draft = selected_draft()) {
+        previous_index = static_cast<size_t>(draft - workspace.drafts.data());
+    }
     if (session && access.snapshot) {
         workspace = access.snapshot(*session);
     } else {
@@ -149,13 +155,18 @@ void TuiRepeater::reload() {
 
     selected.reset();
     if (!workspace.drafts.empty()) {
-        selected = workspace.drafts.front().id;
+        selected = workspace.drafts[std::min(previous_index, workspace.drafts.size() - 1)].id;
     }
     cancel_input();
     detail_offset = 0;
 }
 
-void TuiRepeater::refresh(optional<uint64_t> current_session) {
+void TuiRepeater::refresh(optional<uint64_t> current_session, bool ready) {
+    send_ready = ready;
+    if (!send_ready && input_mode == InputMode::SendConfirmation) {
+        cancel_input();
+        message = "Connection is no longer ready; pending send cancelled.";
+    }
     if (session != current_session) {
         cancel_input();
         workspace = {};
@@ -254,6 +265,10 @@ void TuiRepeater::send_selected() {
         return;
     }
 
+    if (!send_ready) {
+        message = "Sending is unavailable for this connection. Local editing sends nothing.";
+        return;
+    }
     const auto sent = access.send(*session, *selected);
     if (!sent) {
         message = sent.error();
@@ -438,11 +453,21 @@ void TuiRepeater::key(unsigned char value) {
             text_input.reset();
             input_mode = InputMode::HexEdit;
             break;
-        case 's':
+        case 's': {
+            if (!send_ready || !access.send) {
+                message = "Sending is unavailable for this connection. Local editing sends nothing.";
+                break;
+            }
+            const auto encoded = encode_injected_packet(draft->packet, draft->context, nullopt);
+            if (!encoded) {
+                message = encoded.error();
+                break;
+            }
             message.clear();
             input_source = *draft;
             input_mode = InputMode::SendConfirmation;
             break;
+        }
         case 'c':
             comparing = !comparing;
             detail_offset = 0;
@@ -515,9 +540,24 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         }
     }
     page.stacked = columns < 110;
-    page.primary_columns = columns * 45 / 100;
+    size_t list_columns = page.primary.heading.size() + 4;
+    for (const auto& line : page.primary.lines) {
+        list_columns = std::max(list_columns, static_cast<size_t>(ftxui::string_width(line)) + 4);
+    }
+    page.primary_columns = std::min(columns / 2, list_columns);
     const auto* draft = selected_draft();
+    bool send_available = false;
     if (draft) {
+        const auto encoded = encode_injected_packet(draft->packet, draft->context, nullopt);
+        send_available = send_ready && access.send && encoded.has_value();
+        const bool modified = draft->packet.payload != draft->original_payload;
+        page.status.push_back("Draft #" + to_string(draft->id) + " | Session #" + to_string(session.value_or(0)) +
+            (modified ? " | Modified locally" : " | Unchanged") + (send_available ? " | Ready to review send" : " | Send unavailable"));
+        if (!encoded) {
+            page.status.push_back("Payload: " + encoded.error());
+            page.status_tones.resize(page.status.size(), TuiTone::Muted);
+            page.status_tones.back() = TuiTone::Error;
+        }
         page.secondary = comparing ? tui_packet_comparison({draft->packet.identifier, draft->original_payload}, draft->packet, draft->context)
                                    : tui_packet_details(draft->packet, draft->context);
         if (!comparing) {
@@ -533,12 +573,12 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         if (!send.empty()) {
             page.status_tones.resize(page.status.size(), TuiTone::Muted);
             page.status.push_back(send);
-            page.status_tones.push_back(send.find(": failed:") != string::npos ? TuiTone::Error : TuiTone::Value);
+            page.status_tones.push_back(send.find(": failed:") != string::npos ? TuiTone::Error : send.find(": queued") != string::npos ? TuiTone::Modified : TuiTone::Value);
         }
     } else {
         page.primary.title = "Create a local draft";
         page.primary.heading.clear();
-        page.primary.lines = {"No drafts in this session. (._.)", "Choose a packet or catalog template in Packets."};
+        page.primary.lines = {session ? "No local drafts for this connection." : "No active Minecraft connection.", "Choose a packet or catalog template in Packets."};
         page.primary.selectable = false;
         page.primary.compact = true;
         page.resizable = false;
@@ -547,7 +587,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     page.message_tone = input_active() && !message.empty() ? TuiTone::Error : TuiTone::Modified;
     page.shortcuts = {"Edits stay local | Arrows select | { } details | Esc back"};
     page.actions = {{"Enter Fields", '\r'}, {"e Hex", 'e'}, {"J Document", 'J'}, {"u Bytes", 'u'}, {comparing ? "c Show edited" : "c Compare", 'c', true, comparing},
-        {"s Send once", 's'}, {"r Reset", 'r', draft && draft->packet.payload != draft->original_payload}, {"x Delete", 'x', true, false, true}, {"M Packet experiments", 'M'}};
+        {"s Send once", 's', send_available, false, false, true}, {"r Reset", 'r', draft && draft->packet.payload != draft->original_payload}, {"x Delete", 'x', true, false, true}, {"M Packet experiments", 'M'}};
     if (!draft) {
         page.actions = {{"v Open packets", 'v'}};
         page.shortcuts.clear();
@@ -596,12 +636,12 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (input_mode == InputMode::SendConfirmation && draft) {
         const string target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";
-        page.prompt = "SEND draft " + to_string(draft->id) + " to " + target + " on the current connection?";
+        page.prompt = "SEND draft " + to_string(draft->id) + " to " + target + " on session #" + to_string(session.value_or(0)) + "?";
         page.shortcuts = {"Enter sends once | Esc cancels | Minecraft acceptance is not confirmed"};
         page.actions = {{"Enter Send once", '\r', true, false, true}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     const size_t panel_rows = tui_panel_rows(page, rows);
-    page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size() + !page.primary.heading.empty()), size_t{8}, std::max(size_t{1}, panel_rows / 2)});
+    page.primary_rows = std::min({std::max(size_t{1}, page.primary.lines.size() + !page.primary.heading.empty()), std::max(size_t{1}, panel_rows / 3)});
     return page;
 }
 

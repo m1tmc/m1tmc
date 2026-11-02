@@ -232,7 +232,8 @@ void test_arm_and_inspect() {
 
     require(contains(screen, "HELD") && contains(screen, "sequence 42") && contains(screen, "slotId = 7"),
         "Panel must show the held outgoing packet and decoded fields.");
-    require(contains(screen, "1/1 frames") && contains(screen, "Hold until released"), "Panel must expose real limits and the unlimited hold mode.");
+    require(!contains(screen, "frames") && contains(screen, "Hold until released") && contains(screen, "Hold selected packet only"),
+        "Selective holds must expose their actual duration and policy without ordered-buffer counters.");
 
     auto page = view.render(24, 120);
     require(page.action_toolbar && page.sections.empty() &&
@@ -251,6 +252,80 @@ void test_arm_and_inspect() {
     view.close();
 
     require(!view.visible && fixture.queue.head(), "Leaving the panel must not release the hold.");
+}
+
+void test_policy_specific_decisions() {
+    for (const auto policy : {m1tmc::InterceptionPolicy::SelectedOnly, m1tmc::InterceptionPolicy::PreserveOrder}) {
+        for (const auto key : {'f', 'd', 'x'}) {
+            Fixture fixture;
+            require(fixture.queue.arm(C2S.direction, 0x34, std::nullopt, policy).has_value(), "The decision fixture must arm its selected policy.");
+            fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}}, fixture.now);
+            fixture.queue.offer(MinecraftPacket{99, {}}, C2S, 43, {byte{2}}, fixture.now);
+            require(fixture.queue.edit(42, {byte{0}, byte{5}}).has_value(), "A reviewed local edit must be valid.");
+            TuiInterception view(fixture.access());
+            view.refresh(2);
+            view.open();
+            view.key(key);
+            const auto page = view.render(30, 120);
+            require(page.secondary.title == "Review decision" && fixture.commands.empty(), "Opening a decision must review its effect and execute nothing.");
+            if (policy == m1tmc::InterceptionPolicy::SelectedOnly) {
+                require(contains(page.secondary.lines, "no following queue to release") && !contains(page.status, "Buffer:"),
+                    "Selective confirmation must describe independently continuing traffic rather than releasing a queue.");
+            } else {
+                require(contains(page.secondary.lines, "Buffered following packets: release unchanged") && contains(page.status, "Buffer:"),
+                    "Ordered confirmation must identify buffered following traffic and its capacity.");
+            }
+            if (key == 'x') {
+                require(contains(page.secondary.lines, "Local edits will be discarded"), "Disable must disclose that it forwards originals and discards edits.");
+            }
+            view.key(27);
+            require(fixture.commands.empty() && fixture.queue.head(), "Cancel must preserve the held packet and its edit.");
+            view.key(key);
+            view.key('\r');
+            require(fixture.commands.size() == 1 && !fixture.queue.head(), "Confirm must execute exactly one reviewed decision.");
+            if (key == 'd') {
+                require(fixture.output == (policy == m1tmc::InterceptionPolicy::SelectedOnly ? vector<byte>{} : vector<byte>{byte{2}}),
+                    "Drop must release only the following traffic actually buffered by its policy.");
+            } else if (key == 'x') {
+                require(fixture.output == (policy == m1tmc::InterceptionPolicy::SelectedOnly ? vector<byte>{byte{1}} : vector<byte>{byte{1}, byte{2}}),
+                    "Disable must forward the held original and any actual ordered followers.");
+            }
+        }
+    }
+}
+
+void test_unchanged_local_payload() {
+    Fixture fixture;
+    fixture.hold(42);
+    require(fixture.queue.edit(42, SELECTED.packet.payload).has_value(), "An unchanged local edit must remain valid.");
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    const auto page = view.render(30, 120);
+    require(std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.label == "f Forward unchanged"; }),
+        "Saving identical bytes must not claim that the held payload was modified.");
+    view.key('f');
+    require(view.render(30, 120).prompt.contains("FORWARD ORIGINAL") && fixture.commands.empty(),
+        "Review must describe unchanged payload content while leaving the explicit release pending.");
+}
+
+void test_replaced_rule_review() {
+    Fixture fixture;
+    require(fixture.queue.arm(C2S.direction, 0x34, std::nullopt).has_value(), "The initial rule must arm.");
+    TuiInterception view(fixture.access());
+    view.refresh(2);
+    view.key('x');
+    fixture.queue.disable();
+    require(fixture.queue.arm(C2S.direction, 0x35, std::nullopt).has_value(), "A replacement rule must arm.");
+    view.key('\r');
+    require(fixture.commands.empty() && fixture.queue.armed() && fixture.queue.identifier() == 0x35,
+        "An obsolete Disable confirmation must not disable a different replacement target.");
+    vector<m1tmc::SessionSnapshot> sessions{{2, ProtocolState::Play, C2S.protocol_version, true, true}};
+    sessions.front().protocol_generation = 1;
+    view.refresh_browser(sessions, 2);
+    view.key('a');
+    sessions.front().protocol_generation = 2;
+    view.refresh_browser(sessions, 2);
+    require(!view.input_active() && fixture.commands.empty(), "A protocol-generation change must cancel rule review even when the protocol number is unchanged.");
 }
 
 void test_confirmations() {
@@ -413,7 +488,7 @@ void test_held_editing() {
     view.key('\n');
 
     require(fixture.queue.edited() && fixture.queue.edited()->payload[1] == byte{5} && fixture.output.empty(), "Saving a typed edit must not send traffic.");
-    require(contains(render_test_page(view.render(30, 120), 120, 30), "EDITED locally") && view.inspection_packet()->packet.payload[1] == byte{5},
+    require(contains(render_test_page(view.render(30, 120), 120, 30), "Modified locally") && view.inspection_packet()->packet.payload[1] == byte{5},
         "Both field view and byte inspector must expose the working copy.");
 
     view.key('c');
@@ -622,7 +697,7 @@ void test_policy_controls() {
     for (const auto width : {80, 120, 160}) {
         page = view.render(30, width);
         const auto lines = render_test_page(page, width, 30);
-        require(contains(lines, "Hold selected packet only") && contains(lines, "Held storage: 1/1"), "Narrow and normal held views must identify the actual policy and head-only storage.");
+        require(contains(lines, "Hold selected packet only") && !contains(lines, "Held storage:") && !contains(lines, "Buffer:"), "Selective holding must identify its policy without showing ordered-buffer capacity.");
     }
 }
 
@@ -682,6 +757,10 @@ void test_catalog_target_selection() {
     require(target && fixture.commands.empty(), "Searching and highlighting a target must not arm interception.");
     view.key('\r');
     require(fixture.commands.empty() && view.input_active(), "Arm must first review the prepared selector.");
+    const auto review = view.render(30, 120);
+    require(std::any_of(review.actions.begin(), review.actions.end(), [](const auto& action) {
+        return action.label == "Enter Arm once" && action.dangerous;
+    }), "The actual arming action must carry the consequential-action style.");
     view.key('\r');
     require(fixture.commands.size() == 1 && fixture.commands.back().direction == PacketDirection::ServerToClient &&
             fixture.commands.back().identifier == target->identifier && fixture.queue.armed(),
@@ -879,6 +958,9 @@ int main() {
     test_hold_mode_controls();
     test_policy_controls();
     test_confirmations();
+    test_policy_specific_decisions();
+    test_replaced_rule_review();
+    test_unchanged_local_payload();
     test_stale_confirmations();
     test_disable_confirmation_during_match();
     test_rule_input_and_missing_sessions();

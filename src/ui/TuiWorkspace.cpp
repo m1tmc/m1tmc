@@ -437,6 +437,12 @@ std::optional<std::uint64_t> TuiWorkspace::selected_session() const {
     return model.session;
 }
 
+void TuiWorkspace::refresh_repeater() {
+    const auto current = std::ranges::find(model.sessions, model.session.value_or(0), &SessionSnapshot::number);
+    const bool ready = current != model.sessions.end() && current->ready;
+    repeater.refresh(model.session, ready);
+}
+
 void TuiWorkspace::refresh() {
     view_dirty = true;
     const auto previous_session = model.session;
@@ -446,7 +452,7 @@ void TuiWorkspace::refresh() {
     }
     catalog.refresh(model.sessions, model.session);
     scripts.refresh(model.session);
-    repeater.refresh(model.session);
+    refresh_repeater();
     intercept.refresh_browser(model.sessions, model.session);
     entities.refresh(model.session);
     fingerprint.refresh();
@@ -1020,7 +1026,7 @@ void TuiWorkspace::open_inspector() {
 void TuiWorkspace::close_inspector() {
     inspector.close();
     if (page == Page::Repeater) {
-        repeater.refresh(model.session);
+        refresh_repeater();
     } else if (page == Page::Intercept) {
         intercept.refresh_browser(model.sessions, model.session);
     }

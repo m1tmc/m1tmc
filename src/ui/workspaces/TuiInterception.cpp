@@ -78,12 +78,17 @@ void TuiInterception::refresh(optional<uint64_t> next_session) {
 
 void TuiInterception::refresh_browser(const std::vector<SessionSnapshot>& sessions, optional<uint64_t> selected_session) {
     optional<int32_t> protocol;
+    optional<SessionSnapshot> connection;
     for (const auto& current : sessions) {
         if (current.number == selected_session) {
             protocol = current.protocol;
+            connection = current;
         }
     }
-    const bool changed = session != selected_session || browser_protocol != protocol;
+    const bool replaced = browser_connection && connection &&
+        (browser_connection->identity != connection->identity || browser_connection->protocol_generation != connection->protocol_generation);
+    const bool changed = session != selected_session || browser_protocol != protocol || replaced;
+    browser_connection = move(connection);
     refresh(selected_session);
     catalog.refresh(sessions, selected_session);
     if (changed) {
@@ -128,8 +133,10 @@ void TuiInterception::reload() {
     if (sequence != 0 && sequence != described_sequence && !input_active()) {
         message.clear();
     }
+    const bool rule_changed = confirmed_rule && (workspace.direction != confirmed_rule->direction || workspace.identifier != confirmed_rule->identifier ||
+        workspace.policy != confirmed_rule->policy || workspace.hold_mode != confirmed_rule->hold_mode);
     if (confirmation &&
-        (!workspace.ready || confirmed_sequence != sequence || confirmed_revision != workspace.edit_revision || (sequence == 0 && !workspace.armed))) {
+        (!workspace.ready || confirmed_sequence != sequence || confirmed_revision != workspace.edit_revision || (sequence == 0 && (!workspace.armed || rule_changed)))) {
         confirmation.reset();
         message = "Interception changed; pending action cancelled. Review the current state.";
     }
@@ -209,6 +216,7 @@ void TuiInterception::cancel_input() {
     typed_field.reset();
     editing.reset();
     confirmation.reset();
+    confirmed_rule.reset();
     input.clear();
     input_overflow = false;
     text_input.reset();
@@ -269,6 +277,11 @@ void TuiInterception::confirm(InterceptionAction action) {
     }
     confirmed_sequence = workspace.held ? workspace.held->sequence : 0;
     confirmed_revision = workspace.edit_revision;
+    confirmed_rule = InterceptionCommand{action};
+    confirmed_rule->direction = workspace.direction;
+    confirmed_rule->identifier = workspace.identifier;
+    confirmed_rule->policy = workspace.policy;
+    confirmed_rule->hold_mode = workspace.hold_mode;
     confirmation = action;
 }
 
@@ -691,7 +704,7 @@ string TuiInterception::state_label() const {
     if (workspace.armed) {
         return "ARMED (one-shot)";
     }
-    return "disabled";
+    return parse_interception_rule(rule) ? "PREPARED (not armed)" : "disabled";
 }
 
 string TuiInterception::input_label() const {
@@ -704,14 +717,18 @@ string TuiInterception::input_label() const {
     return typed_field ? "Set " + typed_field->path + " = " : "Field: ";
 }
 
+bool TuiInterception::payload_modified() const {
+    return workspace.held && workspace.edited && workspace.edited->payload != workspace.held->packet.payload;
+}
+
 string TuiInterception::confirmation_label() const {
     if (*confirmation == InterceptionAction::Drop) {
-        return "DROP HELD PACKET | RELEASE FOLLOWING";
+        return "DROP HELD PACKET";
     }
     if (*confirmation == InterceptionAction::Disable) {
         return workspace.held ? "DISABLE | FORWARD ORIGINAL" : "DISABLE RULE";
     }
-    return workspace.edited ? "FORWARD EDITED" : "FORWARD ORIGINAL";
+    return payload_modified() ? "FORWARD EDITED" : "FORWARD ORIGINAL";
 }
 
 void TuiInterception::scroll_to(size_t offset) {
@@ -741,11 +758,13 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     if (workspace.held) {
         page.status.push_back("Held sequence " + to_string(workspace.held->sequence) + " | " + (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? string("Hold until released") : "auto-forward in " + to_string(workspace.remaining_ms) + " ms"));
         page.status_tones.push_back(TuiTone::Modified);
-        page.status.push_back((workspace.policy == InterceptionPolicy::SelectedOnly ? string("Held storage: ") : string("Buffer: ")) + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " + to_string(workspace.bytes) +
-            "/" + to_string(workspace.maximum_bytes) + " bytes");
-        page.status_tones.push_back(TuiTone::Muted);
+        if (workspace.policy == InterceptionPolicy::PreserveOrder) {
+            page.status.push_back("Buffer: " + to_string(workspace.frames) + "/" + to_string(workspace.maximum_frames) + " frames | " +
+                to_string(workspace.bytes) + "/" + to_string(workspace.maximum_bytes) + " bytes");
+            page.status_tones.push_back(TuiTone::Muted);
+        }
         page.primary = description;
-        page.primary.title = comparing ? "Original vs edited" : workspace.edited ? "EDITED locally" : "Held original packet";
+        page.primary.title = comparing ? "Original vs edited" : payload_modified() ? "Modified locally" : "Held original packet";
     } else {
         page.primary.title = workspace.armed ? "Waiting for matching traffic" : "One-shot interception";
         page.primary.compact = true;
@@ -786,7 +805,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     const bool configure = session && workspace.ready && !workspace.held;
     const bool available = held && !input_active();
     page.actions = {
-        {workspace.edited ? "f Forward edited" : "f Forward unchanged", 'f', available, false, false, true},
+        {payload_modified() ? "f Forward edited" : "f Forward unchanged", 'f', available, false, false, true},
         {"d Drop", 'd', available, false, true},
         {"e Edit hex", 'e', available},
         {comparing ? "c Show edited" : "c Compare", 'c', available, comparing},
@@ -801,7 +820,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         page.primary = {};
         page.primary.list_key = "held-fields";
         page.primary.list_generation = workspace.held->sequence;
-        page.primary.title = workspace.edited ? "Packet fields | EDITED locally" : "Held original packet | fields";
+        page.primary.title = payload_modified() ? "Packet fields | Modified locally" : "Held original packet | fields";
         page.primary.wrap = false;
         page.primary.selectable = true;
         page.primary.selected = selected_field;
@@ -848,7 +867,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     if (rule_form) {
         page.primary.title = "Rule settings | local";
         page.primary.lines = {string("Direction   ") + (rule_direction == PacketDirection::ClientToServer ? "c2s | to server" : "s2c | to client"),
-            "Packet ID   " + (rule_identifier.empty() ? string("not selected") : rule_identifier), "Timeout     " + rule_timeout + " ms",
+            "Packet ID   " + (rule_identifier.empty() ? string("not selected") : rule_identifier), "Timeout     " + (rule_hold_mode == InterceptionHoldMode::UntilReleased ? string("not used until timed hold") : rule_timeout + " ms"),
             string("Hold mode   ") + (rule_hold_mode == InterceptionHoldMode::UntilReleased ? "Hold until released" : "Timed hold"),
             "Policy      " + policy_label(rule_policy)};
         page.primary.styles = {{{12, page.primary.lines[0].size() - 12, TuiTone::Field}},
@@ -871,7 +890,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
         page.prompt = label + tui_text_tail(input, available) + '_';
         page.shortcuts = {*editing == InterceptionAction::Arm ? "Enter arms once | Ctrl+U clear | Esc cancel" : "Enter saves locally | Ctrl+U clear | Esc cancel"};
-        page.actions = {{*editing == InterceptionAction::Arm ? "Enter Arm once" : "Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{*editing == InterceptionAction::Arm ? "Enter Arm once" : "Enter Apply", '\r', true, false, *editing == InterceptionAction::Arm}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (confirmation) {
         page.prompt = "Enter: " + confirmation_label() + " | reviewed packet sequence " + to_string(confirmed_sequence);
         page.shortcuts = {"Enter confirm | Esc cancel | Minecraft acceptance is not confirmed"};
@@ -892,14 +911,15 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
             page.secondary.lines.push_back(target->hold_mode == InterceptionHoldMode::UntilReleased ? "Hold until released" : "Timed hold | Timeout: " + to_string(target->timeout_ms) + " ms after a match");
             page.secondary.lines.push_back(policy_label(target->policy));
             page.secondary.lines.push_back(policy_consequence(target->policy));
-            page.secondary.lines.push_back(packet_name(packet, context));
+            page.secondary.lines.insert(page.secondary.lines.begin() + 1, "Packet: " + packet_name(packet, context) + " | Play");
+            page.secondary.lines.push_back(workspace.ready ? "Ready to review and arm" : "Unavailable: inspected Play connection required");
         }
         if (workspace.armed) {
             page.secondary.lines.insert(page.secondary.lines.begin(), "Armed target: " + selector(workspace.direction, workspace.identifier) +
                 (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? " | Hold until released" : " | Timed hold"));
             page.secondary.lines.push_back("Browsing prepares another target; it does not change the armed rule.");
         }
-        page.secondary.lines.push_back("One match only. Overflow/Disable forwards originals; timed holds also expire.");
+        page.secondary.lines.push_back("One match only | Expiry/overflow forwards originals and discards edits.");
         page.secondary.offset = detail_offset;
         page.primary = browser.primary;
         if (!page.primary.selected && !page.primary.lines.empty()) {
@@ -919,9 +939,9 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
             page.status.push_back(browser.status.back());
             page.status_tones.push_back(TuiTone::Muted);
         }
-        page.shortcuts = {"Shift+Tab actions | Arrows select target | Enter reviews arm | { } details"};
+        page.shortcuts = {"Shift+Tab actions | Arrows select target | Enter reviews rule | { } details"};
         if (!input_active()) {
-            page.actions = {{"Enter Arm once", '\r', configure && target.has_value(), false, true}, {"/ Search", '/'}, {"d Direction", 'd'},
+            page.actions = {{"Enter Review rule", '\r', configure && target.has_value(), false, false, true}, {"/ Search", '/'}, {"d Direction", 'd'},
                 {"C Clear", 'C'}, {"H Hold mode", 'H', configure}, {"P Policy", 'P', configure}, {"R Settings", 'R', configure}, {"a Manual rule", 'a', configure}, {"x Disable", 'x', workspace.ready && workspace.armed}};
         }
         if (searching) {
@@ -929,6 +949,23 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
             page.shortcuts = {"Enter applies search | Esc cancels"};
             page.actions = {{"Enter Search", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
         }
+    }
+    if (confirmation) {
+        page.secondary.title = "Review decision";
+        page.secondary.lines = {"Action: " + confirmation_label(), "Policy: " + policy_label(workspace.policy)};
+        if (workspace.held) {
+            page.secondary.lines.push_back(workspace.policy == InterceptionPolicy::PreserveOrder ?
+                "Buffered following packets: release unchanged." : "Later packets already continue independently; no following queue to release.");
+            if (*confirmation == InterceptionAction::Disable && workspace.edited) {
+                page.secondary.lines.push_back("Local edits will be discarded; the held original will be forwarded.");
+            }
+        } else {
+            page.secondary.lines.push_back("Stop waiting for a match. No packet is held.");
+        }
+        page.secondary.offset = 0;
+        page.stacked = columns < 110;
+        page.primary_columns = columns / 2;
+        page.primary_rows = std::max(size_t{1}, tui_panel_rows(page, rows) / 3);
     }
     return page;
 }

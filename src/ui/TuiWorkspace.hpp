@@ -97,6 +97,7 @@ private:
     bool byte_inspector_visible() const;
     void select_page(Page next);
     void create_draft();
+    void refresh_repeater();
     void create_catalog_draft(bool from_template);
     void open_inspector();
     void close_inspector();
