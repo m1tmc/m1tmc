@@ -37,6 +37,7 @@ public:
     bool editing_script() const;
     bool key(unsigned char value);
     void paste(unsigned char value);
+    void finish_paste();
     void escape(std::string_view sequence);
     void mouse(std::string_view sequence, std::size_t top_rows = 0);
     void back();

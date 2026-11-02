@@ -423,6 +423,7 @@ void TuiWorkspace::refresh() {
         context_menu.close();
         menu_binding.reset();
     }
+    inspector.refresh();
     if (inspector.visible && (!model.session || *model.session != inspector.session)) {
         inspector.close();
     }
@@ -801,6 +802,13 @@ void TuiWorkspace::paste(unsigned char value) {
     }
 }
 
+void TuiWorkspace::finish_paste() {
+    if (inspector.visible) {
+        inspector.finish_paste();
+        view_dirty = true;
+    }
+}
+
 void TuiWorkspace::begin_filter(unsigned char kind) {
     filter_kind = kind;
     text_input.reset();
@@ -945,10 +953,7 @@ void TuiWorkspace::open_inspector() {
             }
         }
     } else if (page == Page::Intercept) {
-        const auto packet = intercept.inspection_packet();
-        if (packet) {
-            inspector.open(*model.session, *packet, "held #" + to_string(packet->sequence));
-        }
+        intercept.open_bytes(inspector);
     } else if (page == Page::Packets && model.packet_list_visible() && !model.history.entries.empty()) {
         const auto& packet = model.history.entries[model.selected];
         inspector.open(*model.session, packet, "sequence " + to_string(packet.sequence));
@@ -1324,6 +1329,13 @@ bool TuiWorkspace::key(unsigned char value) {
     }
     if ((value == '\r' || value == '\n') && page == Page::Packets && model.packet_list_visible() && model.packet_view != TuiPacketView::Catalog) {
         open_inspector();
+        return false;
+    }
+    if (value == 'e' && (page == Page::Repeater || page == Page::Intercept) && !inspector.visible) {
+        open_inspector();
+        if (inspector.visible) {
+            inspector.key('e');
+        }
         return false;
     }
     if (value == 'u' && (page == Page::Packets || page == Page::Repeater || page == Page::Intercept)) {
@@ -1797,7 +1809,7 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (mouse->motion == Mouse::Moved && mouse->button == Mouse::Left) {
         file_click.reset();
     }
-    if (plain_click && !view_dirty && displayed.primary.caret && areas.primary.box.Contain(mouse->x, mouse->y)) {
+    if (plain_click && !view_dirty && !inspector.visible && displayed.primary.caret && areas.primary.box.Contain(mouse->x, mouse->y)) {
         const auto row = areas.primary.first_row + static_cast<size_t>(mouse->y - areas.primary.box.y_min);
         const auto column = displayed.primary.first_column + static_cast<size_t>(mouse->x - areas.primary.box.x_min);
         if (page == Page::Repeater) {
@@ -1809,6 +1821,11 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
         file_click.reset();
+        if (!view_dirty && mouse->motion == Mouse::Pressed && inspector.visible && areas.primary.box.Contain(mouse->x, mouse->y) &&
+            inspector.scroll_bytes(mouse->button == Mouse::WheelUp ? -1 : 1)) {
+            view_dirty = true;
+            return;
+        }
         if (mouse->motion != Mouse::Pressed || (input_active() && !tui_selectable_list(displayed.primary)) || view_dirty) {
             return;
         }

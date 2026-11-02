@@ -298,6 +298,11 @@ void TuiInterception::apply_confirmation() {
     }
 }
 
+bool TuiInterception::open_bytes(TuiByteInspector& inspector) {
+    reload();
+    return session && workspace.ready && inspector.open_held(*session, workspace, access);
+}
+
 void TuiInterception::apply_edit() {
     reload();
     if (!text_input.ready()) {

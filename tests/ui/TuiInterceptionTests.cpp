@@ -139,6 +139,65 @@ struct Fixture {
     }
 };
 
+void test_held_grid_edits() {
+    for (const auto policy : {m1tmc::InterceptionPolicy::SelectedOnly, m1tmc::InterceptionPolicy::PreserveOrder}) {
+        Fixture fixture;
+        require(fixture.queue.arm(C2S.direction, 0x34, std::nullopt, policy).has_value(), "A manual hold must arm with either policy.");
+        fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}}, fixture.now);
+        TuiInterception view(fixture.access());
+        view.refresh(2);
+        view.open();
+        m1tmc::TuiByteInspector inspector;
+        require(view.open_bytes(inspector), "Held packets must open in the shared writable byte viewer.");
+        inspector.offset = 1;
+        inspector.key('e');
+        inspector.key('0');
+        inspector.key('5');
+        require(fixture.commands.empty() && !fixture.queue.edited(), "Working hex edits must remain local to the editor until Apply.");
+        const auto revision = fixture.queue.revision();
+        inspector.key(19);
+        require(fixture.queue.head() && fixture.queue.edited()->payload == vector<byte>{byte{0}, byte{5}} && fixture.output.empty() &&
+            fixture.commands.size() == 1 && fixture.commands.back().expected_revision == revision,
+            "Apply must use the held sequence and revision without forwarding or dropping traffic.");
+        inspector.key('e');
+        inspector.offset = 1;
+        inspector.key('0');
+        inspector.key('9');
+        inspector.key(19);
+        require(inspector.input_active() && fixture.queue.edited()->payload.back() == byte{5}, "Invalid known-packet edits must retain the working grid and previous valid edit.");
+        inspector.key(27);
+        inspector.key('e');
+        require(fixture.queue.reset(42).has_value(), "The held reset fixture must succeed.");
+        inspector.key(19);
+        require(fixture.queue.head() && !fixture.queue.edited(), "Stale revisions must never overwrite a reset held packet.");
+        inspector.refresh();
+        require(!inspector.visible, "A reset must invalidate a stale held editor.");
+        require(view.open_bytes(inspector), "A current held packet must reopen after reset.");
+        inspector.key('e');
+        fixture.queue.disable();
+        inspector.refresh();
+        require(!inspector.visible && !inspector.input_active(), "Release or disconnect must cancel held grid editing.");
+    }
+    Fixture timed;
+    timed.hold(42);
+    m1tmc::TuiByteInspector inspector;
+    require(inspector.open_held(2, timed.snapshot(2), timed.access()), "A timed held packet must open for grid editing.");
+    inspector.key('e');
+    inspector.key('f');
+    timed.now += milliseconds(31000);
+    inspector.key(19);
+    inspector.refresh();
+    require(!inspector.visible && !timed.queue.head() && timed.output == vector<byte>{byte{1}, byte{2}} && timed.commands.empty(),
+        "Timeout must cancel grid editing and forward unchanged through the existing fail-open path.");
+    Fixture disconnected;
+    disconnected.hold(43);
+    require(inspector.open_held(2, disconnected.snapshot(2), disconnected.access()), "A second held source must open independently.");
+    inspector.key('e');
+    disconnected.active = false;
+    inspector.refresh();
+    require(!inspector.visible && disconnected.commands.empty(), "Disconnect must cancel the editor without issuing a stale edit command.");
+}
+
 void test_arm_and_inspect() {
     Fixture fixture;
     TuiInterception view(fixture.access());
@@ -814,6 +873,7 @@ int main() {
     test_interactive_numeric_enum_and_bits();
     test_nested_array_field_editing();
     test_field_prompt_preserves_unicode_at_the_viewport_edge();
+    test_held_grid_edits();
     test_arm_and_inspect();
     test_catalog_target_selection();
     test_hold_mode_controls();

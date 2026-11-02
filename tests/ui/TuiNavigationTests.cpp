@@ -417,7 +417,9 @@ void test_editor_and_send_cancellation() {
 
     ui.back();
 
-    require(contains(screen_lines(ui.render(80, 24)), "[F1 Packets]"), "The second Esc must return to packets.");
+    require(contains(screen_lines(ui.render(80, 24)), "Local drafts"), "The second Esc must return from bytes to the selected draft.");
+    ui.back();
+    require(contains(screen_lines(ui.render(80, 24)), "[F1 Packets]"), "Esc from drafts must return to packets.");
 
     ui.escape(keys[1]);
     ui.key('s');
@@ -1528,7 +1530,11 @@ void test_packet_and_repeater_responsive_layout() {
     ui.key('\r');
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "[edited]") && fixture.sends == 0, "A local edit must change the draft badge without sending.");
+    require(contains(screen_lines(frame), "Saved to draft") && fixture.sends == 0 && fixture.drafts.find(1)->packet.payload.back() == byte{5},
+        "Grid Apply must validate and save to the draft without sending.");
+    ui.key('u');
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "[edited]"), "Returning from bytes must refresh the draft's edited badge.");
 
     ui.key('c');
     frame = ui.render(120, 40);
@@ -1685,6 +1691,7 @@ void test_mouse_navigation_and_actions() {
         "Mouse navigation must preserve unfinished edits and explain why the switch was blocked.");
 
     click(ui, ui.render(120, 30), "Esc Cancel");
+    click(ui, ui.render(120, 30), "u Back");
     click(ui, ui.render(120, 30), "s Send once");
     auto confirmation = ui.render(120, 30);
 
@@ -2119,9 +2126,10 @@ void test_held_packet_action_strip() {
         frame = ui.render(width, 24);
         click(ui, frame, "e Edit hex");
         frame = ui.render(width, 24);
-        require(contains(screen_lines(frame), "Hex: 0007") && fixture.interception_commands == 0,
-            "Mouse Edit must open the existing local editor without sending.");
+        require(contains(screen_lines(frame), "OVERWRITE") && ui.caret().has_value() && !contains(screen_lines(frame), "Hex:") && fixture.interception_commands == 0,
+            "Mouse Edit must open the shared grid editor without releasing traffic.");
         ui.key(27);
+        ui.key('u');
         frame = ui.render(width, 24);
         click(ui, frame, "d Drop");
         fixture.intercept.held.reset();
@@ -2393,6 +2401,29 @@ void test_packet_context_transfers() {
     }
 }
 
+void test_repeater_grid_paste() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('n');
+    ui.key('e');
+    auto frame = ui.render(80, 24);
+    require(ui.caret().has_value() && contains(screen_lines(frame), "OVERWRITE"), "Repeater Hex must enter the grid editor directly.");
+    ui.escape("\x1b[C");
+    ui.escape("\x1b[C");
+    ui.paste('0');
+    ui.paste('5');
+    ui.finish_paste();
+    frame = ui.render(80, 24);
+    require(contains(screen_lines(frame), "05") && fixture.drafts.find(1)->packet.payload.back() == byte{0},
+        "Completing bracketed paste must update the working grid without applying or sending.");
+    ui.key(19);
+    require(fixture.drafts.find(1)->packet.payload == vector<byte>{byte{0}, byte{5}} && fixture.sends == 0,
+        "Grid Apply must use the draft control path and preserve unrelated bytes.");
+    ui.key('u');
+    require(contains(screen_lines(ui.render(80, 24)), "[edited]"), "Back must restore the selected edited draft.");
+}
+
 void test_shared_workspace_interactions() {
     for (const std::size_t width : {80, 120, 160}) {
         Fixture fixture;
@@ -2461,6 +2492,7 @@ void test_field_actions_override_toolbar_focus() {
 }
 
 int main() {
+    test_repeater_grid_paste();
     test_shared_workspace_interactions();
     test_packet_context_transfers();
     test_field_actions_override_toolbar_focus();

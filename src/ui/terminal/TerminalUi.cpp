@@ -264,6 +264,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         if (paste_sequence == END_PASTE) {
             paste_sequence.clear();
             pasting = false;
+            if (workspace && (!connection || connection->workspace_visible())) {
+                workspace->finish_paste();
+            }
         }
     }
 

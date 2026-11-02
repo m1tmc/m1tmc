@@ -29,7 +29,12 @@ vector<string> TuiWorkspace::help_lines() const {
             {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
                 "Highlighted hex digits and ASCII cells identify the selected bytes.", "n/p: overlapping fields. 0/$: start/end. PgUp/PgDn: page.",
                 "[xx]: full bytes. {xx}: shared packed bits; Masks shows ownership.", "i: numeric candidates. t: candidate endian, not protocol endian.",
-                "Drafts only: e edits selection; c compares at the same offsets.", "Enter/Ctrl+S: apply locally. Ctrl+U: clear. Ctrl+R: restore.",
+                "Drafts/held packets: e edits bytes in the hex grid; c compares.",
+                "Hex digits overwrite nibbles; arrows/click move the cursor.",
+                "Insert toggles insertion; Delete removes selected bytes.",
+                "Enter/Ctrl+S: apply locally. Esc cancels. Ctrl+R undoes unsaved edits.",
+                "Hex paste must fit overwrite/range; Ctrl+U clears rejected paste.",
+                "E: advanced range replacement. Field mode preserves packed bits.",
                 "Field edits preserve neighboring bits. Raw edits may change length.", "u or Esc returns to the source view."});
     } else {
         switch (page) {

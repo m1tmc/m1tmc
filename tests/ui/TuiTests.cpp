@@ -814,7 +814,7 @@ void test_rejected_unchanged_edits() {
     require(inspector.open_draft(1, *fixture.store.find(1), access), "The draft byte view must open.");
 
     inspector.field_mode = false;
-    inspector.key('e');
+    inspector.key('E');
     inspector.key('\r');
 
     require(inspector.input_active(), "A rejected unchanged byte edit must keep its editor open.");
@@ -1432,14 +1432,14 @@ void test_draft_byte_inspector() {
 
     m1tmc::TuiByteInspector inspector;
     inspector.open(1, entry, "live snapshot");
-    inspector.key('e');
+    inspector.key('E');
 
     require(!inspector.input_active() && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Read-only snapshot"),
         "Live byte inspection must require a draft before editing.");
 
     inspector.open_draft(1, *fixture.store.find(*id), fixture.access());
     inspector.key('f');
-    inspector.key('e');
+    inspector.key('E');
     inspector.escape("\x1b[H");
     for (int index = 0; index < 3; ++index) {
         inspector.escape("\x1b[C");
@@ -1479,7 +1479,7 @@ void test_draft_byte_inspector() {
     for (const auto& line : screen) {
         require(screen_width(line) <= 79, "Original and edited byte columns must fit an 80-column terminal.");
     }
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     for (const auto value : string("0009")) {
         inspector.key(value);
@@ -1494,7 +1494,7 @@ void test_draft_byte_inspector() {
 
     require(!inspector.input_active() && inspector.visible, "Esc must cancel selected-byte input without closing inspection.");
 
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     inspector.key('0');
     inspector.key('\r');
@@ -1514,7 +1514,7 @@ void test_draft_byte_inspector() {
 
     inspector.close();
     inspector.open_draft(1, *fixture.store.find(*id), fixture.access());
-    inspector.key('e');
+    inspector.key('E');
 
     require(fixture.store.erase(*id), "The fixture draft must be deleted.");
 
@@ -1540,7 +1540,7 @@ void test_packed_byte_edits() {
     inspector.open_draft(1, *fixture.store.find(*id), fixture.access());
     inspector.key('f');
     inspector.key('j');
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     for (const auto value : string("ffffffff")) {
         inspector.key(value);
@@ -1561,7 +1561,7 @@ void test_packed_byte_edits() {
 
     require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Value: 114"), "Editing X must preserve Y.");
 
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     inspector.key('0');
     inspector.key('0');
@@ -1573,7 +1573,7 @@ void test_packed_byte_edits() {
 
     inspector.key(27);
     inspector.key('0');
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     for (const auto value : string("ac02")) {
         inspector.key(value);
@@ -1590,7 +1590,7 @@ void test_packed_byte_edits() {
         "Variable-length prefix edits must remap all subsequent field offsets.");
 
     inspector.key('$');
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     for (const auto value : string("ac02")) {
         inspector.key(value);
@@ -1605,7 +1605,7 @@ void test_packed_byte_edits() {
 
     require(contains_line(render_test_page(inspector.render(24, 80), 80, 24), "*--"), "Comparison must show positions added beyond the original payload.");
 
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     inspector.key('8');
     inspector.key('0');
@@ -1618,6 +1618,114 @@ void test_packed_byte_edits() {
         "Packed and variable-length editing must preserve snapshots and original bytes without sending.");
 }
 
+void test_direct_hex_grid() {
+    for (const size_t columns : {80, 120, 160}) {
+        DraftFixture fixture;
+        PacketHistoryEntry source{9, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer},
+            {32767, vector<byte>(96, byte{0x41})}, false};
+        const auto id = *fixture.store.create(source);
+        m1tmc::TuiByteInspector inspector;
+        inspector.open_draft(1, *fixture.store.find(id), fixture.access());
+        inspector.offset = 48;
+        inspector.key('e');
+        auto page = inspector.render(30, columns);
+        require(page.prompt.empty() && page.primary.caret.has_value(), "Direct editing must place a cursor in the grid without a payload text prompt.");
+        m1tmc::TuiPageAreas areas;
+        m1tmc::render_tui_page(page, columns, 30, &areas);
+        const auto first_line = page.primary.lines.front().substr(0, 8);
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(page.primary.caret->column), areas.primary.box.y_min),
+            "Mouse editing must allow selecting a different visible row.");
+        require(inspector.render(30, columns).primary.lines.front().substr(0, 8) == first_line, "Clicking a visible middle row must not scroll the grid.");
+        inspector.offset = 48;
+        page = inspector.render(30, columns);
+        m1tmc::render_tui_page(page, columns, 30, &areas);
+        require(inspector.select_at(page, areas, areas.primary.box.x_min + static_cast<int>(page.primary.caret->column) + 1,
+            areas.primary.box.y_min + static_cast<int>(page.primary.caret->row)), "Mouse positioning must work while editing a grid.");
+        inspector.key('2');
+        require(contains_line(inspector.render(30, columns).primary.lines, "42") && inspector.offset == 49,
+            "Clicking a low nibble must preserve the high nibble and advance to the next byte.");
+        require(inspector.render(30, columns).primary.lines.front().substr(0, 8) == first_line, "Selecting a visible grid byte must preserve its viewport.");
+        const auto before_scroll = inspector.offset;
+        require(inspector.scroll_bytes(-1) && inspector.offset == before_scroll, "Wheel scrolling must preserve the byte cursor.");
+        inspector.render(30, columns);
+        inspector.escape("\x1b[C");
+        require(inspector.render(30, columns).primary.caret.has_value(), "Keyboard navigation must reveal the cursor after manual scrolling.");
+        inspector.key(27);
+        inspector.offset = 48;
+        inspector.key('e');
+        inspector.key('5');
+        inspector.key('a');
+        page = inspector.render(30, columns);
+        require(contains_line(render_test_page(page, columns, 30), "UNSAVED local bytes") &&
+            contains_line(page.primary.lines, "5a") && contains_line(page.primary.lines, "Z"), "Hex and ASCII must immediately display the same unsaved byte.");
+        require(fixture.store.find(id)->packet.payload == source.packet.payload, "Typing must not update the draft before local Apply.");
+        inspector.escape("\x1b[D");
+        inspector.key('b');
+        inspector.key(19);
+        auto expected = source.packet.payload;
+        expected[48] = byte{0x5b};
+        require(fixture.store.find(id)->packet.payload == expected && fixture.sent == 0, "Nibble edits must preserve the neighboring nibble and every unrelated byte.");
+        inspector.key('e');
+        inspector.offset = 20;
+        inspector.length = 2;
+        for (const auto value : string("123")) {
+            inspector.paste_character(value);
+        }
+        inspector.finish_paste();
+        inspector.key(19);
+        require(inspector.input_active() && fixture.store.find(id)->packet.payload == expected, "Odd hex paste must be atomic and must block Apply until corrected.");
+        inspector.key(21);
+        for (const auto value : string("00 zz")) {
+            inspector.paste_character(value);
+        }
+        inspector.finish_paste();
+        require(contains_line(render_test_page(inspector.render(30, columns), columns, 30), "Paste rejected"), "Malformed paste must remain visible and recoverable.");
+        inspector.key(21);
+        for (const auto value : string("00 ff")) {
+            inspector.paste_character(value);
+        }
+        inspector.finish_paste();
+        inspector.key(19);
+        expected[20] = byte{0};
+        expected[21] = byte{0xff};
+        require(fixture.store.find(id)->packet.payload == expected, "A range paste must replace exactly the selected bytes.");
+        inspector.key('e');
+        inspector.escape("\x1b[2~");
+        inspector.key('c');
+        inspector.key('d');
+        inspector.key(19);
+        expected.insert(expected.begin() + 22, byte{0xcd});
+        require(fixture.store.find(id)->packet.payload == expected, "Insert must add a complete byte only when explicitly enabled.");
+        inspector.offset = 22;
+        inspector.key('e');
+        inspector.escape("\x1b[3~");
+        inspector.key(19);
+        expected.erase(expected.begin() + 22);
+        require(fixture.store.find(id)->packet.payload == expected, "Delete must remove the selected byte without changing its neighbors.");
+        inspector.key('e');
+        inspector.key('0');
+        inspector.key(18);
+        inspector.key(27);
+        require(fixture.store.find(id)->packet.payload == expected && fixture.sent == 0, "Undo and Cancel must preserve the saved draft without sending.");
+        inspector.key('e');
+        require(fixture.store.reset(id).has_value(), "The external reset fixture must succeed.");
+        inspector.refresh();
+        require(!inspector.visible && !inspector.input_active(), "An external reset must discard a stale grid edit.");
+        source.packet.payload.clear();
+        const auto empty_id = *fixture.store.create(source);
+        inspector.open_draft(1, *fixture.store.find(empty_id), fixture.access());
+        inspector.key('e');
+        inspector.key('f');
+        inspector.key('f');
+        require(contains_line(render_test_page(inspector.render(30, columns), columns, 30), "End of payload"), "Overwrite must never grow even an empty payload.");
+        inspector.escape("\x1b[2~");
+        inspector.key('f');
+        inspector.key('f');
+        inspector.key(19);
+        require(fixture.store.find(empty_id)->packet.payload == vector<byte>{byte{0xff}}, "Explicit insertion must support empty payloads.");
+    }
+}
+
 void test_raw_byte_edits() {
     DraftFixture fixture;
     const m1tmc::PacketHistoryEntry entry{
@@ -1628,7 +1736,7 @@ void test_raw_byte_edits() {
 
     m1tmc::TuiByteInspector inspector;
     inspector.open_draft(1, *fixture.store.find(*id), fixture.access());
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     inspector.key('\r');
 
@@ -1641,13 +1749,13 @@ void test_raw_byte_edits() {
     require(inspector.offset == 2 && contains_line(screen, "* -- ") && contains_line(screen, "3 changed"),
         "Removed trailing bytes must remain navigable in original/edited comparison.");
 
-    inspector.key('e');
+    inspector.key('E');
 
     require(!inspector.input_active() && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Removed bytes have no editable range"),
         "A removed original position must not be reused as an invalid edited offset.");
 
     inspector.key('0');
-    inspector.key('e');
+    inspector.key('E');
     inspector.key('f');
     inspector.key('f');
     inspector.key('\r');
@@ -1660,7 +1768,7 @@ void test_raw_byte_edits() {
         return m1tmc::DraftWorkspaceSnapshot{};
     };
     inspector.open_draft(2, *fixture.store.find(*id), unavailable);
-    inspector.key('e');
+    inspector.key('E');
 
     require(!inspector.input_active() && contains_line(render_test_page(inspector.render(24, 80), 80, 24), "Draft deleted or session closed"),
         "A closed session must not open a selected-byte editor.");
@@ -1673,7 +1781,7 @@ void test_raw_byte_edits() {
 
     inspector.open_draft(1, *fixture.store.find(*large_id), fixture.access());
     inspector.length = 1;
-    inspector.key('e');
+    inspector.key('E');
     inspector.key(21);
     for (const auto value : string("0001")) {
         inspector.key(value);
@@ -2119,6 +2227,7 @@ int main(int count, char** arguments) {
         test_semantic_byte_inspector();
         test_draft_byte_inspector();
         test_packed_byte_edits();
+        test_direct_hex_grid();
         test_raw_byte_edits();
         test_structured_inspection_view();
         test_typed_repeater_edit();

@@ -7,6 +7,7 @@
 #include "ui/components/TuiLayout.hpp"
 #include "ui/workspaces/TuiPacketCatalog.hpp"
 #include "ui/components/TuiTextInput.hpp"
+#include "ui/components/TuiByteInspector.hpp"
 
 namespace m1tmc {
 
@@ -27,6 +28,7 @@ public:
     bool input_active() const;
     std::string summary() const;
     std::optional<PacketHistoryEntry> inspection_packet() const;
+    bool open_bytes(TuiByteInspector& inspector);
     void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns) const;
 

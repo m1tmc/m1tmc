@@ -3,6 +3,7 @@
 #pragma once
 
 #include "control/DraftWorkspace.hpp"
+#include "control/InterceptionWorkspace.hpp"
 #include "protocol/PacketFieldMap.hpp"
 #include "ui/components/TuiLayout.hpp"
 #include "ui/components/TuiTextInput.hpp"
@@ -17,6 +18,9 @@ class TuiByteInspector {
 public:
     bool open(std::uint64_t session, const PacketHistoryEntry& packet, std::string label);
     bool open_draft(std::uint64_t session, const PacketDraft& draft, DraftWorkspaceAccess access);
+    bool open_held(std::uint64_t session, const InterceptionSnapshot& held, InterceptionWorkspaceAccess access);
+    void finish_paste();
+    void refresh();
     bool focus_field(std::string_view path);
     void close();
     bool input_active() const;
@@ -25,6 +29,7 @@ public:
     void navigate(int amount);
     void key(unsigned char value);
     void escape(std::string_view sequence);
+    bool scroll_bytes(int rows);
     void scroll_to(std::size_t offset);
     bool select_at(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend = false);
     TuiPage render(std::size_t rows, std::size_t columns);
@@ -42,6 +47,12 @@ private:
     void follow_bytes();
     void begin_edit();
     void apply_edit();
+    bool source_matches() const;
+    bool writable() const;
+    const std::vector<std::byte>& original_payload() const;
+    void grid_key(unsigned char value);
+    void update_grid();
+    void move_cursor(int nibbles);
     void edit_key(unsigned char value);
     std::expected<std::vector<std::byte>, std::string> edited_payload(std::vector<std::byte> replacement) const;
     unsigned int selection_mask(std::size_t index, std::size_t selected_bytes) const;
@@ -54,6 +65,16 @@ private:
     std::size_t selection_size() const;
     std::optional<PacketDraft> current_draft() const;
     std::vector<std::string> field_details(const PacketFieldRange& field) const;
+    InterceptionWorkspaceAccess held_access;
+    std::optional<InterceptionSnapshot> held;
+    std::vector<std::byte> initial_payload;
+    bool grid_editing = false;
+    bool insert_mode = false;
+    bool low_nibble = false;
+    bool paste_overflow = false;
+    std::size_t first_hex_row = 0;
+    std::size_t visible_hex_rows = 1;
+    bool reveal_cursor = true;
     DraftWorkspaceAccess access;
     std::optional<PacketDraft> draft;
     PacketHistoryEntry entry;
