@@ -153,7 +153,7 @@ void test_settings_files() {
     const auto file = directory.root / "config" / "settings.json";
     const auto missing = load_proxy_settings(file);
 
-    require(missing && missing->server_address.empty(), "Missing settings must open a fresh setup without creating a file.");
+    require(missing && missing->server_address.empty() && missing->play_log == "important", "Missing settings must open a fresh setup without creating a file.");
     require(!std::filesystem::exists(file), "Loading defaults must not write settings.");
 
     auto settings = relay_settings();
@@ -189,7 +189,10 @@ void test_settings_files() {
     auto legacy = nlohmann::json::parse(std::ifstream(file));
     legacy.erase("play_log");
     std::ofstream(file) << legacy.dump();
-    require(load_proxy_settings(file)->play_log == "all", "Existing settings without logging preferences must preserve interactive logging defaults.");
+    require(load_proxy_settings(file)->play_log == "important", "Settings without an explicit logging preference must use the operational default.");
+    legacy["play_log"] = "all";
+    std::ofstream(file) << legacy.dump();
+    require(load_proxy_settings(file)->play_log == "all", "Explicit all-packet preferences must survive the default change.");
     legacy["play_log"] = "verbose";
     std::ofstream(file) << legacy.dump();
     require(!load_proxy_settings(file), "Unknown logging choices must be rejected through the shared option parser.");
@@ -765,6 +768,7 @@ void test_settings_discard_defaults_and_logging() {
     ProxyConnectionAccess access;
     access.settings = relay_settings();
     access.settings.capture_path = "remembered.jsonl";
+    access.settings.play_log = "all";
     access.settings_saved = true;
     access.snapshot = [&] { return snapshot; };
     access.stop = [&] { snapshot = {}; };
@@ -804,7 +808,7 @@ void test_settings_discard_defaults_and_logging() {
     require(load_proxy_settings(file)->play_log == "none" && starts == 1 && connection.render(119, 28).contains("reconnect Minecraft"),
         "Saving logging while listening must preserve the listener and explain the next-Start requirement.");
     click(connection, "Defaults");
-    require(connection.render(119, 28).contains("(*) All packets") && load_proxy_settings(file)->play_log == "none",
+    require(connection.render(119, 28).contains("(*) Important packets") && load_proxy_settings(file)->play_log == "none",
         "Resetting a category must leave saved values untouched until Save.");
     click(connection, "Discard");
     require(connection.render(119, 28).contains("(*) No packet logs"), "Discard must undo a staged category reset.");

@@ -464,7 +464,7 @@ void test_archive_validation_and_comparison() {
 
     const auto saved = json::parse(*encoded);
 
-    require(saved["analysis_version"] == 4 && saved["evidence"][0]["request"]["source"]["direction"] == "client_to_server",
+    require(saved["analysis_version"] == 5 && saved["evidence"][0]["request"]["source"]["direction"] == "client_to_server",
         "The new analysis version must preserve the distinct request role.");
 
     const auto loaded = decode_fingerprint_archive(*encoded);

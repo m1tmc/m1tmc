@@ -314,7 +314,9 @@ void test_operational_navigation() {
         "Operational failures must stay visible in the summary while detailed capture counters remain available through diagnostics.");
 
     ui.mouse(mouse_at(frame, "d Diagnostics", 0));
-    require(contains(screen_lines(ui.render(120, 30)), "Packet retention and display"), "The Status diagnostics action must reveal the existing detailed state.");
+    require(contains(screen_lines(ui.render(120, 30)), "Technical details"), "The Status diagnostics action must reveal the existing detailed state.");
+    ui.navigate(10);
+    require(contains(screen_lines(ui.render(120, 30)), "Packet retention and display"), "Status details must keep retention information reachable by scrolling.");
     ui.key('d');
     fixture.sessions.back().inspecting = false;
     fixture.sessions.back().ready = false;
@@ -348,6 +350,27 @@ void test_operational_navigation() {
     frame = ui.render(80, 24);
     require(contains(screen_lines(frame), "paused view") && contains(screen_lines(frame), "DETAIL END"),
         "Detail scrolling must expose the end of a long output line and freeze live inspection.");
+
+    ui.key(' ');
+    ui.key('2');
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "[ERROR] Selected failure") && !contains(screen_lines(frame), "[INFO] Most recent line"),
+        "The Logs severity control must show operational issues without routine output.");
+    ui.mouse(mouse_at(frame, "/ Filter", 0));
+    for (const char character : string("SELECTED")) {
+        ui.key(character);
+    }
+    ui.key('\r');
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Filter: SELECTED") && contains(screen_lines(frame), "[ERROR] Selected failure"),
+        "Mouse-opened log search must filter case-insensitively without changing verbosity.");
+    ui.escape("\x1b[21;2~");
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "Copy message"), "Log inspection must expose copying through keyboard Actions.");
+    ui.mouse(mouse_at(frame, "Copy message", 0));
+    require(ui.render(120, 30).starts_with("\x1b]52;c;"), "Copying a log message must emit a bounded terminal clipboard request.");
+    ui.key('x');
+    ui.key('1');
 
     for (const auto columns : {80, 120, 160}) {
         assert_layout(screen_lines(ui.render(columns, 24)), 24, columns);
@@ -1364,7 +1387,7 @@ void test_remaining_workspace_layouts() {
     ui.escape(keys[6]);
 
     require(
-        contains(screen_lines(ui.render(80, 24)), "Proxy output (all connections)"), "Logs must identify their scope independently of the selected session.");
+        contains(screen_lines(ui.render(80, 24)), "Application output (all connections)"), "Logs must identify their scope independently of the selected session.");
 
     ui.escape(keys[4]);
     fixture.sessions.clear();

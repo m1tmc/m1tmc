@@ -8,6 +8,7 @@
 #include "ui/components/TuiTextInput.hpp"
 
 #include <functional>
+#include <map>
 
 namespace m1tmc {
 
@@ -32,6 +33,7 @@ public:
     const FingerprintFinding* selected_finding() const;
     const FingerprintEvidence* selected_evidence() const;
     void scroll_to(std::size_t offset);
+    std::string copy_selection() const;
     TuiPage render(std::size_t rows, std::size_t columns);
     bool visible = false;
 
@@ -42,6 +44,8 @@ private:
     enum class Input { None, Filter, Export, Open, Compare, BaselineSession };
     void reload();
     void rebuild();
+    const std::vector<std::size_t>* selected_group() const;
+    std::string finding_summary(const FingerprintFinding& finding) const;
     bool matches_category(FingerprintFindingKind kind) const;
     void select_category(Category next);
     std::string category_name() const;
@@ -83,6 +87,8 @@ private:
     bool comparison_evidence = false;
     bool comparison_after = true;
     std::vector<std::size_t> finding_rows;
+    std::map<std::size_t, std::vector<std::size_t>> finding_groups;
+    std::optional<std::pair<std::uint64_t, std::string>> group_scope;
     std::vector<std::size_t> evidence_rows;
     std::vector<std::uint64_t> sessions;
     std::optional<FingerprintFinding> parent;

@@ -141,6 +141,7 @@ public:
     std::string stop();
     std::string status() const;
     ExperimentSnapshot snapshot() const;
+    ExperimentPhase phase() const;
     std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr,
         ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
     std::expected<void, std::string> run_recorded(

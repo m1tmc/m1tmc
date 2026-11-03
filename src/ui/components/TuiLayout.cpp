@@ -14,6 +14,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
 #include <utility>
 
 #ifdef RGB
@@ -178,11 +181,28 @@ string tui_experiment_case_summary(const PacketCampaignCase& item) {
     return result + tui_observation_summary(item.responses);
 }
 
+std::string tui_timestamp(std::int64_t unix_us, bool include_date) {
+    const auto seconds = static_cast<std::time_t>(unix_us / 1000000);
+    std::tm utc{};
+#ifdef _WIN32
+    if (gmtime_s(&utc, &seconds) != 0) {
+#else
+    if (!gmtime_r(&seconds, &utc)) {
+#endif
+        return "time unavailable";
+    }
+    std::ostringstream output;
+    output << std::put_time(&utc, include_date ? "%Y-%m-%d %H:%M:%S" : "%H:%M:%S") << '.' << std::setfill('0') << std::setw(3) << (unix_us / 1000) % 1000;
+    if (include_date) {
+        output << " UTC";
+    }
+    return output.str();
+}
+
 namespace {
 
 constexpr size_t PANEL_BORDER_ROWS = 2;
 constexpr size_t PANEL_BORDER_COLUMNS = 2;
-constexpr size_t MAXIMUM_PANEL_LINE_CHARACTERS = 4096;
 constexpr int MOUSE_BUTTON_MASK = 0x03;
 constexpr int MOUSE_SHIFT_FLAG = 0x04;
 constexpr int MOUSE_META_FLAG = 0x08;

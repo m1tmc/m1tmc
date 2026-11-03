@@ -158,8 +158,16 @@ void select_finding(TuiFingerprint& browser, uint64_t session, FingerprintFindin
     browser.navigate(-2147483647);
     for (size_t index = 0; index < 384; ++index) {
         const auto* finding = browser.selected_finding();
-        if (finding && finding->session == session && finding->kind == kind && finding->key == key && finding->value == value) {
-            return;
+        if (finding && finding->session == session && finding->kind == kind && finding->key == key) {
+            const auto page = browser.render(40, 180);
+            if (std::ranges::any_of(page.actions, [](const auto& action) { return action.label == "Enter Expand group"; })) {
+                browser.key('\r');
+                browser.navigate(-2147483647);
+                continue;
+            }
+            if (finding->value == value) {
+                return;
+            }
         }
         browser.navigate(1);
     }
@@ -278,6 +286,43 @@ void add_command_fixture(Fixture& fixture) {
     provenance.play_sequence = 951;
     provenance.packet_id = m1tmc::test::v772::CLIENTBOUND_TAB_COMPLETE_PACKET_IDENTIFIER;
     fixture.collector.record(response, provenance);
+}
+
+void test_expandable_command_groups() {
+    Fixture fixture;
+    add_command_fixture(fixture);
+    TuiFingerprint browser(fixture.access());
+    browser.open();
+    for (size_t row = 0; row < browser.render(30, 120).primary.lines.size(); ++row) {
+        if (browser.selected_finding() && browser.selected_finding()->key == "command.root") {
+            break;
+        }
+        browser.navigate(1);
+    }
+    auto page = browser.render(30, 120);
+    require(page.primary.lines[*page.primary.selected].contains("2 values") && contains(page.secondary.lines, "Reported commands: 2 values"),
+        "Related root commands must form a session-scoped group with a meaningful count.");
+    const auto copied = browser.copy_selection();
+    require(copied.contains("command.root=\"essentials:home\"") && copied.contains("command.root=\"vulcan\"") && copied.contains("Evidence IDs:"),
+        "Group copying must retain exact values and owning evidence references.");
+    browser.key('\r');
+    page = browser.render(30, 120);
+    require(page.primary.title == "Reported commands" && page.primary.lines.size() == 2, "Enter must expand groups into individually selectable findings.");
+    browser.key('\r');
+    require(browser.selected_evidence() && browser.selected_evidence()->first.play_sequence == 950,
+        "Expanded members must open original evidence from their source session.");
+    browser.key('b');
+    require(browser.render(30, 120).primary.title == "Reported commands", "Back from evidence must return to the expanded group.");
+    require(browser.go_back() && browser.render(30, 120).primary.title == "All findings", "Esc must collapse a group before leaving Server.");
+    for (const auto& entry : fixture.collector.snapshot().entries) {
+        if (entry.signal == FingerprintSignal::CommandTree) {
+            select_finding(browser, 2, FingerprintFindingKind::Observed, "command.tree", entry.value);
+            page = browser.render(30, 120);
+            require(page.primary.lines[*page.primary.selected].contains("2 reported root commands") &&
+                    !page.primary.lines[*page.primary.selected].contains("sha256") && browser.copy_selection().contains(entry.value),
+                "Command trees must lead with useful counts while preserving their exact fingerprint for Copy.");
+        }
+    }
 }
 
 void test_command_evidence_navigation() {
@@ -399,7 +444,7 @@ void test_summary_and_grouped_rows() {
         const auto& row = page.primary.lines[*page.primary.selected];
         require(row.contains("Report") && row.contains("#2") && row.contains("Paper") && !row.contains("Recorded connection"),
             "Each grouped row must identify its kind, source and value without repeated prose.");
-        require(contains(page.secondary.lines, "Classification: Server-reported value") && contains(page.secondary.lines, "Source connection ID: 2") &&
+        require(contains(page.secondary.lines, "Classification: Server-reported value") && contains(page.secondary.lines, "Recorded connection: 2") &&
                 contains(page.secondary.lines, "spoofed") && !contains(page.secondary.lines, "Evidence IDs:"),
             "Summary must retain uncertainty and provenance identity while disclosing packet-level diagnostics separately.");
     }
@@ -1027,6 +1072,7 @@ int main(int count, char** arguments) {
             test_limits_and_safe_rendering();
             test_malformed_and_large_packet_display();
             test_saved_snapshots_and_comparison();
+            test_expandable_command_groups();
             test_command_evidence_navigation();
             test_signature_evidence_navigation();
             test_completion_request_navigation();

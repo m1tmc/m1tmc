@@ -89,6 +89,14 @@ vector<byte> incompressible_payload(size_t size) {
     return payload;
 }
 
+void test_raw_relay_encryption_snapshot() {
+    Fixture fixture(ProxyMode::Relay);
+    fixture.begin_encryption();
+    const auto current = fixture.server.session_snapshots().front();
+    require(current.wire_encrypted && !current.encrypted && !current.inspecting && !current.ready && current.state == m1tmc::ProtocolState::Login,
+        "Raw relay must report observed wire encryption without claiming inspection, sending readiness or an unobserved Play transition.");
+}
+
 void test_handshake_timeout_with_partial_input() {
     ProxyTimeouts timeouts;
     timeouts.handshake = milliseconds(150);
@@ -562,6 +570,7 @@ void test_connect_timeout_and_refusal() {
 }
 
 int main() {
+    test_raw_relay_encryption_snapshot();
     test_handshake_timeout_with_partial_input();
     test_status_and_login_deadlines();
     test_configuration_deadlines();

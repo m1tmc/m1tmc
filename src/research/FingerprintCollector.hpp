@@ -26,7 +26,9 @@ enum class FingerprintSignal {
     CommandTree,
     CommandSuggestion,
     SystemMessage,
-    MenuTitle
+    MenuTitle,
+    StatusPlayersOnline,
+    StatusPlayersMaximum
 };
 
 struct CommandEvidence;

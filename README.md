@@ -138,8 +138,9 @@ Once connected, you can:
 - Press **n** to create an unsent Repeater draft from a packet.
 - Use **Ctrl+F** to filter the packet display.
 - Press **?** for contextual help.
-- Open **F5 Server** for server observations and protocol findings.
-- Open **F8 Status** for connection and capture information.
+- Open **F5 Server** for classified server observations, expandable command/channel groups, and their original packet evidence.
+- Open **F8 Status** for listener, selected-connection, traffic, and capture status. **Details** exposes retention and technical counters.
+- Open **F9 Logs** for operational events. Filter by severity or text, pause to inspect a message, and copy its full retained text.
 
 The connection reaches **Play** after server login and configuration finish. Live packets should then appear in an inspection mode. Forward only keeps encrypted Play packets unreadable. A server-list ping may briefly show **Status** without joining a game. Protocol versions are detected automatically; there is no protocol number to configure for a normal connection.
 

@@ -23,7 +23,7 @@ struct ProxyOptions {
     boost::asio::ip::tcp::endpoint listen;
     std::string target_host;
     std::uint16_t target_port = 0;
-    PlayLogMode play_log = PlayLogMode::All;
+    PlayLogMode play_log = PlayLogMode::Important;
     std::optional<std::filesystem::path> agent_socket;
     std::optional<std::filesystem::path> capture_path;
     std::optional<std::filesystem::path> script_path;

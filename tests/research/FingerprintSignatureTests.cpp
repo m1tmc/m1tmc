@@ -321,7 +321,7 @@ void test_archives_and_comparison() {
 
     const auto saved = json::parse(*encoded);
 
-    require(saved["analysis_version"] == 4 && saved["report"]["signature_catalog"] == "m18.7-1",
+    require(saved["analysis_version"] == 5 && saved["report"]["signature_catalog"] == "m18.7-1",
         "Signature findings need an explicit analysis and catalog version.");
 
     size_t index = 0;

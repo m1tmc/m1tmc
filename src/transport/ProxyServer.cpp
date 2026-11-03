@@ -316,8 +316,8 @@ void ProxyServer::start() {
     }
     started = true;
     const auto endpoint = listen_endpoint();
-    osyncstream(cout) << "Listening on " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
-    osyncstream(cout) << "Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port()
+    osyncstream(cout) << "[INFO] [Listener] Listening on " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
+    osyncstream(cout) << "[INFO] [Listener] Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port()
                       << ")\n";
     accept_client();
 }
@@ -357,7 +357,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         return;
     }
     if (error) {
-        osyncstream(cout) << "Client accept failed: " << error.message() << '\n';
+        osyncstream(cout) << "[ERROR] [Listener] Client accept failed: " << error.message() << '\n';
         accept_client();
         return;
     }
@@ -365,7 +365,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     if (sessions->size() >= MAXIMUM_ACTIVE_SESSIONS) {
         error_code ignored_error;
         client.close(ignored_error);
-        osyncstream(cout) << "Active session limit reached; new connection rejected.\n";
+        osyncstream(cout) << "[WARN] [Listener] Active session limit reached; new connection rejected.\n";
         accept_client();
         return;
     }
@@ -373,7 +373,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     error_code endpoint_error;
     const tcp::endpoint endpoint = client.remote_endpoint(endpoint_error);
     if (!endpoint_error) {
-        osyncstream(cout) << "Client connected from " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
+        osyncstream(cout) << "[INFO] [Listener] Client connected from " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
     }
 
     const auto session = make_shared<ProxySession>(move(client), context, target, mode, events, keys, timeouts);
@@ -404,7 +404,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         session->enable_history();
     }
 
-    osyncstream(cout) << "Session " << number << " opened.\n";
+    osyncstream(cout) << "[INFO] [Listener] Session " << number << " opened.\n";
     session->connect_to_server();
     accept_client();
 }

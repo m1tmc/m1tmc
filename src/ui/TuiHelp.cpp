@@ -148,7 +148,8 @@ vector<string> TuiWorkspace::help_reference() const {
                         "Observed means received bytes; claims are server self-reports.",
                         "Inferences are candidates: low is a weak hint, medium a stronger hint.",
                         "Neither confidence level verifies installation or gives a probability.",
-                        "Enter: supporting evidence, then original reply. r: request bytes.", "u: byte inspector. b: previous view. [ ]: details. /: filter.",
+                        "Enter expands groups, opens supporting evidence, then the original reply.",
+                        "m: technical details. y: copy exact values and provenance. r: request bytes.", "u: byte inspector. b: previous view. [ ]: details. /: filter.",
                         "Tab: retained connection, or before/after during comparison.", "e: all evidence. a: all sessions. Space: live/pause.",
                         "s: export scope. o: open saved. c: compare. l: live data.",
                         "Export/compare use all evidence in the session scope, regardless of filters.",
@@ -168,14 +169,18 @@ vector<string> TuiWorkspace::help_reference() const {
                 lines.insert(lines.end(),
                     {"Application logs; includes all sessions.", "Up/k: older lines. Down/j: newer. PgUp/PgDn: page.",
                         "Space: live/pause. [ ]: full selected line. g or Esc: packets.", "Pausing freezes this view; logging and forwarding continue.",
-                        "The buffer keeps 256 completed lines, up to 512 characters each.",
+                        "The buffer keeps 256 completed lines, up to 8 KiB each; truncation is marked.",
+                        "1: all output. 2: warnings + errors. 3: errors. /: search. x: clear search.",
+                        "y: copy selected message. Times are UTC at receipt by the log buffer.",
                         "Only explicit ERROR/WARN/INFO prefixes supply severity.",
-                        "Output has no recorded timestamp or component source."});
+                        "Packet volume is set in Settings > Logging; operational errors stay visible."});
                 break;
             case Page::Status:
                 lines.insert(lines.end(),
                     {"Session and capture status", "Summary: listener, Minecraft phase, inspection and capture.",
-                        "d: diagnostics for compression, filters, retention and counters.",
+                        "1: summary. 2 or d: technical details, retention and counters.",
+                        "Traffic counts are bytes written to sockets in this connection, including injections.",
+                        "Relay-only phases/compression show the last observation, not current state.",
                         "Tab: next active connection. Arrows or PgUp/PgDn: scroll.", "No packets are sent by opening this screen."});
                 break;
         }

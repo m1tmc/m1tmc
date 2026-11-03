@@ -4,6 +4,7 @@
 
 #include "control/FingerprintInspection.hpp"
 #include "research/FingerprintContext.hpp"
+#include "research/CommandEvidence.hpp"
 #include "ui/components/TuiLayout.hpp"
 
 #include <nlohmann/json.hpp>
@@ -81,16 +82,36 @@ int finding_order(FingerprintFindingKind kind) {
 }
 
 string field_label(string_view key) {
-    constexpr array<pair<string_view, string_view>, 20> labels{{{"status.version.name", "Status version name"},
-        {"status.version.protocol", "Status protocol number"}, {"status.enforcesSecureChat", "Secure-chat policy"},
+    constexpr array<pair<string_view, string_view>, 22> labels{{
+        {"status.version.name", "Status version name"},
+        {"status.version.protocol", "Status protocol number"}, {"status.players.online", "Reported players online"}, {"status.players.max", "Reported player limit"}, {"status.enforcesSecureChat", "Secure-chat policy"},
         {"custom_payload.channel", "Payload channel"}, {"minecraft:brand", "Server brand"}, {"minecraft:register.channel", "Registered channel"},
-        {"command.tree", "Command-tree fingerprint"}, {"command.suggestion", "Autocomplete reply"}, {"gameplay.system_message", "System-message text"},
+        {"command.tree", "Command tree"}, {"command.suggestion", "Autocomplete reply"}, {"gameplay.system_message", "System-message text"},
         {"gameplay.menu_title", "Menu-title text"}, {"software.family", "Software family"}, {"minecraft.compatibility", "Minecraft compatibility"},
         {"command.root", "Advertised root command"}, {"command.namespace", "Command namespace"}, {"command.completion.root", "Suggested root command"},
         {"command.completion.argument", "Suggested argument"}, {"command.completion.namespace", "Suggested namespace"},
         {"plugin.candidate", "Possible plugin family"}, {"anticheat.candidate", "Possible anti-cheat"}, {"integration.candidate", "Possible integration"}}};
     const auto found = std::ranges::find(labels, key, &pair<string_view, string_view>::first);
     return string(found == labels.end() ? key : found->second);
+}
+
+string group_label(string_view key) {
+    if (key == "command.root") {
+        return "Reported commands";
+    }
+    if (key == "command.namespace") {
+        return "Command namespaces";
+    }
+    if (key == "minecraft:register.channel") {
+        return "Registered channels";
+    }
+    if (key == "custom_payload.channel") {
+        return "Payload channels";
+    }
+    if (key.starts_with("command.completion") || key == "command.suggestion") {
+        return "Command suggestions";
+    }
+    return {};
 }
 
 string kind_label(FingerprintFindingKind kind) {
@@ -169,10 +190,12 @@ void TuiFingerprint::close() {
     comparison_after = true;
     comparison_selected = 0;
     finding_rows.clear();
+    finding_groups.clear();
     evidence_rows.clear();
     sessions.clear();
     parent.reset();
     session = 0;
+    group_scope.reset();
     selected = 0;
     detail_offset = 0;
     view = View::Findings;
@@ -223,10 +246,11 @@ bool TuiFingerprint::matches_category(FingerprintFindingKind kind) const {
 }
 
 void TuiFingerprint::select_category(Category next) {
-    if (category == next && view == View::Findings) {
+    if (category == next && view == View::Findings && !group_scope) {
         return;
     }
     category = next;
+    group_scope.reset();
     parent.reset();
     clear_packet();
     view = View::Findings;
@@ -270,6 +294,7 @@ string TuiFingerprint::category_description() const {
 
 void TuiFingerprint::rebuild() {
     finding_rows.clear();
+    finding_groups.clear();
     evidence_rows.clear();
     const auto query = folded(filter);
     set<uint64_t> supporting;
@@ -285,7 +310,7 @@ void TuiFingerprint::rebuild() {
         }
         if ((!session || finding.session == session) && (query.empty() || text.contains(query))) {
             supporting.insert(finding.evidence_ids.begin(), finding.evidence_ids.end());
-            if (matches_category(finding.kind)) {
+            if (matches_category(finding.kind) && (!group_scope || (finding.session == group_scope->first && finding.key == group_scope->second))) {
                 finding_rows.push_back(index);
             }
         }
@@ -297,6 +322,23 @@ void TuiFingerprint::rebuild() {
             return std::tuple{finding_order(before.kind), before.session, before.key, before.value} <
                 std::tuple{finding_order(after.kind), after.session, after.key, after.value};
         });
+    if (query.empty() && !group_scope) {
+        vector<size_t> grouped_rows;
+        std::map<std::tuple<uint64_t, FingerprintFindingKind, string>, size_t> representatives;
+        for (const auto index : finding_rows) {
+            const auto& finding = findings.findings[index];
+            if (group_label(finding.key).empty()) {
+                grouped_rows.push_back(index);
+                continue;
+            }
+            const auto [found, inserted] = representatives.emplace(std::tuple{finding.session, finding.kind, finding.key}, index);
+            if (inserted) {
+                grouped_rows.push_back(index);
+            }
+            finding_groups[found->second].push_back(index);
+        }
+        finding_rows = move(grouped_rows);
+    }
     const auto& source = evidence_snapshot();
     for (size_t index = 0; index < min(source.entries.size(), MAXIMUM_DISPLAYED_EVIDENCE); ++index) {
         const auto& evidence = source.entries[index];
@@ -336,11 +378,59 @@ void TuiFingerprint::rebuild() {
     selected = min(selected, count ? count - 1 : 0);
 }
 
+const vector<size_t>* TuiFingerprint::selected_group() const {
+    if (view != View::Findings || selected >= finding_rows.size()) {
+        return nullptr;
+    }
+    const auto found = finding_groups.find(finding_rows[selected]);
+    return found != finding_groups.end() && found->second.size() > 1 ? &found->second : nullptr;
+}
+
+string TuiFingerprint::finding_summary(const FingerprintFinding& finding) const {
+    if (finding.key == "command.tree") {
+        for (const auto& evidence : snapshot.entries) {
+            if (evidence.command_tree && std::ranges::find(finding.evidence_ids, evidence.id) != finding.evidence_ids.end()) {
+                return to_string(evidence.command_tree->roots.size()) + " reported root commands | " + to_string(evidence.command_tree->nodes) + " nodes";
+            }
+        }
+        return "Received command tree | inspect original evidence";
+    }
+    return finding.value;
+}
+
+string TuiFingerprint::copy_selection() const {
+    if (const auto* evidence = selected_evidence()) {
+        return describe_fingerprint_packet(*evidence);
+    }
+    const auto* finding = selected_finding();
+    if (!finding) {
+        return {};
+    }
+    vector<size_t> indices;
+    if (const auto* group = selected_group()) {
+        indices = *group;
+    } else {
+        indices.push_back(finding_rows[selected]);
+    }
+    string result;
+    for (const auto index : indices) {
+        const auto& item = findings.findings[index];
+        result += kind_label(item.kind) + " | session=" + to_string(item.session) + " | " + item.key + "=" + escaped_value(item.value) + "\n";
+        result += "Reason: " + item.reason + "\nEvidence IDs:";
+        for (const auto id : item.evidence_ids) {
+            result += " " + to_string(id);
+        }
+        result += '\n';
+    }
+    return result;
+}
+
 void TuiFingerprint::reload() {
     if (archive) {
         return;
     }
     const auto* old_finding = selected_finding();
+    const bool was_group = selected_group() != nullptr;
     const auto previous = old_finding ? optional<FingerprintFinding>{*old_finding} : optional<FingerprintFinding>{};
     const auto* old_evidence = selected_evidence();
     const auto evidence_id = old_evidence ? old_evidence->id : 0;
@@ -368,7 +458,11 @@ void TuiFingerprint::reload() {
     }
     rebuild();
     if (view == View::Findings && previous) {
-        const auto found = std::ranges::find_if(finding_rows, [&](size_t index) { return same_finding(findings.findings[index], *previous); });
+        const auto found = std::ranges::find_if(finding_rows, [&](size_t index) {
+            const auto& finding = findings.findings[index];
+            return was_group ? finding.session == previous->session && finding.kind == previous->kind && finding.key == previous->key
+                             : same_finding(finding, *previous);
+        });
         if (found != finding_rows.end()) {
             selected = static_cast<size_t>(found - finding_rows.begin());
         }
@@ -392,6 +486,7 @@ void TuiFingerprint::cycle_session() {
         session = 0;
     }
     parent.reset();
+    group_scope.reset();
     clear_packet();
     view = View::Findings;
     selected = 0;
@@ -402,6 +497,16 @@ void TuiFingerprint::cycle_session() {
 }
 
 void TuiFingerprint::open_evidence() {
+    if (const auto* group = selected_group()) {
+        const auto& finding = findings.findings[group->front()];
+        group_scope = {finding.session, finding.key};
+        selected = 0;
+        detail_offset = 0;
+        paused = true;
+        rebuild();
+        message.clear();
+        return;
+    }
     const auto* finding = selected_finding();
     if (!finding) {
         message = "Select a finding first.";
@@ -472,7 +577,7 @@ void TuiFingerprint::open_request() {
 }
 
 bool TuiFingerprint::go_back() {
-    if (!inspector.visible && view == View::Findings) {
+    if (!inspector.visible && view == View::Findings && !group_scope) {
         return false;
     }
     back();
@@ -484,7 +589,15 @@ void TuiFingerprint::back() {
         inspector.close();
         return;
     }
-    if (view == View::Packet) {
+    if (view == View::Findings && group_scope) {
+        const auto previous = *group_scope;
+        group_scope.reset();
+        rebuild();
+        const auto found = std::ranges::find_if(finding_rows, [&](size_t index) {
+            return findings.findings[index].session == previous.first && findings.findings[index].key == previous.second;
+        });
+        selected = found == finding_rows.end() ? 0 : static_cast<size_t>(found - finding_rows.begin());
+    } else if (view == View::Packet) {
         clear_packet();
         view = View::Evidence;
     } else if (view == View::Evidence) {
@@ -649,6 +762,7 @@ void TuiFingerprint::show_archive(FingerprintArchive loaded) {
     comparing = false;
     comparison_evidence = false;
     parent.reset();
+    group_scope.reset();
     clear_packet();
     view = View::Findings;
     selected = 0;
@@ -732,6 +846,7 @@ void TuiFingerprint::input_key(unsigned char value) {
             return;
         }
         filter = input;
+        group_scope.reset();
         cancel_input();
         parent.reset();
         selected = 0;
@@ -818,6 +933,7 @@ void TuiFingerprint::page_key(unsigned char value) {
         message.clear();
     } else if (value == 'a' && !comparison_evidence) {
         session = 0;
+        group_scope.reset();
         parent.reset();
         clear_packet();
         view = View::Findings;
@@ -828,6 +944,7 @@ void TuiFingerprint::page_key(unsigned char value) {
         message.clear();
     } else if (value == 'x' && view != View::Packet && !comparison_evidence) {
         filter.clear();
+        group_scope.reset();
         parent.reset();
         selected = 0;
         detail_offset = 0;
@@ -879,7 +996,7 @@ void TuiFingerprint::key(unsigned char value) {
         begin_file(Input::Compare);
         return;
     }
-    if (value == 'm' && view == View::Findings && !comparing && !comparison_evidence) {
+    if (value == 'm' && view != View::Packet && !comparing && !comparison_evidence) {
         technical_details = !technical_details;
         detail_offset = 0;
         return;
@@ -922,9 +1039,26 @@ vector<string> TuiFingerprint::details() const {
     }
     if (view == View::Evidence) {
         const auto* evidence = selected_evidence();
-        return evidence
-            ? evidence_lines(*evidence)
-            : vector<string>{"No retained evidence matches this selection.", "x clears the filter; b returns to findings; o opens a saved snapshot."};
+        if (!evidence) {
+            return {"No retained evidence matches this selection.", "x clears the filter; b returns to findings."};
+        }
+        if (technical_details) {
+            return evidence_lines(*evidence);
+        }
+        const auto& source = evidence->first;
+        vector<string> result{field_label(fingerprint_signal_name(evidence->signal)) + ": " +
+                (evidence->command_tree ? to_string(evidence->command_tree->roots.size()) + " reported root commands" : escaped_value(evidence->value)),
+            "Original received server packet | recorded connection " + to_string(source.session),
+            "Phase: " + string(source.context.state == ProtocolState::Status ? "Status" : source.context.state == ProtocolState::Configuration ? "Configuration" : "Play") +
+                " | protocol " + to_string(source.context.protocol_version),
+            "First seen: " + tui_timestamp(source.timestamp_unix_us),
+            "Received " + to_string(evidence->observations) + " times | last seen: " + tui_timestamp(evidence->last.timestamp_unix_us)};
+        if (source.play_sequence) {
+            result.push_back("Original packet: #" + to_string(*source.play_sequence));
+        }
+        result.push_back("Payload: " + to_string(evidence->sample.payload.size()) + " bytes | sample from the first observation");
+        result.push_back("Enter opens the original packet; m shows exact provenance.");
+        return result;
     }
     const auto* finding = selected_finding();
     if (!finding) {
@@ -938,12 +1072,28 @@ vector<string> TuiFingerprint::details() const {
             "Missing evidence does not prove that software is absent. A server-list ping through this proxy supplies Status evidence.",
             "This view is passive; it sends no probes."};
     }
-    vector<string> result{field_label(finding->key) + ": " + escaped_value(finding->value), "Classification: " + kind_label(finding->kind)};
+    if (const auto* group = selected_group()) {
+        vector<string> result{group_label(finding->key) + ": " + to_string(group->size()) + " values",
+            "Classification: " + kind_label(finding->kind), "Recorded connection: " + to_string(finding->session) + " (retained source connection; may be closed)",
+            "Enter expands this group; select a value to inspect its original evidence.", kind_description(finding->kind)};
+        for (const auto index : *group) {
+            const auto& member = findings.findings[index];
+            result.push_back("  " + member.value);
+            if (technical_details) {
+                result.push_back("    " + member.reason);
+                for (const auto id : member.evidence_ids) {
+                    result.push_back("    Evidence #" + to_string(id));
+                }
+            }
+        }
+        return result;
+    }
+    vector<string> result{field_label(finding->key) + ": " + escaped_value(technical_details ? finding->value : finding_summary(*finding)), "Classification: " + kind_label(finding->kind)};
     if (finding->confidence) {
         result.push_back(string("Hint strength: ") +
             (*finding->confidence == FingerprintConfidence::Medium ? "Moderate (stronger hint; still unverified)" : "Weak (still unverified)"));
     }
-    result.push_back("Source connection ID: " + to_string(finding->session) + " | " + to_string(finding->evidence_ids.size()) + " supporting evidence rows");
+    result.push_back("Recorded connection: " + to_string(finding->session) + " | " + to_string(finding->evidence_ids.size()) + " supporting evidence rows");
     if (!technical_details) {
         result.push_back("Meaning: " + kind_description(finding->kind));
         return result;
@@ -1028,7 +1178,7 @@ string TuiFingerprint::input_prompt() const {
 void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
     page.message = message;
     page.shortcuts = {"Arrows select | { } details | Esc back"};
-    page.actions = {{"Enter Evidence", '\r', selected_finding() != nullptr}, {"e All evidence", 'e'}, {"/ Filter", '/'},
+    page.actions = {{selected_group() ? "Enter Expand group" : "Enter Evidence", '\r', selected_finding() != nullptr}, {"e All evidence", 'e'}, {"/ Filter", '/'},
         {"x Clear filter", 'x', !filter.empty()}, {"s Export", 's'}, {"o Open saved", 'o'}, {"c Compare", 'c'}, {"l Live", 'l'}};
     if (view == View::Packet) {
         page.actions = {{"u Reply bytes", 'u'}, {"r Request bytes", 'r'}, {"b Evidence", 'b'}, {"l Live", 'l'}};
@@ -1037,13 +1187,19 @@ void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
             {"r Request bytes", 'r', selected_evidence() != nullptr}, {"b Findings", 'b'}, {"/ Filter", '/'}, {"x Clear filter", 'x', !filter.empty()},
             {"s Export", 's'}, {"o Open saved", 'o'}, {"l Live", 'l'}};
     }
+    if (!comparison_evidence && !comparing) {
+        page.actions.push_back({"y Copy details", 'y', selected_finding() || selected_evidence()});
+        if (group_scope && view == View::Findings) {
+            page.actions.push_back({"b All findings", 'b'});
+        }
+    }
     if (comparison_evidence) {
         page.actions = {{"Enter Packet", '\r'}, {"u Reply", 'u'}, {"r Request", 'r'}, {"b Comparison", 'b'}};
         page.shortcuts = {"j/k arrows | Tab before/after | b previous view | Esc packets"};
     }
     if (!input_active()) {
-        if (view == View::Findings && !comparing && !comparison_evidence) {
-            page.actions.push_back({technical_details ? "m Summary" : "m Provenance", 'm'});
+        if (view != View::Packet && !comparing && !comparison_evidence) {
+            page.actions.push_back({technical_details ? "m Summary" : "m Technical details", 'm'});
         }
         if (view != View::Packet && !comparison_evidence) {
             page.sections = {{"1 All", '1', true, category == Category::All}, {"2 Observed", '2', true, category == Category::Observed},
@@ -1107,7 +1263,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
         page.status.back() = string(comparison_after ? "After session " : "Before session ") + to_string(side.session) + " | " +
             to_string(evidence_rows.size()) + " supporting evidence rows";
     }
-    page.primary.title = view == View::Findings ? category_name() : view_name();
+    page.primary.title = view == View::Findings ? (group_scope ? group_label(group_scope->second) : category_name()) : view_name();
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.focused = true;
@@ -1126,10 +1282,15 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
             } else if (finding.key.starts_with("command.completion")) {
                 field = "Completion";
             }
+            const auto group = finding_groups.find(row);
+            const bool grouped = group != finding_groups.end() && group->second.size() > 1;
+            if (grouped) {
+                field = group_label(finding.key);
+            }
             const auto shown_field = terminal_text(field, field_width);
             ostringstream row_text;
             row_text << std::left << std::setw(9) << kind << std::setw(9) << ("#" + to_string(finding.session)) <<
-                std::setw(static_cast<int>(field_width + 1)) << shown_field << terminal_text(finding.value, 512);
+                std::setw(static_cast<int>(field_width + 1)) << shown_field << terminal_text(grouped ? "> " + to_string(group->second.size()) + " values | Enter expands" : finding_summary(finding), 512);
             string label = row_text.str();
             page.primary.lines.push_back(move(label));
             page.primary.styles.push_back({{0, page.primary.lines.back().size(), finding.kind == FingerprintFindingKind::Conflict ? TuiTone::Error :
@@ -1138,7 +1299,8 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     } else {
         for (const auto row : evidence_rows) {
             const auto& evidence = evidence_snapshot().entries[row];
-            page.primary.lines.push_back(field_label(fingerprint_signal_name(evidence.signal)) + ": " + evidence.value +
+            page.primary.lines.push_back(field_label(fingerprint_signal_name(evidence.signal)) + ": " +
+                (evidence.command_tree ? to_string(evidence.command_tree->roots.size()) + " reported commands" : evidence.value) +
                 (!session && sessions.size() > 1 ? " | " + recorded_connection(evidence.first.session) : ""));
         }
     }

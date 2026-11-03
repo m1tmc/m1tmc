@@ -211,7 +211,7 @@ json finding_json(const FingerprintFinding& finding, uint64_t version) {
     return row;
 }
 
-json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 4) {
+json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 5) {
     FingerprintAnalysisLimits limits;
     limits.signatures = version >= 3;
     limits.contextual = version >= 4;
@@ -335,7 +335,8 @@ FingerprintSignal read_signal(const json& value) {
     const auto name = text_value(value, MAXIMUM_ARCHIVE_SIGNAL_CHARACTERS);
     constexpr FingerprintSignal signals[]{FingerprintSignal::StatusVersion, FingerprintSignal::StatusProtocol, FingerprintSignal::SecureChat,
         FingerprintSignal::PayloadChannel, FingerprintSignal::ServerBrand, FingerprintSignal::RegisteredChannel, FingerprintSignal::CommandTree,
-        FingerprintSignal::CommandSuggestion, FingerprintSignal::SystemMessage, FingerprintSignal::MenuTitle};
+        FingerprintSignal::CommandSuggestion, FingerprintSignal::SystemMessage, FingerprintSignal::MenuTitle, FingerprintSignal::StatusPlayersOnline,
+        FingerprintSignal::StatusPlayersMaximum};
     for (const auto signal : signals) {
         if (fingerprint_signal_name(signal) == name) {
             return signal;
@@ -355,6 +356,8 @@ FingerprintEvidence read_evidence(const json& row, uint64_t analysis_version) {
     check(
         analysis_version >= 4 || (entry.signal != FingerprintSignal::SystemMessage && entry.signal != FingerprintSignal::MenuTitle && !row.contains("request")),
         "Gameplay and request context require analysis version 4.");
+    check(analysis_version >= 5 || (entry.signal != FingerprintSignal::StatusPlayersOnline && entry.signal != FingerprintSignal::StatusPlayersMaximum),
+        "Reported player counts require analysis version 5.");
     entry.first = read_source(row.at("first"));
     entry.last = read_source(row.at("last"));
     entry.sample = read_packet(row.at("original"));
@@ -422,7 +425,7 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
         for (const auto& entry : archive.snapshot.entries) {
             evidence.push_back(evidence_json(entry));
         }
-        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 4}, {"saved_at_unix_us", archive.saved_at_unix_us},
+        json document{{"format", "m1tmc-fingerprint"}, {"schema_version", 1}, {"analysis_version", 5}, {"saved_at_unix_us", archive.saved_at_unix_us},
             {"target", archive.target}, {"session_scope", archive.session}, {"collector_totals", stats_json(archive.snapshot.stats)},
             {"evidence", move(evidence)}, {"report", report_json(archive.snapshot)}};
         auto result = document.dump(2, ' ', true) + '\n';
@@ -441,7 +444,7 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
         const auto document = parse_document(text);
         const auto analysis_version = unsigned_number(document.at("analysis_version"));
         check(document.at("format") == "m1tmc-fingerprint" && unsigned_number(document.at("schema_version")) == 1 && analysis_version >= 1 &&
-                analysis_version <= 4,
+                analysis_version <= 5,
             "Unsupported fingerprint schema or analysis version.");
         FingerprintArchive archive;
         archive.snapshot.enabled = true;

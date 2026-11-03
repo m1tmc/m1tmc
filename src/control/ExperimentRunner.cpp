@@ -1726,6 +1726,10 @@ string ExperimentRunner::status() const {
         " | replaced=" + to_string(state->replaced);
 }
 
+ExperimentPhase ExperimentRunner::phase() const {
+    return state->phase;
+}
+
 ExperimentSnapshot ExperimentRunner::snapshot() const {
     ExperimentSnapshot result;
     result.run_id = state->run_id;

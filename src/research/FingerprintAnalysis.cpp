@@ -44,6 +44,10 @@ optional<ClaimDescription> claim_description(FingerprintSignal signal) {
     switch (signal) {
         case FingerprintSignal::StatusVersion:
             return ClaimDescription{FingerprintFindingKind::Advertised, "Version name advertised in Status; it can be customized."};
+        case FingerprintSignal::StatusPlayersOnline:
+        case FingerprintSignal::StatusPlayersMaximum:
+            return ClaimDescription{FingerprintFindingKind::Advertised,
+                "Player count reported in the server-list response at receipt; it may be customized and is not a live player census or tested capacity."};
         case FingerprintSignal::StatusProtocol:
             return ClaimDescription{FingerprintFindingKind::Advertised, "Protocol advertised in Status; it is distinct from the client's handshake version."};
         case FingerprintSignal::SecureChat:
@@ -91,6 +95,8 @@ bool valid_source(const FingerprintEvidence& entry) {
         case FingerprintSignal::StatusVersion:
         case FingerprintSignal::StatusProtocol:
         case FingerprintSignal::SecureChat:
+        case FingerprintSignal::StatusPlayersOnline:
+        case FingerprintSignal::StatusPlayersMaximum:
             return first.context.state == ProtocolState::Status;
         case FingerprintSignal::CommandTree:
         case FingerprintSignal::CommandSuggestion:

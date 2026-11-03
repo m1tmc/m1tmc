@@ -412,7 +412,7 @@ bool ProxySession::process_play_frame(
     const string_view direction = context.direction == PacketDirection::ClientToServer ? "Client -> server" : "Server -> client";
     auto packet = decode_minecraft_packet(packet_frame.packet_data);
     if (!packet) {
-        osyncstream(cout) << direction << " Play packet could not be decoded for inspection.\n";
+        osyncstream(cout) << "[WARN] [Interception] " << direction << " Play packet could not be decoded for inspection.\n";
         handle_inspection_failure();
         return false;
     }
@@ -454,12 +454,7 @@ expected<void, string> ProxySession::queue_packet_write(PlayPacketEvent event, v
         held_sequence = event.interception->held_sequence;
     }
 
-    const bool queued = queue_write(context.direction, move(data), [this, context, identifier, sequence, held_sequence](const error_code& error, size_t count) {
-        if (context.direction == PacketDirection::ClientToServer) {
-            client_to_server_byte_count += count;
-        } else {
-            server_to_client_byte_count += count;
-        }
+    const bool queued = queue_write(context.direction, move(data), [this, context, identifier, sequence, held_sequence](const error_code& error, size_t) {
         string error_message;
         if (error) {
             error_message = error.message();

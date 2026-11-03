@@ -21,7 +21,7 @@ struct ProxySettings {
     std::string capture_direction = "both";
     std::string capture_packets = "all";
     std::string capture_maximum_bytes = "67108864";
-    std::string play_log = "all";
+    std::string play_log = "important";
     bool operator==(const ProxySettings&) const = default;
 };
 

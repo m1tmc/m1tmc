@@ -3,6 +3,7 @@
 #include "app/PacketLogging.hpp"
 
 #include "protocol/play/PlayPacketName.hpp"
+#include "protocol/ProtocolVersion.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -28,11 +29,26 @@ using std::to_integer;
 
 namespace {
 
-bool is_noisy_play_packet(string_view packet_name) {
-    return packet_name == "bundle_delimiter" || packet_name == "map_chunk" || packet_name == "rel_entity_move" || packet_name == "entity_move_look" ||
-        packet_name == "entity_look" || packet_name == "entity_head_rotation" || packet_name == "entity_velocity" || packet_name == "entity_metadata" ||
-        packet_name == "sync_entity_position" || packet_name == "tick_end" || packet_name == "position" || packet_name == "position_look" ||
-        packet_name == "look" || packet_name == "flying" || packet_name == "vehicle_move" || packet_name == "player_input" || packet_name == "update_time";
+bool is_important_play_packet(string_view name) {
+    return name == "custom_payload" || name == "kick_disconnect" || name == "disconnect" || name == "login" || name == "respawn" ||
+        name == "start_configuration" || name == "configuration_acknowledged" || name == "transfer" || name == "resource_pack_send" ||
+        name == "add_resource_pack" || name == "resource_pack_receive" || name == "remove_resource_pack";
+}
+
+string_view phase_name(ProtocolState state) {
+    switch (state) {
+        case ProtocolState::Handshake:
+            return "HANDSHAKE";
+        case ProtocolState::Status:
+            return "STATUS";
+        case ProtocolState::Login:
+            return "LOGIN";
+        case ProtocolState::Configuration:
+            return "CONFIGURATION";
+        case ProtocolState::Play:
+            return "PLAY";
+    }
+    return "UNKNOWN";
 }
 
 constexpr char HEX_DIGITS[] = "0123456789abcdef";
@@ -69,25 +85,20 @@ string encode_hex_preview(span<const byte> data) {
     return encoded;
 }
 
-void log_play_packet_observation(const PlayPacketObservation& observation, PlayLogMode log_mode) {
+void log_play_packet_observation(const PlayPacketEvent& event, PlayLogMode log_mode) {
+    const auto& observation = event.original;
     if (!should_log_play_packet(observation.identifier, observation.context, log_mode)) {
         return;
     }
 
     osyncstream output(cout);
-    output << get_direction_name(observation.context.direction) << (observation.context.state == ProtocolState::Login ? " LOGIN packet\n" : " PLAY packet\n");
-
-    if (observation.name) {
-        output << "  Name:    " << *observation.name << '\n';
-    } else {
-        output << "  Name:    unknown\n";
+    output << "[INFO] [Packet] " << get_direction_name(observation.context.direction) << ' ' << phase_name(observation.context.state)
+           << " packet | " << observation.name.value_or("unknown") << " | id=" << observation.identifier
+           << " | " << observation.payload.size() << " bytes | session=" << event.session_id << " | sequence=" << event.sequence;
+    if (log_mode == PlayLogMode::All && !observation.payload.empty() && observation.context.state != ProtocolState::Login) {
+        output << " | Hex: " << encode_hex_preview(observation.payload);
     }
-
-    output << "  ID:      " << observation.identifier << '\n' << "  Payload: " << observation.payload.size() << " bytes\n";
-
-    if (!observation.payload.empty() && observation.context.state != ProtocolState::Login) {
-        output << "  Hex:     " << encode_hex_preview(observation.payload) << '\n';
-    }
+    output << '\n';
 }
 }
 
@@ -95,7 +106,7 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     const auto direction = event.original.context.direction;
     if (event.interception) {
         const auto& decision = *event.interception;
-        osyncstream(cout) << "Interception " << decision.held_sequence << ": " << decision.action << ", " << get_direction_name(direction)
+        osyncstream(cout) << "[INFO] [Interception] Interception " << decision.held_sequence << ": " << decision.action << ", " << get_direction_name(direction)
                           << ", buffered=" << decision.buffered_frames << " frames/" << decision.buffered_bytes << " bytes, session=" << event.session_id
                           << '\n';
         return;
@@ -103,6 +114,7 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     if (event.delivery) {
         osyncstream output(cout);
         const auto& delivery = *event.delivery;
+        output << (delivery.written ? "[INFO] [Forwarding] " : "[ERROR] [Forwarding] ");
         if (delivery.held_sequence) {
             output << "Interception release " << delivery.send_sequence << " (held " << *delivery.held_sequence << ")";
         } else {
@@ -116,17 +128,17 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
         return;
     }
     if (event.injected) {
-        osyncstream(cout) << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
+        osyncstream(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
                           << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
         return;
     }
     if (event.decode_error) {
-        osyncstream(cout) << get_direction_name(direction)
-                          << (event.original.context.state == ProtocolState::Login ? " Login packet failed validation.\n"
-                                                                                   : " Play packet failed validation.\n");
+        osyncstream(cout) << "[WARN] [Protocol] " << get_direction_name(direction) << ' ' << phase_name(event.original.context.state)
+                          << " packet failed validation | id=" << event.original.identifier << " | session=" << event.session_id
+                          << " | sequence=" << event.sequence << '\n';
         return;
     }
-    log_play_packet_observation(event.original, log_mode);
+    log_play_packet_observation(event, log_mode);
 }
 
 bool should_log_play_packet(int32_t packet_identifier, const PacketContext& context, PlayLogMode log_mode) {
@@ -138,13 +150,19 @@ bool should_log_play_packet(int32_t packet_identifier, const PacketContext& cont
         return false;
     }
 
+    if (context.state == ProtocolState::Configuration) {
+        return get_configuration_custom_payload_identifier(context) == packet_identifier || get_finish_configuration_identifier(context) == packet_identifier;
+    }
+    if (context.state != ProtocolState::Play) {
+        return true;
+    }
     const auto packet_name = get_play_packet_name(packet_identifier, context);
 
     if (!packet_name) {
         return true;
     }
 
-    return !is_noisy_play_packet(*packet_name);
+    return is_important_play_packet(*packet_name);
 }
 
 }

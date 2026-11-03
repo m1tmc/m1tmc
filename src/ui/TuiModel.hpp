@@ -45,6 +45,7 @@ public:
     void toggle_bookmark();
     void toggle_bookmarks();
     std::vector<std::string> status_lines() const;
+    std::vector<std::string> operational_status() const;
     std::vector<std::string> connection_status() const;
     bool bookmarks_only = false;
     bool filters_visible = false;

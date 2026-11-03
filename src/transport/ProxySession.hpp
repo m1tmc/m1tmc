@@ -121,8 +121,6 @@ private:
     void monitor_network_delay();
     void handle_write_completion(
         PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write, const boost::system::error_code& error, std::size_t count);
-    void handle_server_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
-    void handle_client_write(const boost::system::error_code& error, std::size_t transferred_byte_count);
 
     void process_initial_client_handshake_data(std::span<const std::byte> received_data);
     void inspect_received_data(std::span<const std::byte> received_data, PacketDirection direction);
@@ -248,6 +246,7 @@ private:
     std::optional<AesCfb8Cipher> agent_server_decryptor;
     std::optional<AesCfb8Cipher> agent_client_encryptor;
     bool agent_encryption_enabled = false;
+    bool wire_encryption_started = false;
 };
 
 }

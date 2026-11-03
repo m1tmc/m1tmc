@@ -59,13 +59,13 @@ void test_options() {
 
     require(basic && basic->mode == ProxyMode::Relay && basic->listen.port() == 25565 && basic->target_host == "server",
         "Endpoint parsing must preserve the existing relay invocation.");
-    require(!basic->capture_path && !basic->tui, "Defaults must remain transparent, headless and without file capture.");
+    require(basic->play_log == PlayLogMode::Important && !basic->capture_path && !basic->tui, "Defaults must remain transparent, headless and without file capture.");
 
     const auto agent =
         options({"--mode", "agent-intercept", "--agent-socket", "/tmp/key.sock", "--play-log", "all", "--tui", "on", "::1", "1", "server", "65535"});
 
-    require(agent && agent->mode == ProxyMode::AgentIntercept && agent->play_log == PlayLogMode::None && agent->tui,
-        "TUI startup must silence packet logs and retain agent mode.");
+    require(agent && agent->mode == ProxyMode::AgentIntercept && agent->play_log == PlayLogMode::All && agent->tui,
+        "TUI startup must preserve explicit packet verbosity and agent mode.");
     require(agent->listen.address().is_v6() && agent->listen.port() == 1 && agent->target_port == 65535, "IPv6 endpoints, boundary ports must be preserved.");
 
     const auto capture = options({"--mode", "offline-intercept", "--capture", "file with spaces.jsonl", "--capture-payload", "full", "--capture-packets",
@@ -358,8 +358,11 @@ void test_destroy_server_from_closed_observer() {
 
 }
 
-int main() {
+int main(int count, char** arguments) {
     test_options();
+    if (count == 2 && std::string_view(arguments[1]) == "--options-only") {
+        return 0;
+    }
     test_session_ownership();
     test_destroy_pending_accept();
     test_stopped_session_connect();

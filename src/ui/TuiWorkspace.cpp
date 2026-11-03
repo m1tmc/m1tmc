@@ -116,10 +116,13 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
             keys = "\runmr";
             break;
         case Page::Server:
-            keys = "\ru";
+            keys = "\ruy";
             break;
         case Page::Scripts:
             keys = "\r";
+            break;
+        case Page::Logs:
+            keys = "y";
             break;
         case Page::Campaigns:
             keys = "\ruvbc";
@@ -302,6 +305,8 @@ void TuiWorkspace::pause_following() {
         model.paused = true;
     } else if (page == Page::Logs) {
         log_view.navigate(0, logs);
+    } else if (page == Page::Server) {
+        fingerprint.navigate(0);
     }
 }
 
@@ -875,7 +880,9 @@ void TuiWorkspace::begin_filter(unsigned char kind) {
     filter_kind = kind;
     text_input.reset();
     model.paused = true;
-    if (kind == 'C') {
+    if (kind == 'L') {
+        filter_text = log_view.filter_text();
+    } else if (kind == 'C') {
         filter_text = catalog.search_text();
     } else if (kind == 'p') {
         filter_text = catalog.protocol_text();
@@ -902,7 +909,10 @@ void TuiWorkspace::edit_filter(unsigned char value) {
             return;
         }
         bool applied = false;
-        if (filter_kind == 'C') {
+        if (filter_kind == 'L') {
+            log_view.set_filter(filter_text);
+            applied = true;
+        } else if (filter_kind == 'C') {
             applied = catalog.set_search(filter_text);
         } else if (filter_kind == 'p') {
             applied = catalog.set_protocol(filter_text);
@@ -1106,6 +1116,18 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
     if (page == Page::Logs) {
         if (value == ' ') {
             log_view.toggle_pause(logs);
+        } else if (value == '/') {
+            begin_filter('L');
+        } else if (value == 'x') {
+            log_view.set_filter({});
+        } else if (value >= '1' && value <= '3') {
+            log_view.set_severity(value);
+        } else if (value == 'y') {
+            const auto contents = log_view.copy_selection();
+            if (!contents.empty()) {
+                clipboard_request = clipboard_sequence(contents);
+                notice = "Message copied to terminal clipboard.";
+            }
         } else if (value == 'g') {
             select_page(Page::Packets);
         }
@@ -1363,7 +1385,7 @@ bool TuiWorkspace::key(unsigned char value) {
         show_help(!help);
         return false;
     }
-    if (value == '\t' && page != Page::Server && page != Page::Campaigns) {
+    if (value == '\t' && page != Page::Server && page != Page::Campaigns && page != Page::Logs) {
         list_viewports.clear();
         model.next_session();
         inspector.close();
@@ -1376,8 +1398,8 @@ bool TuiWorkspace::key(unsigned char value) {
             navigate(5);
         } else if (value == 'k' || value == '[') {
             navigate(-5);
-        } else if (value == 'd' && page == Page::Status) {
-            status_diagnostics = !status_diagnostics;
+        } else if (page == Page::Status && (value == 'd' || value == '1' || value == '2')) {
+            status_diagnostics = value == 'd' ? !status_diagnostics : value == '2';
             info_offset = 0;
         } else if (value == 'i' && page == Page::Status) {
             select_page(Page::Packets);
@@ -1416,7 +1438,17 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
     if (page == Page::Server) {
-        fingerprint.key(value);
+        if (value == 'y') {
+            const auto contents = fingerprint.copy_selection();
+            if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
+                clipboard_request = clipboard_sequence(contents);
+                notice = "Evidence details copied to terminal clipboard.";
+            } else if (!contents.empty()) {
+                notice = "Selection exceeds clipboard limit. Expand the group and copy individual values.";
+            }
+        } else {
+            fingerprint.key(value);
+        }
         return false;
     }
     if (page == Page::Campaigns) {
@@ -1439,32 +1471,24 @@ bool TuiWorkspace::key(unsigned char value) {
 
 TuiPage TuiWorkspace::render_info(size_t, size_t) {
     TuiPage page_view;
-    page_view.title = help ? "Help | current workspace" : "Status | connection and capture";
-    page_view.primary.title = help ? (help_section == 0 ? "Essentials" : help_section == 1 ? "Workflow" : "Reference") : "Connection and capture status";
+    page_view.title = help ? "Help | current workspace" : "Status | application and selected connection";
+    page_view.primary.title = help ? (help_section == 0 ? "Essentials" : help_section == 1 ? "Workflow" : "Reference") : status_diagnostics ? "Technical details" : "Operational summary";
     page_view.investigation = !help;
-    page_view.primary.lines = help ? help_lines() : status_diagnostics ? model.status_lines() : model.connection_status();
+    page_view.primary.lines = help ? help_lines() : vector<string>{"Application and listener"};
     if (!help) {
-        if (!status_diagnostics) {
-            const auto current = std::ranges::find(model.sessions, model.session.value_or(0), &SessionSnapshot::number);
-            if (current != model.sessions.end()) {
-                page_view.primary.lines = {current->connection_label()};
-                page_view.primary.lines.push_back(string("Encryption: ") + (current->encrypted ? "enabled" : "not enabled"));
-                page_view.primary.lines.push_back(string("Inspection: ") + (!current->inspecting ? "relay only" :
-                    !current->encrypted ? "plaintext traffic" : current->ready ? "encrypted Play ready" : "encrypted Play not ready"));
-                page_view.primary.lines.push_back(string("Packet sending: ") + (current->ready ? "available" : "unavailable"));
-                if (model.sessions.size() > 1) {
-                    page_view.primary.lines.push_back("Connection " + to_string(static_cast<size_t>(current - model.sessions.begin()) + 1) + " of " + to_string(model.sessions.size()));
-                }
-            }
-        }
-        const auto extra = status ? status() : vector<string>{"Capture: off"};
+        const auto extra = status ? status() : vector<string>{"Listener state unavailable", "Capture: off"};
         for (const auto& line : extra) {
             const bool diagnostic = line.starts_with("JavaScript sources:") || line.starts_with("Records:") || line.starts_with("Payload:") ||
-                line.starts_with("Packet IDs:") || line.starts_with("Byte/record counters") || line == "Output events dropped: 0 | sink failures: 0";
-            if (status_diagnostics || !diagnostic) {
+                line.starts_with("Packet IDs:") || line.starts_with("Byte/record counters") || line.starts_with("File:") ||
+                line.starts_with("Output queue:") || line == "Output events dropped: 0 | sink failures: 0";
+            if (!diagnostic || status_diagnostics) {
                 page_view.primary.lines.push_back(line);
             }
         }
+        page_view.primary.lines.push_back("Minecraft sessions: " + to_string(model.sessions.size()) + " active");
+        page_view.primary.lines.push_back("");
+        const auto selected = status_diagnostics ? model.status_lines() : model.operational_status();
+        page_view.primary.lines.insert(page_view.primary.lines.end(), selected.begin(), selected.end());
         for (const auto& line : page_view.primary.lines) {
             const auto separator = line.find(": ");
             vector<TuiStyledRange> styles;
@@ -1481,6 +1505,7 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
     page_view.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Tab connection | Esc packets"};
     page_view.actions = {{"? Help", '?'}};
     if (!help) {
+        page_view.sections = {{"1 Summary", '1', true, !status_diagnostics}, {"2 Details", '2', true, status_diagnostics}};
         page_view.actions.push_back({status_diagnostics ? "d Summary" : "d Diagnostics", 'd'});
         page_view.actions.push_back({"i Packets", 'i'});
     }
@@ -1552,7 +1577,9 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     }
     if (filter_kind) {
         string label = "Packet ID";
-        if (filter_kind == 'C') {
+        if (filter_kind == 'L') {
+            label = "Log search";
+        } else if (filter_kind == 'C') {
             label = "Catalog search";
         } else if (filter_kind == 'p') {
             label = "Catalog protocol";

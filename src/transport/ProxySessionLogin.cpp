@@ -21,7 +21,7 @@ void ProxySession::inspect_login_frame(const MinecraftFrame& frame, PacketDirect
     const PacketContext context{client_protocol_version.value_or(-1), ProtocolState::Login, direction};
     auto packet = decode_minecraft_packet(frame.packet_data);
     if (!packet) {
-        osyncstream(cout) << "Login packet identifier could not be decoded.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Login packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
@@ -41,7 +41,7 @@ void ProxySession::inspect_login_frame(const MinecraftFrame& frame, PacketDirect
     const bool invalid = !identifiers || event.decode_error.has_value();
     publish_event(move(event));
     if (invalid) {
-        osyncstream(cout) << "Login packet was malformed, unsupported or out of order.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Login packet was malformed, unsupported or out of order.\n";
         handle_inspection_failure();
         return;
     }
@@ -55,7 +55,7 @@ void ProxySession::inspect_login_frame(const MinecraftFrame& frame, PacketDirect
 void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
     const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
     if (!packet_identifier) {
-        osyncstream(cout) << "Client -> server Login packet identifier could not be decoded.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Client -> server Login packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
@@ -77,14 +77,14 @@ void ProxySession::inspect_client_login_frame(const MinecraftFrame& frame) {
         inspect_login_acknowledged(frame);
         return;
     }
-    osyncstream(cout) << "Client -> server Login packet: id=" << *packet_identifier << '\n';
+    osyncstream(cout) << "[INFO] [Protocol] Client -> server Login packet: id=" << *packet_identifier << '\n';
 }
 
 void ProxySession::inspect_login_start(const MinecraftFrame& frame) {
     const auto login_start =
         decode_login_start_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer});
     if (!login_start) {
-        osyncstream(cout) << "Client -> server Login Start was malformed.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Client -> server Login Start was malformed.\n";
         handle_inspection_failure();
         return;
     }
@@ -93,13 +93,13 @@ void ProxySession::inspect_login_start(const MinecraftFrame& frame) {
         entity_tracker->set_local_profile(login_start->username, *login_start->player_uuid);
     }
 
-    osyncstream(cout) << "Client -> server LOGIN START\n"
+    osyncstream(cout) << "[INFO] [Protocol] Client -> server LOGIN START\n"
                       << "  UUID:     " << (login_start->player_uuid ? "16 bytes" : "absent") << '\n';
 }
 
 void ProxySession::inspect_encryption_response(const MinecraftFrame& frame) {
     if (proxy_mode == ProxyMode::OfflineIntercept) {
-        osyncstream(cout) << "Unexpected Encryption Response from local client while interception is enabled.\n";
+        osyncstream(cout) << "[WARN] [Protocol] Unexpected Encryption Response from local client while interception is enabled.\n";
         close_connection();
         return;
     }
@@ -107,23 +107,24 @@ void ProxySession::inspect_encryption_response(const MinecraftFrame& frame) {
     const auto response =
         decode_encryption_response_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer});
     if (!response) {
-        osyncstream(cout) << "Client -> server Encryption Response was malformed.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Client -> server Encryption Response was malformed.\n";
         handle_inspection_failure();
         return;
     }
     if (!encryption_request_received) {
-        osyncstream(cout) << "Client sent Encryption Response before the server requested encryption.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Client sent Encryption Response before the server requested encryption.\n";
         handle_inspection_failure();
         return;
     }
 
-    osyncstream(cout) << "Client -> server ENCRYPTION RESPONSE\n"
+    osyncstream(cout) << "[INFO] [Protocol] Client -> server ENCRYPTION RESPONSE\n"
                       << "  Encrypted shared secret: " << response->encrypted_shared_secret.size() << " bytes\n"
                       << "  Encrypted verify token:  " << response->encrypted_verify_token.size() << " bytes\n";
 
+    wire_encryption_started = true;
     if (proxy_mode == ProxyMode::Relay) {
         disable_frame_inspection();
-        osyncstream(cout) << "Relay mode: encryption begins after this packet; "
+        osyncstream(cout) << "[INFO] [Protocol] Relay mode: encryption begins after this packet; "
                           << "subsequent traffic will be relayed without packet inspection.\n";
         return;
     }
@@ -133,21 +134,21 @@ void ProxySession::inspect_encryption_response(const MinecraftFrame& frame) {
 
 void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& response) {
     if (!agent_key_store) {
-        osyncstream(cout) << "Agent interception has no AES key store.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Agent interception has no AES key store.\n";
         close_connection();
         return;
     }
 
     const auto fingerprint = fingerprint_agent_secret(response.encrypted_shared_secret);
     if (!fingerprint) {
-        osyncstream(cout) << "Could not fingerprint the login's encrypted secret.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Could not fingerprint the login's encrypted secret.\n";
         close_connection();
         return;
     }
 
     auto agent_key = agent_key_store->take(*fingerprint);
     if (!agent_key) {
-        osyncstream(cout) << "No matching Java-agent key for this login. Check the -javaagent JVM argument and agent socket path in this Minecraft profile, restart Minecraft, then reconnect.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] No matching Java-agent key for this login. Check the -javaagent JVM argument and agent socket path in this Minecraft profile, restart Minecraft, then reconnect.\n";
         close_connection();
         return;
     }
@@ -158,7 +159,7 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
     auto client_encryptor = AesCfb8Cipher::create_encryptor(agent_key->shared_secret);
     agent_key->clear_secret();
     if (!client_decryptor || !server_encryptor || !server_decryptor || !client_encryptor) {
-        osyncstream(cout) << "Agent AES-128-CFB8 cipher initialization failed.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Agent AES-128-CFB8 cipher initialization failed.\n";
         close_connection();
         return;
     }
@@ -169,30 +170,30 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
     agent_client_encryptor.emplace(move(*client_encryptor));
     agent_encryption_enabled = true;
 
-    osyncstream(cout) << "Agent AES-128-CFB8 transparent re-encryption enabled for JVM PID " << agent_key->process_identifier << ".\n";
+    osyncstream(cout) << "[INFO] [Protocol] Agent AES-128-CFB8 transparent re-encryption enabled for JVM PID " << agent_key->process_identifier << ".\n";
 }
 
 void ProxySession::inspect_login_acknowledged(const MinecraftFrame& frame) {
     if (!login_success_received) {
-        osyncstream(cout) << "Client sent Login Acknowledged before Login Success.\n";
+        osyncstream(cout) << "[INFO] [Protocol] Client sent Login Acknowledged before Login Success.\n";
         handle_inspection_failure();
         return;
     }
     if (!decode_login_acknowledged_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer})) {
-        osyncstream(cout) << "Client -> server Login Acknowledged was malformed.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Client -> server Login Acknowledged was malformed.\n";
         handle_inspection_failure();
         return;
     }
 
     set_protocol_state(ProtocolState::Configuration);
-    osyncstream(cout) << "Client -> server LOGIN ACKNOWLEDGED\n"
+    osyncstream(cout) << "[INFO] [Protocol] Client -> server LOGIN ACKNOWLEDGED\n"
                       << "Protocol state: Login -> Configuration\n";
 }
 
 void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
     const auto packet_identifier = decode_login_packet_identifier(frame.packet_data);
     if (!packet_identifier) {
-        osyncstream(cout) << "Server -> client Login packet identifier could not be decoded.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Server -> client Login packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
@@ -214,7 +215,7 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
         const auto success =
             decode_login_success_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
         if (!success || login_success_received) {
-            osyncstream(cout) << "Server -> client Login Success was malformed or repeated.\n";
+            osyncstream(cout) << "[ERROR] [Protocol] Server -> client Login Success was malformed or repeated.\n";
             handle_inspection_failure();
             return;
         }
@@ -222,10 +223,10 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
             entity_tracker->set_local_profile(success->username, success->player_uuid);
         }
         login_success_received = true;
-        osyncstream(cout) << "Server -> client LOGIN SUCCESS\n";
+        osyncstream(cout) << "[INFO] [Protocol] Server -> client LOGIN SUCCESS\n";
         if (!identifiers->acknowledged) {
             set_protocol_state(ProtocolState::Play);
-            osyncstream(cout) << "Protocol state: Login -> Play\n";
+            osyncstream(cout) << "[INFO] [Protocol] Protocol state: Login -> Play\n";
         }
         return;
     }
@@ -233,7 +234,7 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
 
 void ProxySession::inspect_encryption_request(const MinecraftFrame& frame) {
     if (proxy_mode == ProxyMode::OfflineIntercept) {
-        osyncstream(cout) << "Offline interception cannot continue because the server requested online-mode encryption.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Offline interception cannot continue because the server requested online-mode encryption.\n";
         close_connection();
         return;
     }
@@ -241,18 +242,18 @@ void ProxySession::inspect_encryption_request(const MinecraftFrame& frame) {
     const auto request =
         decode_encryption_request_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
     if (!request) {
-        osyncstream(cout) << "Server -> client Encryption Request was malformed.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Server -> client Encryption Request was malformed.\n";
         handle_inspection_failure();
         return;
     }
     if (encryption_request_received) {
-        osyncstream(cout) << "Server sent Encryption Request more than once.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Server sent Encryption Request more than once.\n";
         handle_inspection_failure();
         return;
     }
 
     encryption_request_received = true;
-    osyncstream(cout) << "Server -> client ENCRYPTION REQUEST\n"
+    osyncstream(cout) << "[INFO] [Protocol] Server -> client ENCRYPTION REQUEST\n"
                       << "  Server ID:           " << request->server_identifier.size() << " bytes\n"
                       << "  Public key:          " << request->public_key.size() << " bytes\n"
                       << "  Verify token:        " << request->verify_token.size() << " bytes\n"
@@ -261,7 +262,7 @@ void ProxySession::inspect_encryption_request(const MinecraftFrame& frame) {
 
 void ProxySession::inspect_set_compression(const MinecraftFrame& frame) {
     if (set_compression_received) {
-        osyncstream(cout) << "Server sent Set Compression more than once.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Server sent Set Compression more than once.\n";
         handle_inspection_failure();
         return;
     }
@@ -269,7 +270,7 @@ void ProxySession::inspect_set_compression(const MinecraftFrame& frame) {
     const auto set_compression =
         decode_set_compression_packet(frame.packet_data, {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ServerToClient});
     if (!set_compression) {
-        osyncstream(cout) << "Server -> client Set Compression was malformed.\n";
+        osyncstream(cout) << "[ERROR] [Protocol] Server -> client Set Compression was malformed.\n";
         handle_inspection_failure();
         return;
     }
@@ -277,12 +278,12 @@ void ProxySession::inspect_set_compression(const MinecraftFrame& frame) {
     set_compression_received = true;
     if (set_compression->threshold < 0) {
         compression_threshold.reset();
-        osyncstream(cout) << "Server -> client SET COMPRESSION: disabled\n";
+        osyncstream(cout) << "[INFO] [Protocol] Server -> client SET COMPRESSION: disabled\n";
         return;
     }
 
     compression_threshold = set_compression->threshold;
-    osyncstream(cout) << "Server -> client SET COMPRESSION\n"
+    osyncstream(cout) << "[INFO] [Protocol] Server -> client SET COMPRESSION\n"
                       << "  Threshold: " << *compression_threshold << " bytes\n";
 }
 

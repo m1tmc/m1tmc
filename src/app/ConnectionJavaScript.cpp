@@ -32,18 +32,18 @@ void ConnectionService::start_javascript() {
     if (!loaded) {
         throw std::runtime_error("Could not load JavaScript: " + loaded.error());
     }
-    std::osyncstream(std::cout) << "JavaScript loaded: " << options.script_path->string() << '\n';
+    std::osyncstream(std::cout) << "[INFO] [Script] JavaScript loaded: " << options.script_path->string() << '\n';
     javascript_reporter = [owner = std::weak_ptr<JavaScriptRuntime>(javascript), output = std::make_shared<JavaScriptOutputState>()] {
         const auto runtime = owner.lock();
         if (!runtime) {
             return;
         }
         for (const auto& message : runtime->take_messages()) {
-            std::osyncstream(std::cout) << (message.error ? "JavaScript error: " : "JavaScript: ") << message.text << '\n';
+            std::osyncstream(std::cout) << (message.error ? "[ERROR] [Script] JavaScript error: " : "[INFO] [Script] JavaScript: ") << message.text << '\n';
         }
         const auto status = runtime->snapshot();
         if (status.dropped_packets != output->dropped_packets || status.dropped_messages != output->dropped_messages) {
-            std::osyncstream(std::cout) << "JavaScript dropped events: " << status.dropped_packets << "; dropped log messages: " << status.dropped_messages
+            std::osyncstream(std::cout) << "[WARN] [Script] JavaScript dropped events: " << status.dropped_packets << "; dropped log messages: " << status.dropped_messages
                                         << ". Proxy forwarding is unchanged.\n";
             output->dropped_packets = status.dropped_packets;
             output->dropped_messages = status.dropped_messages;

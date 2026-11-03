@@ -36,6 +36,7 @@ inline constexpr std::size_t MINIMUM_TERMINAL_ROWS = 24;
 inline constexpr std::size_t MINIMUM_WORKSPACE_ROWS = MINIMUM_TERMINAL_ROWS;
 inline constexpr std::size_t MAXIMUM_TERMINAL_COLUMNS = 200;
 inline constexpr std::size_t MAXIMUM_TERMINAL_ROWS = 70;
+inline constexpr std::size_t MAXIMUM_PANEL_LINE_CHARACTERS = 4096;
 inline constexpr int TERMINAL_PAGE_STEP = 10;
 inline constexpr int TERMINAL_LIST_BOUNDARY_STEP = 10000;
 
@@ -72,6 +73,7 @@ struct TuiTextRange {
 enum class TuiTone { Data, Muted, Accent, Field, Type, Value, Modified, Error, Overlap };
 
 ftxui::Color tui_tone_color(TuiTone tone);
+std::string tui_timestamp(std::int64_t unix_us, bool include_date = true);
 
 enum class PacketCampaignCaseStatus;
 std::string_view tui_campaign_case_label(PacketCampaignCaseStatus status);

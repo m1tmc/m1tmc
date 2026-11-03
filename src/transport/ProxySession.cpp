@@ -73,12 +73,12 @@ void ProxySession::handle_server_connect(const error_code& error) {
         return;
     }
     if (error) {
-        osyncstream(cout) << "Could not connect to Minecraft server '" << upstream_target.host << "' on port " << upstream_target.port << ": " << error.message() << ". Check the server address, port and availability, then reconnect Minecraft.\n";
+        osyncstream(cout) << "[ERROR] [Connection] Could not connect to Minecraft server '" << upstream_target.host << "' on port " << upstream_target.port << ": " << error.message() << ". Check the server address, port and availability, then reconnect Minecraft.\n";
         close_connection();
         return;
     }
 
-    osyncstream(cout) << "Server connection established.\n";
+    osyncstream(cout) << "[INFO] [Connection] Server connection established | session=" << play_event_source.identity() << '\n';
     start_relay();
 }
 
@@ -114,7 +114,7 @@ void ProxySession::arm_protocol_timeout(milliseconds timeout, string_view phase)
         if (error || session->connection_closed || generation != session->protocol_timeout_generation) {
             return;
         }
-        osyncstream(cout) << "Session timed out while " << phase << ".\n";
+        osyncstream(cout) << "[WARN] [Connection] Session timed out while " << phase << ".\n";
         session->close_connection();
     });
 }
@@ -172,7 +172,7 @@ void ProxySession::schedule_inactivity_timeout() {
             return;
         }
         if (steady_clock::now() - session->last_activity >= session->timeouts.inactivity) {
-            osyncstream(cout) << "Session timed out with no network activity.\n";
+            osyncstream(cout) << "[WARN] [Connection] Session timed out with no network activity.\n";
             session->close_connection();
             return;
         }
@@ -255,8 +255,8 @@ void ProxySession::close_connection() {
     client_writes.cancel(operation_aborted);
     server_writes.cancel(operation_aborted);
 
-    osyncstream(cout) << "Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count
-                      << " bytes.\n";
+    osyncstream(cout) << "[INFO] [Connection] Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count
+                      << " bytes | session=" << play_event_source.identity() << '\n';
     if (callback) {
         callback();
     }
@@ -272,6 +272,7 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.state = protocol_state;
     result.protocol = client_protocol_version;
     result.encrypted = agent_encryption_enabled;
+    result.wire_encrypted = wire_encryption_started;
     result.ready = can_inject();
     result.compression_threshold = compression_threshold;
     result.client_bytes = client_to_server_byte_count;

@@ -119,12 +119,12 @@ optional<vector<byte>> ProxySession::process_client_encryption_boundary(span<con
         return vector<byte>(received_data.begin(), received_data.end());
     }
     if (encrypted_tail.size() > received_data.size()) {
-        osyncstream(cout) << "Agent encryption boundary is inconsistent.\n";
+        osyncstream(cout) << "[ERROR] [Forwarding] Agent encryption boundary is inconsistent.\n";
         close_connection();
         return nullopt;
     }
 
-    osyncstream(cout) << "Agent encryption boundary contained " << encrypted_tail.size() << " trailing encrypted bytes.\n";
+    osyncstream(cout) << "[INFO] [Forwarding] Agent encryption boundary contained " << encrypted_tail.size() << " trailing encrypted bytes.\n";
     const auto encrypted_output = process_agent_encrypted_data(encrypted_tail, PacketDirection::ClientToServer);
     if (!encrypted_output) {
         return nullopt;
@@ -200,28 +200,9 @@ void ProxySession::process_server_data(span<const byte> received_data) {
     forward_to_client(vector<byte>(received_data.begin(), received_data.end()));
 }
 
-void ProxySession::handle_server_write(const error_code& error, size_t transferred_byte_count) {
-    if (error) {
-        close_connection();
-        return;
-    }
-
-    client_to_server_byte_count += transferred_byte_count;
-}
-
-void ProxySession::handle_client_write(const error_code& error, size_t transferred_byte_count) {
-    if (error) {
-        close_connection();
-        return;
-    }
-
-    server_to_client_byte_count += transferred_byte_count;
-}
-
 void ProxySession::forward_to_client(vector<byte> data) {
     const bool read_ahead = s2c_delay.milliseconds || !client_writes.empty();
-    if (queue_write(PacketDirection::ServerToClient, move(data), [this, read_ahead](const error_code& error, size_t count) {
-            handle_client_write(error, count);
+    if (queue_write(PacketDirection::ServerToClient, move(data), [this, read_ahead](const error_code& error, size_t) {
             if (!read_ahead && !error) {
                 read_from_server();
             }
@@ -232,8 +213,7 @@ void ProxySession::forward_to_client(vector<byte> data) {
 
 void ProxySession::forward_to_server(vector<byte> data) {
     const bool read_ahead = c2s_delay.milliseconds || !server_writes.empty();
-    if (queue_write(PacketDirection::ClientToServer, move(data), [this, read_ahead](const error_code& error, size_t count) {
-            handle_server_write(error, count);
+    if (queue_write(PacketDirection::ClientToServer, move(data), [this, read_ahead](const error_code& error, size_t) {
             if (!read_ahead && !error) {
                 read_from_client();
             }
@@ -257,7 +237,7 @@ bool ProxySession::queue_write(PacketDirection direction, vector<byte> data, Pac
         if (c2s_delay.milliseconds || s2c_delay.milliseconds) {
             delay_error = "Output exceeded 128 writes or 64 MiB per direction during simulated delay. Session closed; waiting traffic discarded.";
         }
-        osyncstream(cout) << "Output queue exceeded 128 writes or 64 MiB per direction; closing session and discarding queued traffic.\n";
+        osyncstream(cout) << "[ERROR] [Forwarding] Output queue exceeded 128 writes or 64 MiB per direction; closing session and discarding queued traffic.\n";
         close_connection();
         return false;
     }
@@ -296,7 +276,7 @@ void ProxySession::start_write(PacketDirection direction) {
         if (error || session->connection_closed || !queue.is_writing(pending.lock())) {
             return;
         }
-        osyncstream(cout) << "Socket write timed out; closing session.\n";
+        osyncstream(cout) << "[WARN] [Forwarding] Socket write timed out; closing session.\n";
         session->close_connection();
     });
     async_write(socket, buffer(write->data),
@@ -314,6 +294,8 @@ void ProxySession::handle_write_completion(PacketDirection direction, const shar
     cancel_timer(timer);
     if (count != 0) {
         last_activity = steady_clock::now();
+        auto& written_bytes = direction == PacketDirection::ClientToServer ? client_to_server_byte_count : server_to_client_byte_count;
+        written_bytes += count;
     }
     if (write->completion) {
         write->completion(error, count);

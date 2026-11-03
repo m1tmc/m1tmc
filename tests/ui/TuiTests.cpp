@@ -24,6 +24,8 @@
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
+#include <syncstream>
+#include <thread>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::test::require;
@@ -550,16 +552,16 @@ void test_log_view() {
     const auto empty = render_test_page(empty_view.render(24, log), 80, 24);
 
     require(std::ranges::any_of(empty, [](const auto& line) { return line.contains("No application output retained yet."); }) &&
-            std::ranges::any_of(empty, [](const auto& line) { return line.contains("Proxy output (all connections)"); }),
+            std::ranges::any_of(empty, [](const auto& line) { return line.contains("Application output (all connections)"); }),
         "Empty logs must explain their state and application-wide scope.");
 
     for (int index = 0; index < 300; ++index) {
         output << "Line " << index << '\n';
     }
-    output << string(700, 'x') << '\n';
+    output << string(9000, 'x') << '\n';
     const auto snapshot = log.snapshot();
 
-    require(snapshot.lines.size() == 256 && snapshot.discarded == 45 && snapshot.truncated == 1 && snapshot.lines.back().size() == 512,
+    require(snapshot.lines.size() == 256 && snapshot.discarded == 45 && snapshot.truncated == 1 && snapshot.lines.back().size() == m1tmc::MAXIMUM_LOG_LINE_CHARACTERS,
         "Log retention must bound both line count and line length.");
 
     m1tmc::TerminalLogView view;
@@ -618,6 +620,74 @@ void test_log_selection_and_severity() {
 
     view.toggle_pause(log);
     require(view.render(24, log, 120).secondary.lines.front() == "New line 299", "Resuming must select the latest output.");
+}
+
+void test_log_filters_and_concurrent_retention() {
+    m1tmc::TerminalLog log;
+    std::ostream output(&log);
+    std::vector<std::thread> writers;
+    for (int worker = 0; worker < 4; ++worker) {
+        writers.emplace_back([&output, worker] {
+            for (int index = 0; index < 200; ++index) {
+                std::osyncstream(output) << "[INFO] [Worker] " << worker << ':' << index << " complete\n";
+            }
+        });
+    }
+    for (auto& writer : writers) {
+        writer.join();
+    }
+    const auto retained = log.snapshot();
+    require(retained.lines.size() == 256 && retained.metadata.size() == retained.lines.size() && retained.discarded == 544 &&
+            std::ranges::all_of(retained.lines, [](const auto& line) { return line.starts_with("[INFO] [Worker] ") && line.ends_with(" complete"); }),
+        "Concurrent synchronized messages must retain bounded, complete lines with matching timestamps.");
+    output << string(6000, 'x') << " LONG MESSAGE END\n";
+    m1tmc::TerminalLogView long_view;
+    auto long_page = long_view.render(24, log);
+    require(long_page.secondary.lines.size() > 1 && long_page.secondary.lines.back().contains("LONG MESSAGE END") &&
+            std::ranges::all_of(long_page.secondary.lines, [](const auto& line) { return line.size() <= m1tmc::MAXIMUM_PANEL_LINE_CHARACTERS; }),
+        "Messages longer than a presentation line must retain their complete tail for scrolling and Copy.");
+    output << "[WARN] [Capture] Buffered output\n[ERROR] [Capture] Disk full\n[ERROR] [Agent] Key missing\n";
+    m1tmc::TerminalLogView view;
+    view.set_severity('2');
+    view.set_filter("CAPTURE");
+    auto page = view.render(24, log);
+    require(page.primary.lines.size() == 2 && page.secondary.lines.front().contains("Disk full") && view.copy_selection().contains("UTC [ERROR] [Capture]"),
+        "Severity and case-insensitive category search must combine, preserving exact selected message copying.");
+    view.navigate(-1, log);
+    output << "[ERROR] [Capture] Later failure\n";
+    require(view.render(24, log).secondary.lines.front().contains("Buffered output"), "Filtering and inspection must remain stable while paused.");
+    view.toggle_pause(log);
+    view.set_severity('3');
+    require(view.render(24, log).primary.lines.size() == 2, "Resuming an error-filtered view must include matching new errors.");
+    view.set_filter("missing-value");
+    page = view.render(24, log);
+    require(!page.primary.selectable && page.primary.lines.front().contains("No retained messages match") && view.copy_selection().empty(),
+        "A filtered empty log must not copy a stale selection.");
+    require(m1tmc::tui_timestamp(1001000) == "1970-01-01 00:00:01.001 UTC", "Diagnostic timestamps must use a consistent UTC representation.");
+}
+
+void test_operational_status_ownership() {
+    TuiModel model;
+    const auto read = [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; };
+    SessionSnapshot relay{1, ProtocolState::Login, 772, false, false};
+    relay.inspecting = false;
+    relay.wire_encrypted = true;
+    relay.client_bytes = 123;
+    relay.delayed_writes = 2;
+    relay.delayed_write_bytes = 64;
+    model.refresh({relay}, read);
+    auto lines = model.operational_status();
+    require(contains_line(lines, "Last observed:") && contains_line(lines, "Encryption: enabled") && contains_line(lines, "current phase unavailable") &&
+            contains_line(lines, "this connection: c2s 123 B") && contains_line(lines, "2 writes | 64 B"),
+        "Raw encrypted relay status must distinguish wire encryption, last-observed phase, per-connection socket writes and current queued writes.");
+    SessionSnapshot next{2, ProtocolState::Play, 773, true, true};
+    model.refresh({next}, read);
+    lines = model.operational_status();
+    require(!contains_line(lines, "123 B") && !contains_line(lines, "Last observed:") && contains_line(lines, "c2s 0 B"),
+        "Reconnects must replace old byte counts and unavailable-phase labels with the new connection's values.");
+    model.refresh({}, read);
+    require(contains_line(model.operational_status(), "No active Minecraft") && !contains_line(model.operational_status(), "Encryption:"),
+        "Disconnected status must not retain the previous connection's encryption state.");
 }
 
 struct DraftFixture {
@@ -2322,6 +2392,8 @@ int main(int count, char** arguments) {
     test_repeater_reviewed_payload_guards();
         test_analysis_filters_and_bookmarks();
         test_packet_status_and_pane_layout();
+        test_log_filters_and_concurrent_retention();
+        test_operational_status_ownership();
         test_log_view();
         test_log_selection_and_severity();
         test_exclusions();

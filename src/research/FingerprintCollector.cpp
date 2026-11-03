@@ -200,6 +200,10 @@ string_view fingerprint_signal_name(FingerprintSignal signal) {
             return "status.version.protocol";
         case FingerprintSignal::SecureChat:
             return "status.enforcesSecureChat";
+        case FingerprintSignal::StatusPlayersOnline:
+            return "status.players.online";
+        case FingerprintSignal::StatusPlayersMaximum:
+            return "status.players.max";
         case FingerprintSignal::PayloadChannel:
             return "custom_payload.channel";
         case FingerprintSignal::ServerBrand:
@@ -394,6 +398,16 @@ void FingerprintCollector::record_status(span<const byte> payload, const Fingerp
         const auto protocol = version->find("protocol");
         if (protocol != version->end() && valid_protocol_number(*protocol)) {
             append(FingerprintSignal::StatusProtocol, protocol->dump(), payload, source);
+        }
+    }
+    const auto players = document.find("players");
+    if (players != document.end() && players->is_object()) {
+        for (const auto& [field, signal] :
+            {std::pair{"online", FingerprintSignal::StatusPlayersOnline}, std::pair{"max", FingerprintSignal::StatusPlayersMaximum}}) {
+            const auto count = players->find(field);
+            if (count != players->end() && valid_protocol_number(*count) && *count >= 0) {
+                append(signal, count->dump(), payload, source);
+            }
         }
     }
     const auto secure_chat = document.find("enforcesSecureChat");

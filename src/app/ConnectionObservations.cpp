@@ -63,7 +63,7 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
                 packets(event);
             }
             if (event.dropped_events_before) {
-                std::osyncstream(std::cout) << "Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+                std::osyncstream(std::cout) << "[WARN] [Output] Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
             }
             log_play_packet_event(event, log);
             if (!writer) {
@@ -74,9 +74,9 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
                 return;
             }
             if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
-                std::osyncstream(std::cout) << "Capture size limit reached; file capture stopped. Proxy remains active.\n";
+                std::osyncstream(std::cout) << "[WARN] [Capture] Capture size limit reached; file capture stopped. Proxy remains active.\n";
             } else {
-                std::osyncstream(std::cout) << "Play packet capture failed; file capture has been disabled.\n";
+                std::osyncstream(std::cout) << "[ERROR] [Capture] Play packet capture failed; file capture has been disabled.\n";
             }
             writer.reset();
         },

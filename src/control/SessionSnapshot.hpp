@@ -30,6 +30,7 @@ struct SessionSnapshot {
     std::uint64_t s2c_delay_ms = 0;
     std::size_t delayed_write_bytes = 0;
     std::size_t delayed_writes = 0;
+    bool wire_encrypted = false;
     std::string phase_label() const {
         const char* phase = "Unknown";
         switch (state) {

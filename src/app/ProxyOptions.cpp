@@ -158,9 +158,6 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
     if (!valid) {
         return unexpected(valid.error());
     }
-    if (options.tui) {
-        options.play_log = PlayLogMode::None;
-    }
     const auto endpoints = set_proxy_endpoints(options, arguments.subspan(endpoint_offset));
     if (!endpoints) {
         return unexpected(endpoints.error());

@@ -88,6 +88,31 @@ const m1tmc::FingerprintChange* find_change(const FingerprintComparison& compari
     return found == comparison.changes.end() ? nullptr : &*found;
 }
 
+void test_reported_player_counts() {
+    FingerprintCollector collector;
+    const auto payload = encode_minecraft_string(R"({"players":{"online":12,"max":100}})");
+    collector.record(payload, source(1, ProtocolState::Status));
+    auto changed = source(1, ProtocolState::Status);
+    changed.timestamp_unix_us = 200;
+    collector.record(encode_minecraft_string(R"({"players":{"online":13,"max":100}})"), changed);
+    collector.record(encode_minecraft_string(R"({"players":{"online":-1,"max":"100"}})"), changed);
+    const auto snapshot = collector.snapshot();
+    const auto report = m1tmc::analyze_fingerprint(snapshot);
+    require(snapshot.entries.size() == 3 && report.findings.size() == 3 &&
+            std::ranges::all_of(report.findings, [](const auto& finding) { return finding.kind == FingerprintFindingKind::Advertised; }),
+        "Valid reported player counts must remain historical server claims; changing counts are not conflicting software evidence.");
+    const auto original = make_fingerprint_archive(snapshot, 1);
+    require(original.has_value(), "Reported population evidence must retain valid original packet provenance.");
+    const auto encoded = encode_fingerprint_archive(*original);
+    require(encoded.has_value(), "Reported population evidence must be exportable.");
+    const auto decoded = decode_fingerprint_archive(*encoded);
+    require(decoded && decoded->snapshot.entries.front().sample.payload == payload && json::parse(*encoded)["analysis_version"] == 5,
+        "Reported counts must survive archival validation with the actual original Status bytes.");
+    auto forged = json::parse(*encoded);
+    forged["evidence"][0]["value"] = "900";
+    require(!decode_fingerprint_archive(forged.dump()), "Count evidence must be revalidated against the original packet, not trusted from archive values.");
+}
+
 void test_round_trip_and_originals() {
     FingerprintCollector collector;
     collector.record(
@@ -131,6 +156,9 @@ void test_round_trip_and_originals() {
 
 void test_rejected_files() {
     const auto original = json::parse(*encode_fingerprint_archive(archive()));
+    auto legacy = original;
+    legacy["analysis_version"] = 4;
+    require(decode_fingerprint_archive(legacy.dump()).has_value(), "Existing analysis-version-4 archives must retain validated import compatibility.");
     const auto rejected = [&original](auto mutate) {
         auto changed = original;
         mutate(changed);
@@ -138,7 +166,7 @@ void test_rejected_files() {
         require(!decode_fingerprint_archive(changed.dump()), "Malformed or unsupported archives must be rejected.");
     };
     rejected([](json& document) { document["schema_version"] = 2; });
-    rejected([](json& document) { document["analysis_version"] = 5; });
+    rejected([](json& document) { document["analysis_version"] = 6; });
     rejected([](json& document) { document["schema_version"] = 1.0; });
     rejected([](json& document) { document["session_scope"] = -1; });
     rejected([](json& document) { document["session_scope"] = 2; });
@@ -301,6 +329,7 @@ void test_files_and_offline_commands() {
 
 int main() {
     try {
+        test_reported_player_counts();
         test_round_trip_and_originals();
         test_rejected_files();
         test_comparison_semantics();

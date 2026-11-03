@@ -567,21 +567,51 @@ vector<string> TuiModel::connection_status() const {
     return lines;
 }
 
-vector<string> TuiModel::status_lines() const {
+vector<string> TuiModel::operational_status() const {
     vector<string> lines{"Selected connection"};
-    const auto connection = connection_status();
-    lines.insert(lines.end(), connection.begin(), connection.end());
+    const auto* current = session ? find_session(*session) : nullptr;
+    if (!current) {
+        lines.push_back(sessions.empty() ? "No active Minecraft connection." : "Choose a connection with Tab to inspect its status.");
+        return lines;
+    }
+    if (sessions.size() > 1) {
+        lines.push_back("Connection " + to_string(static_cast<size_t>(current - sessions.data()) + 1) + " of " + to_string(sessions.size()) + " | Tab changes selection");
+    }
+    lines.push_back((current->inspecting ? string{} : "Last observed: ") + current->connection_label());
+    lines.push_back(string("Encryption: ") + (current->encrypted || current->wire_encrypted ? "enabled" : "not enabled") +
+        (!current->inspecting && !current->wire_encrypted && !current->encrypted ? " at last observation" : ""));
+    lines.push_back(string("Compression: ") + (current->compression_threshold ? "threshold " + to_string(*current->compression_threshold) + " bytes" : "not enabled") +
+        (current->inspecting ? "" : " (last observed)"));
+    lines.push_back(string("Inspection: ") + (!current->inspecting ? "relay only; current phase unavailable" :
+        !current->encrypted ? "plaintext traffic" : current->ready ? "encrypted Play ready" : "encrypted traffic; Play not ready"));
+    lines.push_back(string("Packet sending: ") + (current->ready ? "available" : "unavailable"));
+    lines.push_back("Socket bytes written this connection: c2s " + to_string(current->client_bytes) + " B | s2c " + to_string(current->server_bytes) + " B");
+    lines.push_back("Outbound queue: " + to_string(current->delayed_writes) + " writes | " + to_string(current->delayed_write_bytes) + " B");
+    if (current->c2s_delay_ms || current->s2c_delay_ms) {
+        lines.push_back("Network delay: c2s " + to_string(current->c2s_delay_ms) + " ms | s2c " + to_string(current->s2c_delay_ms) + " ms");
+    }
+    return lines;
+}
+
+vector<string> TuiModel::status_lines() const {
+    auto lines = operational_status();
     const SessionSnapshot* current = session ? find_session(*session) : nullptr;
     if (current) {
         lines.push_back("Session #" + to_string(current->number) + " | " + current->connection_label());
-        lines.push_back(
-            "Encryption: " + string(current->encrypted ? "enabled" : "not enabled") + " | " + (current->inspecting ? "Inspecting packets" : "Relay mode"));
-        lines.push_back("Compression threshold: " + (current->compression_threshold ? to_string(*current->compression_threshold) + " bytes" : "disabled"));
-        lines.push_back("Bytes to server: " + to_string(current->client_bytes) + " | bytes to client: " + to_string(current->server_bytes));
+        lines.push_back("Protocol generation: " + to_string(current->protocol_generation));
+        lines.push_back("Observation sequence: " + to_string(current->observation_sequence));
+    }
+    if (sessions.size() > 1) {
+        lines.insert(lines.end(), {"", "Active Minecraft sessions"});
+        for (size_t index = 0; index < sessions.size(); ++index) {
+            const auto& connection = sessions[index];
+            lines.push_back("Connection " + to_string(index + 1) + (connection.number == session ? " (selected): " : ": ") +
+                (connection.inspecting ? "" : "last observed ") + connection.connection_label());
+        }
     }
     lines.insert(lines.end(), {"", "Packet retention and display"});
     if (packet_list_visible()) {
-        lines.push_back("History: " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) +
+        lines.push_back("Displayed packet snapshot (retained; not live counters): " + to_string(history.retained) + " packets / " + to_string(history.retained_bytes) + "B, " + to_string(history.evicted) +
             " evicted, " + to_string(history.skipped) + " skipped.");
     } else {
         lines.push_back("History counters: open Live or watched traffic to load a packet snapshot.");

@@ -357,7 +357,9 @@ void ConnectionService::record_script_trace(const string& line) {
         script_trace.erase(script_trace.begin());
     }
     script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
-    osyncstream(cout) << line << '\n';
+    const auto phase = experiment ? experiment->phase() : ExperimentPhase::Idle;
+    const bool failed = phase == ExperimentPhase::Failed || phase == ExperimentPhase::TimedOut;
+    osyncstream(cout) << (failed ? "[ERROR] [Experiment] " : "[INFO] [Experiment] ") << line << '\n';
 }
 
 void ConnectionService::start_capture(bool exclusive) {
@@ -387,9 +389,9 @@ void ConnectionService::start_agent() {
             key.clear_secret();
             schedule_agent_key_expiry(store, deadline);
             if (accepted) {
-                osyncstream(cout) << "Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
+                osyncstream(cout) << "[INFO] [Agent] Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
             } else {
-                osyncstream(cout) << "Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+                osyncstream(cout) << "[WARN] [Agent] Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
             }
             return accepted;
         });
@@ -565,7 +567,12 @@ vector<string> ConnectionService::status_lines() const {
             lines.push_back(failure);
         }
     }
-    lines.push_back("Target: " + options.target_host + ":" + to_string(options.target_port));
+    if (proxy || connection_status.state == ProxyConnectionState::Starting) {
+        const auto host = options.target_host.find(':') == string::npos ? options.target_host : '[' + options.target_host + ']';
+        lines.push_back("Server address: " + host + ':' + to_string(options.target_port));
+    }
+    lines.push_back("Packet logs: " + string(options.play_log == PlayLogMode::All ? "all packets" : options.play_log == PlayLogMode::Important ? "important packets" : "no packet logs"));
+    lines.push_back("Output queue: " + to_string(observations ? observations->pending_chunks() : 0) + " pending chunk observations");
     if (campaign) {
         const auto current = campaign->snapshot();
         if (current.run_id) {
@@ -611,11 +618,11 @@ void ConnectionService::stop_proxy() {
     javascript_reporter = {};
     javascript.reset();
     if (capture && !capture->flush()) {
-        osyncstream(cout) << "Play packet capture flush failed; the capture may be incomplete.\n";
+        osyncstream(cout) << "[ERROR] [Capture] Play packet capture flush failed; the capture may be incomplete.\n";
         summary = "Capture flush failed; the capture may be incomplete.";
     }
     if (ending_observations && (observations->dropped_events() || observations->sink_failures())) {
-        osyncstream(cout) << "Event output summary: " << observations->dropped_events() << " dropped, " << observations->sink_failures() << " sink failures.\n";
+        osyncstream(cout) << "[WARN] [Output] Event output summary: " << observations->dropped_events() << " dropped, " << observations->sink_failures() << " sink failures.\n";
         summary +=
             " Output events dropped: " + to_string(observations->dropped_events()) + "; sink failures: " + to_string(observations->sink_failures()) + '.';
     }
@@ -627,6 +634,9 @@ void ConnectionService::stop_proxy() {
         }
     }
     campaign.reset();
+    if (proxy) {
+        osyncstream(cout) << "[INFO] [Listener] Local listener stopped.\n";
+    }
     proxy.reset();
     agent.reset();
     agent_key_deadline.reset();
@@ -687,6 +697,7 @@ expected<void, string> ConnectionService::begin_start_with_log(const ProxySettin
         if (!error && generation == startup_generation) {
             stop_proxy();
             connection_status.message = "Server address lookup timed out. Check the address and try again.";
+            osyncstream(cout) << "[ERROR] [Listener] " << connection_status.message << '\n';
         }
     });
     resolver->async_resolve(options.target_host, to_string(options.target_port),
@@ -701,6 +712,7 @@ void ConnectionService::handle_resolved_target(const error_code& error, const tc
     if (error || targets.empty()) {
         stop_proxy();
         connection_status.message = "Could not resolve the server address. Check Settings and try again.";
+        osyncstream(cout) << "[ERROR] [Listener] " << connection_status.message << '\n';
         return;
     }
     cancel_startup();
@@ -715,6 +727,7 @@ void ConnectionService::handle_resolved_target(const error_code& error, const tc
     } catch (const std::exception& failure) {
         stop_proxy();
         connection_status.message = "Could not start proxy: " + string(failure.what());
+        osyncstream(cout) << "[ERROR] [Listener] " << connection_status.message << '\n';
     }
 }
 
