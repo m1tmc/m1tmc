@@ -79,6 +79,7 @@ struct WorldRegionSummary {
 };
 
 WorldRegionSummary summarize_world_region(std::shared_ptr<const WorldSnapshot> source, const WorldBlockRegion& region, std::stop_token stop = {});
+WorldRegionSummary summarize_world_region_with_cancellation(std::shared_ptr<const WorldSnapshot> source, const WorldBlockRegion& region, const std::function<bool()>& cancellation_requested);
 
 struct WorldBlockQuery {
     std::string name;

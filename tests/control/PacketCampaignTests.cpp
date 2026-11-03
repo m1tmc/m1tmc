@@ -564,16 +564,19 @@ void test_binding_and_revocable_approval() {
 }
 
 int main() {
-    test_settings_and_preflight();
-    test_serial_delivery_and_pacing();
-    test_stop_and_restart();
-    test_failures_and_session_closure();
-    test_unconfirmed_write();
-    test_destroy_pending_runner();
-    test_restart_from_send_callback();
-    test_binding_and_revocable_approval();
-#ifdef M1TMC_TEST_TUI
-    test_tui_run_controls();
-#endif
-    cout << "Packet campaign tests passed.\n";
+    return m1tmc::test::run([&] {
+        test_settings_and_preflight();
+        test_serial_delivery_and_pacing();
+        test_stop_and_restart();
+        test_failures_and_session_closure();
+        test_unconfirmed_write();
+        test_destroy_pending_runner();
+        test_restart_from_send_callback();
+        test_binding_and_revocable_approval();
+    #ifdef M1TMC_TEST_TUI
+        test_tui_run_controls();
+    #endif
+        cout << "Packet campaign tests passed.\n";
+        return 0;
+    });
 }

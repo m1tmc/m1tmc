@@ -327,10 +327,13 @@ void saved_history_retention_and_missing_payload() {
 }
 
 int main() {
-    script_save_run_and_file_lifecycle();
-    script_readiness_and_name_editing();
-    experiment_review_errors_and_ownership();
-    saved_variant_investigations();
-    capture_file_selection();
-    saved_history_retention_and_missing_payload();
+    return m1tmc::test::run([&] {
+        script_save_run_and_file_lifecycle();
+        script_readiness_and_name_editing();
+        experiment_review_errors_and_ownership();
+        saved_variant_investigations();
+        capture_file_selection();
+        saved_history_retention_and_missing_payload();
+        return 0;
+    });
 }

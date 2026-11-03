@@ -194,8 +194,23 @@ bool WorldBlockRegion::contains(double x, double y, double z) const {
 }
 
 WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source, const WorldBlockRegion& region, std::stop_token stop) {
-    WorldRegionSummary result{std::move(source), region, 0, 0, {}, stop.stop_requested()};
-    if (!result.source || result.cancelled || !region.volume()) {
+    return summarize_world_region_with_cancellation(std::move(source), region, [stop] { return stop.stop_requested(); });
+}
+
+WorldRegionSummary summarize_world_region_with_cancellation(
+    shared_ptr<const WorldSnapshot> source, const WorldBlockRegion& region, const std::function<bool()>& cancellation_requested) {
+    WorldRegionSummary result{std::move(source), region, 0, 0, {}, false};
+    auto cancel = [&] {
+        if (!cancellation_requested()) {
+            return false;
+        }
+        result.known = 0;
+        result.air = 0;
+        result.states.clear();
+        result.cancelled = true;
+        return true;
+    };
+    if (cancel() || !result.source || !region.volume()) {
         return result;
     }
     const auto* protocol = get_protocol_definition(result.source->protocol);
@@ -204,8 +219,7 @@ WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source
     }
     std::vector<uint64_t> counts(65536, 0);
     for (const auto& chunk : result.source->chunks) {
-        if (stop.stop_requested()) {
-            result.cancelled = true;
+        if (cancel()) {
             return result;
         }
         if (chunk->status != WorldChunkStatus::Decoded || chunk->height <= 0 || chunk->blocks.size() != static_cast<size_t>(chunk->height) * 256) {
@@ -220,8 +234,7 @@ WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source
             last[axis] = std::min(base[axis] + size[axis] - 1, static_cast<int64_t>(region.maximum[axis])) - base[axis];
         }
         for (auto y = first[1]; y <= last[1]; ++y) {
-            if (stop.stop_requested()) {
-                result.cancelled = true;
+            if (cancel()) {
                 return result;
             }
             for (auto z = first[2]; z <= last[2]; ++z) {
@@ -233,6 +246,9 @@ WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source
         }
     }
     for (size_t state = 0; state < counts.size(); ++state) {
+        if ((state & 255) == 0 && cancel()) {
+            return result;
+        }
         if (counts[state]) {
             result.states.emplace(static_cast<uint16_t>(state), counts[state]);
             if (world_air(static_cast<uint16_t>(state), *protocol->chunks)) {
@@ -240,6 +256,7 @@ WorldRegionSummary summarize_world_region(shared_ptr<const WorldSnapshot> source
             }
         }
     }
+    cancel();
     return result;
 }
 

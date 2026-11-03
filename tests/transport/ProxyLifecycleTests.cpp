@@ -600,19 +600,22 @@ void test_connect_timeout_and_refusal() {
 }
 
 int main() {
-    test_raw_relay_encryption_snapshot();
-    test_handshake_timeout_with_partial_input();
-    test_status_and_login_deadlines();
-    test_configuration_deadlines();
-    test_play_cancels_setup_deadlines();
-    test_inactivity_tracks_both_directions();
-    test_stalled_relay_writes();
-    test_write_timeout_cancels_injections_once();
-    test_disconnect_drains_queued_writes();
-    test_disconnect_has_absolute_deadline();
-    test_quiet_replacement_timeout_and_cancel();
-    test_manual_hold_timer_replacement();
-    test_selective_transport_order_and_transition();
-    test_session_lifetime_after_stop();
-    test_connect_timeout_and_refusal();
+    return m1tmc::test::run([&] {
+        test_raw_relay_encryption_snapshot();
+        test_handshake_timeout_with_partial_input();
+        test_status_and_login_deadlines();
+        test_configuration_deadlines();
+        test_play_cancels_setup_deadlines();
+        test_inactivity_tracks_both_directions();
+        test_stalled_relay_writes();
+        test_write_timeout_cancels_injections_once();
+        test_disconnect_drains_queued_writes();
+        test_disconnect_has_absolute_deadline();
+        test_quiet_replacement_timeout_and_cancel();
+        test_manual_hold_timer_replacement();
+        test_selective_transport_order_and_transition();
+        test_session_lifetime_after_stop();
+        test_connect_timeout_and_refusal();
+        return 0;
+    });
 }

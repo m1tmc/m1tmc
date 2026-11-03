@@ -165,9 +165,8 @@ void check_observation_reporting_errors_revoke_pending_execution() {
                 throw std::runtime_error("observation reporting fixture failure");
             }
         });
-    require(runner.run(7, 772, "await c2s 52 1000\nsend c2s 52 0001", nullptr, permission).contains("started"),
-        "The observation fixture must accept a script waiting for a later packet.");
-    context.poll();
+    require(runner.run(7, 772, "await c2s 52 1000\nsend c2s 52 0001", nullptr, permission).contains("started"), "The observation fixture must accept a script waiting for a later packet.");
+    require(context.run_one_for(std::chrono::seconds(1)) == 1, "Scheduled Await dispatch must complete within the test deadline.");
     require(runner.snapshot().phase == ExperimentPhase::AwaitingPacket, "The real scheduled dispatch must enter Await before delivering its observation.");
     m1tmc::PlayPacketEvent packet;
     packet.original.context = {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};

@@ -12,6 +12,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <utility>
 #include <source_location>
 #include <random>
 #include <span>
@@ -32,6 +35,19 @@ using std::uint64_t;
 using std::vector;
 
 inline constexpr int32_t UNREGISTERED_PROTOCOL = 999999;
+
+template <typename Function>
+int run(Function&& tests) {
+    try {
+        return std::forward<Function>(tests)();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+    } catch (...) {
+        std::fputs("Test failed with an unknown exception.\n", stderr);
+    }
+    return EXIT_FAILURE;
+}
+
 
 inline int32_t play_packet_identifier(int32_t protocol_version, PacketDirection direction, string_view name) {
     const auto names = get_play_packet_names({protocol_version, ProtocolState::Play, direction});

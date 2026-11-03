@@ -359,15 +359,18 @@ void test_destroy_server_from_closed_observer() {
 }
 
 int main(int count, char** arguments) {
-    test_options();
-    if (count == 2 && std::string_view(arguments[1]) == "--options-only") {
+    return m1tmc::test::run([&] {
+        test_options();
+        if (count == 2 && std::string_view(arguments[1]) == "--options-only") {
+            return 0;
+        }
+        test_session_ownership();
+        test_destroy_pending_accept();
+        test_stopped_session_connect();
+        test_failed_upstream_connection();
+        test_destroy_connected_server();
+        test_closed_observer_replaces_itself();
+        test_destroy_server_from_closed_observer();
         return 0;
-    }
-    test_session_ownership();
-    test_destroy_pending_accept();
-    test_stopped_session_connect();
-    test_failed_upstream_connection();
-    test_destroy_connected_server();
-    test_closed_observer_replaces_itself();
-    test_destroy_server_from_closed_observer();
+    });
 }

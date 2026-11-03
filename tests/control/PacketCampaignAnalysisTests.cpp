@@ -431,21 +431,24 @@ void test_tui(const path& directory) {
 }
 
 int main() {
-    const auto directory = temp_directory_path() / ("m1tmc-analysis-tests-" + std::to_string(steady_clock::now().time_since_epoch().count()));
-    create_directory(directory);
-    try {
-        test_window_settings();
-        test_observation_boundaries();
-        test_quiet_stopped_and_closed_windows();
-        test_disconnect_and_retention();
-        test_export(directory);
-#ifdef M1TMC_TEST_TUI
-        test_tui(directory);
-#endif
-    } catch (...) {
+    return m1tmc::test::run([&] {
+        const auto directory = temp_directory_path() / ("m1tmc-analysis-tests-" + std::to_string(steady_clock::now().time_since_epoch().count()));
+        create_directory(directory);
+        try {
+            test_window_settings();
+            test_observation_boundaries();
+            test_quiet_stopped_and_closed_windows();
+            test_disconnect_and_retention();
+            test_export(directory);
+    #ifdef M1TMC_TEST_TUI
+            test_tui(directory);
+    #endif
+        } catch (...) {
+            remove_all(directory);
+            throw;
+        }
         remove_all(directory);
-        throw;
-    }
-    remove_all(directory);
-    cout << "Packet campaign analysis tests passed.\n";
+        cout << "Packet campaign analysis tests passed.\n";
+        return 0;
+    });
 }

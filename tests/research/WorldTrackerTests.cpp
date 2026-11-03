@@ -902,21 +902,25 @@ void check_region_cancellation_discards_partial_counts() {
     const WorldBlockRegion huge{{-30000000, -64, -30000000}, {30000000, 319, 30000000}};
     std::stop_source stop;
     stop.request_stop();
-    require(m1tmc::summarize_world_region(source, huge, stop.get_token()).cancelled, "Cancelled region inspection must not publish partial counts.");
-    auto many = std::make_shared<WorldSnapshot>(*source);
-    m1tmc::WorldChunks::Storage chunks;
-    chunks.reserve(128);
-    for (int x = 0; x < 128; ++x) {
-        auto chunk = std::make_shared<WorldChunk>(*left);
-        chunk->x = x;
-        chunks.push_back(std::move(chunk));
-    }
-    many->chunks = std::move(chunks);
-    std::stop_source running;
-    auto pending = std::async(std::launch::async, [many, huge, token = running.get_token()] { return m1tmc::summarize_world_region(many, huge, token); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    running.request_stop();
-    require(pending.get().cancelled, "Stopping an active large region scan must discard partial state counts.");
+    const auto cancelled = m1tmc::summarize_world_region(source, huge, stop.get_token());
+    require(cancelled.cancelled && cancelled.known == 0 && cancelled.air == 0 && cancelled.states.empty(),
+        "Cancelled region inspection must not publish partial counts.");
+    const auto complete = m1tmc::summarize_world_region(source, huge);
+    require(!complete.cancelled && complete.known > 256, "The fixture must contain more than one row of observed blocks.");
+    unsigned checks = 0;
+    const auto interrupted = m1tmc::summarize_world_region_with_cancellation(source, huge, [&] { return ++checks == 4; });
+    require(checks == 4 && interrupted.cancelled && interrupted.known == 0 && interrupted.air == 0 && interrupted.states.empty(),
+        "Cancellation after scanning the first row must discard every partial count.");
+    require(interrupted.source == source && interrupted.region == huge, "Cancelled results must retain their source and requested region.");
+    unsigned completed_checks = 0;
+    m1tmc::summarize_world_region_with_cancellation(source, huge, [&] {
+        ++completed_checks;
+        return false;
+    });
+    checks = 0;
+    const auto late = m1tmc::summarize_world_region_with_cancellation(source, huge, [&] { return ++checks == completed_checks; });
+    require(late.cancelled && late.known == 0 && late.air == 0 && late.states.empty(),
+        "Cancellation at final publication must also discard populated state counts.");
 }
 
 void check_search_bounds_and_samples_cover_observed_column() {
