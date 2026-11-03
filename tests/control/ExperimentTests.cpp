@@ -2138,13 +2138,13 @@ void test_completion_from_previous_step() {
     require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"),
         "Consecutive replacements must start.");
 
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return !completions.empty(); }, "The first replacement must arm before the deadline.");
 
     require(completions.size() == 1, "Only the first replacement may arm initially.");
+    require(sends == 0, "No packet may be sent before the first replacement completes.");
 
     completions[0](41);
-    context.run_one();
-    context.run_one();
+    m1tmc::test::run_until(context, [&] { return completions.size() >= 2; }, "The second replacement must arm after the first completes before the deadline.");
 
     require(
         completions.size() == 2 && runner.status().contains("waiting for replacement at line 3"), "The second replacement must arm after the first finishes.");
