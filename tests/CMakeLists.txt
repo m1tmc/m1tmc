@@ -14,6 +14,11 @@ function(m1tmc_add_test name source library)
     add_test(NAME ${name} COMMAND m1tmc_${name})
 endfunction()
 
+if(TARGET m1tmc)
+    add_test(NAME application_version_tests COMMAND m1tmc --version)
+    set_tests_properties(application_version_tests PROPERTIES PASS_REGULAR_EXPRESSION "m1tmc Community ${PROJECT_VERSION}")
+endif()
+
 m1tmc_add_test(tui_presentation_tests ui/TuiPresentationTests.cpp m1tmc_ui)
 m1tmc_add_test(platform_files_tests core/PlatformFilesTests.cpp m1tmc_core)
 if(WIN32 AND TARGET m1tmc_ui)

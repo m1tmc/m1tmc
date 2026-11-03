@@ -56,20 +56,17 @@ jobs:
           )
           cmake @arguments
 
-      - name: Build native Community and focused tests
+      - name: Build native Community and tests
         run: |
-          $targets = @(
-            'm1tmc', 'm1tmc-geometry', 'm1tmc_connection_tests', 'm1tmc_tui_navigation_tests', 'm1tmc_tui_presentation_tests',
-            'm1tmc_tui_tests', 'm1tmc_tui_text_input_tests', 'm1tmc_terminal_io_tests', 'm1tmc_platform_files_tests',
-            'm1tmc_capture_input_tests', 'm1tmc_entity_alias_tests', 'm1tmc_capture_reader_tests', 'm1tmc_capture_opening_tests',
-            'm1tmc_crypto_tests', 'm1tmc_compression_tests', 'm1tmc_agent_protocol_tests', 'm1tmc_agent_session_tests', 'm1tmc_agent_key_receiver_tests',
-            'm1tmc_proxy_stream_tests', 'm1tmc_network_delay_tests', 'm1tmc_javascript_tests', 'm1tmc_agent_ipc_tests'
-          )
-          cmake --build build-windows --config Release --parallel 2 --target @targets
+          cmake --build build-windows --config Release --parallel 2
 
       - name: Test native Community
         run: |
-          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui|tui_text_input|terminal_io|platform_files|capture_input|entity_alias|capture_reader|capture_opening|crypto|compression|agent_protocol|agent_session|agent_key_receiver|proxy_stream|network_delay|network_delay_scheduler|javascript)_tests$'
+          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 120 --parallel 2 --output-junit "$PWD/build-windows/test-results.xml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$results = Get-Content build-windows/test-results.xml -Raw
+          $skipped = @($results.SelectNodes('//testcase[skipped]'))
+          if ($skipped.Count) { throw "Release qualification requires all tests to run: $($skipped.name -join ', ')" }
 
       - name: Build and test the Java agent on Windows
         working-directory: agent
@@ -92,10 +89,16 @@ jobs:
           if ($revision -ne $env:GITHUB_SHA) { throw 'Community source revision does not match the workflow commit' }
           git diff --exit-code HEAD --
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = & "$bundle/bin/m1tmc.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($version.Split(' ')[-1])") {
+            throw 'Release tag does not match the application version'
+          }
           $repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           @"
           m1tmc Community source availability
           The Community binaries and Java agent in this bundle were built from:
+          Version: $version
           Commit: $revision
           Source: $repository/tree/$revision
           Download: $repository/archive/$revision.tar.gz
@@ -148,6 +151,9 @@ jobs:
           }
           if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/LICENSE").Hash) { throw 'Community license differs from source' }
           $sourceNotice = Get-Content SOURCE.txt
+          $version = & ./bin/m1tmc.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($sourceNotice -notcontains "Version: $version") { throw 'Bundle application version differs from SOURCE.txt' }
           foreach ($line in @("Commit: $env:GITHUB_SHA", "Source: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA", "Download: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/archive/$env:GITHUB_SHA.tar.gz")) {
             if ($sourceNotice -notcontains $line) { throw "Missing source identity: $line" }
           }

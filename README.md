@@ -141,7 +141,7 @@ Once connected, you can:
 - Open **F5 Server** for classified server observations, expandable command/channel groups, and their original packet evidence.
 - Open **F6 Scripts** to edit saved scripts. **Ctrl+S** saves and keeps editing; **Ctrl+G** explicitly saves and runs eligible source. Unsaved buffers survive workspace navigation and listener restarts. Scripts and campaigns run one at a time.
 - Open **F7 Runs** to preview saved results, settings, and generated variants, inspect original evidence, or compare runs. Saved files cannot execute.
-- Open **F8 Status** for listener, selected-connection, traffic, and capture status. **Details** exposes retention and technical counters.
+- Open **F8 Status** for listener, selected-connection, traffic, and capture status. **d Diagnostics** exposes retention and technical counters.
 - Open **F9 Logs** for operational events. Filter by severity or text, pause to inspect a message, and copy its full retained text.
 
 The connection reaches **Play** after server login and configuration finish. Live packets should then appear in an inspection mode. Forward only keeps encrypted Play packets unreadable. A server-list ping may briefly show **Status** without joining a game. Protocol versions are detected automatically; there is no protocol number to configure for a normal connection.
@@ -190,7 +190,7 @@ The default local agent socket paths are:
 - Windows: `%LOCALAPPDATA%\m1tmc\run\agent.sock`
 - Linux: `$XDG_RUNTIME_DIR/m1tmc-agent.sock`
 
-To use a custom socket, change **Settings → Show advanced settings → Agent socket** and add the following Minecraft JVM argument:
+To use a custom socket, change **Settings → Connection → Agent socket** with **Inspect (Java agent)** selected and add the following Minecraft JVM argument:
 
 ```text
 "-Dm1tmc.agent.socket=ABSOLUTE_SOCKET_PATH"
@@ -212,7 +212,7 @@ On Linux systems without `XDG_RUNTIME_DIR`, create a private directory owned by 
 | Server address does not resolve | Enter only the hostname or IP in Server address, with the port in Server port. Check the spelling and your network connection. |
 | Minecraft cannot join or disconnects immediately | Open **F9 Logs**. Check that the destination server is running and that its address and port are correct. Start m1tmc before joining its local Minecraft address. |
 | No matching Java-agent key | Add the JVM argument to the Minecraft profile you actually launch, verify the absolute JAR path, and restart Minecraft. Run both programs as the same user; custom agent socket paths must match. |
-| Agent socket is unset | Open **F11 → Show advanced settings → Agent socket** and follow the custom socket instructions above. |
+| Agent socket is unset | Open **F11 → Connection → Agent socket** with Inspect (Java agent) selected and follow the custom socket instructions above. |
 | Minecraft fails to launch after adding the agent | Check the JAR path and quotes, and the Java runtime selected by the launcher. The agent needs Java 17 or newer. |
 | Encrypted packets are unreadable | Use Inspect (Java agent) with the included Java agent. |
 | Minecraft version is unsupported for inspection | Run `m1tmc protocol-coverage --list-protocols` to see supported Minecraft releases. Use a listed client release compatible with the server, or choose Forward only (no agent) for forwarding without encrypted packet inspection. |

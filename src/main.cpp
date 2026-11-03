@@ -175,6 +175,10 @@ optional<int> run_command(span<const string_view> arguments) {
     }
     const auto command = arguments[0];
     const auto parameters = arguments.subspan(1);
+    if (command == "--version" && parameters.empty()) {
+        cout << "m1tmc Community " << M1TMC_VERSION << '\n';
+        return 0;
+    }
     if (command == "--help" && parameters.empty()) {
         cout << proxy_usage() << '\n';
         return 0;

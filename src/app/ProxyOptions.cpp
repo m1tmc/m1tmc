@@ -167,6 +167,7 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
 
 string_view proxy_usage() {
     return "Usage: m1tmc (opens Home and Settings in an interactive terminal)\n"
+           "       m1tmc --version\n"
            "       m1tmc --mode <relay|offline-intercept|agent-intercept> [--play-log <all|important|none>] "
            "[--script <javascript-file>] [--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "

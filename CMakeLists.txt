@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 cmake_minimum_required(VERSION 3.20)
-project(m1tmc LANGUAGES CXX)
+project(m1tmc VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(cmake/EngineApi.cmake)
@@ -297,6 +297,7 @@ if(M1TMC_BUILD_TUI)
     target_link_libraries(m1tmc_app PUBLIC m1tmc_connection m1tmc_ui)
 
     add_executable(m1tmc src/main.cpp)
+    target_compile_definitions(m1tmc PRIVATE M1TMC_VERSION="${PROJECT_VERSION}")
     target_link_libraries(m1tmc PRIVATE m1tmc_app)
     if(WIN32 AND MSVC)
         target_link_options(m1tmc PRIVATE "/MANIFEST:EMBED" "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/cmake/Windows.manifest")

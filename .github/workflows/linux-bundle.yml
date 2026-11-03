@@ -44,13 +44,20 @@ jobs:
             -DBUILD_TESTING=ON -DM1TMC_BUILD_TESTS=ON \
             -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
 
-      - name: Build Community and focused tests
+      - name: Build Community and tests
         run: |
-          cmake --build build-linux --parallel 2 --target m1tmc m1tmc-geometry m1tmc_connection_tests m1tmc_tui_navigation_tests m1tmc_tui_presentation_tests m1tmc_tui_text_input_tests m1tmc_tui_tests m1tmc_capture_reader_tests m1tmc_crypto_tests m1tmc_compression_tests m1tmc_agent_protocol_tests m1tmc_agent_session_tests m1tmc_proxy_stream_tests m1tmc_network_delay_tests
+          cmake --build build-linux --parallel 2
 
       - name: Test Community
         run: |
-          ctest --test-dir build-linux --output-on-failure --no-tests=error --timeout 30 --parallel 2 -R '^(connection|tui_navigation|tui_presentation|tui_text_input|tui|capture_reader|crypto|compression|agent_protocol|agent_session|proxy_stream|network_delay|network_delay_scheduler)_tests$'
+          ctest --test-dir build-linux --output-on-failure --no-tests=error --timeout 120 --parallel 2 --output-junit "$PWD/build-linux/test-results.xml"
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          results = ET.parse('build-linux/test-results.xml')
+          skipped = [case.attrib['name'] for case in results.findall('.//testcase') if case.find('skipped') is not None]
+          if skipped:
+              raise SystemExit('Release qualification requires all tests to run: ' + ', '.join(skipped))
+          PY
 
       - name: Build and test the packaged Java agent
         working-directory: agent
@@ -58,8 +65,6 @@ jobs:
 
       - name: Verify agent-to-native IPC
         run: |
-          cmake --build build-linux --parallel 2 --target m1tmc_agent_ipc_tests m1tmc_platform_files_tests m1tmc_capture_input_tests
-          ctest --test-dir build-linux --output-on-failure --no-tests=error -R '^(platform_files|capture_input)_tests$'
           java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar dev.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-linux/m1tmc_agent_ipc_tests"
 
       - name: Assemble the Linux bundle
@@ -71,10 +76,15 @@ jobs:
           revision=$(git rev-parse HEAD)
           test "$revision" = "$GITHUB_SHA"
           git diff --exit-code HEAD --
+          version=$("$bundle/bin/m1tmc" --version)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v${version##* }"
+          fi
           repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           printf '%s\n' \
             'm1tmc Community source availability' \
             'The Community binaries and Java agent in this bundle were built from:' \
+            "Version: $version" \
             "Commit: $revision" \
             "Source: $repository/tree/$revision" \
             "Download: $repository/archive/$revision.tar.gz" \
@@ -109,6 +119,7 @@ jobs:
           test -s THIRD_PARTY_NOTICES.md
           test -s SOURCE.txt
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
+          grep -Fx "Version: $(./bin/m1tmc --version)" SOURCE.txt
           grep -Fx "Commit: $GITHUB_SHA" SOURCE.txt
           grep -Fx "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" SOURCE.txt
           grep -Fx "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" SOURCE.txt
