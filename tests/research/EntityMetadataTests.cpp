@@ -50,7 +50,7 @@ std::optional<int32_t> serializer_id(const json& value, string_view name) {
             const bool metadata = std::ranges::any_of(mappings, [](const auto& entry) { return entry == "pose"; });
             if (metadata) {
                 for (const auto& [key, label] : mappings.items()) {
-                    if (label == name) {
+                    if (label.is_string() && string_view(label.get_ref<const string&>()) == name) {
                         return std::stoi(key);
                     }
                 }
