@@ -4,10 +4,12 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
+#include "research/EntityMetadata.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <sstream>
 #include <utility>
@@ -18,6 +20,7 @@ using std::bit_cast;
 using std::byte;
 using std::int32_t;
 using std::isfinite;
+using std::map;
 using std::move;
 using std::numeric_limits;
 using std::optional;
@@ -78,6 +81,172 @@ string decimal(double value) {
     return output.str();
 }
 
+string readable_name(string_view name) {
+    string result;
+    bool capitalize = true;
+    for (size_t index = 0; index < name.size(); ++index) {
+        auto character = name[index];
+        if (character == '_' || character == ' ') {
+            result += ' ';
+            capitalize = true;
+            continue;
+        }
+        if (index && character >= 'A' && character <= 'Z' && name[index - 1] >= 'a' && name[index - 1] <= 'z') {
+            result += ' ';
+        }
+        if (capitalize && character >= 'a' && character <= 'z') {
+            character -= 'a' - 'A';
+        }
+        result += character;
+        capitalize = false;
+    }
+    return result;
+}
+
+optional<unsigned int> byte_mask(const PacketField* value) {
+    if (!value || !value->integer || !value->encoding || (value->encoding->kind != "i8" && value->encoding->kind != "u8") || *value->integer < -128 || *value->integer > 255) {
+        return {};
+    }
+    return static_cast<unsigned int>(*value->integer) & 255;
+}
+
+string flags(unsigned int mask, std::initializer_list<pair<unsigned int, string_view>> names) {
+    string result;
+    for (const auto& [bit, name] : names) {
+        if (mask & bit) {
+            result += (result.empty() ? "" : ", ") + string(name);
+            mask &= ~bit;
+        }
+    }
+    if (mask) {
+        ostringstream unknown;
+        unknown << "unknown bits 0x" << std::hex << std::uppercase << mask;
+        result += (result.empty() ? "" : ", ") + unknown.str();
+    }
+    return result.empty() ? "none active (observed)" : result;
+}
+
+struct ObservedItem {
+    string raw;
+    string display;
+};
+
+optional<ObservedItem> item_summary(const PacketField* item, int32_t protocol) {
+    if (!item || (item->type.find("slot / ") == string::npos && item->type.find("Slot / ") == string::npos)) {
+        return {};
+    }
+    const auto present = field(item->children, "present");
+    const auto count = field(item->children, "itemCount");
+    auto id = field(item->children, "itemId");
+    if (!id) {
+        id = field(item->children, "blockId");
+    }
+    if ((present && present->integer == 0) || (id && id->integer == -1) || (count && count->integer == 0)) {
+        return ObservedItem{"empty (observed)", "Empty (observed)"};
+    }
+    const auto identifier = integer(id);
+    const auto amount = integer(count);
+    if (!identifier || !amount || *amount == 0) {
+        return {};
+    }
+    const auto name = get_entity_item_name(protocol, *identifier);
+    string result = name ? string(*name) + " (#" + to_string(*identifier) + ')' : "item #" + to_string(*identifier);
+    string display = name ? readable_name(*name) : "Unknown item #" + to_string(*identifier);
+    result += " x" + to_string(*amount);
+    display += " x" + to_string(*amount);
+    if (const auto damage = field(item->children, "itemDamage"); damage && damage->integer) {
+        result += " | damage/data " + to_string(*damage->integer);
+        display += " | damage/data " + to_string(*damage->integer);
+    }
+    for (const string_view key : {"addedComponentCount", "removedComponentCount"}) {
+        if (const auto components = field(item->children, key); components && components->integer) {
+            result += " | " + string(key == "addedComponentCount" ? "added components " : "removed components ") + to_string(*components->integer);
+            if (*components->integer > 0) {
+                display += " | " + to_string(*components->integer) + (key == "addedComponentCount" ? " components (inspect packet)" : " removed components");
+            }
+        }
+    }
+    return ObservedItem{move(result), move(display)};
+}
+
+optional<EntityObservationMeaning> metadata_meaning(int32_t protocol, string_view name, const PacketField& value, const vector<byte>& payload,
+    string_view serializer, string_view entity_type, const map<string, vector<string>>& registries) {
+    const auto* definition = get_protocol_definition(protocol);
+    if (!definition) {
+        return {};
+    }
+    const auto& layout = definition->entity_metadata;
+    if (auto meaning = interpret_entity_metadata(protocol, entity_type, name, serializer, value, registries)) {
+        return meaning;
+    }
+    if (name == "item" || name == "item_stack" || name == "fireworks_item") {
+        if (const auto item = item_summary(&value, protocol)) {
+            const bool dropped = is_dropped_item_type(protocol, entity_type);
+            const string label = dropped ? "Dropped item" : name == "fireworks_item" ? "Firework item" : "Displayed item";
+            return EntityObservationMeaning{EntityObservationGroup::Contents, label, item->display, dropped};
+        }
+        return {};
+    }
+    if ((name == "effect_particles" && serializer == "particles") || (name == "effect_color" && serializer == "int")) {
+        return EntityObservationMeaning{EntityObservationGroup::Effects, "Effect visuals", "observed; named effects cannot be determined from particles"};
+    }
+    if (!value.encoding) {
+        return {};
+    }
+    const auto mask = byte_mask(&value);
+    if (name == "shared_flags" && mask && layout.standard_flags) {
+        return EntityObservationMeaning{EntityObservationGroup::State, "Entity flags", flags(*mask, {{1, "on fire"}, {2, "sneaking"}, {8, "sprinting"}, {16, "swimming"}, {32, "invisible"}, {64, "glowing"}, {128, "elytra flying"}})};
+    }
+    if (name == "living_entity_flags" && mask && layout.standard_flags) {
+        return EntityObservationMeaning{EntityObservationGroup::State, "Living actions", flags(*mask, {{1, "using item"}, {2, "off hand selected"}, {4, "riptide spin attack"}})};
+    }
+    if (name == "player_mode_customisation" && mask && layout.standard_flags) {
+        return EntityObservationMeaning{EntityObservationGroup::State, "Visible skin parts", flags(*mask, {{1, "cape"}, {2, "jacket"}, {4, "left sleeve"}, {8, "right sleeve"}, {16, "left trouser leg"}, {32, "right trouser leg"}, {64, "hat"}})};
+    }
+    if (name == "pose" && serializer == "pose" && value.encoding->kind == "varint") {
+        if (layout.poses.empty()) {
+            return {};
+        }
+        const auto pose = integer(&value);
+        const string label = pose && static_cast<size_t>(*pose) < layout.poses.size() ? string(layout.poses[*pose]) : "Unknown pose " + value.value;
+        return EntityObservationMeaning{EntityObservationGroup::State, "Pose", label};
+    }
+    if (name == "player_absorption") {
+        if (const auto absorption = number(&value, payload)) {
+            return EntityObservationMeaning{EntityObservationGroup::Vitals, "Absorption", decimal(*absorption) + " health points"};
+        }
+    }
+    if (value.encoding->kind == "bool" && value.integer && (*value.integer == 0 || *value.integer == 1)) {
+        static constexpr pair<string_view, string_view> labels[]{
+            {"baby", "Baby"}, {"silent", "Silent"}, {"no_gravity", "No gravity"},
+            {"custom_name_visible", "Name tag visible"}, {"effect_ambience", "Ambient effect visuals"}, {"age_locked", "Age locked"},
+            {"from_bucket", "From bucket"}, {"chest", "Has chest"}, {"saddle", "Saddled"}, {"has_egg", "Has egg"},
+            {"playing_dead", "Playing dead"}, {"drowned_conversion", "Converting to drowned"}, {"immune_to_zombification", "Immune to zombification"},
+            {"is_celebrating", "Celebrating"}, {"is_charging", "Charging"}, {"is_charging_crossbow", "Charging crossbow"},
+            {"is_ignited", "Ignited"}, {"is_powered", "Powered"}, {"sheared", "Sheared"}};
+        for (const auto& [key, label] : labels) {
+            if (name == key) {
+                const auto group = name == "effect_ambience" ? EntityObservationGroup::Effects : EntityObservationGroup::State;
+                return EntityObservationMeaning{group, string(label), *value.integer ? "yes" : "no (observed)"};
+            }
+        }
+    }
+    if ((name == "arrow_count" || name == "stinger_count" || name == "ticks_frozen") && value.encoding->kind == "varint" && integer(&value)) {
+        const string label = name == "arrow_count" ? "Embedded arrows" : name == "stinger_count" ? "Embedded stingers" : "Frozen ticks";
+        return EntityObservationMeaning{EntityObservationGroup::State, label, to_string(*value.integer)};
+    }
+    if (value.encoding->kind == "varint" && value.integer && (name == "air_supply" || name == "score")) {
+        return EntityObservationMeaning{EntityObservationGroup::State, name == "air_supply" ? "Air supply" : "Score",
+            to_string(*value.integer) + (name == "air_supply" ? " ticks (observed)" : "")};
+    }
+    if (name == "width" || name == "height" || name == "radius") {
+        if (const auto amount = number(&value, payload)) {
+            return EntityObservationMeaning{EntityObservationGroup::State, readable_name(name), decimal(*amount) + " blocks"};
+        }
+    }
+    return {};
+}
+
 void summarize(const PacketField& value, string& output, size_t depth = 0) {
     if (output.size() >= MAXIMUM_OBSERVATION_VALUE || depth > 8) {
         return;
@@ -107,38 +276,6 @@ string equipment_slot(int32_t protocol, int32_t slot) {
         return string(modern[slot]);
     }
     return "slot #" + to_string(slot);
-}
-
-optional<string> item_summary(const PacketField* item, int32_t protocol) {
-    if (!item) {
-        return {};
-    }
-    const auto present = field(item->children, "present");
-    const auto count = field(item->children, "itemCount");
-    auto id = field(item->children, "itemId");
-    if (!id) {
-        id = field(item->children, "blockId");
-    }
-    if ((present && present->integer == 0) || (id && id->integer == -1) || (count && count->integer == 0)) {
-        return "empty (observed)";
-    }
-    const auto identifier = integer(id);
-    const auto amount = integer(count);
-    if (!identifier || !amount || *amount == 0) {
-        return {};
-    }
-    const auto name = get_entity_item_name(protocol, *identifier);
-    string result = name ? string(*name) + " (#" + to_string(*identifier) + ')' : "item #" + to_string(*identifier);
-    result += " x" + to_string(*amount);
-    if (const auto damage = field(item->children, "itemDamage"); damage && damage->integer) {
-        result += " | damage/data " + to_string(*damage->integer);
-    }
-    for (const string_view key : {"addedComponentCount", "removedComponentCount"}) {
-        if (const auto components = field(item->children, key); components && components->integer) {
-            result += " | " + string(key == "addedComponentCount" ? "added components " : "removed components ") + to_string(*components->integer);
-        }
-    }
-    return result;
 }
 
 string group_for(string_view packet_name) {
@@ -175,19 +312,25 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
     const auto* definition = get_protocol_definition(entity.protocol);
     const auto* dimension_layout = definition && definition->entity_dimensions ? &*definition->entity_dimensions : nullptr;
     string summary;
-    auto save = [&](string key, string value) {
+    auto limit_observation_value = [](string& value) {
         if (value.size() > MAXIMUM_OBSERVATION_VALUE) {
             value.resize(MAXIMUM_OBSERVATION_VALUE - 3);
             value += "...";
+        }
+    };
+    auto save = [&](string key, string value, optional<EntityObservationMeaning> meaning = {}) {
+        limit_observation_value(value);
+        if (meaning) {
+            limit_observation_value(meaning->value);
         }
         if (!entity.observations.contains(key) && entity.observations.size() >= MAXIMUM_ENTITY_OBSERVATIONS) {
             ++entity.omitted_observations;
             return;
         }
         if (summary.size() < MAXIMUM_OBSERVATION_SUMMARY) {
-            summary += (summary.empty() ? "" : ", ") + key + '=' + value;
+            summary += (summary.empty() ? "" : ", ") + (meaning ? meaning->label + '=' + meaning->value : key + '=' + value);
         }
-        entity.observations[move(key)] = {move(value), string(packet_name), event.sequence, event.elapsed_us, false};
+        entity.observations[move(key)] = {move(value), string(packet_name), event.sequence, event.elapsed_us, false, move(meaning)};
     };
     if (packet_name == "update_health") {
         const auto health = number(field(packet.fields, "health"), event.original.payload);
@@ -197,9 +340,9 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             invalidate_observations(event, packet_name, &packet);
             return "Unreadable vitals; prior observations retained as stale";
         }
-        save("Health", decimal(*health));
-        save("Food", to_string(*food->integer));
-        save("Food saturation", decimal(*saturation));
+        save("Health", decimal(*health), EntityObservationMeaning{EntityObservationGroup::Vitals, "Health", decimal(*health) + " health points"});
+        save("Food", to_string(*food->integer), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food", to_string(*food->integer)});
+        save("Food saturation", decimal(*saturation), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food saturation", decimal(*saturation)});
     }
     if (packet_name == "entity_update_attributes" && dimension_layout) {
         const auto properties = field(packet.fields, "properties");
@@ -240,7 +383,8 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                     invalidate_observations(event, packet_name, &packet);
                     return "Unreadable scale attribute; prior scale retained as stale";
                 }
-                save("Scale", decimal(std::clamp(scale, 0.0625, 16.0)));
+                const auto observed_scale = decimal(std::clamp(scale, 0.0625, 16.0));
+                save("Scale", observed_scale, EntityObservationMeaning{EntityObservationGroup::State, "Scale", observed_scale});
             }
         }
     }
@@ -272,15 +416,17 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 continue;
             }
             const auto name = entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
-            if (name == "pose" && supports_observed_viewpoints(entity.protocol)) {
-                const auto* serializer = field(entry.children, "type");
-                bool pose_encoding = false;
-                if (serializer && serializer->encoding && serializer->integer) {
-                    const auto choice = serializer->encoding->choices.find(to_string(*serializer->integer));
-                    pose_encoding = choice != serializer->encoding->choices.end() && choice->second == "pose";
+            string_view serializer_name;
+            const auto* serializer = field(entry.children, "type");
+            if (serializer && serializer->encoding && serializer->integer) {
+                const auto choice = serializer->encoding->choices.find(to_string(*serializer->integer));
+                if (choice != serializer->encoding->choices.end()) {
+                    serializer_name = choice->second;
                 }
+            }
+            if (name == "pose" && supports_observed_viewpoints(entity.protocol)) {
                 const auto pose = integer(value);
-                if (pose_encoding && value->encoding && value->encoding->kind == "varint" && pose) {
+                if (serializer_name == "pose" && value->encoding && value->encoding->kind == "varint" && pose) {
                     entity.pose = EntityPose{*pose, event.sequence, false};
                     if (entity.local_player) {
                         orientation.pose_intent_changed = false;
@@ -291,25 +437,37 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             }
             if (name == "health") {
                 const auto health = number(value, event.original.payload);
-                save("Health", decimal(*health));
+                save("Health", decimal(*health), EntityObservationMeaning{EntityObservationGroup::Vitals, "Health", decimal(*health) + " health points"});
             } else {
                 string text = value->children.empty() ? value->value : string{};
                 if (text.empty()) {
                     summarize(*value, text);
                 }
-                save(name ? "Metadata: " + string(*name) : "Metadata #" + to_string(*index), text.empty() ? value->value : text);
+                save(name ? "Metadata: " + string(*name) : "Metadata #" + to_string(*index), text.empty() ? value->value : text,
+                    name ? metadata_meaning(entity.protocol, *name, *value, event.original.payload, serializer_name, *entity.type_name, metadata_registries) : optional<EntityObservationMeaning>{});
+            }
+            const string key = name == "health" ? "Health" : name ? "Metadata: " + string(*name) : "Metadata #" + to_string(*index);
+            if (const auto found = entity.observations.find(key); found != entity.observations.end() && found->second.sequence == event.sequence) {
+                found->second.metadata_index = *index;
+                found->second.serializer_id = integer(serializer);
+                found->second.serializer = serializer_name;
+                found->second.field_type = value->type;
             }
         }
     }
     if (packet_name == "entity_equipment") {
-        vector<pair<string, string>> updates;
+        struct EquipmentUpdate {
+            string slot;
+            ObservedItem item;
+        };
+        vector<EquipmentUpdate> updates;
         auto equipment = [&](const vector<PacketField>& fields) {
             const auto slot = integer(field(fields, "slot"));
             const auto item = item_summary(field(fields, "item"), entity.protocol);
             if (!slot || !item) {
                 return false;
             }
-            updates.emplace_back("Equipment: " + equipment_slot(entity.protocol, *slot), *item);
+            updates.push_back({equipment_slot(entity.protocol, *slot), *item});
             return true;
         };
         bool valid = true;
@@ -327,8 +485,9 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             invalidate_observations(event, packet_name, &packet);
             return "Unreadable equipment; prior observations retained as stale";
         }
-        for (auto& [key, value] : updates) {
-            save(move(key), move(value));
+        for (auto& update : updates) {
+            save("Equipment: " + update.slot, move(update.item.raw),
+                EntityObservationMeaning{EntityObservationGroup::Equipment, readable_name(update.slot), move(update.item.display)});
         }
     }
     if (packet_name == "entity_effect" || packet_name == "remove_entity_effect") {
@@ -337,6 +496,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             const auto name = get_entity_effect_name(entity.protocol, *id);
             const string key = "Effect: " + (name ? string(*name) + " (#" + to_string(*id) + ')' : "#" + to_string(*id));
             string value = "removed (observed)";
+            string display = "Removed (observed)";
             if (packet_name == "entity_effect") {
                 const auto amplifier = field(packet.fields, "amplifier");
                 const auto duration = field(packet.fields, "duration");
@@ -345,8 +505,29 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                     return {};
                 }
                 value = "amplifier " + to_string(*amplifier->integer) + " | duration " + to_string(*duration->integer) + " ticks (at receipt)";
+                auto level = amplifier->integer;
+                if (const auto mask = byte_mask(amplifier)) {
+                    level = *mask;
+                }
+                display = level && *level >= 0 && *level <= 255 ? "Level " + to_string(*level + 1) : "Unknown level (amplifier " + amplifier->value + ')';
+                if (*duration->integer == -1 && definition && definition->entity_metadata.infinite_effect_duration) {
+                    display += " | infinite (at receipt)";
+                } else {
+                    display += " | " + to_string(*duration->integer) + " ticks (at receipt)";
+                }
+                auto effect_flags = field(packet.fields, "flags");
+                if (!effect_flags) {
+                    effect_flags = field(packet.fields, "hideParticles");
+                }
+                if (effect_flags && effect_flags->integer) {
+                    value += " | flags " + to_string(*effect_flags->integer);
+                    if (const auto mask = byte_mask(effect_flags); mask && definition && definition->entity_metadata.standard_flags) {
+                        display += " | flags: " + flags(*mask, {{1, "ambient"}, {2, "particles shown"}, {4, "icon shown"},
+                            {definition->entity_metadata.effect_keep_fading ? 8u : 0u, "keep fading"}});
+                    }
+                }
             }
-            save(key, value);
+            save(key, value, EntityObservationMeaning{EntityObservationGroup::Effects, name ? readable_name(*name) : "Unknown effect #" + to_string(*id), move(display)});
         } else {
             invalidate_observations(event, packet_name, &packet);
         }

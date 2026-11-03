@@ -1371,7 +1371,7 @@ void test_remaining_workspace_layouts() {
     ui.refresh();
     frame = ui.render(80, 24);
 
-    require(contains(screen_lines(frame), "No matching entity lifetimes.") && contains(screen_lines(frame), "No active connection."),
+    require(contains(screen_lines(frame), "No Minecraft connection selected.") && contains(screen_lines(frame), "Entity snapshots were cleared."),
         "A disconnected Entity view must show both an empty list and the reason.");
     require(fixture.sends == 0 && fixture.script_runs == 0 && fixture.interception_commands == 0, "Layout and empty-state navigation must remain passive.");
 }

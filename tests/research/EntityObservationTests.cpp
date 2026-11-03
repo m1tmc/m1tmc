@@ -59,12 +59,12 @@ PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload
     return result;
 }
 
-PlayPacketEvent spawn(uint64_t sequence, int32_t type = 145) {
+PlayPacketEvent spawn(uint64_t sequence, int32_t type = 145, int32_t protocol = 772) {
     vector<byte> payload{byte{42}};
     payload.insert(payload.end(), 16, byte{0});
     varint(payload, type);
-    payload.insert(payload.end(), 34, byte{0});
-    return packet(sequence, "spawn_entity", payload);
+    payload.insert(payload.end(), protocol >= 773 ? 29 : 34, byte{0});
+    return packet(sequence, "spawn_entity", payload, protocol);
 }
 
 PlayPacketEvent health(uint64_t sequence, float value = 17.5f) {
@@ -182,6 +182,8 @@ void test_equipment_decoder_and_observations() {
     require(entity.observations.at("Equipment: main hand").value.find("diamond_sword") != string::npos &&
             entity.observations.at("Equipment: helmet").value.find("diamond_helmet") != string::npos,
         "Equipment slots must resolve the correct version's item names.");
+    require(entity.observations.at("Equipment: main hand").meaning && entity.observations.at("Equipment: main hand").meaning->value == "Diamond Sword x1",
+        "Equipment summaries must share the item registry and omit empty component counts.");
     require(!entity.observations.contains("Equipment: boots"), "Unobserved equipment slots must stay unknown.");
 
     tracker.record(packet(3, "entity_equipment", {byte{42}, byte{5}, byte{0}}));
@@ -195,6 +197,14 @@ void test_equipment_decoder_and_observations() {
 
     require(current(tracker).observations.at("Equipment: main hand").stale && current(tracker).observations.at("Equipment: helmet").value == "empty (observed)",
         "Unreadable equipment must retain prior values and mark them stale.");
+
+    vector<byte> unknown{byte{42}, byte{0}, byte{2}};
+    varint(unknown, 9999);
+    unknown.insert(unknown.end(), {byte{0}, byte{0}});
+    tracker.record(packet(5, "entity_equipment", unknown));
+    const auto item = current(tracker).observations.at("Equipment: main hand");
+    require(item.meaning && item.meaning->value == "Unknown item #9999 x2" && item.value.starts_with("item #9999"),
+        "Unknown equipment must retain its numeric identity and observed quantity without inventing a name.");
 
     EntityTracker legacy;
     legacy.record(packet(1, "entity_equipment", {byte{42}, byte{0}, byte{4}, byte{1}, byte{54}, byte{1}, byte{0}, byte{0}, byte{0}}, 47));
@@ -255,6 +265,280 @@ void test_effects_bounds_and_source_policy() {
         "Unavailable legacy metadata layouts must not borrow a modern health index.");
 }
 
+PlayPacketEvent metadata(uint64_t sequence, int32_t protocol, unsigned char index, int32_t serializer, vector<byte> value) {
+    vector<byte> payload{byte{42}, static_cast<byte>(index)};
+    varint(payload, serializer);
+    payload.insert(payload.end(), value.begin(), value.end());
+    payload.push_back(byte{255});
+    return packet(sequence, "entity_metadata", std::move(payload), protocol);
+}
+
+void test_metadata_interpretation() {
+    EntityTracker tracker;
+    tracker.record(spawn(1));
+    require(!current(tracker).observations.contains("Metadata: shared_flags"), "Missing flags must remain unobserved.");
+    tracker.record(metadata(2, 772, 0, 0, {byte{0}}));
+    auto observation = current(tracker).observations.at("Metadata: shared_flags");
+    require(observation.meaning && observation.meaning->value == "none active (observed)" && !observation.stale,
+        "Known zero flags must be distinguished from missing observations.");
+    tracker.record(metadata(3, 772, 0, 0, {byte{0xfd}}));
+    observation = current(tracker).observations.at("Metadata: shared_flags");
+    require(observation.meaning && observation.meaning->value.find("on fire") != string::npos && observation.meaning->value.find("sprinting") != string::npos &&
+            observation.meaning->value.find("elytra flying") != string::npos && observation.meaning->value.find("unknown bits 0x4") != string::npos,
+        "Signed byte flags must expose known states and retain unknown bits.");
+    require(observation.value.find("-3") != string::npos, "Interpreting flags must preserve the exact signed raw value.");
+    tracker.record(metadata(4, 772, 8, 0, {byte{7}}));
+    observation = current(tracker).observations.at("Metadata: living_entity_flags");
+    require(observation.meaning && observation.meaning->value == "using item, off hand selected, riptide spin attack",
+        "Living action flags must use masks rather than shared entity flag positions.");
+    tracker.record(metadata(5, 772, 6, 1, {byte{3}}));
+    require(!current(tracker).observations.at("Metadata: pose").meaning, "An integer at the pose index with the wrong serializer must remain raw.");
+    tracker.record(metadata(6, 772, 10, 18, {byte{0}}));
+    observation = current(tracker).observations.at("Metadata: effect_particles");
+    require(observation.meaning && observation.meaning->value.find("cannot be determined") != string::npos &&
+            std::ranges::none_of(current(tracker).observations, [](const auto& entry) { return entry.first.starts_with("Effect:"); }),
+        "Particle metadata, including an empty particle list, must not fabricate status effects.");
+
+    for (const auto& [protocol, player_type] : vector<std::pair<int32_t, int32_t>>{{764, 122}, {765, 124}, {772, 149}, {773, 151}, {774, 155}, {775, 155}}) {
+        EntityTracker versioned;
+        versioned.record(spawn(1, player_type, protocol));
+        require(current(versioned).type_name == "player", "Player fixtures must use their own protocol registry.");
+        const auto pose_serializer = protocol <= 765 || protocol >= 773 ? 20 : 21;
+        versioned.record(metadata(2, protocol, 6, pose_serializer, {byte{15}}));
+        const auto pose = current(versioned).observations.at("Metadata: pose");
+        if (protocol == 775) {
+            require(!pose.meaning && !pose.value.empty(), "Unverified protocol semantics must preserve raw metadata without borrowing enum meanings.");
+            continue;
+        }
+        require(pose.meaning && pose.meaning->value == (protocol < 765 ? "Unknown pose 15" : "Sliding"),
+            "Pose semantics must match protocol " + std::to_string(protocol) + "; observed " + (pose.meaning ? pose.meaning->value : pose.value));
+        const unsigned char absorption_index = protocol >= 773 ? 17 : 15;
+        const unsigned char skin_index = protocol >= 773 ? 16 : 17;
+        require(m1tmc::get_entity_metadata_name(protocol, "player", absorption_index) == "player_absorption" &&
+                m1tmc::get_entity_metadata_name(protocol, "player", skin_index) == "player_mode_customisation",
+            "Player metadata fixtures must follow version-specific index changes.");
+        vector<byte> amount;
+        floating(amount, 0);
+        versioned.record(metadata(3, protocol, absorption_index, 3, amount));
+        const auto absorption = current(versioned).observations.at("Metadata: player_absorption");
+        require(absorption.meaning && absorption.meaning->value == "0 health points" && absorption.value == "0",
+            "Explicit zero absorption must remain an observed value.");
+        versioned.record(metadata(4, protocol, skin_index, 0, {byte{0xc1}}));
+        const auto skin = current(versioned).observations.at("Metadata: player_mode_customisation");
+        require(skin.meaning && skin.meaning->value == "cape, hat, unknown bits 0x80", "Skin parts must use their own bitmask and preserve unknown bits.");
+    }
+}
+
+void test_effect_interpretation() {
+    EntityTracker tracker;
+    tracker.record(spawn(1));
+    tracker.record(packet(2, "entity_effect", {byte{42}, byte{0}, byte{0}, byte{0}, byte{0x8f}}));
+    auto effect = current(tracker).observations.at("Effect: Speed (#0)");
+    require(effect.meaning && effect.meaning->value.find("Level 1 | 0 ticks (at receipt)") != string::npos &&
+            effect.meaning->value.find("ambient, particles shown, icon shown, keep fading, unknown bits 0x80") != string::npos &&
+            effect.value.find("flags 143") != string::npos,
+        "Effects must display one-based levels, explicit zero duration, versioned flags and raw evidence.");
+    vector<byte> infinite{byte{42}, byte{0}, byte{1}};
+    varint(infinite, -1);
+    infinite.push_back(byte{0});
+    tracker.record(packet(3, "entity_effect", infinite));
+    effect = current(tracker).observations.at("Effect: Speed (#0)");
+    require(effect.sequence == 3 && effect.meaning && effect.meaning->value.find("Level 2 | infinite (at receipt)") != string::npos,
+        "A replacement effect must replace the earlier amplifier and duration in the same lifetime.");
+    tracker.record(packet(4, "remove_entity_effect", {byte{42}, byte{0}}));
+    effect = current(tracker).observations.at("Effect: Speed (#0)");
+    require(effect.meaning && effect.meaning->value == "Removed (observed)", "Removal must replace the effect summary rather than leave it apparently active.");
+    tracker.record(packet(5, "entity_effect", {byte{42}, byte{127}, byte{0}, byte{20}, byte{0}}));
+    effect = current(tracker).observations.at("Effect: #127");
+    require(effect.meaning && effect.meaning->label == "Unknown effect #127" && effect.meaning->value.starts_with("Level 1"),
+        "Unknown effect IDs must retain their identity and observed values without inventing names.");
+    tracker.record(packet(6, "entity_destroy", {byte{1}, byte{42}}));
+    const auto closed = tracker.snapshot({}, true).entries.front();
+    require(closed.state == m1tmc::EntityState::Removed && closed.observations.contains("Effect: #127"),
+        "Closing a lifetime must retain effect evidence within that closed lifetime.");
+    tracker.record(spawn(7));
+    require(current(tracker).observations.empty(), "ID reuse must not inherit effects or interpreted metadata.");
+
+    EntityTracker older;
+    older.record(spawn(1, 122, 764));
+    vector<byte> legacy{byte{42}, byte{0}, byte{255}, byte{20}, byte{8}, byte{0}};
+    older.record(packet(2, "entity_effect", legacy, 764));
+    effect = current(older).observations.at("Effect: Speed (#0)");
+    require(effect.meaning && effect.meaning->value.starts_with("Level 256") && effect.meaning->value.find("unknown bits 0x8") != string::npos &&
+            effect.meaning->value.find("keep fading") == string::npos,
+        "Older signed amplifiers are unsigned levels, and later effect flag meanings must not leak into older versions.");
+}
+
+struct DroppedItemFixture {
+    int32_t protocol;
+    int32_t entity_type;
+    unsigned char metadata_index;
+    int32_t serializer;
+    int32_t item_id;
+};
+
+PlayPacketEvent dropped_spawn(uint64_t sequence, const DroppedItemFixture& fixture) {
+    vector<byte> payload{byte{42}};
+    if (fixture.protocol > 47) {
+        payload.insert(payload.end(), 16, byte{0});
+    }
+    varint(payload, fixture.entity_type);
+    const auto suffix = fixture.protocol <= 47 ? 18 : fixture.protocol < 759 ? 36 : fixture.protocol < 773 ? 34 : 29;
+    payload.insert(payload.end(), suffix, byte{0});
+    return packet(sequence, "spawn_entity", payload, fixture.protocol);
+}
+
+vector<byte> dropped_stack(const DroppedItemFixture& fixture, int32_t id, bool empty = false) {
+    vector<byte> value;
+    if (fixture.protocol <= 393) {
+        value.push_back(static_cast<byte>(empty ? 255 : id >> 8));
+        value.push_back(static_cast<byte>(empty ? 255 : id & 255));
+        if (empty) {
+            return value;
+        }
+        value.push_back(byte{3});
+        if (fixture.protocol <= 340) {
+            value.insert(value.end(), {byte{0}, byte{0}});
+        }
+        if (fixture.protocol == 5) {
+            value.insert(value.end(), {byte{255}, byte{255}});
+        } else {
+            value.push_back(byte{0});
+        }
+    } else if (fixture.protocol < 766) {
+        value.push_back(empty ? byte{0} : byte{1});
+        if (!empty) {
+            varint(value, id);
+            value.insert(value.end(), {byte{3}, byte{0}});
+        }
+    } else {
+        varint(value, empty ? 0 : 3);
+        if (!empty) {
+            varint(value, id);
+            value.insert(value.end(), {byte{0}, byte{0}});
+        }
+    }
+    return value;
+}
+
+PlayPacketEvent dropped_metadata(uint64_t sequence, const DroppedItemFixture& fixture, vector<byte> value) {
+    vector<byte> payload;
+    if (fixture.protocol == 5) {
+        payload = {byte{0}, byte{0}, byte{0}, byte{42}};
+    } else {
+        payload.push_back(byte{42});
+    }
+    if (fixture.protocol <= 47) {
+        payload.push_back(static_cast<byte>((fixture.serializer << 5) | fixture.metadata_index));
+    } else {
+        payload.push_back(static_cast<byte>(fixture.metadata_index));
+        varint(payload, fixture.serializer);
+    }
+    payload.insert(payload.end(), value.begin(), value.end());
+    payload.push_back(fixture.protocol <= 47 ? byte{127} : byte{255});
+    return packet(sequence, "entity_metadata", payload, fixture.protocol);
+}
+
+void test_dropped_item_versions() {
+    const DroppedItemFixture fixtures[]{{5, 2, 10, 5, 264}, {47, 2, 10, 5, 264}, {107, 2, 5, 5, 264}, {210, 2, 6, 5, 264},
+        {340, 2, 6, 5, 264}, {393, 2, 6, 6, 476}, {404, 2, 6, 6, 481}, {477, 34, 7, 6, 529}, {755, 41, 8, 6, 686},
+        {764, 54, 8, 7, 764}, {765, 55, 8, 7, 801}, {766, 58, 8, 7, 804}, {772, 69, 8, 7, 862}, {775, 71, 8, 7, 899}};
+    for (const auto& fixture : fixtures) {
+        const auto context = " for protocol " + std::to_string(fixture.protocol);
+        EntityTracker tracker;
+        tracker.record(dropped_spawn(1, fixture));
+        auto entity = current(tracker);
+        require(entity.type_name && m1tmc::is_dropped_item_type(fixture.protocol, *entity.type_name) && entity.observations.empty(),
+            "Dropped-item identity must not invent contents before metadata" + context);
+        require(m1tmc::get_entity_metadata_name(fixture.protocol, *entity.type_name, fixture.metadata_index) == "item",
+            "Dropped-item metadata must resolve the actual version's index" + context);
+        const auto update = dropped_metadata(2, fixture, dropped_stack(fixture, fixture.item_id));
+        const auto decoded = m1tmc::decode_packet_structure({update.original.identifier, update.original.payload}, update.original.context);
+        require(decoded.status == m1tmc::StructuredDecodeStatus::Complete, "Dropped-item fixture must decode completely" + context + ": " + decoded.message);
+        tracker.record(update);
+        const auto observation = current(tracker).observations.at("Metadata: item");
+        require(observation.meaning && observation.meaning->label == "Dropped item" && observation.meaning->value.starts_with("Diamond x3") &&
+                observation.meaning->primary_identity && observation.sequence == 2 && observation.value.find("itemCount=3") != string::npos,
+            "Decoded stack contents must use the connection's item registry and preserve raw quantity and source" + context);
+        require(entity.id == 42 && entity.type_id == fixture.entity_type && fixture.entity_type != fixture.item_id,
+            "Entity instance, entity type and item registry identifiers must remain distinct" + context);
+        tracker.record(dropped_metadata(3, fixture, dropped_stack(fixture, 9999)));
+        require(current(tracker).observations.at("Metadata: item").meaning->value.starts_with("Unknown item #9999 x3"),
+            "Unknown item IDs must preserve the observed quantity without inventing a name" + context);
+        tracker.record(dropped_metadata(4, fixture, dropped_stack(fixture, fixture.item_id, true)));
+        require(current(tracker).observations.at("Metadata: item").meaning->value == "Empty (observed)",
+            "An observed empty stack must clear earlier contents" + context);
+        tracker.record(dropped_spawn(5, fixture));
+        require(current(tracker).observations.empty(), "Entity ID reuse must not inherit item contents" + context);
+        if (fixture.metadata_index != 8) {
+            auto newer_index = fixture;
+            newer_index.metadata_index = 8;
+            tracker.record(dropped_metadata(6, newer_index, dropped_stack(fixture, fixture.item_id)));
+            require(!current(tracker).observations.contains("Metadata: item") && !current(tracker).observations.at("Metadata #8").meaning,
+                "A newer protocol's item index must remain uninterpreted on an older connection" + context);
+        }
+    }
+
+    const DroppedItemFixture fixture{772, 69, 8, 7, 862};
+    EntityTracker tracker;
+    tracker.record(dropped_spawn(1, fixture));
+    auto components = dropped_stack(fixture, fixture.item_id);
+    components[components.size() - 2] = byte{1};
+    components.insert(components.end(), {byte{3}, byte{9}});
+    tracker.record(dropped_metadata(2, fixture, components));
+    auto observation = current(tracker).observations.at("Metadata: item");
+    require(observation.meaning && observation.meaning->value.find("1 components") != string::npos && observation.value.find("damage (3)") != string::npos &&
+            observation.value.find("9") != string::npos,
+        "Additional decoded components must remain in the raw observation alongside the item summary.");
+    auto truncated = dropped_metadata(3, fixture, components);
+    truncated.original.payload.pop_back();
+    tracker.record(truncated);
+    require(current(tracker).observations.at("Metadata: item").stale, "Partial metadata must retain prior item contents as stale evidence.");
+    auto wrong_type = fixture;
+    wrong_type.serializer = 13;
+    tracker.record(dropped_metadata(4, wrong_type, {byte{0}}));
+    require(!current(tracker).observations.at("Metadata: item").meaning,
+        "An absent optional UUID at the item index must not be misinterpreted as an empty stack.");
+    auto unknown_entity = fixture;
+    unknown_entity.entity_type = 9999;
+    tracker.record(dropped_spawn(5, unknown_entity));
+    tracker.record(dropped_metadata(6, fixture, dropped_stack(fixture, fixture.item_id)));
+    require(!current(tracker).observations.at("Metadata #8").meaning, "A slot at the same index on an unknown entity type must remain raw.");
+    require(!m1tmc::get_entity_metadata_name(99999, "item", 8), "Unsupported protocol versions must not borrow item metadata indices.");
+
+    const DroppedItemFixture legacy{5, 2, 10, 5, 264};
+    auto compressed = dropped_stack(legacy, legacy.item_id);
+    compressed[compressed.size() - 2] = byte{0};
+    compressed.back() = byte{1};
+    compressed.push_back(byte{0});
+    auto encoded = dropped_metadata(7, legacy, compressed);
+    const auto partial = m1tmc::decode_packet_structure({encoded.original.identifier, encoded.original.payload}, encoded.original.context);
+    require(partial.status == m1tmc::StructuredDecodeStatus::Partial && partial.message.find("Compressed NBT contents") != string::npos,
+        "Unsupported compressed NBT contents must remain explicitly partial rather than being mistaken for an empty tag.");
+    compressed.erase(compressed.end() - 1);
+    compressed[compressed.size() - 2] = byte{255};
+    compressed.back() = byte{254};
+    encoded = dropped_metadata(8, legacy, compressed);
+    require(m1tmc::decode_packet_structure({encoded.original.identifier, encoded.original.payload}, encoded.original.context).status == m1tmc::StructuredDecodeStatus::Malformed,
+        "Invalid negative compressed NBT lengths must not be accepted as absent tags.");
+}
+
+void test_additional_named_metadata() {
+    for (const int32_t protocol : {772, 775}) {
+        EntityTracker tracker;
+        tracker.record(spawn(1, protocol == 772 ? 145 : 150, protocol));
+        tracker.record(metadata(2, protocol, 1, 1, {byte{0}}));
+        auto observation = current(tracker).observations.at("Metadata: air_supply");
+        require(observation.meaning && observation.meaning->value == "0 ticks (observed)", "Known zero air supply must remain distinct from missing metadata.");
+        tracker.record(metadata(3, protocol, 3, 8, {byte{0}}));
+        observation = current(tracker).observations.at("Metadata: custom_name_visible");
+        require(observation.meaning && observation.meaning->label == "Name tag visible" && observation.meaning->value == "no (observed)",
+            "A named boolean must remain meaningful across supported entity layouts.");
+        tracker.record(metadata(4, protocol, 3, 1, {byte{0}}));
+        require(!current(tracker).observations.at("Metadata: custom_name_visible").meaning, "Unexpected boolean encodings must stay raw.");
+    }
+}
+
 void test_scale_observations() {
     EntityTracker tracker;
     tracker.record(spawn(1));
@@ -294,6 +578,10 @@ void test_scale_observations() {
 
 int main() {
     try {
+        test_dropped_item_versions();
+        test_additional_named_metadata();
+        test_metadata_interpretation();
+        test_effect_interpretation();
         test_scale_observations();
         test_metadata_and_history();
         test_equipment_decoder_and_observations();

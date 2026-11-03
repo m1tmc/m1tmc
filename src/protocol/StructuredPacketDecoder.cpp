@@ -219,6 +219,18 @@ public:
             if (!stopped && (kind == "anonOptionalNbt" || kind == "optionalNbt") && field.integer == 0) {
                 field.value = "absent";
             }
+        } else if (kind == "compressedNbt") {
+            auto length = read("i16", "compressedLength", symbols, depth + 1);
+            if (!stopped) {
+                if (length.integer == -1) {
+                    field.value = "absent";
+                } else if (length.integer && *length.integer < -1) {
+                    fail(StructuredDecodeStatus::Malformed, "Invalid compressed NBT length");
+                } else {
+                    fail(StructuredDecodeStatus::Partial, "Compressed NBT contents are not supported by structured inspection");
+                }
+            }
+            field.children.push_back(move(length));
         } else if (kind == "varint" || kind == "varlong") {
             read_variable_integer(field, kind);
         } else if (kind == "UUID") {

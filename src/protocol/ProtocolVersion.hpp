@@ -53,6 +53,15 @@ struct EntityDimensionObservationLayout {
     std::int32_t scale_attribute;
 };
 
+struct EntityMetadataObservationLayout {
+    std::optional<std::int32_t> legacy_item_index = {};
+    std::span<const std::string_view> poses = {};
+    bool standard_flags = false;
+    bool infinite_effect_duration = false;
+    bool effect_keep_fading = false;
+    std::optional<std::int32_t> configuration_registry_data = {};
+};
+
 struct GeometryDatasetVersion {
     std::int32_t protocol = 0;
     std::string release;
@@ -77,6 +86,7 @@ struct ProtocolDefinition {
     std::span<const std::string_view> minecraft_releases = {};
     bool observed_viewpoints = false;
     std::optional<EntityDimensionObservationLayout> entity_dimensions = {};
+    EntityMetadataObservationLayout entity_metadata = {};
 };
 
 std::span<const ProtocolDefinition> supported_protocols();

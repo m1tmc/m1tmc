@@ -334,6 +334,8 @@ void EntityTracker::record_gap(uint64_t sequence, string_view reason) {
         }
     }
     current.clear();
+    metadata_registries.clear();
+    metadata_configuration_finished = false;
     dimension.clear();
     world_sequence = 0;
     profiles.clear();
@@ -978,10 +980,19 @@ std::shared_ptr<const EntitySpatialBatch> EntityTracker::record_spatial(const Pl
 }
 
 void EntityTracker::record(const PlayPacketEvent& event) {
+    if (event.original.context.state == ProtocolState::Configuration) {
+        record_metadata_configuration(event);
+        return;
+    }
     if (event.injected || event.delivery || event.interception || event.original.context.state != ProtocolState::Play) {
         return;
     }
     const auto name = get_play_packet_name(event.original.identifier, event.original.context);
+    if (name == "start_configuration" && event.original.context.direction == PacketDirection::ServerToClient &&
+        event.origin == PlayPacketOrigin::Received && !event.replay_of && !event.draft_id) {
+        record_gap(event.sequence, "Minecraft configuration restarted");
+        return;
+    }
     if (!name || !is_relevant_packet(*name, event.original.context.direction)) {
         return;
     }
@@ -1011,6 +1022,13 @@ void EntityTracker::record(const PlayPacketEvent& event) {
         return;
     }
     if (event.origin == PlayPacketOrigin::Received && !event.decode_error && !event.replay_of && !event.draft_id) {
+        if (metadata_configuration_finished && viewpoint_session == event.session_id && viewpoint_protocol == event.original.context.protocol_version) {
+            const auto generation = event.protocol_generation.value_or(0);
+            if (generation == viewpoint_generation || (viewpoint_generation < std::numeric_limits<uint64_t>::max() && generation == viewpoint_generation + 1)) {
+                viewpoint_generation = generation;
+            }
+            metadata_configuration_finished = false;
+        }
         if ((!viewpoint_session.empty() && viewpoint_session != event.session_id) ||
             (viewpoint_generation && viewpoint_generation != event.protocol_generation.value_or(0)) ||
             (viewpoint_protocol && viewpoint_protocol != event.original.context.protocol_version)) {

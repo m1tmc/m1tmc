@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
+#include "control/PacketHistory.hpp"
 #include "ui/TerminalTestSupport.hpp"
 #include "ui/TuiTestSupport.hpp"
+#include "ui/TuiWorkspace.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 #include "ui/terminal/TerminalUi.hpp"
@@ -262,7 +264,7 @@ void test_observed_state_presentation() {
     browser.open(1);
     const auto overview = browser.render(40, 160);
     require(contains(overview.secondary.lines, "Type: Zombie") && contains(overview.secondary.lines, "Health: 17.5") &&
-            contains(overview.secondary.lines, "Equipment: helmet: diamond_helmet") && !contains(overview.secondary.lines, "Position evidence:"),
+            contains(overview.secondary.lines, "Helmet: Diamond Helmet x1") && !contains(overview.secondary.lines, "Position evidence:"),
         "Unified overview must show identity and available state together, without packet diagnostics.");
     browser.key('m');
     auto screen = render_test_page(browser.render(60, 160), 160, 60);
@@ -297,7 +299,214 @@ void test_observed_state_presentation() {
     browser.navigate(4);
     screen = render_test_page(browser.render(70, 180), 180, 70);
 
-    require(contains(screen, "Observed fields: Health=17.5"), "Timeline event summaries must remain distinct from latest lifetime state.");
+    require(contains(screen, "Health=17.5") && browser.selected_event()->sequence == 11 && !contains(browser.render(70, 180).secondary.lines, "Health: 2"),
+        "Timeline event summaries must remain distinct from latest lifetime state.");
+}
+
+void test_semantic_overview_and_timeline() {
+    Fixture fixture;
+    add_observed_state(fixture);
+    fixture.first.record(packet(14, "entity_metadata", {byte{99}, byte{0}, byte{0}, byte{32}, byte{6}, byte{21}, byte{0}, byte{99}, byte{1}, byte{7}, byte{255}}));
+    auto access = fixture.access();
+    const auto read = access.snapshot;
+    access.snapshot = [read](uint64_t session, string_view filter, bool closed) {
+        auto snapshot = read(session, filter, closed);
+        for (auto& entity : snapshot.entries) {
+            if (entity.id == 99) {
+                entity.local_player = true;
+                entity.state = EntityState::ReferenceOnly;
+            }
+        }
+        return snapshot;
+    };
+    TuiEntities browser(access);
+    browser.open(1);
+    auto page = browser.render(40, 160);
+    require(contains(page.primary.lines, "[you]") && contains(page.secondary.lines, "local player") && contains(page.secondary.lines, "No spawn observed"),
+        "Local player and reference-only identity must remain explicit.");
+    require(contains(page.secondary.lines, "Vitals") && contains(page.secondary.lines, "Pose: Standing") && contains(page.secondary.lines, "Entity flags: invisible") &&
+            contains(page.secondary.lines, "Speed: Level 2") && contains(page.secondary.lines, "Helmet: Diamond Helmet x1"),
+        "Overview must group known state, named effects and equipment using shared interpretations.");
+    require(contains(page.secondary.lines, "Uninterpreted observations: 1") && contains(page.secondary.lines, "Metadata #99: 7") &&
+            !contains(page.secondary.lines, "[stale]"),
+        "Uninterpreted values must be directly readable, and reference-only observations are not closed-lifetime evidence.");
+    browser.key('m');
+    page = browser.render(40, 160);
+    require(contains(page.secondary.lines, "Metadata #99: 7") && contains(page.secondary.lines, "Metadata: shared_flags: 32") &&
+            contains(page.secondary.lines, "entity_metadata @ sequence 14"),
+        "Technical details must retain raw unknown values, masks and exact provenance.");
+    browser.key('m');
+    browser.key('\r');
+    page = browser.render(40, 160);
+    require(page.secondary.title == "Event at observation" && contains(page.primary.lines, "Metadata | Entity flags=invisible") &&
+            contains(page.primary.lines, "Equipment | Helmet=Diamond Helmet x1") && contains(page.primary.lines, "Effect received | Speed=Level 2"),
+        "Timeline rows must prioritize meaningful event changes over packet names.");
+    browser.navigate(4);
+    page = browser.render(40, 160);
+    require(contains(page.secondary.lines, "Spawned") && contains(page.secondary.lines, "XYZ (~): 0.00, 0.00, 0.00"),
+        "Spawn and movement summaries must use compact coordinates while keeping original packet navigation.");
+    const auto selected_sequence = browser.selected_event()->sequence;
+    browser.key('[');
+    browser.key(']');
+    page = browser.render(40, 160);
+    require(browser.selected_event()->sequence == selected_sequence &&
+            std::ranges::none_of(page.actions, [](const auto& action) { return (action.key == '[' || action.key == ']') && action.enabled; }),
+        "Unavailable lifetime navigation must preserve the selected event and agree with disabled controls.");
+    for (const auto columns : {80U, 110U, 160U, 200U}) {
+        const auto screen = render_test_page(browser.render(24, columns), columns, 24);
+        require(screen.size() == 24 && std::ranges::all_of(screen, [columns](const auto& line) { return screen_width(line) < columns; }),
+            "Semantic entity timelines must remain bounded at practical narrow and wide terminal sizes.");
+    }
+}
+
+void test_metadata_groups_and_evidence() {
+    Fixture fixture;
+    fixture.first.record(spawn(10, 99, 9, 20));
+    fixture.first.record(packet(11, "entity_metadata", {byte{99}, byte{17}, byte{0}, byte{5}, byte{18}, byte{13}, byte{0},
+        byte{22}, byte{1}, byte{14}, byte{99}, byte{1}, byte{7}, byte{255}}));
+    TuiEntities browser(fixture.access());
+    browser.open(1);
+    auto page = browser.render(40, 160);
+    require(contains(page.secondary.lines, "Appearance") && contains(page.secondary.lines, "Collar color: Red") &&
+            contains(page.secondary.lines, "Relationships") && contains(page.secondary.lines, "Owner UUID: Not set (observed)") &&
+            contains(page.secondary.lines, "Taming and stance: sitting; tamed"),
+        "Observed appearance and relationships must be grouped with explicit empty optional values.");
+    require(contains(page.secondary.lines, "Metadata #99: 7") && !contains(page.secondary.lines, "Index 22"),
+        "Unknown decoded values must remain directly available without putting encoding details in the overview.");
+    browser.key('m');
+    page = browser.render(40, 160);
+    require(contains(page.secondary.lines, "Metadata: collar_color: 14") && contains(page.secondary.lines, "Index 22 | serializer int (#1)") &&
+            contains(page.secondary.lines, "Index 18 | serializer optional_uuid (#13)") && contains(page.secondary.lines, "entity_metadata @ sequence 11"),
+        "Technical details must preserve exact raw values, field indices, serializers and source evidence.");
+    for (const auto& dimensions : {std::pair{72, 24}, std::pair{100, 30}, std::pair{180, 48}}) {
+        const auto screen = render_test_page(browser.render(dimensions.second, dimensions.first), dimensions.first, dimensions.second);
+        require(std::ranges::all_of(screen, [&](const auto& line) { return screen_width(line) < static_cast<std::size_t>(dimensions.first); }),
+            "Entity metadata rendering must fit practical narrow and wide terminals.");
+    }
+    browser.key('m');
+    browser.key('\r');
+    page = browser.render(40, 160);
+    require(contains(page.primary.lines, "Collar color=Red") && contains(page.primary.lines, "Owner UUID=Not set (observed)"),
+        "Timeline summaries must reuse semantic changes while retaining original packet navigation.");
+}
+
+void test_entity_mouse_actions() {
+    Fixture fixture;
+    add_observed_state(fixture);
+    m1tmc::TerminalLog logs;
+    m1tmc::TuiWorkspace workspace([] { return vector<SessionSnapshot>{{1, ProtocolState::Play, 772, true, true}}; },
+        [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; }, {}, {}, {}, {}, logs);
+    workspace.set_entities(fixture.access());
+    workspace.refresh();
+    workspace.escape("\x1bOS");
+    auto frame = workspace.render(160, 50);
+    auto click = [&](string_view label) {
+        const auto pressed = m1tmc::test::mouse_at(frame, label, 0);
+        auto released = pressed;
+        released.back() = 'm';
+        workspace.mouse(pressed);
+        workspace.mouse(released);
+        frame = workspace.render(160, 50);
+    };
+    require(contains(screen_lines(frame), "Helmet: Diamond Helmet x1"), "The shared shell must render interpreted entity observations.");
+    click("m Technical details");
+    require(contains(screen_lines(frame), "Equipment: helmet: diamond_helmet"), "Mouse disclosure must open raw evidence for the selected entity.");
+    click("m Overview");
+    click("Enter Timeline");
+    click("Effect received");
+    require(contains(screen_lines(frame), "Event at observation") && contains(screen_lines(frame), "Level 2") && contains(screen_lines(frame), "entity_effect"),
+        "Clicking a semantic timeline row must select that event and its original packet identity.");
+    workspace.key(27);
+    frame = workspace.render(160, 50);
+    require(contains(screen_lines(frame), "Type: Zombie"), "Leaving history must retain the prior entity selection.");
+    workspace.escape("\x1b[Z");
+    workspace.render(160, 50);
+    workspace.key(27);
+    workspace.escape("\x1b[B");
+    require(contains(screen_lines(workspace.render(160, 50)), "Name: Bob"), "Leaving action focus must restore ordinary entity row navigation.");
+}
+
+void test_motion_updates_and_retention() {
+    EntityTracker tracker({128, 32, 64, 65536});
+    tracker.record(spawn(1, 42, 1));
+    tracker.record(spawn(2, 99, 2));
+    TuiEntities browser({[&tracker](auto, auto filter, bool closed) { return tracker.snapshot(filter, closed); },
+        [&tracker](auto, auto id, auto generation) { return tracker.history(id, generation); }});
+    browser.open(1);
+    const auto lifetime = browser.selected_entity()->generation;
+    for (uint64_t sequence = 3; sequence <= 1002; ++sequence) {
+        const auto id = sequence % 2 ? byte{42} : byte{99};
+        tracker.record(packet(sequence, "rel_entity_move", {id, byte{16}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}}));
+        if (sequence % 100 == 0) {
+            browser.refresh(1);
+            require(browser.selected_entity()->generation == lifetime, "Rapid motion updates must retain the selected lifetime.");
+        }
+    }
+    browser.refresh(1);
+    require(browser.selected_entity()->position->x == 500 && tracker.snapshot().stats.history == 64 && tracker.snapshot().stats.evicted_history > 0,
+        "Motion must retain accurate positions while obeying the configured history bound.");
+    browser.key('\r');
+    const auto sequence = browser.selected_event()->sequence;
+    for (uint64_t next = 1003; next <= 1102; ++next) {
+        tracker.record(packet(next, "rel_entity_move", {byte{99}, byte{16}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}}));
+    }
+    browser.refresh(1);
+    require(browser.selected_event()->sequence == sequence, "Paused histories must retain their owned event snapshot during motion.");
+    browser.key(' ');
+    const auto page = browser.render(24, 80);
+    require(browser.selected_event()->sequence == 1102 && page.message.find("no longer retained") != string::npos && contains(page.primary.lines, "Movement | XYZ (~): 600.00"),
+        "Resuming after eviction must disclose selection replacement and render compact current movement values.");
+}
+
+void test_dropped_item_presentation() {
+    Fixture fixture;
+    fixture.first.record(spawn(10, 99, 9, 69));
+    m1tmc::PacketHistory packets;
+    auto access = fixture.access();
+    access.packet = [&packets](uint64_t, uint64_t sequence) -> std::expected<m1tmc::PacketHistoryEntry, string> {
+        if (auto found = packets.find(sequence)) {
+            return *found;
+        }
+        return std::unexpected("Original packet is no longer retained.");
+    };
+    TuiEntities browser(access);
+    browser.open(1);
+    require(contains(browser.render(40, 160).secondary.lines, "Dropped item: not observed"),
+        "A spawned item must distinguish missing stack metadata from an observed empty stack.");
+    vector<byte> payload{byte{99}, byte{8}, byte{7}, byte{3}};
+    varint(payload, 862);
+    payload.insert(payload.end(), {byte{1}, byte{0}, byte{3}, byte{9}, byte{255}});
+    const auto event = packet(11, "entity_metadata", payload);
+    fixture.first.record(event);
+    packets.record(event);
+    browser.refresh(1);
+    auto page = browser.render(40, 160);
+    require(contains(page.primary.lines, "Diamond x3") && contains(page.secondary.lines, "Dropped item: Diamond x3") &&
+            !contains(page.secondary.lines, "Uninterpreted observations:"),
+        "Dropped contents must identify the item and quantity in the list and overview.");
+    browser.key('m');
+    page = browser.render(40, 160);
+    require(contains(page.secondary.lines, "itemId=862") && contains(page.secondary.lines, "damage (3)") &&
+            contains(page.secondary.lines, "entity_metadata @ sequence 11"),
+        "Technical details must preserve item identifiers, components and source evidence.");
+    browser.key('\r');
+    browser.key('\r');
+    page = browser.render(50, 160);
+    const auto original = browser.packet_for_draft();
+    require(contains(page.secondary.lines, "damage (3)") && original && original->packet.payload == event.original.payload,
+        "Original packet inspection must preserve full component data and exact metadata bytes.");
+    browser.key('b');
+    browser.key('b');
+    browser.key('m');
+    fixture.first.record(spawn(12, 99, 8, 69));
+    browser.key(' ');
+    page = browser.render(40, 160);
+    require(contains(page.secondary.lines, "Dropped item: not observed") && !contains(page.primary.lines, "Diamond x3"),
+        "Reused entity IDs must not display the former item's contents.");
+    fixture.first.record(packet(13, "entity_metadata", {byte{99}, byte{8}, byte{7}, byte{0}, byte{255}}));
+    browser.refresh(1);
+    require(contains(browser.render(40, 160).secondary.lines, "Dropped item: Empty (observed)"),
+        "An explicit empty stack must remain distinct from unobserved contents.");
 }
 
 void type(TuiEntities& browser, string_view text) {
@@ -572,7 +781,7 @@ void test_pause_and_session_changes() {
     browser.refresh(std::nullopt);
 
     require(!browser.input_active() && !browser.selected_entity() && !browser.selected_event() &&
-            contains(render_test_page(browser.render(30, 160), 160, 30), "No active connection"),
+            contains(render_test_page(browser.render(30, 160), 160, 30), "No Minecraft connection selected"),
         "Session closure must clear even paused snapshots and active input.");
 
     browser.close();
@@ -593,7 +802,7 @@ void test_event_identity_and_eviction() {
 
     require(browser.selected_entity()->name == "LateName" && !browser.selected_event()->name,
         "Current name evidence must not rewrite an earlier event's unknown identity.");
-    require(contains(render_test_page(browser.render(40, 160), 160, 40), "Name at event: unknown"),
+    require(contains(render_test_page(browser.render(40, 160), 160, 40), "Name at event: not observed"),
         "Event details must explicitly display what was known at the time.");
 
     const auto sequence = browser.selected_event()->sequence;
@@ -609,6 +818,9 @@ void test_event_identity_and_eviction() {
     require(browser.selected_event()->sequence == 79 && contains(render_test_page(browser.render(40, 160), 160, 40), "no longer retained"),
         "Resuming must disclose an evicted displayed event and select the newest retained one.");
 
+    require(contains(browser.render(40, 160).secondary.lines, "packet body remains undecoded"),
+        "The event overview must distinguish partial metadata from fully observed state.");
+    browser.key('m');
     const auto partial = render_test_page(browser.render(40, 160), 160, 40);
 
     require(contains(partial, "partial ID references: 72") && contains(partial, "packet body remains undecoded"),
@@ -684,6 +896,7 @@ void test_bounds_and_terminal_text() {
     browser.key('}');
     tracker.record(profile(62, 1, "unsafe\x1b[2J\n\r\tname"));
     browser.key(' ');
+    browser.navigate(-m1tmc::TERMINAL_LIST_BOUNDARY_STEP);
     for (const auto columns : {80U, 120U, 200U}) {
         const auto screen = render_test_page(browser.render(40, columns), columns, 40);
 
@@ -754,6 +967,11 @@ int main(int count, char** arguments) {
         test_lifetimes_and_filters();
         test_types_positions_and_stale_views();
         test_observed_state_presentation();
+        test_semantic_overview_and_timeline();
+        test_metadata_groups_and_evidence();
+        test_entity_mouse_actions();
+        test_motion_updates_and_retention();
+        test_dropped_item_presentation();
         test_pause_and_session_changes();
         test_event_identity_and_eviction();
         test_bounds_and_terminal_text();

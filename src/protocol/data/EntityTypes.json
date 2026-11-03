@@ -44863,5 +44863,2016 @@
         "39": "BreathOfTheNautilus"
       }
     }
+  },
+  "metadata_semantics": {
+    "sources": [
+      "https://maven.fabricmc.net/docs/yarn-1.21.8+build.1/constant-values.html",
+      "https://mappings.dev/1.21.8/net/minecraft/world/entity/animal/Fox.html",
+      "https://mappings.dev/1.21.4/net/minecraft/world/entity/npc/VillagerProfession.html",
+      "https://mappings.dev/1.21.8/net/minecraft/world/entity/animal/horse/Markings.html",
+      "https://mappings.dev/1.21.11/net/minecraft/core/registries/BuiltInRegistries.html",
+      "https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-5"
+    ],
+    "enums": {
+      "dye": {
+        "0": "White",
+        "1": "Orange",
+        "2": "Magenta",
+        "3": "Light blue",
+        "4": "Yellow",
+        "5": "Lime",
+        "6": "Pink",
+        "7": "Gray",
+        "8": "Light gray",
+        "9": "Cyan",
+        "10": "Purple",
+        "11": "Blue",
+        "12": "Brown",
+        "13": "Green",
+        "14": "Red",
+        "15": "Black"
+      },
+      "fox": {
+        "0": "Red",
+        "1": "Snow"
+      },
+      "axolotl": {
+        "0": "Lucy",
+        "1": "Wild",
+        "2": "Gold",
+        "3": "Cyan",
+        "4": "Blue"
+      },
+      "parrot": {
+        "0": "Red and blue",
+        "1": "Blue",
+        "2": "Green",
+        "3": "Yellow and blue",
+        "4": "Gray"
+      },
+      "panda_gene": {
+        "0": "Normal",
+        "1": "Lazy",
+        "2": "Worried",
+        "3": "Playful",
+        "4": "Brown",
+        "5": "Weak",
+        "6": "Aggressive"
+      },
+      "horse_color": {
+        "0": "White",
+        "1": "Creamy",
+        "2": "Chestnut",
+        "3": "Brown",
+        "4": "Black",
+        "5": "Gray",
+        "6": "Dark brown"
+      },
+      "horse_markings": {
+        "0": "None",
+        "1": "White stockings",
+        "2": "White field",
+        "3": "White spots",
+        "4": "Black spots"
+      },
+      "rabbit": {
+        "0": "Brown",
+        "1": "White",
+        "2": "Black",
+        "3": "White splotched",
+        "4": "Gold",
+        "5": "Salt and pepper",
+        "99": "The Killer Bunny"
+      },
+      "direction": {
+        "0": "Down",
+        "1": "Up",
+        "2": "North",
+        "3": "South",
+        "4": "West",
+        "5": "East"
+      },
+      "sniffer_state": {
+        "0": "Idling",
+        "1": "Feeling happy",
+        "2": "Scenting",
+        "3": "Sniffing",
+        "4": "Searching",
+        "5": "Digging",
+        "6": "Rising"
+      },
+      "armadillo_state": {
+        "0": "Idle",
+        "1": "Rolling up",
+        "2": "Scared",
+        "3": "Unrolling"
+      },
+      "puff_state": {
+        "0": "Not puffed",
+        "1": "Partly puffed",
+        "2": "Fully puffed"
+      },
+      "villager_level": {
+        "0": "Unknown",
+        "1": "Novice",
+        "2": "Apprentice",
+        "3": "Journeyman",
+        "4": "Expert",
+        "5": "Master"
+      },
+      "villager_type": {
+        "0": "Desert",
+        "1": "Jungle",
+        "2": "Plains",
+        "3": "Savanna",
+        "4": "Snow",
+        "5": "Swamp",
+        "6": "Taiga"
+      },
+      "villager_profession": {
+        "0": "None",
+        "1": "Armorer",
+        "2": "Butcher",
+        "3": "Cartographer",
+        "4": "Cleric",
+        "5": "Farmer",
+        "6": "Fisherman",
+        "7": "Fletcher",
+        "8": "Leatherworker",
+        "9": "Librarian",
+        "10": "Mason",
+        "11": "Nitwit",
+        "12": "Shepherd",
+        "13": "Toolsmith",
+        "14": "Weaponsmith"
+      },
+      "cat": {
+        "0": "Tabby",
+        "1": "Black",
+        "2": "Red",
+        "3": "Siamese",
+        "4": "British shorthair",
+        "5": "Calico",
+        "6": "Persian",
+        "7": "Ragdoll",
+        "8": "White",
+        "9": "Jellie",
+        "10": "All black"
+      },
+      "frog": {
+        "0": "Temperate",
+        "1": "Warm",
+        "2": "Cold"
+      },
+      "shulker_color": {
+        "0": "White",
+        "1": "Orange",
+        "2": "Magenta",
+        "3": "Light blue",
+        "4": "Yellow",
+        "5": "Lime",
+        "6": "Pink",
+        "7": "Gray",
+        "8": "Light gray",
+        "9": "Cyan",
+        "10": "Purple",
+        "11": "Blue",
+        "12": "Brown",
+        "13": "Green",
+        "14": "Red",
+        "15": "Black",
+        "16": "Undyed"
+      },
+      "creeper_swell": {
+        "-1": "Idle",
+        "1": "Swelling"
+      },
+      "fish_pattern": {
+        "0": "Kob",
+        "256": "Sunstreak",
+        "512": "Snooper",
+        "768": "Dasher",
+        "1024": "Brinely",
+        "1280": "Spotty",
+        "1": "Flopper",
+        "257": "Stripey",
+        "513": "Glitter",
+        "769": "Blockfish",
+        "1025": "Betty",
+        "1281": "Clayfish"
+      },
+      "llama": {
+        "0": "Creamy",
+        "1": "White",
+        "2": "Brown",
+        "3": "Gray"
+      }
+    },
+    "registries": [
+      "minecraft:cat_variant",
+      "minecraft:frog_variant",
+      "minecraft:wolf_variant",
+      "minecraft:cow_variant",
+      "minecraft:pig_variant",
+      "minecraft:chicken_variant",
+      "minecraft:wolf_sound_variant",
+      "minecraft:cat_sound_variant",
+      "minecraft:cow_sound_variant",
+      "minecraft:pig_sound_variant",
+      "minecraft:chicken_sound_variant",
+      "minecraft:painting_variant",
+      "minecraft:zombie_nautilus_variant"
+    ],
+    "fields": {
+      "mob_flags": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Mob flags",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "AI disabled"
+            },
+            {
+              "mask": 2,
+              "label": "left-handed"
+            },
+            {
+              "mask": 4,
+              "label": "aggressive"
+            }
+          ]
+        }
+      ],
+      "client_flags": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "armor_stand"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Armor stand",
+          "group": "appearance",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "small"
+            },
+            {
+              "mask": 4,
+              "label": "arms visible"
+            },
+            {
+              "mask": 8,
+              "label": "no base plate"
+            },
+            {
+              "mask": 16,
+              "label": "marker"
+            }
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "cat",
+            "wolf",
+            "parrot"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Taming and stance",
+          "group": "relationships",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "sitting"
+            },
+            {
+              "mask": 4,
+              "label": "tamed"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "horse",
+            "donkey",
+            "mule",
+            "skeleton_horse",
+            "zombie_horse",
+            "llama",
+            "trader_llama",
+            "camel"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Horse behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 2,
+              "label": "tamed"
+            },
+            {
+              "mask": 8,
+              "label": "bred"
+            },
+            {
+              "mask": 16,
+              "label": "grazing"
+            },
+            {
+              "mask": 32,
+              "label": "rearing"
+            },
+            {
+              "mask": 64,
+              "label": "mouth open"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "fox"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Fox behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "sitting"
+            },
+            {
+              "mask": 4,
+              "label": "crouching"
+            },
+            {
+              "mask": 8,
+              "label": "interested"
+            },
+            {
+              "mask": 16,
+              "label": "pouncing"
+            },
+            {
+              "mask": 32,
+              "label": "sleeping"
+            },
+            {
+              "mask": 64,
+              "label": "faceplanted"
+            },
+            {
+              "mask": 128,
+              "label": "defending"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "panda"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Panda behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 2,
+              "label": "sneezing"
+            },
+            {
+              "mask": 4,
+              "label": "rolling"
+            },
+            {
+              "mask": 8,
+              "label": "sitting"
+            },
+            {
+              "mask": 16,
+              "label": "lying on back"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "bee"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Bee behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 2,
+              "label": "attack posture"
+            },
+            {
+              "mask": 4,
+              "label": "has stung"
+            },
+            {
+              "mask": 8,
+              "label": "has nectar"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "bat"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Bat behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "hanging"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "spider",
+            "cave_spider"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Spider behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "climbing"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "iron_golem"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Golem origin",
+          "group": "relationships",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "player-created"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "blaze"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Blaze behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "on fire"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "vex"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Vex behavior",
+          "group": "behavior",
+          "flags": [
+            {
+              "mask": 1,
+              "label": "charging"
+            }
+          ]
+        }
+      ],
+      "pumpkin": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "snow_golem"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "flags",
+          "label": "Snow golem appearance",
+          "group": "appearance",
+          "flags": [
+            {
+              "mask": 16,
+              "label": "wearing pumpkin"
+            }
+          ]
+        }
+      ],
+      "wool": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "sheep"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "packed",
+          "label": "Wool",
+          "group": "appearance",
+          "parts": [
+            {
+              "label": "Color",
+              "mask": 15,
+              "shift": 0,
+              "enum": "dye"
+            }
+          ],
+          "flags": [
+            {
+              "mask": 16,
+              "label": "sheared"
+            }
+          ]
+        }
+      ],
+      "type_variant": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "horse"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "packed",
+          "label": "Horse appearance",
+          "group": "appearance",
+          "parts": [
+            {
+              "label": "Coat",
+              "mask": 255,
+              "shift": 0,
+              "enum": "horse_color"
+            },
+            {
+              "label": "Markings",
+              "mask": 65280,
+              "shift": 8,
+              "enum": "horse_markings"
+            }
+          ]
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "tropical_fish"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "packed",
+          "label": "Fish appearance",
+          "group": "appearance",
+          "parts": [
+            {
+              "label": "Pattern",
+              "mask": 65535,
+              "shift": 0,
+              "enum": "fish_pattern"
+            },
+            {
+              "label": "Body",
+              "mask": 16711680,
+              "shift": 16,
+              "enum": "dye"
+            },
+            {
+              "label": "Pattern color",
+              "mask": 4278190080,
+              "shift": 24,
+              "enum": "dye"
+            }
+          ]
+        }
+      ],
+      "type": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "fox"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Fox variant",
+          "group": "appearance",
+          "enum": "fox"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "rabbit"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Rabbit variant",
+          "group": "appearance",
+          "enum": "rabbit"
+        }
+      ],
+      "variant": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "axolotl"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Axolotl variant",
+          "group": "appearance",
+          "enum": "axolotl"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "parrot"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Parrot variant",
+          "group": "appearance",
+          "enum": "parrot"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "cat"
+          ],
+          "serializers": [
+            "cat_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:cat_variant",
+          "static_enum": "cat",
+          "static_through": 769
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "frog"
+          ],
+          "serializers": [
+            "frog_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:frog_variant",
+          "static_enum": "frog",
+          "static_through": 769
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "wolf"
+          ],
+          "serializers": [
+            "wolf_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:wolf_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "cow"
+          ],
+          "serializers": [
+            "cow_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:cow_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "pig"
+          ],
+          "serializers": [
+            "pig_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:pig_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "chicken"
+          ],
+          "serializers": [
+            "chicken_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:chicken_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "zombie_nautilus"
+          ],
+          "serializers": [
+            "zombie_nautilus_variant"
+          ],
+          "kind": "registry",
+          "label": "Variant",
+          "group": "appearance",
+          "registry": "minecraft:zombie_nautilus_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "llama",
+            "trader_llama"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Llama variant",
+          "group": "appearance",
+          "enum": "llama"
+        }
+      ],
+      "main_gene": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "panda"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "enum",
+          "label": "Main gene",
+          "group": "appearance",
+          "enum": "panda_gene"
+        }
+      ],
+      "hidden_gene": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "panda"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "enum",
+          "label": "Hidden gene",
+          "group": "appearance",
+          "enum": "panda_gene"
+        }
+      ],
+      "collar_color": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "cat",
+            "wolf"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Collar color",
+          "group": "appearance",
+          "enum": "dye"
+        }
+      ],
+      "color": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "shulker"
+          ],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "enum",
+          "label": "Shell color",
+          "group": "appearance",
+          "enum": "shulker_color"
+        }
+      ],
+      "attach_face": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "shulker"
+          ],
+          "serializers": [
+            "direction",
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Attached face",
+          "group": "appearance",
+          "enum": "direction"
+        }
+      ],
+      "puff_state": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "pufferfish"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Pufferfish state",
+          "group": "behavior",
+          "enum": "puff_state"
+        }
+      ],
+      "swell_dir": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "creeper"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "enum",
+          "label": "Creeper state",
+          "group": "behavior",
+          "enum": "creeper_swell"
+        }
+      ],
+      "state": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "sniffer"
+          ],
+          "serializers": [
+            "sniffer_state"
+          ],
+          "kind": "enum",
+          "label": "Sniffer state",
+          "group": "behavior",
+          "enum": "sniffer_state"
+        }
+      ],
+      "armadillo_state": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "armadillo"
+          ],
+          "serializers": [
+            "armadillo_state"
+          ],
+          "kind": "enum",
+          "label": "Armadillo state",
+          "group": "behavior",
+          "enum": "armadillo_state"
+        }
+      ],
+      "villager_data": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [],
+          "serializers": [
+            "villager_data"
+          ],
+          "kind": "villager",
+          "label": "Villager",
+          "group": "appearance"
+        }
+      ],
+      "sound_variant": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "wolf"
+          ],
+          "serializers": [
+            "wolf_sound_variant"
+          ],
+          "kind": "registry",
+          "label": "Sound variant",
+          "group": "appearance",
+          "registry": "minecraft:wolf_sound_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "cat"
+          ],
+          "serializers": [
+            "cat_sound_variant"
+          ],
+          "kind": "registry",
+          "label": "Sound variant",
+          "group": "appearance",
+          "registry": "minecraft:cat_sound_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "cow"
+          ],
+          "serializers": [
+            "cow_sound_variant"
+          ],
+          "kind": "registry",
+          "label": "Sound variant",
+          "group": "appearance",
+          "registry": "minecraft:cow_sound_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "pig"
+          ],
+          "serializers": [
+            "pig_sound_variant"
+          ],
+          "kind": "registry",
+          "label": "Sound variant",
+          "group": "appearance",
+          "registry": "minecraft:pig_sound_variant"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "chicken"
+          ],
+          "serializers": [
+            "chicken_sound_variant"
+          ],
+          "kind": "registry",
+          "label": "Sound variant",
+          "group": "appearance",
+          "registry": "minecraft:chicken_sound_variant"
+        }
+      ],
+      "painting_variant": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "painting"
+          ],
+          "serializers": [
+            "painting_variant"
+          ],
+          "kind": "registry",
+          "label": "Painting",
+          "group": "appearance",
+          "registry": "minecraft:painting_variant"
+        }
+      ],
+      "owneruuid": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_uuid"
+          ],
+          "kind": "optional",
+          "label": "Owner UUID",
+          "group": "relationships"
+        }
+      ],
+      "trusted_0": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_uuid"
+          ],
+          "kind": "optional",
+          "label": "Trusted UUID 1",
+          "group": "relationships"
+        }
+      ],
+      "trusted_1": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_uuid"
+          ],
+          "kind": "optional",
+          "label": "Trusted UUID 2",
+          "group": "relationships"
+        }
+      ],
+      "beam_target": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_block_pos"
+          ],
+          "kind": "optional",
+          "label": "Beam target",
+          "group": "relationships"
+        }
+      ],
+      "sleeping_pos": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_block_pos"
+          ],
+          "kind": "optional",
+          "label": "Bed position",
+          "group": "relationships"
+        }
+      ],
+      "home_pos": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "block_pos"
+          ],
+          "kind": "optional",
+          "label": "Home",
+          "group": "relationships"
+        }
+      ],
+      "travel_pos": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "block_pos"
+          ],
+          "kind": "optional",
+          "label": "Travel destination",
+          "group": "relationships"
+        }
+      ],
+      "treasure_pos": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "block_pos"
+          ],
+          "kind": "optional",
+          "label": "Treasure position",
+          "group": "relationships"
+        }
+      ],
+      "start_pos": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "block_pos"
+          ],
+          "kind": "optional",
+          "label": "Starting position",
+          "group": "relationships"
+        }
+      ],
+      "tongue_target": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_unsigned_int"
+          ],
+          "kind": "reference",
+          "label": "Tongue target",
+          "group": "relationships"
+        }
+      ],
+      "attack_target": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_unsigned_int"
+          ],
+          "kind": "reference",
+          "label": "Attack target",
+          "group": "relationships"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "guardian",
+            "elder_guardian"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "reference",
+          "label": "Attack target",
+          "group": "relationships",
+          "bias": 0
+        }
+      ],
+      "attached_to_target": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_unsigned_int"
+          ],
+          "kind": "reference",
+          "label": "Attached entity",
+          "group": "relationships"
+        }
+      ],
+      "hooked_entity": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "optional_unsigned_int"
+          ],
+          "kind": "reference",
+          "label": "Hooked entity",
+          "group": "relationships"
+        },
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "fishing_bobber"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "reference",
+          "label": "Hooked entity",
+          "group": "relationships",
+          "bias": 1
+        }
+      ],
+      "is_lying": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Lying down",
+          "group": "behavior"
+        }
+      ],
+      "relax_state_one": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Relaxed",
+          "group": "behavior"
+        }
+      ],
+      "interested": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Interested",
+          "group": "behavior"
+        }
+      ],
+      "trusting": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Trusting",
+          "group": "behavior"
+        }
+      ],
+      "laying_egg": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Laying egg",
+          "group": "behavior"
+        }
+      ],
+      "going_home": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Going home",
+          "group": "behavior"
+        }
+      ],
+      "travelling": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Travelling",
+          "group": "behavior"
+        }
+      ],
+      "dancing": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Dancing",
+          "group": "behavior"
+        }
+      ],
+      "is_dancing": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Dancing",
+          "group": "behavior"
+        }
+      ],
+      "can_duplicate": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Can duplicate",
+          "group": "behavior"
+        }
+      ],
+      "moving": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Moving",
+          "group": "behavior"
+        }
+      ],
+      "shot_at_angle": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Shot at angle",
+          "group": "behavior"
+        }
+      ],
+      "suffocating": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [
+            "strider"
+          ],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Cold (shivering)",
+          "group": "behavior"
+        }
+      ],
+      "is_screaming_goat": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Screaming goat",
+          "group": "behavior"
+        }
+      ],
+      "has_left_horn": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Left horn",
+          "group": "behavior"
+        }
+      ],
+      "has_right_horn": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Right horn",
+          "group": "behavior"
+        }
+      ],
+      "is_active": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Active",
+          "group": "behavior"
+        }
+      ],
+      "converting": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Converting",
+          "group": "behavior"
+        }
+      ],
+      "stray_conversion": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Converting to stray",
+          "group": "behavior"
+        }
+      ],
+      "paddle_left": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Left paddle",
+          "group": "behavior"
+        }
+      ],
+      "paddle_right": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Right paddle",
+          "group": "behavior"
+        }
+      ],
+      "waiting": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Waiting",
+          "group": "behavior"
+        }
+      ],
+      "size": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Size",
+          "group": "behavior"
+        }
+      ],
+      "strength": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Strength",
+          "group": "behavior"
+        }
+      ],
+      "remaining_anger_time": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Anger duration",
+          "group": "behavior",
+          "unit": "ticks (at receipt)"
+        }
+      ],
+      "unhappy_counter": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Unhappy counter",
+          "group": "behavior"
+        }
+      ],
+      "sneeze_counter": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Sneeze counter",
+          "group": "behavior"
+        }
+      ],
+      "eat_counter": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Eating counter",
+          "group": "behavior"
+        }
+      ],
+      "moistness_level": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Moistness",
+          "group": "behavior"
+        }
+      ],
+      "fuse": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Fuse ticks",
+          "group": "behavior"
+        }
+      ],
+      "pierce_level": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "number",
+          "label": "Piercing level",
+          "group": "behavior"
+        }
+      ],
+      "loyalty": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "byte"
+          ],
+          "kind": "number",
+          "label": "Loyalty",
+          "group": "behavior"
+        }
+      ],
+      "peek": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "int"
+          ],
+          "kind": "number",
+          "label": "Shell opening",
+          "group": "behavior"
+        }
+      ],
+      "drop_seed_at_tick": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "long"
+          ],
+          "kind": "number",
+          "label": "Seed drop tick",
+          "group": "behavior"
+        }
+      ],
+      "anger_end_time": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "long"
+          ],
+          "kind": "number",
+          "label": "Anger end tick",
+          "group": "behavior"
+        }
+      ],
+      "last_pose_change_tick": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "long"
+          ],
+          "kind": "number",
+          "label": "Last pose change tick",
+          "group": "behavior"
+        }
+      ],
+      "translation": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "vector3"
+          ],
+          "kind": "vector",
+          "label": "Translation",
+          "group": "appearance"
+        }
+      ],
+      "scale": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "vector3"
+          ],
+          "kind": "vector",
+          "label": "Scale",
+          "group": "appearance"
+        }
+      ],
+      "head_pose": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "rotations"
+          ],
+          "kind": "vector",
+          "label": "Head pose",
+          "group": "appearance"
+        }
+      ],
+      "body_pose": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "rotations"
+          ],
+          "kind": "vector",
+          "label": "Body pose",
+          "group": "appearance"
+        }
+      ],
+      "left_arm_pose": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "rotations"
+          ],
+          "kind": "vector",
+          "label": "Left arm pose",
+          "group": "appearance"
+        }
+      ],
+      "right_arm_pose": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "rotations"
+          ],
+          "kind": "vector",
+          "label": "Right arm pose",
+          "group": "appearance"
+        }
+      ],
+      "left_leg_pose": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "rotations"
+          ],
+          "kind": "vector",
+          "label": "Left leg pose",
+          "group": "appearance"
+        }
+      ],
+      "right_leg_pose": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 775,
+          "entities": [],
+          "serializers": [
+            "rotations"
+          ],
+          "kind": "vector",
+          "label": "Right leg pose",
+          "group": "appearance"
+        }
+      ],
+      "creepy": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "enderman"
+          ],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Screaming",
+          "group": "state"
+        }
+      ],
+      "stared_at": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "enderman"
+          ],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Stared at",
+          "group": "state"
+        }
+      ],
+      "show_bottom": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "end_crystal"
+          ],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Base visible",
+          "group": "state"
+        }
+      ],
+      "biting": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "fishing_bobber"
+          ],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Fish biting",
+          "group": "state"
+        }
+      ],
+      "got_fish": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "dolphin"
+          ],
+          "serializers": [
+            "boolean"
+          ],
+          "kind": "boolean",
+          "label": "Fed fish",
+          "group": "state"
+        }
+      ],
+      "block_state": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "block_display",
+            "tnt"
+          ],
+          "serializers": [
+            "block_state"
+          ],
+          "kind": "block",
+          "label": "Block",
+          "group": "appearance"
+        }
+      ],
+      "carry_state": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "enderman"
+          ],
+          "serializers": [
+            "optional_block_state"
+          ],
+          "kind": "block",
+          "label": "Carried block",
+          "group": "equipment"
+        }
+      ],
+      "target_a": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "wither"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "reference",
+          "label": "Center head target",
+          "group": "relationships",
+          "bias": 0
+        }
+      ],
+      "target_b": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "wither"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "reference",
+          "label": "Left head target",
+          "group": "relationships",
+          "bias": 0
+        }
+      ],
+      "target_c": [
+        {
+          "minimum_protocol": 762,
+          "maximum_protocol": 774,
+          "entities": [
+            "wither"
+          ],
+          "serializers": [
+            "int"
+          ],
+          "kind": "reference",
+          "label": "Right head target",
+          "group": "relationships",
+          "bias": 0
+        }
+      ]
+    }
   }
 }

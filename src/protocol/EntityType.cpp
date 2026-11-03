@@ -7,6 +7,7 @@
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 
 namespace m1tmc {
 
@@ -23,6 +24,17 @@ namespace {
 const json& entity_data() {
     static const auto data = json::parse(protocol_data::ENTITY_TYPES);
     return data;
+}
+
+const json* metadata_layout(int32_t protocol, string_view type) {
+    const auto& data = entity_data();
+    const auto version = data.at("protocols").find(to_string(protocol));
+    if (version == data.at("protocols").end()) {
+        return nullptr;
+    }
+    const auto& metadata = data.at("registries").at(version->get_ref<const string&>()).at("metadata");
+    const auto layout = metadata.find(string(type));
+    return layout == metadata.end() ? nullptr : &data.at("metadata_layouts").at(layout->get_ref<const string&>());
 }
 
 optional<string_view> registry_name(int32_t protocol, int32_t identifier, string_view kind) {
@@ -70,22 +82,20 @@ optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier,
     return found == names.end() ? optional<string_view>{} : found->get_ref<const string&>();
 }
 
+bool is_dropped_item_type(int32_t protocol, string_view type) {
+    return get_protocol_definition(protocol) && (type == "item" || type == "Item" || type == "item_stack");
+}
+
 optional<string_view> get_entity_metadata_name(int32_t protocol, string_view type, int32_t index) {
-    if (index < 0 || !get_protocol_definition(protocol)) {
+    const auto* definition = get_protocol_definition(protocol);
+    if (index < 0 || !definition) {
         return {};
     }
-    const auto& data = entity_data();
-    const auto version = data.at("protocols").find(to_string(protocol));
-    if (version == data.at("protocols").end()) {
-        return {};
+    if (is_dropped_item_type(protocol, type) && definition->entity_metadata.legacy_item_index == index) {
+        return "item";
     }
-    const auto& metadata = data.at("registries").at(version->get_ref<const string&>()).at("metadata");
-    const auto layout = metadata.find(string(type));
-    if (layout == metadata.end()) {
-        return {};
-    }
-    const auto& names = data.at("metadata_layouts").at(layout->get_ref<const string&>());
-    return static_cast<size_t>(index) < names.size() ? optional<string_view>{names[index].get_ref<const string&>()} : optional<string_view>{};
+    const auto* names = metadata_layout(protocol, type);
+    return names && static_cast<size_t>(index) < names->size() ? optional<string_view>{(*names)[index].get_ref<const string&>()} : optional<string_view>{};
 }
 
 optional<string_view> get_entity_item_name(int32_t protocol, int32_t identifier) {
@@ -94,6 +104,48 @@ optional<string_view> get_entity_item_name(int32_t protocol, int32_t identifier)
 
 optional<string_view> get_entity_effect_name(int32_t protocol, int32_t identifier) {
     return registry_name(protocol, identifier, "effects");
+}
+
+const json* get_entity_metadata_semantics(int32_t protocol, string_view type, string_view field, string_view serializer) {
+    if (!get_protocol_definition(protocol) || !entity_data().contains("metadata_semantics")) {
+        return nullptr;
+    }
+    const auto* layout = metadata_layout(protocol, type);
+    if (!layout || std::find(layout->begin(), layout->end(), field) == layout->end()) {
+        return nullptr;
+    }
+    const auto& semantics = entity_data().at("metadata_semantics");
+    const auto rules = semantics.at("fields").find(string(field));
+    if (rules == semantics.at("fields").end()) {
+        return nullptr;
+    }
+    for (const auto& rule : *rules) {
+        if (protocol < rule.at("minimum_protocol").get<int32_t>() || protocol > rule.at("maximum_protocol").get<int32_t>()) {
+            continue;
+        }
+        const auto& serializers = rule.at("serializers");
+        const auto& entities = rule.at("entities");
+        if (std::find(serializers.begin(), serializers.end(), serializer) != serializers.end() &&
+            (entities.empty() || std::find(entities.begin(), entities.end(), type) != entities.end())) {
+            return &rule;
+        }
+    }
+    return nullptr;
+}
+
+optional<string_view> get_entity_metadata_enum(string_view name, std::int64_t value) {
+    const auto& enums = entity_data().at("metadata_semantics").at("enums");
+    const auto entries = enums.find(string(name));
+    if (entries == enums.end()) {
+        return {};
+    }
+    const auto found = entries->find(to_string(value));
+    return found == entries->end() ? optional<string_view>{} : found->get_ref<const string&>();
+}
+
+bool is_entity_metadata_registry(string_view name) {
+    const auto& registries = entity_data().at("metadata_semantics").at("registries");
+    return std::find(registries.begin(), registries.end(), name) != registries.end();
 }
 
 }

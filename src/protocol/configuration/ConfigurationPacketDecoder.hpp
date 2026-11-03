@@ -10,8 +10,18 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace m1tmc {
+
+struct ConfigurationRegistryNames {
+    std::string registry;
+    std::vector<std::string> entries;
+};
+
+std::expected<std::string, std::string> decode_configuration_registry_identifier(std::span<const std::byte> payload);
+std::expected<ConfigurationRegistryNames, std::string> decode_configuration_registry_names(std::span<const std::byte> payload);
 
 std::expected<std::int32_t, ConfigurationPacketDecodeError> decode_configuration_packet_identifier(std::span<const std::byte> packet_data);
 std::expected<void, ConfigurationPacketDecodeError> decode_finish_configuration_packet(std::span<const std::byte> packet_data, const PacketContext& context);

@@ -171,6 +171,7 @@ install(FILES data-generation/GeometrySetup.java data-generation/ExtractGeometry
 add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp
     src/research/EntityObservations.cpp
+    src/research/EntityMetadata.cpp
     src/research/EntityViewpoint.cpp
     src/research/ObservedViewpoint.cpp
     src/research/EntityTracker.cpp

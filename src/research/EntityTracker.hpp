@@ -51,12 +51,26 @@ struct EntitySkin {
     bool operator==(const EntitySkin&) const = default;
 };
 
+enum class EntityObservationGroup { Vitals, State, Effects, Equipment, Contents, Appearance, Relationships };
+
+struct EntityObservationMeaning {
+    EntityObservationGroup group = EntityObservationGroup::State;
+    std::string label;
+    std::string value;
+    bool primary_identity = false;
+};
+
 struct EntityObservation {
     std::string value;
     std::string packet_name;
     std::uint64_t sequence = 0;
     std::int64_t elapsed_us = 0;
     bool stale = false;
+    std::optional<EntityObservationMeaning> meaning = {};
+    std::optional<std::int32_t> metadata_index = {};
+    std::optional<std::int32_t> serializer_id = {};
+    std::string serializer = {};
+    std::string field_type = {};
 };
 
 struct EntityPose {
@@ -302,6 +316,7 @@ private:
     void invalidate_rotation(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     std::string record_observations(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_observations(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
+    void record_metadata_configuration(const PlayPacketEvent& event);
     EntityTrackerStats stats() const;
 
     EntitySpatialBatch* spatial = nullptr;
@@ -323,6 +338,8 @@ private:
     std::string viewpoint_session;
     std::int32_t viewpoint_protocol = 0;
     std::uint64_t viewpoint_generation = 0;
+    std::map<std::string, std::vector<std::string>> metadata_registries;
+    bool metadata_configuration_finished = false;
 };
 
 }

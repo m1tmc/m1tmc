@@ -6700,6 +6700,9 @@ inline constexpr std::string_view RELEASES_773[] = {"1.21.9", "1.21.10"};
 inline constexpr std::string_view RELEASES_774[] = {"1.21.11"};
 inline constexpr std::string_view RELEASES_775[] = {"26.1", "26.1.1", "26.1.2"};
 
+inline constexpr std::string_view ENTITY_POSES[]{"Standing", "Elytra flying", "Sleeping", "Swimming", "Spin attack", "Crouching", "Long jumping", "Dying",
+    "Croaking", "Using tongue", "Sitting", "Roaring", "Sniffing", "Emerging", "Digging", "Sliding", "Shooting", "Inhaling"};
+
 inline constexpr std::array DEFINITIONS{
     ProtocolDefinition{
         .version = 5,
@@ -6731,6 +6734,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = true,
+        .entity_metadata = {.legacy_item_index = 10},
     },
     ProtocolDefinition{
         .version = 47,
@@ -6762,6 +6766,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 10},
     },
     ProtocolDefinition{
         .version = 107,
@@ -6793,6 +6798,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 5},
     },
     ProtocolDefinition{
         .version = 109,
@@ -6824,6 +6830,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 5},
     },
     ProtocolDefinition{
         .version = 110,
@@ -6855,6 +6862,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 5},
     },
     ProtocolDefinition{
         .version = 210,
@@ -6886,6 +6894,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 315,
@@ -6917,6 +6926,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 316,
@@ -6948,6 +6958,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 335,
@@ -6979,6 +6990,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 338,
@@ -7010,6 +7022,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 340,
@@ -7041,6 +7054,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "MC|Brand",
         .registration_channel = "REGISTER",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 393,
@@ -7072,6 +7086,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 401,
@@ -7103,6 +7118,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 404,
@@ -7134,6 +7150,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 6},
     },
     ProtocolDefinition{
         .version = 477,
@@ -7165,6 +7182,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 480,
@@ -7196,6 +7214,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 490,
@@ -7227,6 +7246,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 498,
@@ -7258,6 +7278,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 573,
@@ -7289,6 +7310,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 575,
@@ -7320,6 +7342,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 578,
@@ -7351,6 +7374,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 735,
@@ -7382,6 +7406,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 736,
@@ -7413,6 +7438,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 751,
@@ -7444,6 +7470,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 753,
@@ -7475,6 +7502,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 754,
@@ -7506,6 +7534,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 7},
     },
     ProtocolDefinition{
         .version = 755,
@@ -7537,6 +7566,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 756,
@@ -7568,6 +7598,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 757,
@@ -7599,6 +7630,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 758,
@@ -7630,6 +7662,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 759,
@@ -7661,6 +7694,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 760,
@@ -7692,6 +7726,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 761,
@@ -7723,6 +7758,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.legacy_item_index = 8},
     },
     ProtocolDefinition{
         .version = 762,
@@ -7754,6 +7790,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.poses = std::span{ENTITY_POSES}.first(15), .standard_flags = true, .infinite_effect_duration = true},
     },
     ProtocolDefinition{
         .version = 763,
@@ -7785,6 +7822,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.poses = std::span{ENTITY_POSES}.first(15), .standard_flags = true, .infinite_effect_duration = true},
     },
     ProtocolDefinition{
         .version = 764,
@@ -7816,6 +7854,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.poses = std::span{ENTITY_POSES}.first(15), .standard_flags = true, .infinite_effect_duration = true},
     },
     ProtocolDefinition{
         .version = 765,
@@ -7847,6 +7886,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true},
     },
     ProtocolDefinition{
         .version = 766,
@@ -7879,6 +7919,7 @@ inline constexpr std::array DEFINITIONS{
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
         .minecraft_releases = RELEASES_766,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 767,
@@ -7911,6 +7952,7 @@ inline constexpr std::array DEFINITIONS{
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
         .minecraft_releases = RELEASES_767,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 768,
@@ -7943,6 +7985,7 @@ inline constexpr std::array DEFINITIONS{
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
         .minecraft_releases = RELEASES_768,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 769,
@@ -7977,6 +8020,7 @@ inline constexpr std::array DEFINITIONS{
         .chunks = ChunkPacketLayout{true, true, 7, 27865, 13971, 13972, 14, 7},
         .minecraft_releases = RELEASES_769,
         .observed_viewpoints = true,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 770,
@@ -8011,6 +8055,7 @@ inline constexpr std::array DEFINITIONS{
         .chunks = ChunkPacketLayout{false, false, 7, 27913, 13981, 13982, 14, 7},
         .minecraft_releases = RELEASES_770,
         .observed_viewpoints = true,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 771,
@@ -8045,6 +8090,7 @@ inline constexpr std::array DEFINITIONS{
         .chunks = ChunkPacketLayout{false, false, 7, 27945, 14013, 14014, 14, 7},
         .minecraft_releases = RELEASES_771,
         .observed_viewpoints = true,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 772,
@@ -8080,6 +8126,7 @@ inline constexpr std::array DEFINITIONS{
         .minecraft_releases = RELEASES_772,
         .observed_viewpoints = true,
         .entity_dimensions = EntityDimensionObservationLayout{25},
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 773,
@@ -8112,6 +8159,7 @@ inline constexpr std::array DEFINITIONS{
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
         .minecraft_releases = RELEASES_773,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 774,
@@ -8144,6 +8192,7 @@ inline constexpr std::array DEFINITIONS{
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
         .minecraft_releases = RELEASES_774,
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 775,
@@ -8176,6 +8225,7 @@ inline constexpr std::array DEFINITIONS{
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
         .minecraft_releases = RELEASES_775,
+        .entity_metadata = {.configuration_registry_data = 7},
     },
 };
 
