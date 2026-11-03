@@ -178,6 +178,7 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
     TuiPage page;
     page.investigation = true;
     page.resizable = true;
+    page.primary.paused = paused;
     page.stacked = columns < 110;
     page.primary_columns = columns * 60 / 100;
     page.title = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");

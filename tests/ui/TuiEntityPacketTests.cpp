@@ -218,6 +218,14 @@ void test_packet_and_byte_views() {
     browser.key('t');
 
     require(contains(render_test_page(browser.render(40, 180), 180, 40), "Payload offset 1"), "Byte navigation must be routed to the read-only inspector.");
+    const auto byte_page = browser.render(40, 180);
+    m1tmc::TuiPageAreas byte_areas;
+    m1tmc::render_tui_page(byte_page, 180, 40, &byte_areas);
+    const auto ascii = byte_page.primary.lines.front().find(" |") + 2;
+    require(browser.select_bytes(byte_page, byte_areas, byte_areas.primary.box.x_min + static_cast<int>(ascii) + 3, byte_areas.primary.box.y_min, false) &&
+            contains(browser.render(40, 180).status, "Payload offset 3"),
+        "Entity packet byte views must route ASCII clicks to the shared selection and field ownership.");
+
 
     browser.key('u');
 

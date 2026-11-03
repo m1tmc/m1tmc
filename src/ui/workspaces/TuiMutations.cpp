@@ -191,7 +191,7 @@ bool TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
     selected_response = 0;
     viewing_responses = false;
     describe_selection();
-    message = "Generated " + to_string(batch->cases.size()) + " cases. Source draft unchanged; nothing sent.";
+    message = "Generated " + to_string(batch->cases.size()) + " preview cases.";
     return true;
 }
 
@@ -244,7 +244,7 @@ void TuiMutations::submit_campaign(const PacketCampaignOptions& options) {
     form = Form::None;
     reviewed_options.reset();
     refresh_campaign();
-    message = "Experiment started. Socket writes do not prove Minecraft acceptance.";
+    message = "Experiment started.";
 }
 
 void TuiMutations::refresh_campaign() {
@@ -266,7 +266,7 @@ void TuiMutations::refresh_campaign() {
                 message = "Stopping future cases; queued writes may finish.";
                 break;
             case PacketCampaignStatus::Completed:
-                message = "Experiment finished. Minecraft acceptance unverified.";
+                message = "Experiment finished. Review the results below.";
                 break;
             case PacketCampaignStatus::Stopped:
                 message = "Experiment stopped.";
@@ -309,7 +309,7 @@ bool TuiMutations::save_evidence() {
         return false;
     }
     const auto saved = save_packet_campaign_evidence(input, *campaign);
-    message = saved ? "Saved results. Minecraft acceptance remains unverified." : saved.error();
+    message = saved ? "Results saved." : saved.error();
     return saved.has_value();
 }
 
@@ -354,7 +354,7 @@ bool TuiMutations::apply_settings() {
         run_options = *options;
         configured_options = true;
         selection = Selection::Range;
-        message = "Timing settings updated. Nothing sent; r opens the explicit run dialog.";
+        message = "Timing settings updated.";
         return true;
     }
     const auto loaded = load_packet_campaign_settings(input);
@@ -397,7 +397,7 @@ bool TuiMutations::apply_settings() {
     selected_response = 0;
     detail_offset = 0;
     detail.clear();
-    message = "Settings loaded. Configure variants to generate a fresh preview. Nothing sent.";
+    message = "Settings loaded. Configure variants to generate a fresh preview.";
     return true;
 }
 
@@ -427,7 +427,7 @@ bool TuiMutations::save_batch() {
     } else if (script) {
         message = "Saved script; rejected cases omitted. Nothing run or sent.";
     } else {
-        message = "Saved reproducible mutation batch. Nothing sent.";
+        message = "Mutation batch saved.";
     }
     return true;
 }
@@ -659,7 +659,7 @@ void TuiMutations::control_key(unsigned char value) {
             run_options = *options;
             configured_options = true;
             form = Form::None;
-            message = "Test selection and timing updated. Nothing sent.";
+            message = "Test selection and timing updated.";
         } else if (!access.run) {
             message = "Experiment execution is unavailable for this session.";
         } else if (std::ranges::none_of(batch->cases, [&](const auto& item) {
@@ -899,7 +899,7 @@ void TuiMutations::key(unsigned char value) {
         return;
     }
     if (!batch || selected >= batch->cases.size()) {
-        message = "Generate a mutation preview first. Nothing sent.";
+        message = "Generate a mutation preview first.";
         return;
     }
     const auto& item = batch->cases[selected];
@@ -918,7 +918,7 @@ void TuiMutations::key(unsigned char value) {
         } else {
             const auto created = access.stage(*session, batch->id, item.index);
             message =
-                created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; F2 opens drafts." : created.error();
+                created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Open F2 Repeater to edit or send it." : created.error();
         }
     } else if (value == 'o') {
         const PacketHistoryEntry original{batch->source.source_sequence, batch->source.context, batch->source.packet, false};
@@ -1060,14 +1060,22 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
             "Observation    " + to_string(options.response_ms) + " ms", "Write timeout  " + to_string(options.write_timeout_ms) + " ms"};
         page.primary.styles.clear();
         page.actions = {{"Enter Start experiment", '\r', static_cast<bool>(access.run), false, true}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
-        page.shortcuts = {"Explicit confirmation required | Minecraft acceptance remains unverified"};
+        page.shortcuts = {"Enter runs the selected cases | Esc cancels"};
     }
 }
 
-TuiPage TuiMutations::render(size_t rows, size_t columns) {
+bool TuiMutations::byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse) {
+    return inspector.mouse(areas, mouse);
+}
+
+void TuiMutations::cancel_byte_drag() {
+    inspector.cancel_drag();
+}
+
+TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byte_pane, bool toolbar) {
     refresh_campaign();
     if (inspector.visible) {
-        return inspector.render(rows, columns);
+        return inspector.render(rows, columns, byte_pane, toolbar);
     }
     TuiPage page;
     page.investigation = true;
@@ -1093,7 +1101,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     if (campaign) {
         page.title = "Packet experiments | Run " + to_string(campaign->run_id) + " | " + string(packet_campaign_status_name(campaign->status));
         page.status = tui_experiment_summary(*campaign);
-        page.status.push_back("Generated: " + to_string(batch->cases.size()) + " | not selected: " + to_string(batch->cases.size() - campaign->cases.size()));
+        page.status.push_back("Preview cases: " + to_string(batch->cases.size()) + " | not selected: " + to_string(batch->cases.size() - campaign->cases.size()));
         if (active_case) {
             description = tui_experiment_case_summary(*active_case) + "\n\n" + description;
         } else {
@@ -1106,7 +1114,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
                 ++invalid;
             }
         }
-        page.status.push_back("Generated: " + to_string(batch->cases.size()) + " | invalid: " + to_string(invalid) + " | nothing sent");
+        page.status.push_back("Preview cases: " + to_string(batch->cases.size()) + " | invalid: " + to_string(invalid));
     }
     if (viewing_responses && active_case) {
         page.primary.title = "Subsequent traffic | retained sequence";

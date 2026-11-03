@@ -216,7 +216,8 @@ void check_native(int protocol) {
     m1tmc::test::world::integer(passengers, id);
     service.send(m1tmc::test::world::event(protocol, "set_passengers", 0, passengers));
     require(!target_observed_world(input(service)).selectable, "Mounted eye offsets must remain unavailable without reliable vehicle geometry.");
-    passengers.resize(1);
+    passengers.clear();
+    m1tmc::test::world::integer(passengers, 90);
     m1tmc::test::world::integer(passengers, 0);
     service.send(m1tmc::test::world::event(protocol, "set_passengers", 0, passengers));
     for (int angle = 0; angle < 100; ++angle) {

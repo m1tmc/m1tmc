@@ -316,11 +316,11 @@ EntityViewpoint ProxySession::viewpoint_snapshot(std::int32_t id, std::uint64_t 
     return result;
 }
 
-EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed, std::size_t maximum_entries) const {
+EntitySnapshot ProxySession::entity_snapshot(string_view filter, bool include_removed, std::size_t maximum_entries, std::span<const string> named_uuids) const {
     if (!entity_tracker) {
         return {};
     }
-    return entity_tracker->snapshot(filter, include_removed, maximum_entries);
+    return entity_tracker->snapshot(filter, include_removed, maximum_entries, named_uuids);
 }
 
 EntityHistorySnapshot ProxySession::entity_history_snapshot(int32_t id, uint64_t generation) const {

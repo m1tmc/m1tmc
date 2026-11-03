@@ -581,6 +581,31 @@ void test_tall_context_menu() {
     require(activated == 30 && !menu.visible(), "The revealed menu item must activate once and dismiss the overlay.");
 }
 
+void test_paused_pane_accent() {
+    TuiPage page;
+    page.investigation = true;
+    page.title = "Observation";
+    page.primary.title = "Live data";
+    page.primary.lines = {"Selected row"};
+    page.primary.selected = 0;
+    page.secondary.title = "Details";
+    page.secondary.lines = {"Observation details"};
+    TuiPageAreas areas;
+    auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(119), ftxui::Dimension::Fixed(30));
+    ftxui::Render(screen, m1tmc::tui_page_body(page, 119, 30, &areas));
+    const auto normal = screen.PixelAt(areas.primary_frame.x_min, areas.primary_frame.y_min).foreground_color;
+    page.primary.paused = true;
+    ftxui::Render(screen, m1tmc::tui_page_body(page, 119, 30, &areas));
+    require(screen.ToString().contains("Paused") &&
+            screen.PixelAt(areas.primary_frame.x_min, areas.primary_frame.y_min).foreground_color == m1tmc::tui_tone_color(m1tmc::TuiTone::Error) &&
+            screen.PixelAt(areas.secondary_frame.x_min, areas.secondary_frame.y_min).foreground_color == normal,
+        "Only the paused pane must use the red edge and an explicit readable state label.");
+    page.primary.paused = false;
+    ftxui::Render(screen, m1tmc::tui_page_body(page, 119, 30, &areas));
+    require(!screen.ToString().contains("Paused") && screen.PixelAt(areas.primary_frame.x_min, areas.primary_frame.y_min).foreground_color == normal,
+        "Resuming must restore the normal edge accent without changing selection.");
+}
+
 void test_action_focus_changes() {
     unsigned calls = 0;
     m1tmc::TuiActionBar bar([&](unsigned char) { ++calls; });
@@ -604,6 +629,7 @@ int main() {
     test_context_menu_opaque_background();
     test_context_menu_overlay();
     test_preferences();
+    test_paused_pane_accent();
     test_action_focus_changes();
     test_tall_context_menu();
     test_packet_connection_presentation();

@@ -25,7 +25,10 @@ public:
     void navigate(int offset);
     void scroll_to(std::size_t offset);
     std::string copy_selection() const;
-    TuiPage render(std::size_t rows, std::size_t columns = 120);
+    TuiPage render(std::size_t rows, std::size_t columns = 120, const TuiPaneSize& byte_pane = {}, bool toolbar = false);
+
+    bool byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse);
+    void cancel_byte_drag();
 
 private:
     TuiTextInput text_input;

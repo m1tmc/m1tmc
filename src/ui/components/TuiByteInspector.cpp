@@ -191,6 +191,7 @@ void TuiByteInspector::close() {
     held_access = {};
     held.reset();
     first_hex_row = 0;
+    scrollbar_drag.cancel();
     reveal_cursor = true;
     draft.reset();
     entry = {};
@@ -371,7 +372,7 @@ void TuiByteInspector::apply_edit() {
         follow_bytes();
     }
     cancel_input();
-    message = held ? "Saved locally to held packet. Nothing released." : "Saved to draft " + to_string(draft->id) + ". Nothing sent.";
+    message = held ? "Saved edits to held packet." : "Saved to draft " + to_string(draft->id) + ".";
 }
 
 void TuiByteInspector::paste_character(unsigned char value) {
@@ -499,6 +500,7 @@ void TuiByteInspector::grid_key(unsigned char value) {
 }
 
 void TuiByteInspector::follow_bytes() {
+    reveal_cursor = true;
     const auto overlaps = packet_fields_overlapping(fields, offset, selection_size());
     if (!overlaps.empty() && std::find(overlaps.begin(), overlaps.end(), selected_field) == overlaps.end()) {
         selected_field = overlaps.front();
@@ -515,6 +517,7 @@ void TuiByteInspector::navigate(int amount) {
 }
 
 void TuiByteInspector::select_field(size_t index) {
+    reveal_cursor = true;
     if (index >= fields.fields.size()) {
         return;
     }
@@ -1039,14 +1042,36 @@ void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selecte
 }
 
 bool TuiByteInspector::scroll_bytes(int rows) {
-    if (!grid_editing) {
+    if (!visible || !separate_grid || (editing && !grid_editing)) {
         return false;
     }
-    const auto total = (entry.packet.payload.size() + row_bytes) / row_bytes;
+    const auto extent = grid_editing ? max(payload_extent(), offset + 1) : payload_extent();
+    const auto total = (extent + row_bytes - 1) / row_bytes;
     const auto maximum = total > visible_hex_rows ? total - visible_hex_rows : 0;
     first_hex_row = static_cast<size_t>(std::clamp(static_cast<long long>(first_hex_row) + rows, 0LL, static_cast<long long>(maximum)));
     reveal_cursor = false;
     return true;
+}
+
+bool TuiByteInspector::mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse) {
+    if (!visible || !separate_grid || (editing && !grid_editing)) {
+        return false;
+    }
+    if (scrollbar_drag.mouse(areas.primary, mouse, first_hex_row)) {
+        reveal_cursor = false;
+        return true;
+    }
+    const bool over_grid = areas.primary.box.Contain(mouse.x, mouse.y) ||
+        (areas.primary.track_rows && areas.primary.scrollbar.Contain(mouse.x, mouse.y));
+    if (over_grid && mouse.motion == ftxui::Mouse::Pressed &&
+        (mouse.button == ftxui::Mouse::WheelUp || mouse.button == ftxui::Mouse::WheelDown)) {
+        return scroll_bytes(mouse.button == ftxui::Mouse::WheelUp ? -1 : 1);
+    }
+    return false;
+}
+
+void TuiByteInspector::cancel_drag() {
+    scrollbar_drag.cancel();
 }
 
 void TuiByteInspector::scroll_to(size_t offset) {
@@ -1130,9 +1155,11 @@ bool TuiByteInspector::select_at(const TuiPage& page, const TuiPageAreas& areas,
     return false;
 }
 
-TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
+TuiPage TuiByteInspector::render(size_t rows, size_t columns, const TuiPaneSize& pane, bool toolbar) {
     TuiPage page;
     page.investigation = true;
+    page.byte_inspector = true;
+    page.resizable = !editing || grid_editing;
     byte_cells.clear();
     const size_t extent = grid_editing ? max(payload_extent(), offset + 1) : payload_extent();
     offset = grid_editing ? min(offset, entry.packet.payload.size()) : extent > 0 ? min(offset, extent - 1) : 0;
@@ -1146,54 +1173,43 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
         }
     }
     constexpr size_t MINIMUM_DETAIL_COLUMNS = 40;
+    const size_t previous_first_byte = first_hex_row * row_bytes;
     const size_t minimum_grid = byte_grid_columns(comparing ? 4 : 8, writable(), comparing) + 4;
     page.stacked = columns < minimum_grid + MINIMUM_DETAIL_COLUMNS;
-    const bool compact = page.stacked && rows < COMPACT_INSPECTOR_ROWS;
+    const bool compact = page.stacked && rows < COMPACT_INSPECTOR_ROWS && extent <= 8 && !pane.height_percent;
+    separate_grid = !compact;
     const size_t preferred_bytes = extent <= 4 ? 4 : extent <= 8 ? 8 : comparing ? 8 : 16;
     const size_t desired_columns = byte_grid_columns(preferred_bytes, writable(), comparing) + 4;
     const size_t maximum_primary = columns > MINIMUM_DETAIL_COLUMNS ? columns - MINIMUM_DETAIL_COLUMNS : columns;
     page.primary_columns = min(maximum_primary, max(minimum_grid, desired_columns));
+    if (!page.stacked && pane.width_percent) {
+        const size_t minimum_columns = max(size_t{24}, byte_grid_columns(1, writable(), comparing) + 3);
+        page.primary_columns = std::clamp(columns * *pane.width_percent / 100, minimum_columns, columns - 24);
+    }
     const size_t hex_columns = page.stacked ? columns : page.primary_columns;
-    row_bytes = byte_grid_columns(16, writable(), false) + 2 <= hex_columns ? 16 : 8;
-    if (comparing) {
-        row_bytes = byte_grid_columns(8, true, true) + 2 <= hex_columns ? 8 : 4;
+    row_bytes = 1;
+    for (const size_t count : {size_t{2}, size_t{4}, size_t{8}, size_t{16}}) {
+        if (byte_grid_columns(count, writable(), comparing) + 3 <= hex_columns) {
+            row_bytes = count;
+        }
     }
     if (extent <= 4) {
         row_bytes = min(row_bytes, size_t{4});
     } else if (extent <= 8) {
         row_bytes = min(row_bytes, size_t{8});
     }
+    first_hex_row = previous_first_byte / row_bytes;
     const size_t grid_columns = byte_grid_columns(row_bytes, writable(), comparing);
-    const size_t inner_columns = hex_columns > 2 ? hex_columns - 2 : 1;
-    const size_t padding = inner_columns > grid_columns ? (inner_columns - grid_columns) / 2 : 0;
     page.primary.title = comparing ? "Original and edited bytes" : "Hex and ASCII";
     page.primary.wrap = false;
     page.primary.highlight_selected_row = false;
     page.primary.focused = !field_mode;
-    if (extent > 0) {
-        auto& heading = page.primary.heading;
-        heading = string(padding + grid_columns, ' ');
-        heading.replace(padding, 6, "OFFSET");
-        if (comparing) {
-            heading.replace(padding + 10, 8, "ORIGINAL");
-            const size_t edited = padding + 9 + row_bytes * 3 + (row_bytes - 1) / 4 + 5;
-            heading.replace(edited + 2, 6, "EDITED");
-        } else {
-            const size_t stride = writable() ? 5 : 4;
-            for (size_t index = 0; index < row_bytes; ++index) {
-                const size_t column = padding + 10 + index * stride + index / 4 + (writable() ? 2 : 1);
-                heading.replace(column, 2, hex_byte(static_cast<unsigned int>(index)));
-            }
-            const size_t ascii = padding + 10 + row_bytes * stride + (row_bytes - 1) / 4 + 2;
-            heading.replace(ascii, 5, "ASCII");
-        }
-    }
     page.secondary = detail_panel(overlaps, selected_bytes, rows);
     if (compact) {
         page.stacked = false;
     }
-    const size_t content_rows = tui_panel_rows(page, rows);
-    const size_t heading_rows = page.primary.heading.empty() ? 0 : 1;
+    const size_t content_rows = tui_panel_rows(page, rows + (toolbar ? page.shortcuts.size() : 0));
+    const size_t heading_rows = extent ? 1 : 0;
     size_t hex_rows = content_rows > heading_rows ? content_rows - heading_rows : 1;
     if (page.stacked || compact) {
         size_t detail_rows = 0;
@@ -1208,12 +1224,37 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
         hex_rows = std::max(size_t{1}, min({remaining, payload_rows, content_rows / 2}));
         page.primary_rows = hex_rows + heading_rows;
     }
+    if (page.stacked && pane.height_percent) {
+        page.primary_rows = std::clamp(content_rows * *pane.height_percent / 100, size_t{2}, max(size_t{2}, content_rows - 1));
+        hex_rows = page.primary_rows - heading_rows;
+    }
     const size_t current_row = offset / row_bytes;
     size_t last_row = current_row;
     if (selected_bytes > 0) {
         last_row = min((offset + selected_bytes - 1) / row_bytes, current_row + hex_rows - 1);
     }
     const size_t total_rows = (extent + row_bytes - 1) / row_bytes;
+    const size_t edge_columns = !compact && total_rows > hex_rows ? 3 : 2;
+    const size_t inner_columns = hex_columns > edge_columns ? hex_columns - edge_columns : 1;
+    const size_t padding = inner_columns > grid_columns ? (inner_columns - grid_columns) / 2 : 0;
+    if (extent > 0) {
+        auto& heading = page.primary.heading;
+        heading = string(padding + grid_columns, ' ');
+        heading.replace(padding, 6, "OFFSET");
+        if (comparing) {
+            heading.replace(padding + 10, row_bytes < 4 ? 1 : 8, row_bytes < 4 ? "O" : "ORIGINAL");
+            const size_t edited = padding + 9 + row_bytes * 3 + (row_bytes - 1) / 4 + 5;
+            heading.replace(edited + 2, row_bytes < 4 ? 1 : 6, row_bytes < 4 ? "E" : "EDITED");
+        } else {
+            const size_t stride = writable() ? 5 : 4;
+            for (size_t index = 0; index < row_bytes; ++index) {
+                const size_t column = padding + 10 + index * stride + index / 4 + (writable() ? 2 : 1);
+                heading.replace(column, 2, hex_byte(static_cast<unsigned int>(index)));
+            }
+            const size_t ascii = padding + 10 + row_bytes * stride + (row_bytes - 1) / 4 + 2;
+            heading.replace(ascii, row_bytes < 4 ? 1 : 5, row_bytes < 4 ? "A" : "ASCII");
+        }
+    }
     first_hex_row = min(first_hex_row, total_rows > hex_rows ? total_rows - hex_rows : 0);
     visible_hex_rows = hex_rows;
     if (reveal_cursor && current_row < first_hex_row) {
@@ -1241,12 +1282,20 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns) {
         }
         auto& highlights = page.primary.highlights.emplace_back();
         auto& styles = page.primary.styles.emplace_back();
-        page.primary.lines.push_back(hex_row(start, selected_bytes, highlights, styles, span<const TuiTone>(tones).subspan(row * row_bytes, row_bytes), row, padding));
+        page.primary.lines.push_back(hex_row(start, selected_bytes, highlights, styles, span<const TuiTone>(tones).subspan(row * row_bytes, row_bytes), compact ? row : first_row + row, padding));
     }
     if (!page.primary.lines.empty() && current_row >= first_row && current_row - first_row < hex_rows) {
-        page.primary.selected = current_row - first_row;
+        page.primary.selected = compact ? current_row - first_row : current_row;
+    }
+    if (!compact) {
+        page.primary.viewport_owned = true;
+        page.primary.reveal_selection = false;
+        page.primary.total_rows = total_rows;
+        page.primary.line_offset = first_row;
+        page.primary.offset = first_row;
     }
     if (compact) {
+        page.resizable = false;
         page.primary.title += " | " + page.secondary.title;
         page.primary.focused = true;
         for (auto& [row, field] : field_rows) {

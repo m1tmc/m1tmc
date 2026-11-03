@@ -5,6 +5,7 @@
 #include "app/ConnectionService.hpp"
 #include "ui/workspaces/TuiConnection.hpp"
 #include "ui/TuiWorkspace.hpp"
+#include "ui/TuiTestSupport.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -29,6 +30,7 @@ using m1tmc::ProxySettings;
 using m1tmc::save_proxy_settings;
 using m1tmc::TuiConnection;
 using m1tmc::test::require;
+using m1tmc::test::screen_lines;
 using std::expected;
 using std::ofstream;
 using std::regex;
@@ -596,7 +598,7 @@ void test_compact_mode_selection() {
         return save_proxy_settings(file, settings);
     };
     TuiConnection connection(access);
-    require(!connection.render(79, 24).contains("[Stop]") && stops == 0, "Stopped Home must offer Start without a redundant Stop action.");
+    require(!connection.render(79, 24).contains("[F12 Stop]") && stops == 0, "Stopped Home must offer Start without a redundant Stop action.");
     connection.configure();
     for (const size_t width : {59, 79, 119, 159}) {
         const auto frame = connection.render(width, 24);
@@ -623,7 +625,7 @@ void test_compact_mode_selection() {
         "Settings must keep configuration editable during startup and leave Start on Home.");
     require(starts == 0, "Opening and editing settings during startup must not execute anything.");
     connection.home();
-    require(starts == 0 && !connection.render(79, 24).contains("[Start]") && connection.render(79, 24).contains("[Stop]"),
+    require(starts == 0 && !connection.render(79, 24).contains("[Start]") && connection.render(79, 24).contains("[F12 Stop]"),
         "Starting Home must offer Stop without an unavailable Start action.");
     snapshot.state = ProxyConnectionState::Listening;
     snapshot.listen = "127.0.0.1:25565";
@@ -631,7 +633,7 @@ void test_compact_mode_selection() {
     connection.refresh();
     require(!connection.render(79, 24).contains("Proxy listening. Connect Minecraft"), "Listening feedback must use the state and address overview without a repeated footer.");
     click(connection, "Stop");
-    require(stops == 1 && connection.render(79, 24).contains("[Start]") && !connection.render(79, 24).contains("[Stop]"),
+    require(stops == 1 && connection.render(79, 24).contains("[Start]") && !connection.render(79, 24).contains("[F12 Stop]"),
         "Explicit Stop must restore Start and remove the irrelevant Stop action.");
 }
 
@@ -658,13 +660,21 @@ void test_home_session_states_and_layouts() {
         auto frame = connection.render(width, 24);
         require(frame.contains("Minecraft server") && frame.contains("Not configured") && frame.contains("Configure") && frame.contains("Setup help"),
             "Fresh Home must expose the missing server and direct setup actions at every supported width.");
+        require(frame.contains("F10 Home") && frame.contains("F11 Settings") && !frame.contains("F12 Stop"),
+            "Navigation shortcuts must be visible on their controls, with no available Stop while stopped.");
+        if (width >= 110) {
+            require(std::ranges::any_of(screen_lines(frame), [](const auto& row) { return row.contains("Connection") && row.contains("Session"); }),
+                "Wide Home layouts must place connection and session summaries alongside each other.");
+            require(std::ranges::any_of(screen_lines(frame), [](const auto& row) { return row.contains("Configure") && row.contains("Open capture"); }),
+                "Wide Home layouts must use horizontal space for primary and supporting actions.");
+        }
         click(connection, "Start disabled", width, 24);
         require(starts == 0, "A fresh setup must not expose an enabled Start action before a server is entered.");
         snapshot.state = ProxyConnectionState::Listening;
         snapshot.listen = "127.0.0.1:25566";
         connection.refresh();
         frame = connection.render(width, 24);
-        require(frame.contains("waiting for Minecraft") && frame.contains("No client connected") && frame.contains(snapshot.listen),
+        require(frame.contains("F12 Stop") && frame.contains("waiting for Minecraft") && frame.contains("No client connected") && frame.contains(snapshot.listen),
             "Listening must not claim a Minecraft Play session.");
         m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Login, 772, true, false};
         connection.refresh(session, 1);
@@ -834,12 +844,11 @@ void test_settings_keyboard_categories_and_scrolling() {
     connection.key('\t');
     connection.escape("\x1b[B");
     connection.key('\r');
-    connection.render(59, 18);
-    for (int step = 0; step < 5; ++step) {
-        connection.escape("\x1b[<65;5;10M");
-        connection.render(59, 18);
-    }
     auto frame = connection.render(59, 18);
+    for (int step = 0; step < 10 && !frame.contains("Maximum bytes"); ++step) {
+        connection.escape("\x1b[<65;5;10M");
+        frame = connection.render(59, 18);
+    }
     require(frame.contains("Maximum bytes") && frame.contains("Save settings"), "Mouse-wheel scrolling must reveal lower settings while actions stay pinned.");
     click(connection, "Save settings", 59, 18);
     const auto saved = load_proxy_settings(file);
@@ -964,8 +973,8 @@ void test_settings_finishing_feedback() {
     TuiConnection connection(access);
     connection.configure();
     auto frame = connection.render(119, 28);
-    require(!frame.contains("[Discard]") && frame.contains("Defaults: current category"),
-        "An unchanged configuration must show a disabled Discard and explain the reset scope.");
+    require(frame.contains("[Discard]") && frame.contains("Defaults: current category"),
+        "An unchanged configuration must retain the Discard control and explain the reset scope.");
     replace_focused_input(connection, "pending.example.net");
     frame = connection.render(119, 28);
     require(frame.contains("Connection*") && !frame.contains("Capture*") && frame.contains("[Discard]"),

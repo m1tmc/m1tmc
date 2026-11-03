@@ -444,7 +444,7 @@ void test_release_status_preserves_the_written_packet_identity() {
     fixture.last_write = m1tmc::PlayPacketDelivery{100, true, "", 41};
     view.refresh(2);
 
-    require(contains(render_test_page(view.render(24, 120), 120, 24), "held #41: written to socket (not Minecraft acceptance)"),
+    require(contains(render_test_page(view.render(24, 120), 120, 24), "held #41: written to socket"),
         "Write status must distinguish a prior held packet from the current one and avoid claiming acceptance.");
 
     fixture.last_write = m1tmc::PlayPacketDelivery{101, false, "Operation cancelled", 41};
@@ -796,8 +796,10 @@ void test_catalog_target_selection() {
 
 void select_held_field(TuiInterception& view, string_view path) {
     const auto page = view.render(40, 120);
+    string prefix(path);
+    prefix.append(" = ");
     for (std::size_t index = 0; index < page.primary.lines.size(); ++index) {
-        if (page.primary.lines[index].starts_with(string(path) + " = ")) {
+        if (page.primary.lines[index].starts_with(prefix)) {
             view.navigate(static_cast<int>(index) - static_cast<int>(*page.primary.selected));
             return;
         }

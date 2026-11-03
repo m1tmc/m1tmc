@@ -60,7 +60,7 @@ public:
     std::expected<PacketHistoryEntry, std::string> packet_snapshot(std::uint64_t number, std::uint64_t sequence) const;
     EntityTargetSnapshot targeting_snapshot(std::uint64_t number) const;
     EntityViewpoint viewpoint_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t lifetime) const;
-    EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
+    EntitySnapshot entity_snapshot(std::uint64_t number, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50, std::span<const std::string> named_uuids = {}) const;
     std::optional<EntityAliasServer> entity_alias_server(std::uint64_t number) const;
     EntityHistorySnapshot entity_history_snapshot(std::uint64_t number, std::int32_t id, std::uint64_t generation = 0) const;
     FingerprintSnapshot fingerprint_snapshot(std::uint64_t number = 0) const;

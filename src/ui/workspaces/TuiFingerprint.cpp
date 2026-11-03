@@ -731,7 +731,7 @@ void TuiFingerprint::export_snapshot() {
     }
     const auto count = pending_current->snapshot.entries.size();
     cancel_input();
-    message = "Saved " + to_string(count) + " evidence rows, findings and original samples. Nothing sent.";
+    message = "Saved " + to_string(count) + " evidence rows, findings and original samples.";
 }
 
 void TuiFingerprint::select_baseline_session() {
@@ -1226,12 +1226,24 @@ void TuiFingerprint::scroll_to(size_t offset) {
     detail_offset = offset;
 }
 
-TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
+bool TuiFingerprint::select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend) {
+    return inspector.select_at(page, areas, x, y, extend);
+}
+
+bool TuiFingerprint::byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse) {
+    return inspector.mouse(areas, mouse);
+}
+
+void TuiFingerprint::cancel_byte_drag() {
+    inspector.cancel_drag();
+}
+
+TuiPage TuiFingerprint::render(size_t rows, size_t columns, const TuiPaneSize& byte_pane, bool toolbar) {
     if (comparing && comparison && !input_active()) {
         return render_comparison(rows, columns);
     }
     if (inspector.visible) {
-        auto page = inspector.render(rows, columns);
+        auto page = inspector.render(rows, columns, byte_pane, toolbar);
         if (pinned && pinned->first.context.state != ProtocolState::Play) {
             string name = "custom_payload | state=configuration";
             if (pinned->first.context.state == ProtocolState::Status) {
@@ -1247,6 +1259,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns) {
     TuiPage page;
     page.investigation = true;
     page.resizable = true;
+    page.primary.paused = paused && !archive && !comparison;
     page.stacked = columns < 110;
     page.title = "Server | " + view_name() + snapshot_label();
     const auto recorded_connection = [this](uint64_t number) {
@@ -1343,10 +1356,10 @@ TuiPage TuiFingerprint::render_comparison(size_t rows, size_t columns) {
     TuiPage page;
     page.investigation = true;
     page.resizable = true;
+    page.primary.paused = paused && !archive && !comparison;
     page.stacked = columns < 110;
     page.title = "Server | comparison | read-only snapshots";
-    page.status.push_back("Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) +
-        " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence");
+    page.status.push_back("Before session " + to_string(comparison->before.session) + " -> after session " + to_string(comparison->after.session) + " | Enter inspects " + (comparison_after ? "AFTER" : "BEFORE") + " evidence");
     page.status.push_back("Before target: " + escaped_value(comparison->before.target) + " | After target: " + escaped_value(comparison->after.target));
     page.status.push_back("Not observed means absent from this retained sample; it does not prove removal.");
     page.primary.title = "Finding changes";

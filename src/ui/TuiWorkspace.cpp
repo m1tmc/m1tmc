@@ -279,7 +279,10 @@ TuiPreferencesAccess TuiWorkspace::preferences_access() {
         preferences_file};
 }
 
-string TuiWorkspace::layout_key() const {
+string TuiWorkspace::layout_key(bool byte_view) const {
+    if (byte_view) {
+        return string(tui_layout_key(TuiLayoutView::Bytes));
+    }
     if (page == Page::Packets) {
         if (model.packet_view == TuiPacketView::Catalog) {
             return string(tui_layout_key(TuiLayoutView::Catalog));
@@ -339,12 +342,15 @@ void TuiWorkspace::save_preferences() {
 
 void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t rows) const {
     result.primary.packet_colors = packet_colors_enabled();
-    result.resizable = result.resizable && !help && !input_active() && !mutations.visible && !byte_inspector_visible() && !result.primary.text_area &&
-        !result.primary.caret && !result.secondary.title.empty();
+    result.resizable = result.resizable && !help && (!input_active() || result.byte_inspector) &&
+        (!mutations.visible || result.byte_inspector) && !result.primary.text_area && !result.secondary.title.empty();
+    if (result.byte_inspector) {
+        return;
+    }
     if (!result.resizable) {
         return;
     }
-    const auto found = preferences.panes.find(layout_key());
+    const auto found = preferences.panes.find(layout_key(result.byte_inspector));
     if (found == preferences.panes.end()) {
         return;
     }
@@ -359,6 +365,11 @@ void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t row
 
 void TuiWorkspace::cancel_drag() {
     list_viewports.cancel_drag();
+    inspector.cancel_drag();
+    entities.cancel_byte_drag();
+    fingerprint.cancel_byte_drag();
+    mutations.cancel_byte_drag();
+    campaigns.cancel_byte_drag();
     if (!pane_drag) {
         return;
     }
@@ -408,8 +419,8 @@ bool TuiWorkspace::drag_mouse(const Mouse& mouse) {
         }
         return true;
     }
-    if (!modified && mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed && !view_dirty && !input_active() && areas.divider_at(mouse.x, mouse.y)) {
-        const auto name = layout_key();
+    if (!modified && mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed && !view_dirty && (!input_active() || displayed.byte_inspector) && areas.divider_at(mouse.x, mouse.y)) {
+        const auto name = layout_key(displayed.byte_inspector);
         const auto found = preferences.panes.find(name);
         const auto original = found == preferences.panes.end() ? std::optional<TuiPaneSize>{} : std::optional<TuiPaneSize>{found->second};
         const int coordinate = areas.stacked ? mouse.y : mouse.x;
@@ -473,7 +484,8 @@ void TuiWorkspace::refresh() {
 }
 
 bool TuiWorkspace::byte_inspector_visible() const {
-    return inspector.visible || (mutations.visible && mutations.inspecting_bytes()) || (page == Page::Campaigns && campaigns.inspecting_bytes());
+    return inspector.visible || (page == Page::Entities && entities.inspecting_bytes()) || (page == Page::Server && fingerprint.inspecting_bytes()) ||
+        (mutations.visible && mutations.inspecting_bytes()) || (page == Page::Campaigns && campaigns.inspecting_bytes());
 }
 
 bool TuiWorkspace::input_active() const {
@@ -651,7 +663,7 @@ void TuiWorkspace::back() {
     }
     if (page == Page::Repeater && !inspector.visible && repeater.input_active()) {
         repeater.cancel_input();
-        repeater.message = "Cancelled. Draft unchanged; nothing sent.";
+        repeater.message = "Edit cancelled. Draft unchanged.";
         return;
     }
     if (page == Page::Intercept && intercept.input_active()) {
@@ -779,7 +791,7 @@ void TuiWorkspace::escape(string_view sequence) {
     cancel_drag();
     file_click.reset();
     view_dirty = true;
-    if (displayed.action_toolbar && (help || (!input_active() && !byte_inspector_visible() && !mutations.visible))) {
+    if (displayed.action_toolbar && (help || (!input_active() && !mutations.visible))) {
         if (sequence == "\x1b[Z" || (toolbar_focused && (sequence == "\x1b[C" || sequence == "\x1b[D"))) {
             action_bar.focus_next(toolbar_focused && sequence != "\x1b[C", !toolbar_focused);
             toolbar_focused = true;
@@ -1304,6 +1316,11 @@ bool TuiWorkspace::editing_script() const {
 
 bool TuiWorkspace::key(unsigned char value) {
     list_viewports.cancel_drag();
+    inspector.cancel_drag();
+    entities.cancel_byte_drag();
+    fingerprint.cancel_byte_drag();
+    mutations.cancel_byte_drag();
+    campaigns.cancel_byte_drag();
     if (pane_drag) {
         cancel_drag();
         if (value == TERMINAL_KEY_ESCAPE) {
@@ -1362,7 +1379,7 @@ bool TuiWorkspace::key(unsigned char value) {
         edit_active_input(value);
         return false;
     }
-    if (value == TERMINAL_KEY_LAYOUT && !byte_inspector_visible() && !mutations.visible) {
+    if (value == TERMINAL_KEY_LAYOUT && (!mutations.visible || byte_inspector_visible())) {
         help = false;
         layout_controls = !layout_controls;
         return false;
@@ -1372,7 +1389,7 @@ bool TuiWorkspace::key(unsigned char value) {
             return true;
         }
         if (value == 'r') {
-            preferences.panes.erase(layout_key());
+            preferences.panes.erase(layout_key(displayed.byte_inspector));
             notice = "Default proportions restored for this view.";
             save_preferences();
         } else if (value == 'c') {
@@ -1555,7 +1572,7 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
         page_view.sections = {{"1 Essentials", '1', true, help_section == 0}, {"2 Workflow", '2', true, help_section == 1},
             {"3 Reference", '3', true, help_section == 2}};
         page_view.actions.front().label = "? Close help";
-        if (!byte_inspector_visible() && !mutations.visible) {
+        if (!mutations.visible || byte_inspector_visible()) {
             page_view.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
         }
 
@@ -1565,12 +1582,14 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
 
 TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     TuiPage result;
+    const auto found_byte_pane = preferences.panes.find(string(tui_layout_key(TuiLayoutView::Bytes)));
+    const auto byte_pane = found_byte_pane == preferences.panes.end() ? TuiPaneSize{} : found_byte_pane->second;
     if (help || page == Page::Status) {
         result = render_info(rows, columns);
     } else if (mutations.visible) {
-        result = mutations.render(rows, columns);
+        result = mutations.render(rows, columns, byte_pane, true);
     } else if (inspector.visible) {
-        result = inspector.render(rows, columns);
+        result = inspector.render(rows, columns, byte_pane, true);
     } else {
         switch (page) {
             case Page::Packets:
@@ -1593,14 +1612,17 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
             case Page::Scripts:
                 result = scripts.render(rows, columns);
                 break;
-            case Page::Entities:
-                result = entities.render(rows, columns);
+            case Page::Entities: {
+                const size_t connection_rows = entities.inspecting_bytes() ? model.connection_status().size() : 0;
+                const size_t entity_rows = rows > connection_rows ? rows - connection_rows : 1;
+                result = entities.render(entity_rows, columns, byte_pane, true);
                 break;
+            }
             case Page::Server:
-                result = fingerprint.render(rows, columns);
+                result = fingerprint.render(rows, columns, byte_pane, true);
                 break;
             case Page::Campaigns:
-                result = campaigns.render(rows, columns);
+                result = campaigns.render(rows, columns, byte_pane, true);
                 break;
             case Page::Logs:
                 result = log_view.render(rows, logs, columns);
@@ -1640,7 +1662,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
         result.sections.clear();
     }
-    const bool layout_available = !help && !input_active() && !mutations.visible && !byte_inspector_visible();
+    const bool layout_available = !help && !input_active() && (!mutations.visible || result.byte_inspector);
     if (layout_controls && layout_available) {
         result.title += " | Layout controls";
         result.sections.clear();
@@ -1950,6 +1972,14 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
             return;
         }
     }
+    if (!help && displayed.byte_inspector &&
+        (inspector.mouse(areas, *mouse) || (page == Page::Entities && entities.byte_mouse(areas, *mouse)) ||
+            (page == Page::Server && fingerprint.byte_mouse(areas, *mouse)) ||
+            (mutations.visible && mutations.byte_mouse(areas, *mouse)) || (page == Page::Campaigns && campaigns.byte_mouse(areas, *mouse)))) {
+        file_click.reset();
+        view_dirty = true;
+        return;
+    }
     if (!help && (list_viewports.mouse(displayed.primary, areas.primary, *mouse, list_context()) ||
             list_viewports.mouse(displayed.secondary, areas.secondary, *mouse, list_context(true)))) {
         file_click.reset();
@@ -1985,11 +2015,6 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     }
     if (mouse->button == Mouse::WheelUp || mouse->button == Mouse::WheelDown) {
         file_click.reset();
-        if (!view_dirty && mouse->motion == Mouse::Pressed && inspector.visible && areas.primary.box.Contain(mouse->x, mouse->y) &&
-            inspector.scroll_bytes(mouse->button == Mouse::WheelUp ? -1 : 1)) {
-            view_dirty = true;
-            return;
-        }
         if (mouse->motion != Mouse::Pressed || (input_active() && !tui_selectable_list(displayed.primary)) || view_dirty) {
             return;
         }
@@ -2015,6 +2040,8 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
     if (!help && !view_dirty && mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed && !mouse->meta && !mouse->control &&
         ((inspector.visible && inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
             (mutations.visible && mutations.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
+            (page == Page::Entities && entities.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
+            (page == Page::Server && fingerprint.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
             (page == Page::Campaigns && campaigns.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)))) {
         view_dirty = true;
         return;

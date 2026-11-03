@@ -145,7 +145,7 @@ string event_summary(const EntityHistoryEntry& event) {
             return "Position unavailable: " + event.position_issue;
         }
         if (event.position) {
-            return "XYZ (~): " + compact_position(*event.position);
+            return "XYZ: " + compact_position(*event.position);
         }
         return "Position not observed";
     }
@@ -342,7 +342,7 @@ bool TuiEntities::retain_packet() {
     if (retained->sequence != event->sequence || retained->injected || retained->context.state != ProtocolState::Play ||
         !is_supported_interception_protocol(retained->context.protocol_version) || retained->context.direction != event->direction ||
         retained->packet.identifier != event->packet_id) {
-        message = "Retained packet does not match this entity event. Nothing opened or sent.";
+        message = "Retained packet does not match this entity event. Packet inspection cancelled.";
         return false;
     }
     if (retained->packet.payload.size() > MAXIMUM_ENTITY_INSPECTION_BYTES) {
@@ -454,6 +454,12 @@ void TuiEntities::sort_entities() {
             if (before.has_value() != after.has_value()) {
                 return before.has_value();
             }
+            if (!before && !after) {
+                if (left.last_sequence != right.last_sequence) {
+                    return left.last_sequence > right.last_sequence;
+                }
+                return left.id != right.id ? left.id > right.id : left.generation > right.generation;
+            }
             if (before && *before != *after) {
                 return descending ? *before > *after : *before < *after;
             }
@@ -487,7 +493,12 @@ void TuiEntities::reload() {
     }
     const auto* previous = selected_entity();
     const auto generation = previous ? previous->generation : 0;
-    entities = access.snapshot ? access.snapshot(*session, filter, include_closed) : EntitySnapshot{};
+    if (access.named_snapshot && server) {
+        const auto named = aliases.matching_uuids(*server, filter);
+        entities = access.named_snapshot(*session, filter, include_closed, named);
+    } else {
+        entities = access.snapshot ? access.snapshot(*session, filter, include_closed) : EntitySnapshot{};
+    }
     selected = 0;
     sort_entities();
     selected = 0;
@@ -543,7 +554,7 @@ void TuiEntities::open_history() {
     detail_offset = 0;
     reload_history();
     paused = true;
-    message = "Timeline snapshot paused. Space resumes updates; [ ] changes lifetime.";
+    message = "Timeline snapshot paused.";
 }
 
 void TuiEntities::change_lifetime(int offset) {
@@ -595,7 +606,9 @@ void TuiEntities::navigate(int offset) {
         selected = shifted(selected, offset, entities.entries.size());
     }
     detail_offset = 0;
-    paused = true;
+    if (history_id) {
+        paused = true;
+    }
     message.clear();
 }
 
@@ -693,7 +706,7 @@ void TuiEntities::edit_alias() {
     input = alias(*entity).value_or("");
     input_overflow = false;
     text_input.reset();
-    message = "Local label for this server + UUID; empty removes it. Server data is unchanged.";
+    message = "Local alias for this server and UUID. Leave empty to remove.";
 }
 
 void TuiEntities::alias_key(unsigned char value) {
@@ -885,7 +898,7 @@ vector<string> TuiEntities::details() const {
             lines.push_back("Type at event: " + event->type_name.value_or("not observed"));
             lines.push_back(event_summary(*event));
             if (event->action != "position" && event->action != "first_position" && event->action != "spawn" && event->position) {
-                lines.push_back("XYZ at event (~): " + compact_position(*event->position) + (!event->position_issue.empty() ? " [stale]" : ""));
+                lines.push_back("XYZ at event: " + compact_position(*event->position) + (!event->position_issue.empty() ? " [stale]" : ""));
             }
             lines.emplace_back("");
             lines.push_back(string(event->direction == PacketDirection::ClientToServer ? "Client to server: " : "Server to client: ") + event->packet_name);
@@ -923,7 +936,7 @@ vector<string> TuiEntities::details() const {
             }
             if (entity->position) {
                 const bool stale = closed_lifetime(entity->state) || !entity->position_issue.empty();
-                lines.push_back("XYZ (~): " + compact_position(*entity->position) + (stale ? " [stale]" : "") + (paused ? " [snapshot]" : ""));
+                lines.push_back("XYZ: " + compact_position(*entity->position) + (stale ? " [stale]" : "") + (paused ? " [snapshot]" : ""));
             } else {
                 lines.push_back("Position: not observed");
             }
@@ -934,7 +947,7 @@ vector<string> TuiEntities::details() const {
             ostringstream location;
             location << "Distance: ";
             if (range) {
-                location << '~' << std::fixed << std::setprecision(1) << *range << " blocks" << (paused ? " [snapshot]" : " [observed]");
+                location << std::fixed << std::setprecision(1) << *range << " blocks" << (paused ? " [snapshot]" : " [observed]");
             } else {
                 location << "unavailable";
             }
@@ -1000,9 +1013,21 @@ void TuiEntities::scroll_to(size_t offset) {
     detail_offset = offset;
 }
 
-TuiPage TuiEntities::render(size_t rows, size_t columns) {
+bool TuiEntities::select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend) {
+    return inspector.select_at(page, areas, x, y, extend);
+}
+
+bool TuiEntities::byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse) {
+    return inspector.mouse(areas, mouse);
+}
+
+void TuiEntities::cancel_byte_drag() {
+    inspector.cancel_drag();
+}
+
+TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte_pane, bool toolbar) {
     if (inspector.visible) {
-        auto page = inspector.render(rows, columns);
+        auto page = inspector.render(rows, columns, byte_pane, toolbar);
         page.shortcuts = {"u/b packet details | n create draft | Esc packets | Read-only original"};
         page.actions.push_back({"n Draft", 'n'});
         if (!message.empty()) {
@@ -1017,6 +1042,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     TuiPage page;
     page.investigation = true;
     page.resizable = true;
+    page.primary.paused = paused;
     page.stacked = columns < 110;
     page.title = string(packet_view ? "Entities | original packet" : "Entities") + (!session ? " | choose a Minecraft connection" : paused ? " | paused snapshot" : " | live");
     const bool enabled = history_id ? timeline.enabled : entities.enabled;
@@ -1036,6 +1062,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
     page.primary.selectable = true;
     page.primary.focused = true;
     page.primary.selected = history_id ? event_index : selected;
+    page.primary.list_generation = session.value_or(0);
     page.primary_columns = min(columns * 55 / 100, size_t{90});
     const bool show_xyz = (page.stacked ? columns : page.primary_columns) >= 88;
     if (history_id) {
@@ -1046,7 +1073,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
                 {to_string(event.sequence).size() + 1, event_label(event).size(), event.action == "remove" ? TuiTone::Modified : TuiTone::Accent}});
         }
     } else {
-        page.primary.heading = "ID          ENTITY                    DIST (~)" + string(show_xyz ? "     XYZ (~)" : "");
+        page.primary.heading = "ID          ENTITY                    DIST" + string(show_xyz ? "     XYZ" : "");
         for (const auto& entity : entities.entries) {
             const auto label = alias(entity);
             const string identity = terminal_text((label ? *label + " [local] | " : "") + entity_label(entity), 25);
@@ -1078,6 +1105,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns) {
             if (closed_lifetime(entity.state) || !entity.position_issue.empty()) {
                 row += entity.position ? " [stale]" : " [position unknown]";
             }
+            page.primary.row_keys.push_back(to_string(entity.generation));
             page.primary.lines.push_back(move(row));
             page.primary.styles.push_back({{12, identity.size(), TuiTone::Value},
                 {12 + identity.size(), page.primary.lines.back().size() - 12 - identity.size(), TuiTone::Field}});

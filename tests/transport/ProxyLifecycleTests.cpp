@@ -391,7 +391,8 @@ void test_selective_transport_order_and_transition() {
     InterceptionCommand arm{InterceptionAction::Arm, C2S, 0x34};
     arm.hold_mode = m1tmc::InterceptionHoldMode::UntilReleased;
     arm.policy = m1tmc::InterceptionPolicy::SelectedOnly;
-    require(fixture.server.interception_command(1, arm).contains("armed"), "Selective transport fixture must arm.");
+    fixture.server.interception_command(1, arm);
+    require(fixture.server.interception_snapshot(1).armed, "Selective transport fixture must arm.");
     const auto held_frame = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
     const auto follower = framed({0x34, {byte{0}, byte{6}}}, COMPRESSION);
     fixture.client_packet(joined(held_frame, follower));
@@ -402,17 +403,29 @@ void test_selective_transport_order_and_transition() {
     edit.sequence = held.held->sequence;
     edit.expected_revision = held.edit_revision;
     edit.expression = "slotId=7";
-    require(fixture.server.interception_command(1, edit).contains("saved locally"), "The selective edit must pass validation before forwarding.");
+    fixture.server.interception_command(1, edit);
     const auto edited = fixture.server.interception_snapshot(1);
-    require(edited.held && edited.held->packet.payload == vector<byte>{byte{0}, byte{5}} && edited.edit_revision > held.edit_revision,
-        "An accepted selective edit must advance its revision while preserving the original packet.");
+    require(edited.held && edited.held->sequence == held.held->sequence && edited.held->packet.identifier == 0x34 &&
+            edited.held->packet.payload == vector<byte>{byte{0}, byte{5}} && edited.edited && edited.edited->identifier == 0x34 &&
+            edited.edited->payload == vector<byte>{byte{0}, byte{7}} && edited.edit_revision > held.edit_revision,
+        "The accepted selective edit must retain the held identity and original bytes, store edited bytes, and advance its revision.");
     InterceptionCommand release{InterceptionAction::Forward};
     release.sequence = held.held->sequence;
     release.expected_revision = edited.edit_revision;
-    require(fixture.server.interception_command(1, release).contains("Edited held packet queued"), "Explicit forwarding must queue the accepted selective edit.");
+    fixture.server.interception_command(1, release);
+    const auto forwarded = fixture.server.interception_snapshot(1);
+    require(!forwarded.held && forwarded.last_decision && forwarded.last_decision->held_sequence == release.sequence &&
+            forwarded.last_decision->action == "forward_edited",
+        "Explicit forwarding must release the accepted selective edit.");
     fixture.expect_upstream(framed({0x34, {byte{0}, byte{7}}}, COMPRESSION));
-    require(fixture.server.interception_command(1, release).contains("changed"), "A stale release must not duplicate the selectively held packet.");
-    require(fixture.server.interception_command(1, arm).contains("armed"), "The transition fixture must rearm after selective forwarding.");
+    fixture.server.interception_command(1, release);
+    pump(fixture.context, milliseconds(20));
+    const auto stale = fixture.server.interception_snapshot(1);
+    require(!stale.held && stale.edit_revision == forwarded.edit_revision && stale.last_decision &&
+            stale.last_decision->held_sequence == release.sequence && stale.last_decision->action == "forward_edited" && fixture.peer.available() == 0,
+        "A stale release must preserve the completed decision and must not transmit duplicate bytes.");
+    fixture.server.interception_command(1, arm);
+    require(fixture.server.interception_snapshot(1).armed, "The transition fixture must rearm after selective forwarding.");
     fixture.client_packet(held_frame);
     fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
     const auto transition = framed({play_packet_identifier(772, S2C, "start_configuration"), {}}, COMPRESSION);
@@ -432,20 +445,23 @@ void test_manual_hold_timer_replacement() {
     });
     InterceptionCommand command{InterceptionAction::Arm, C2S, 0x34};
     command.timeout_ms = 100;
-    require(fixture.server.interception_command(1, command).contains("armed"), "A timed hold must arm before timer replacement.");
+    fixture.server.interception_command(1, command);
+    require(fixture.server.interception_snapshot(1).armed, "A timed hold must arm before timer replacement.");
     const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
     fixture.client_packet(original);
     fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
     auto held = fixture.server.interception_snapshot(1);
     InterceptionCommand release{InterceptionAction::Forward};
     release.sequence = held.held->sequence;
-    require(fixture.server.interception_command(1, release).contains("queued unchanged"), "Explicit forwarding must queue the original timed hold.");
+    fixture.server.interception_command(1, release);
+    require(!fixture.server.interception_snapshot(1).held, "Explicit forwarding must release the original timed hold.");
     fixture.expect_upstream(original);
     fixture.until([&] { return !receipts.empty(); });
     require(receipts.size() == 1 && receipts.front().delivery->written && receipts.front().delivery->held_sequence == release.sequence,
         "The original timed hold must complete its write once with the matching sequence.");
     command.hold_mode = m1tmc::InterceptionHoldMode::UntilReleased;
-    require(fixture.server.interception_command(1, command).contains("armed"), "Unlimited mode must arm after canceling a timed hold.");
+    fixture.server.interception_command(1, command);
+    require(fixture.server.interception_snapshot(1).armed, "Unlimited mode must arm after canceling a timed hold.");
     fixture.client_packet(original);
     fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
     const auto sequence = fixture.server.interception_snapshot(1).held->sequence;

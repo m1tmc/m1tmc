@@ -143,7 +143,7 @@ expected<uint64_t, string> ProxySession::add_script_replacement(const PacketRepl
     entry.view.continuous = packet.rule && packet.rule->continuous;
     entry.view.active = true;
     entry.view.decision = packet.rule ? packet.rule->decision : "modify";
-    entry.view.message = "Armed; first true predicate wins. Decisions do not confirm socket writes or acceptance.";
+    entry.view.message = "Armed; first matching predicate decides.";
     if (managed) {
         entry.view.permission = allowed;
     }
@@ -313,8 +313,8 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
                 if (*offered.completion) {
                     ++rule.view.accepted;
                     rule.view.accepted_sequence = **offered.completion;
-                    rule.view.message = rule.view.active ? "Armed; forwarding decision staged, acceptance unconfirmed."
-                                                         : "Completed; forwarding decision staged, acceptance unconfirmed.";
+                    rule.view.message = rule.view.active ? "Armed; forwarding decision staged."
+                                                         : "Completed; forwarding decision staged.";
                 } else {
                     rule.view.failed = !rule.view.permission || rule.view.permission->load();
                     rule.view.message = offered.completion->error();
@@ -590,19 +590,19 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
         if (drop) {
             return "Held packet dropped. Later packets were not held. Interception disarmed.";
         }
-        return replacement ? "Edited held packet queued at the current stream position; Minecraft acceptance is not confirmed."
-                           : "Original held packet queued at the current stream position; Minecraft acceptance is not confirmed.";
+        return replacement ? "Edited held packet queued at the current stream position."
+                           : "Original held packet queued at the current stream position.";
     }
     if (drop && plaintext->empty()) {
         return "Held packet dropped; no followers to forward. Interception disarmed.";
     }
     if (replacement) {
-        return "Edited held packet and unchanged followers queued. Interception disarmed; Minecraft acceptance is not confirmed.";
+        return "Edited held packet and unchanged followers queued. Interception disarmed.";
     }
     if (drop) {
         return "Held packet dropped; later buffered packets queued unchanged. Interception disarmed.";
     }
-    return "Held packet and buffered followers queued unchanged. Interception disarmed; Minecraft acceptance is not confirmed.";
+    return "Held packet and buffered followers queued unchanged. Interception disarmed.";
 }
 
 string ProxySession::interception_command(const InterceptionCommand& command) {
@@ -670,9 +670,9 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
         return result.error();
     }
     if (command.action == InterceptionAction::Reset) {
-        return "Held edits reset. Nothing sent.";
+        return "Held edits reset.";
     }
-    return "Held edit saved locally. Only explicit Forward sends edits; timeout/overflow/disable forwards the original.";
+    return "Held packet edits saved. Forward releases the edited packet.";
 }
 
 }

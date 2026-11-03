@@ -160,6 +160,9 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
         }
         return proxy->entity_snapshot(number, filter, include_removed);
     };
+    entities.named_snapshot = [this](uint64_t number, string_view filter, bool include_removed, std::span<const string> named) {
+        return proxy ? proxy->entity_snapshot(number, filter, include_removed, 50, named) : EntitySnapshot{};
+    };
     entities.history = [this](uint64_t number, int32_t id, uint64_t generation) {
         if (!proxy) {
             return EntityHistorySnapshot{};

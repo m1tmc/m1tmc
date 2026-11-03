@@ -1073,7 +1073,7 @@ EntityTrackerStats EntityTracker::stats() const {
     return result;
 }
 
-EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed, std::size_t maximum_entries) const {
+EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed, std::size_t maximum_entries, std::span<const string> named_uuids) const {
     EntitySnapshot result;
     result.enabled = true;
     result.stats = stats();
@@ -1141,7 +1141,9 @@ EntitySnapshot EntityTracker::snapshot(string_view filter, bool include_removed,
         if (!include_removed && !is_open(entity.state)) {
             continue;
         }
-        if (matches_entity(entity, search, query, requested_id)) {
+        const bool named_match = (search == EntitySearch::Any || search == EntitySearch::Name) && entity.uuid &&
+            std::ranges::find(named_uuids, *entity.uuid) != named_uuids.end();
+        if (named_match || matches_entity(entity, search, query, requested_id)) {
             selected.push_back(&entity);
         }
     }

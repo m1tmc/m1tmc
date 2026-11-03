@@ -127,6 +127,7 @@ private:
     ftxui::Component settings_controls;
     ftxui::Component home_button;
     ftxui::Component navigation_settings_button;
+    ftxui::Component navigation_stop_button;
     ftxui::Component workbench_button;
     ftxui::Component start_button;
     ftxui::Component stop_button;
@@ -138,7 +139,6 @@ private:
     ftxui::Component settings_actions;
     ftxui::Component validate_button;
     ftxui::Component save_button;
-    ftxui::Component back_button;
     ftxui::Component server_input;
     ftxui::Component server_port_input;
     ftxui::Component listen_input;
@@ -164,7 +164,7 @@ private:
     ftxui::Component reset_button;
     ftxui::Component root;
     std::optional<int> settings_scroll;
-    ftxui::Box settings_document_area;
+    ftxui::Element settings_document;
     ftxui::Box settings_viewport_area;
     bool quit = false;
     std::size_t mouse_columns = 0;

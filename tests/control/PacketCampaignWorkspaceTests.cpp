@@ -226,6 +226,7 @@ void test_invalid_evidence() {
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["sequence"] = 1; },
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["payload_truncated"] = true; },
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["kind"] = "disconnect"; },
+        [](json& value) { value["cases"][0]["responses"]["packets"][0]["kind"] = "unknown"; },
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["context"]["direction"] = "c2s"; },
         [](json& value) { value["cases"][0]["responses"]["packets"][0]["packet_name"] = "invented"; }, [](json& value) { value["unknown"] = true; }};
     for (const auto& corrupt : corruptions) {
@@ -474,7 +475,7 @@ void test_regenerated_variants_start_unexecuted(const path& directory) {
     ui.key('g');
     ui.key('\r');
     const auto preview = ui.render(30, 120);
-    require(generations == 2 && preview.title.contains("Variants") && contains(preview.status, "nothing sent") &&
+    require(generations == 2 && preview.title.contains("Variants") && contains(preview.status, "Preview cases:") &&
             contains(preview.primary.lines, "Not run") && !contains(preview.primary.lines, "Socket written"),
         "Regenerating identical variants must not reattach an earlier run's results to a fresh preview.");
     ui.key('r');

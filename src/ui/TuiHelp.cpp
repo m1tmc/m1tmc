@@ -41,7 +41,7 @@ vector<string> TuiWorkspace::help_reference() const {
     vector<string> lines;
     if (mutations.visible && !byte_inspector_visible()) {
         lines.insert(lines.end(),
-            {"Packet experiments", "M in Repeater opens a local source snapshot. Opening sends nothing.",
+            {"Packet experiments", "M in Repeater prepares an experiment from the current draft.",
                 "1/2/3: field values, supported boundaries, or advanced raw bytes.", "Enter edits a setting. G generates variants without sending.",
                 "N: configure variants. s: current case, all cases, or a contiguous range.", "r: execution settings, c: review, then Enter explicitly starts.",
                 "Delay paces confirmed writes. Observation follows each confirmed write.", "x or leaving an owned active experiment stops future cases; queued writes may finish.",
@@ -55,6 +55,8 @@ vector<string> TuiWorkspace::help_reference() const {
     } else if (byte_inspector_visible()) {
         lines.insert(lines.end(),
             {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
+                "Wheel or scrollbar: browse without changing the selected byte.",
+                "Drag the pane divider to resize bytes and field details.",
                 "Highlighted hex digits and ASCII cells identify the selected bytes.", "n/p: overlapping fields. 0/$: start/end. PgUp/PgDn: page.",
                 "[xx]: full bytes. {xx}: shared packed bits; Masks shows ownership.", "i: numeric candidates. t: candidate endian, not protocol endian.",
                 "Drafts/held packets: e edits bytes in the hex grid; c compares.",
@@ -85,7 +87,7 @@ vector<string> TuiWorkspace::help_reference() const {
                 break;
             case Page::Repeater:
                 lines.insert(lines.end(),
-                    {"Repeater: edit a local snapshot, then explicitly send it once.", "s then Enter: send once. Editing and resetting send nothing.",
+                    {"Repeater: edit a local snapshot, then explicitly send it once.", "s then Enter: review and send the draft once.",
                         "F1 Packets, select a packet, then n creates a draft here.", "Arrows/j/k: draft. Enter: fields. [ ]: details. u: bytes.",
                         "E: choose a field, Enter, edit its value. e: hex. J: NBT/text or JSON.",
                         "Field values: enter text without quotes; choose true/false for booleans.",
@@ -128,7 +130,9 @@ vector<string> TuiWorkspace::help_reference() const {
             case Page::Entities:
                 lines.insert(lines.end(),
                     {"Entity research", "Enter: timeline, then original packet. u: bytes. n: draft.",
-                        "/: type/name/UUID/exact numeric ID; type:zombie filters a type.",
+                        "Click/arrows select while observation stays live. Space pauses the view.",
+                        "Nearest entities appear first; i/t/d choose ID, name or distance sorting.",
+                        "/: alias/type/name/UUID/exact numeric ID; type:zombie filters a type.",
                         "Type names use this session's protocol registry; unknown IDs stay numeric.",
                         "XYZ is last observed, with server/client source and packet sequence.",
                         "Relative moves need an absolute baseline; unreadable moves mark it stale.",

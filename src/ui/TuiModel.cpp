@@ -356,7 +356,7 @@ bool TuiModel::set_watches(string_view text) {
     selected_type = 0;
     watch_traffic = false;
     reset_view();
-    message = "Watchlist updated. Uses existing history; nothing is sent.";
+    message = "Watchlist updated.";
     return true;
 }
 
@@ -845,6 +845,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     page.investigation = true;
     page.resizable = true;
     page.primary.focused = true;
+    page.primary.paused = paused && session && !bookmarks_only;
     page.sections = packet_sections();
     page.title = bookmarks_only ? "Pinned packets | Temporary session snapshots"
         : paused                ? "Packets | View paused; traffic continues"

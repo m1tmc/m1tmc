@@ -172,7 +172,8 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
     uint64_t retained_inventory = 0;
     uint64_t retained_disconnects = 0;
     for (const auto& packet : packets) {
-        PacketCampaignResponse response;
+        PacketCampaignResponse response{};
+        response.kind = PacketCampaignResponseKind::Other;
         response.sequence = unsigned_number(packet.at("sequence"));
         check(response.sequence > previous_sequence, "Response sequence numbers must increase.");
         previous_sequence = response.sequence;

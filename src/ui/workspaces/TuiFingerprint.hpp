@@ -34,7 +34,11 @@ public:
     const FingerprintEvidence* selected_evidence() const;
     void scroll_to(std::size_t offset);
     std::string copy_selection() const;
-    TuiPage render(std::size_t rows, std::size_t columns);
+    TuiPage render(std::size_t rows, std::size_t columns, const TuiPaneSize& byte_pane = {}, bool toolbar = false);
+    bool select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend);
+    bool byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse);
+    void cancel_byte_drag();
+    bool inspecting_bytes() const { return inspector.visible; }
     bool visible = false;
 
 private:

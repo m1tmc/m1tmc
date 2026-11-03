@@ -155,10 +155,11 @@ void test_sorting_and_overview() {
     };
     TuiEntities browser(access);
     browser.open(1);
+    require(browser.render(40, 160).primary.lines.front().starts_with("99"), "Initial sorting must put the nearest known entity first.");
     const auto generation = browser.selected_entity()->generation;
     browser.key('d');
     auto page = browser.render(40, 160);
-    require(page.primary.lines.front().starts_with("99") && contains(page.secondary.lines, "Distance: ~3.0 blocks"),
+    require(page.primary.lines.front().starts_with("99") && contains(page.secondary.lines, "Distance: 3.0 blocks"),
         "Distance must use the independent local-player snapshot and default to nearest first.");
     require(browser.selected_entity()->generation == generation, "Sorting must preserve the selected lifetime.");
     browser.key('v');
@@ -178,7 +179,7 @@ void test_sorting_and_overview() {
     require(!contains(browser.render(40, 160).secondary.lines, "Position evidence:"), "Overview must keep provenance behind technical disclosure.");
     stale = true;
     browser.refresh(1);
-    require(contains(browser.render(40, 160).secondary.lines, "Distance: ~3.0 blocks"), "Paused distances must retain their observed reference frame.");
+    require(contains(browser.render(40, 160).secondary.lines, "Distance: 3.0 blocks"), "Paused distances must retain their observed reference frame.");
     browser.key(' ');
     browser.refresh(1);
     require(contains(browser.render(40, 160).secondary.lines, "Distance: unavailable"), "A position gap must invalidate distance.");
@@ -199,6 +200,57 @@ void test_sorting_and_overview() {
     browser.key('v');
     require(browser.render(40, 160).primary.lines.front().starts_with("42") && browser.selected_entity()->generation == generation,
         "Reversing tied distances must preserve tie order and lifetime selection.");
+}
+
+void test_live_selection() {
+    Fixture fixture;
+    auto access = fixture.access();
+    const auto read = access.snapshot;
+    bool moved = false;
+    access.snapshot = [&](uint64_t number, string_view filter, bool closed) {
+        auto result = read(number, filter, closed);
+        result.session = "live-selection";
+        result.dimension = "minecraft:overworld";
+        result.world_sequence = 1;
+        m1tmc::EntityRecord player;
+        player.local_player = true;
+        player.state = EntityState::Spawned;
+        player.protocol = 772;
+        player.world = 1;
+        player.position = m1tmc::EntityPosition{};
+        result.local_player = player;
+        for (auto& entity : result.entries) {
+            entity.world = 1;
+            entity.position->x = entity.id == 42 ? (moved ? 30 : 2) : 10;
+        }
+        return result;
+    };
+    TuiEntities browser(access);
+    browser.open(1);
+    require(browser.selected_entity()->id == 42, "Distance sorting must initially select the nearest entity.");
+    browser.navigate(0);
+    const auto lifetime = browser.selected_entity()->generation;
+    const auto reads = fixture.reads;
+    fixture.first.record(spawn(6, 99, 9));
+    moved = true;
+    browser.refresh(1);
+    auto page = browser.render(40, 160);
+    require(fixture.reads > reads && !page.primary.paused && page.title.contains("live") && page.primary.lines.front().starts_with("99") &&
+            browser.selected_entity()->generation == lifetime && page.primary.selected == 1,
+        "Selection must remain live and follow the same lifetime when distances reorder the list.");
+    browser.navigate(-1);
+    const auto next_lifetime = browser.selected_entity()->generation;
+    fixture.first.record(profile(7, 9, "Nearby"));
+    browser.refresh(1);
+    require(browser.selected_entity()->generation == next_lifetime && browser.selected_entity()->name == "Nearby" && !browser.render(40, 160).primary.paused,
+        "Keyboard selection must keep receiving identity updates.");
+    browser.key(' ');
+    require(browser.render(40, 160).primary.paused, "Explicit Pause must accent the entity snapshot.");
+    browser.key(' ');
+    require(!browser.render(40, 160).primary.paused, "Resume must restore the normal entity pane.");
+    browser.key('t');
+    browser.refresh(1);
+    require(browser.render(40, 160).primary.lines.front().starts_with("42"), "Live refresh must retain deliberate name sorting.");
 }
 
 void test_types_positions_and_stale_views() {
@@ -343,7 +395,7 @@ void test_semantic_overview_and_timeline() {
         "Timeline rows must prioritize meaningful event changes over packet names.");
     browser.navigate(4);
     page = browser.render(40, 160);
-    require(contains(page.secondary.lines, "Spawned") && contains(page.secondary.lines, "XYZ (~): 0.00, 0.00, 0.00"),
+    require(contains(page.secondary.lines, "Spawned") && contains(page.secondary.lines, "XYZ: 0.00, 0.00, 0.00"),
         "Spawn and movement summaries must use compact coordinates while keeping original packet navigation.");
     const auto selected_sequence = browser.selected_event()->sequence;
     browser.key('[');
@@ -454,7 +506,7 @@ void test_motion_updates_and_retention() {
     require(browser.selected_event()->sequence == sequence, "Paused histories must retain their owned event snapshot during motion.");
     browser.key(' ');
     const auto page = browser.render(24, 80);
-    require(browser.selected_event()->sequence == 1102 && page.message.find("no longer retained") != string::npos && contains(page.primary.lines, "Movement | XYZ (~): 600.00"),
+    require(browser.selected_event()->sequence == 1102 && page.message.find("no longer retained") != string::npos && contains(page.primary.lines, "Movement | XYZ: 600.00"),
         "Resuming after eviction must disclose selection replacement and render compact current movement values.");
 }
 
@@ -526,6 +578,9 @@ void test_local_aliases() {
         return server;
     };
     access.aliases_file = file;
+    access.named_snapshot = [&](uint64_t number, string_view filter, bool closed, std::span<const string> named) {
+        return (number == 1 ? fixture.first : fixture.second).snapshot(filter, closed, 50, named);
+    };
     TuiEntities browser(access);
     browser.open(1);
     browser.key('r');
@@ -536,6 +591,14 @@ void test_local_aliases() {
 
     require(!browser.input_active() && contains(browser.render(40, 160).primary.lines, "Home trader [local]") && browser.selected_entity()->name == "Bob",
         "Saving must add a distinct local label without changing the observed name.");
+    browser.key('/');
+    type(browser, "hOmE tRaDeR\n");
+    require(browser.selected_entity() && browser.selected_entity()->name == "Bob", "Alias searches must match the visible local label without replacing observed names.");
+    browser.key('x');
+    browser.key('/');
+    type(browser, "name:home trader\n");
+    require(browser.selected_entity() && browser.selected_entity()->name == "Bob", "Name searches must also match saved aliases.");
+    browser.key('x');
     browser.key('m');
     require(contains(browser.render(40, 160).secondary.lines, "Alias scope: example.org:25565 + observed UUID"),
         "Alias details must disclose the exact upstream scope.");
@@ -655,6 +718,39 @@ void test_local_aliases() {
     std::filesystem::remove_all(directory);
 }
 
+void test_alias_filter_outside_initial_results() {
+    const auto directory = m1tmc::test::temporary_directory("m1t-alias-filter-");
+    const auto file = directory / "aliases.json";
+    Fixture fixture;
+    const m1tmc::EntityAliasServer server{"example.org", 25565};
+    m1tmc::EntityAliases aliases;
+    require(aliases.load(file).has_value() && aliases.set(server, *fixture.first.snapshot().entries.front().uuid, "Home trader").has_value(),
+        "The filter fixture must save a local alias.");
+    for (uint64_t sequence = 6; sequence < 66; ++sequence) {
+        fixture.first.record(spawn(sequence, static_cast<int32_t>(sequence + 100), static_cast<unsigned char>(sequence)));
+    }
+    auto access = fixture.access();
+    access.aliases_file = file;
+    access.server = [server](auto) { return std::optional{server}; };
+    access.named_snapshot = [&](uint64_t, string_view filter, bool closed, std::span<const string> named) {
+        return fixture.first.snapshot(filter, closed, 50, named);
+    };
+    TuiEntities browser(access);
+    browser.open(1);
+    require(!contains(browser.render(40, 160).primary.lines, "Home trader"), "The aliased entity must start outside the newest-50 result window.");
+    browser.key('/');
+    type(browser, "hOmE tRaDeR\n");
+    const auto page = browser.render(40, 160);
+    require(browser.selected_entity() && browser.selected_entity()->id == 42 && browser.selected_entity()->name == "Bob" &&
+            contains(page.primary.lines, "Home trader [local]") && page.primary.lines.size() == 1,
+        "Alias filtering must search before the result limit while preserving observed name and identity.");
+    browser.key('x');
+    browser.key('/');
+    type(browser, "uuid:000000000002\n");
+    require(browser.selected_entity() && browser.selected_entity()->id == 42, "Original UUID searches must remain available alongside local aliases.");
+    std::filesystem::remove_all(directory);
+}
+
 void test_lifetimes_and_filters() {
     Fixture fixture;
     TuiEntities browser(fixture.access());
@@ -745,7 +841,7 @@ void test_pause_and_session_changes() {
     Fixture fixture;
     TuiEntities browser(fixture.access());
     browser.open(1);
-    browser.navigate(0);
+    browser.key(' ');
     const auto reads = fixture.reads;
     fixture.first.record(spawn(6, 99, 9));
     browser.refresh(1);
@@ -963,7 +1059,9 @@ int main(int count, char** arguments) {
         run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", count >= 3 ? arguments[2] : std::filesystem::path{});
     } else {
         test_sorting_and_overview();
+        test_live_selection();
         test_local_aliases();
+        test_alias_filter_outside_initial_results();
         test_lifetimes_and_filters();
         test_types_positions_and_stale_views();
         test_observed_state_presentation();

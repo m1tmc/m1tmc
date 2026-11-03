@@ -336,6 +336,7 @@ void CaptureBrowser::escape(string_view sequence) {
         return;
     }
     list_viewports.cancel_drag();
+    inspector.cancel_drag();
     view_dirty = true;
     if (inspector.visible) {
         inspector.escape(sequence);
@@ -484,6 +485,7 @@ void CaptureBrowser::open_byte_inspector() {
 }
 
 bool CaptureBrowser::key(unsigned char value) {
+    inspector.cancel_drag();
     view_dirty = true;
     if (value == TERMINAL_KEY_ESCAPE) {
         back();
@@ -726,7 +728,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             content.push_back("Payload: " + to_string(selected_payload->payload_size) + " bytes | " + (selected_payload->payload ? "full bytes retained" : "metadata only; bytes unavailable"));
         }
         if (current->event == "play_packet_delivery" || current->event == "play_packet_interception_delivery") {
-            content.push_back(entry.written ? "Written to socket; Minecraft acceptance remains unverified." : "Socket write was not confirmed. Enter opens the delivery details.");
+            content.push_back(entry.written ? "Written to socket." : "Socket write not confirmed. Open delivery details for more information.");
         }
         if (options.hex && !details.empty() && details.front().starts_with("Hex match:")) {
             content.push_back(details.front());
@@ -891,11 +893,13 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
     advance_search();
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
         list_viewports.cancel_drag();
+        inspector.cancel_drag();
         return "m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit";
     }
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     rows = min(rows, MAXIMUM_TERMINAL_ROWS);
     if (columns != render_columns || rows != render_rows) {
+        inspector.cancel_drag();
         render_columns = columns;
         render_rows = rows;
         view_dirty = true;
@@ -952,6 +956,16 @@ void CaptureBrowser::mouse(string_view sequence) {
     auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows);
     if (!mouse) {
         list_viewports.cancel_drag();
+        inspector.cancel_drag();
+        return;
+    }
+    if (inspector.mouse(areas, *mouse)) {
+        view_dirty = true;
+        return;
+    }
+    if (!view_dirty && inspector.visible && mouse->button == Mouse::Left && mouse->motion == Mouse::Pressed &&
+        !mouse->meta && !mouse->control && inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) {
+        view_dirty = true;
         return;
     }
     if (editing == Input::None && (list_viewports.mouse(displayed.primary, areas.primary, *mouse, "capture/primary") ||

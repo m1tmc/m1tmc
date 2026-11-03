@@ -238,13 +238,11 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     bool template_available = false;
     if (entry) {
         detail.push_back(entry_label(*entry));
-        detail.push_back("Protocol " + to_string(entry->context.protocol_version) +
-            " | Destination: " + (entry->context.direction == PacketDirection::ClientToServer ? "server" : "client"));
-        detail.push_back("n copies a retained example into Repeater; nothing is sent.");
+        detail.push_back("Protocol " + to_string(entry->context.protocol_version) + " | Destination: " + (entry->context.direction == PacketDirection::ClientToServer ? "server" : "client"));
+        detail.push_back("n creates a Repeater draft from a retained example.");
         const auto packet = make_packet_template(*entry);
         template_available = packet.has_value();
-        detail.push_back(
-            packet ? "t creates a " + to_string(packet->payload.size()) + "-byte editable template. Review its defaults before sending." : packet.error());
+        detail.push_back(packet ? "t creates a " + to_string(packet->payload.size()) + "-byte editable template. Review its defaults before sending." : packet.error());
         detail.push_back("Templates require review: IDs, coordinates and other values are not supplied by the connection.");
         if (!can_create_draft()) {
             detail.push_back("Creating a draft requires a matching active Play connection.");
@@ -271,8 +269,15 @@ TuiPage TuiPacketCatalog::render(size_t columns, size_t rows, const vector<strin
     page.secondary.offset = detail_offset;
     page.message = message;
     page.shortcuts = {"Reference only | Drafts stay local; sending still requires confirmation"};
-    page.actions = {{"/ Search", '/'}, {"s State", 's'}, {"d Direction", 'd'}, {"p Protocol", 'p'}, {"P Follow connection", 'P'}, {"a Clear filters", 'a'},
-        {"n From retained", 'n', can_create_draft()}, {"t Create template", 't', can_create_draft() && template_available}};
+    page.actions = {
+        {"/ Search", '/'},
+        {"s State", 's'},
+        {"d Direction", 'd'},
+        {"p Protocol", 'p'},
+        {"P Follow connection", 'P'},
+        {"a Clear filters", 'a'},
+        {"n From retained", 'n', can_create_draft()},
+        {"t Create template", 't', can_create_draft() && template_available}};
     page.primary_rows = min({max(size_t{1}, matches.size()), size_t{8}, max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     return page;
 }

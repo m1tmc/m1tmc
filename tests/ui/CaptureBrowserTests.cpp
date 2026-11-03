@@ -456,6 +456,36 @@ void click(CaptureBrowser& browser, const string& frame, string_view label) {
     view.escape(released);
 }
 
+void test_byte_viewport_mouse() {
+    Fixture file;
+    auto record = packet("byte-scroll", 1);
+    record["original"]["id"] = 32767;
+    record["original"]["payload_size"] = 4096;
+    string hex;
+    for (int index = 0; index < 4096; ++index) {
+        hex += "41";
+    }
+    record["original"]["payload_hex"] = hex;
+    file.write(record.dump() + '\n');
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "The large-byte capture fixture must open.");
+    CaptureBrowser browser(index, {});
+    browser.key('u');
+    auto frame = browser.render(120, 40);
+    auto view = browser.view();
+    view.escape(mouse_at(frame, "00000000", 65));
+    frame = browser.render(120, 40);
+    require(!contains(screen_lines(frame), "00000000") && contains(screen_lines(frame), "Payload offset 0"),
+        "Capture bytes must scroll independently from the selected byte.");
+    view.escape("\x1b[C");
+    frame = browser.render(120, 40);
+    require(contains(screen_lines(frame), "00000000") && contains(screen_lines(frame), "Payload offset 1"),
+        "Keyboard movement must reveal a selected capture byte after scrolling.");
+    click(browser, frame, "AAAAAAAA");
+    require(contains(screen_lines(browser.render(120, 40)), "Payload offset 0 | selected 1/1 bytes"),
+        "ASCII clicks in capture inspection must select the corresponding byte.");
+}
+
 void test_mouse_controls_and_large_lists() {
     Fixture file;
     constexpr int RECORDS = 200;
@@ -525,4 +555,5 @@ int main() {
     test_pinned_comparison();
     test_semantic_byte_view();
     test_mouse_controls_and_large_lists();
+    test_byte_viewport_mouse();
 }

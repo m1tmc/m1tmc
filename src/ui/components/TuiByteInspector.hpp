@@ -6,6 +6,7 @@
 #include "control/InterceptionWorkspace.hpp"
 #include "protocol/PacketFieldMap.hpp"
 #include "ui/components/TuiLayout.hpp"
+#include "ui/TuiPreferences.hpp"
 #include "ui/components/TuiTextInput.hpp"
 
 #include <string_view>
@@ -30,9 +31,11 @@ public:
     void key(unsigned char value);
     void escape(std::string_view sequence);
     bool scroll_bytes(int rows);
+    bool mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse);
+    void cancel_drag();
     void scroll_to(std::size_t offset);
     bool select_at(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend = false);
-    TuiPage render(std::size_t rows, std::size_t columns);
+    TuiPage render(std::size_t rows, std::size_t columns, const TuiPaneSize& pane = {}, bool toolbar = false);
     bool visible = false;
     std::uint64_t session = 0;
     std::size_t offset = 0;
@@ -42,6 +45,7 @@ public:
 
 private:
     TuiTextInput text_input;
+    TuiScrollbarDrag scrollbar_drag;
     void select_field(std::size_t index);
     void move_field(int amount);
     void follow_bytes();
@@ -75,6 +79,7 @@ private:
     std::size_t first_hex_row = 0;
     std::size_t visible_hex_rows = 1;
     bool reveal_cursor = true;
+    bool separate_grid = true;
     DraftWorkspaceAccess access;
     std::optional<PacketDraft> draft;
     PacketHistoryEntry entry;

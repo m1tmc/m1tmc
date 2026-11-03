@@ -427,9 +427,17 @@ string TuiCampaigns::copy_selection() const {
     return "File: " + current_file.string();
 }
 
-TuiPage TuiCampaigns::render(size_t rows, size_t columns) {
+bool TuiCampaigns::byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse) {
+    return inspector.mouse(areas, mouse);
+}
+
+void TuiCampaigns::cancel_byte_drag() {
+    inspector.cancel_drag();
+}
+
+TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byte_pane, bool toolbar) {
     if (inspector.visible) {
-        return inspector.render(rows, columns);
+        return inspector.render(rows, columns, byte_pane, toolbar);
     }
     TuiPage page;
     page.investigation = true;

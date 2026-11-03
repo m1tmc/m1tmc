@@ -105,6 +105,7 @@ struct TuiPanel {
     std::size_t first_column = 0;
     bool double_click_opens = false;
     std::string list_key;
+    std::vector<std::string> row_keys;
     std::uint64_t list_generation = 0;
     bool follow_selection = false;
     std::optional<std::size_t> total_rows;
@@ -118,6 +119,8 @@ struct TuiPanel {
     std::vector<std::string> field_paths;
     bool highlight_selected_row = true;
     bool focused = false;
+    bool paused = false;
+    bool viewport_owned = false;
     bool compact = false;
     std::optional<std::size_t> divider_row;
 };
@@ -135,6 +138,17 @@ struct TuiPanelArea {
     std::size_t scrollbar_offset(int y, int grab = 0) const;
     std::optional<std::size_t> row_at(int x, int y) const;
     std::size_t scroll_offset(int amount) const;
+};
+
+class TuiScrollbarDrag {
+public:
+    bool mouse(const TuiPanelArea& area, const ftxui::Mouse& mouse, std::size_t& offset);
+    void cancel();
+
+private:
+    bool dragging = false;
+    int start_y = 0;
+    std::size_t start_offset = 0;
 };
 
 bool tui_selectable_list(const TuiPanel& panel);
@@ -158,9 +172,7 @@ private:
         std::string anchor;
         std::optional<std::size_t> selected;
         std::string selected_row;
-        bool dragging = false;
-        int drag_y = 0;
-        std::size_t drag_offset = 0;
+        TuiScrollbarDrag drag;
     };
     std::string key(const TuiPanel& panel, const std::string& context) const;
     std::map<std::string, Viewport> lists;
@@ -176,8 +188,11 @@ struct TuiPageAreas {
     bool divider_at(int x, int y) const;
 };
 
+
+
 struct TuiPage {
     bool investigation = false;
+    bool byte_inspector = false;
     std::string title;
     std::vector<std::string> status;
     std::vector<TuiTone> status_tones;

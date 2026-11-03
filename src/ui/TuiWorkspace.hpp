@@ -87,7 +87,7 @@ private:
     TuiContextMenu context_menu;
     std::optional<ContextBinding> menu_binding;
     std::string clipboard_request;
-    std::string layout_key() const;
+    std::string layout_key(bool byte_view) const;
     bool packet_colors_enabled() const;
     void apply_preferences(TuiPage& result, std::size_t columns, std::size_t rows) const;
     void save_preferences();

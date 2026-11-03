@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace m1tmc {
 
@@ -29,6 +30,7 @@ class EntityAliases {
 public:
     std::expected<void, std::string> load(std::filesystem::path file);
     std::optional<std::string> find(const EntityAliasServer& server, std::string_view uuid) const;
+    std::vector<std::string> matching_uuids(const EntityAliasServer& server, std::string_view filter) const;
     std::expected<void, std::string> set(const EntityAliasServer& server, std::string_view uuid, std::string_view label);
 
 private:

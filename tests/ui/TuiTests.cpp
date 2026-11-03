@@ -145,7 +145,7 @@ void test_model() {
     history.record(packet(3, PacketDirection::ClientToServer, 0x34));
     model.refresh(sessions, read);
 
-    require(model.paused && model.history.entries[model.selected].sequence == 1, "Navigation must freeze the view while traffic continues.");
+    require(model.paused && model.render(120, 30).primary.paused && model.history.entries[model.selected].sequence == 1, "Navigation must freeze the view while traffic continues.");
 
     model.move_selection(9999);
 
@@ -158,7 +158,7 @@ void test_model() {
     model.toggle_pause();
     model.refresh(sessions, read);
 
-    require(!model.paused && model.history.entries.front().sequence == 3, "Resuming should follow the latest packet.");
+    require(!model.paused && !model.render(120, 30).primary.paused && model.history.entries.front().sequence == 3, "Resuming should follow the latest packet.");
     require(model.set_packet_filter("0x34") && model.filter.identifier == 52, "Hex packet filters should work.");
     require(!model.set_packet_filter("0x") && model.filter.identifier == 52, "Invalid filters must preserve the current filter.");
     require(!model.set_packet_filter("-1") && !model.set_packet_filter("2147483648"), "Invalid packet ID ranges must be rejected.");
@@ -569,6 +569,7 @@ void test_log_view() {
     view.navigate(-20, log);
     const auto paused_page = view.render(24, log);
     const auto frozen = render_test_page(paused_page, 120, 24);
+    require(paused_page.primary.paused, "Paused logs must use the shared snapshot accent.");
 
     require(std::ranges::any_of(paused_page.actions, [](const auto& action) { return action.label == "Space Resume live" && action.enabled; }),
         "Paused logs must offer a visible action to resume live output.");
@@ -578,6 +579,7 @@ void test_log_view() {
     require(render_test_page(view.render(24, log), 120, 24) == frozen, "Scrolled log views must remain stable while logging continues.");
 
     view.toggle_pause(log);
+    require(!view.render(24, log).primary.paused, "Resumed logs must restore their normal accent.");
     const auto live = render_test_page(view.render(24, log), 120, 24);
     string all;
     for (const auto& line : live) {
@@ -908,14 +910,14 @@ void test_repeater_send_feedback() {
     require(fixture.sent == 0, "Requesting a send must still require confirmation.");
     repeater.key('\r');
     auto page = repeater.render(24, 120);
-    require(page.message.empty() && contains_line(page.status, "Last send #101: queued | acceptance unknown"),
+    require(page.message.empty() && contains_line(page.status, "Last send #101: queued"),
         "A queued send must have one authoritative progress display.");
     PlayPacketEvent delivered;
     delivered.delivery = m1tmc::PlayPacketDelivery{101, true, {}};
     m1tmc::track_draft_send(fixture.sends, delivered);
     repeater.refresh(1);
     page = repeater.render(24, 120);
-    require(page.message.empty() && contains_line(page.status, "written to socket | acceptance unknown") && !contains_line(page.status, "queued"),
+    require(page.message.empty() && contains_line(page.status, "written to socket") && !contains_line(page.status, "queued"),
         "Socket completion must replace queued feedback without implying Minecraft acceptance.");
     repeater.key('s');
     repeater.key('\r');

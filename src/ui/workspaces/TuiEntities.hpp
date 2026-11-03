@@ -19,6 +19,7 @@ struct EntityWorkspaceAccess {
     std::function<std::expected<PacketHistoryEntry, std::string>(std::uint64_t, std::uint64_t)> packet = {};
     std::function<std::optional<EntityAliasServer>(std::uint64_t)> server = {};
     std::filesystem::path aliases_file = {};
+    std::function<EntitySnapshot(std::uint64_t, std::string_view, bool, std::span<const std::string>)> named_snapshot = {};
 };
 
 class TuiEntities {
@@ -39,7 +40,11 @@ public:
     std::optional<PacketHistoryEntry> packet_for_draft();
     void report(std::string message);
     void scroll_to(std::size_t offset);
-    TuiPage render(std::size_t rows, std::size_t columns);
+    TuiPage render(std::size_t rows, std::size_t columns, const TuiPaneSize& byte_pane = {}, bool toolbar = false);
+    bool select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend);
+    bool byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse);
+    void cancel_byte_drag();
+    bool inspecting_bytes() const { return inspector.visible; }
     bool visible = false;
 
 private:
@@ -53,8 +58,8 @@ private:
     void sort_entities();
     std::optional<double> distance(const EntityRecord& entity) const;
     enum class Sort { Id, Name, Distance };
-    Sort sort = Sort::Id;
-    bool descending = true;
+    Sort sort = Sort::Distance;
+    bool descending = false;
     void reload_history();
     void open_history();
     void change_lifetime(int offset);

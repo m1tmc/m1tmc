@@ -358,7 +358,7 @@ void test_optional_and_configuration_errors() {
     auto valid = registry(1, "minecraft:wolf_variant", {"example:ashen"});
     require(m1tmc::decode_configuration_registry_names(valid.original.payload).has_value(), "Registry names must decode even when known-pack entry bodies are omitted.");
     auto with_data = valid.original.payload;
-    with_data.back() = byte{1};
+    with_data.at(with_data.size() - 1) = byte{1};
     with_data.push_back(byte{10});
     with_data.push_back(byte{0});
     const auto decoded = m1tmc::decode_configuration_registry_names(with_data);

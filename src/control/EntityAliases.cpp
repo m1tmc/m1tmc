@@ -179,6 +179,33 @@ optional<string> EntityAliases::find(const EntityAliasServer& server, string_vie
     return found == entries.end() ? std::nullopt : optional<string>{found->second};
 }
 
+std::vector<string> EntityAliases::matching_uuids(const EntityAliasServer& server, string_view filter) const {
+    const auto scope = entity_alias_server_key(server);
+    if (!scope || filter.empty()) {
+        return {};
+    }
+    auto folded = [](string_view value) {
+        string result(value);
+        for (auto& character : result) {
+            if (character >= 'A' && character <= 'Z') {
+                character += 'a' - 'A';
+            }
+        }
+        return result;
+    };
+    auto query = folded(filter);
+    if (query.starts_with("name:")) {
+        query.erase(0, 5);
+    }
+    std::vector<string> matches;
+    for (const auto& [key, label] : entries) {
+        if (key.first == *scope && folded(label).contains(query)) {
+            matches.push_back(key.second);
+        }
+    }
+    return matches;
+}
+
 expected<void, string> EntityAliases::set(const EntityAliasServer& server, string_view uuid, string_view label) {
     if (!writable) {
         return unexpected("Entity aliases are unavailable; fix the configuration file and reopen the workbench.");

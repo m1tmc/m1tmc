@@ -146,7 +146,7 @@ void TuiInterception::reload() {
     }
     if (editing && *editing != InterceptionAction::Arm && (!workspace.ready || input_sequence != sequence || input_revision != workspace.edit_revision)) {
         cancel_input();
-        message = "Held packet changed or expired; edit cancelled. Edits were not sent.";
+        message = "Held packet changed or expired; edit cancelled.";
     }
     if (sequence != described_sequence || described_revision != workspace.edit_revision || described_comparing != comparing) {
         const string selected_path = selected_field < fields.fields.size() ? fields.fields[selected_field].path : string{};
@@ -782,7 +782,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
     if (workspace.last_write && workspace.last_write->held_sequence) {
         string result = "Last release of held #" + to_string(*workspace.last_write->held_sequence);
         if (workspace.last_write->written) {
-            result += ": written to socket (not Minecraft acceptance)";
+            result += ": written to socket";
         } else {
             result += ": FAILED: " + workspace.last_write->error;
         }
@@ -852,7 +852,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
             for (const auto& [number, label] : field.encoding->choices) {
                 page.secondary.lines.push_back(label + " (" + number + ")");
             }
-            page.secondary.lines.push_back(packet_field_value_type(*field.encoding) == "boolean" ? "Values: true or false" : "Enter edits locally; strings need no quotes.");
+            page.secondary.lines.push_back(packet_field_value_type(*field.encoding) == "boolean" ? "Values: true or false" : "Strings need no quotes.");
         } else {
             page.secondary.lines.push_back("Structural or unsupported encoding; use raw hex editing.");
         }
@@ -893,7 +893,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         page.actions = {{*editing == InterceptionAction::Arm ? "Enter Arm once" : "Enter Apply", '\r', true, false, *editing == InterceptionAction::Arm}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (confirmation) {
         page.prompt = "Enter: " + confirmation_label() + " | reviewed packet sequence " + to_string(confirmed_sequence);
-        page.shortcuts = {"Enter confirm | Esc cancel | Minecraft acceptance is not confirmed"};
+        page.shortcuts = {"Enter confirm | Esc cancel"};
         page.actions = {{"Enter Confirm", '\r', true, false, *confirmation == InterceptionAction::Drop}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     if (!workspace.held && !rule_form) {

@@ -28,7 +28,9 @@ public:
     void navigate(int offset);
     bool select_control_row(std::size_t row);
     void scroll_to(std::size_t offset);
-    TuiPage render(std::size_t rows, std::size_t columns = 120);
+    TuiPage render(std::size_t rows, std::size_t columns = 120, const TuiPaneSize& byte_pane = {}, bool toolbar = false);
+    bool byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse);
+    void cancel_byte_drag();
     bool visible = false;
 
 private:

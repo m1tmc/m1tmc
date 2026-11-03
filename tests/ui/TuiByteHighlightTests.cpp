@@ -356,7 +356,8 @@ void test_centered_grid_geometry() {
                 const size_t width = static_cast<size_t>(areas.primary.box.x_max - areas.primary.box.x_min + 1);
 
                 require(first.size() <= width && padding <= width - first.size() + 1 && width - first.size() <= padding + 1,
-                    "The complete byte grid must be horizontally centered inside the actual panel, including narrow terminals.");
+                    "Byte grid must fit and center: payload " + std::to_string(count) + " at " + std::to_string(columns) + "x" + std::to_string(rows) +
+                        ", padding " + std::to_string(padding) + ", line " + std::to_string(first.size()) + ", viewport " + std::to_string(width));
                 require(page.primary.heading.find("OFFSET") == padding && page.primary.heading.size() == first.size(),
                     "Column headings must align with the entire grid rather than centering individual columns.");
                 require(screen.PixelAt(areas.primary.box.x_min + static_cast<int>(padding) + 11, areas.primary.box.y_min).character == "4",
@@ -389,6 +390,57 @@ void test_centered_grid_geometry() {
             }
         }
     }
+}
+
+void test_scrollbar_and_pane_proportions() {
+    TuiByteInspector inspector;
+    inspector.open(1, packet(65536), "scrolling");
+    auto page = inspector.render(40, 159);
+    TuiPageAreas areas;
+    m1tmc::render_tui_page(page, 159, 40, &areas);
+    require(page.resizable && areas.resizable && areas.primary.track_rows > 0 && areas.primary.thumb_rows < areas.primary.track_rows,
+        "Large payloads must expose a proportional scrollbar and a resizable companion pane.");
+    const auto selected = inspector.offset;
+    ftxui::Mouse mouse;
+    mouse.x = areas.primary.box.x_min + 2;
+    mouse.y = areas.primary.box.y_min;
+    mouse.button = ftxui::Mouse::WheelDown;
+    mouse.motion = ftxui::Mouse::Pressed;
+    require(inspector.mouse(areas, mouse), "Read-only byte grids must accept the mouse wheel.");
+    page = inspector.render(40, 159);
+    m1tmc::render_tui_page(page, 159, 40, &areas);
+    require(page.primary.line_offset == 1 && inspector.offset == selected && !page.primary.selected,
+        "Scrolling must move the byte window without changing or revealing an offscreen selection.");
+    mouse.button = ftxui::Mouse::Left;
+    mouse.x = areas.primary.scrollbar.x_min;
+    mouse.y = areas.primary.scrollbar.y_max;
+    require(inspector.mouse(areas, mouse), "Byte scrollbar tracks must accept clicks.");
+    page = inspector.render(40, 159);
+    m1tmc::render_tui_page(page, 159, 40, &areas);
+    require(areas.primary.first_row > 1000 && inspector.offset == selected, "Track clicks must reach distant payload rows without selecting them.");
+    mouse.y = areas.primary.scrollbar.y_min + static_cast<int>(areas.primary.thumb_start);
+    require(inspector.mouse(areas, mouse), "The byte scrollbar thumb must accept dragging.");
+    mouse.motion = ftxui::Mouse::Moved;
+    mouse.y = areas.primary.scrollbar.y_min;
+    require(inspector.mouse(areas, mouse), "Dragging must update the byte viewport.");
+    mouse.motion = ftxui::Mouse::Released;
+    inspector.mouse(areas, mouse);
+    page = inspector.render(40, 159);
+    require(page.primary.line_offset == 0 && inspector.offset == selected, "Dragging to the top must preserve selection.");
+    inspector.scroll_bytes(100);
+    inspector.key('l');
+    page = inspector.render(40, 159);
+    require(page.primary.line_offset == 0 && inspector.offset == selected + 1 && page.primary.selected == 0,
+        "Keyboard byte navigation must reveal the cursor after independent scrolling.");
+    const auto wide = inspector.render(40, 159, {65, 35});
+    const auto narrow = inspector.render(40, 159, {40, 35});
+    require(wide.primary_columns > narrow.primary_columns && narrow.primary.lines.front().size() < narrow.primary_columns,
+        "Byte grids must adapt their columns to the saved divider width.");
+    const auto top = inspector.render(40, 79, {65, 70});
+    const auto bottom = inspector.render(40, 79, {65, 30});
+    require(top.stacked && bottom.stacked && top.primary_rows > bottom.primary_rows,
+        "Narrow terminals must apply the independent saved height proportion.");
+    check_highlights(inspector, 24, 80, 65536, [&](size_t index) { return index >= inspector.offset && index < inspector.offset + inspector.length; });
 }
 
 void test_comparison_mouse_geometry() {
@@ -425,6 +477,7 @@ void test_comparison_mouse_geometry() {
 
 int main() {
     test_byte_ranges_and_resize();
+    test_scrollbar_and_pane_proportions();
     test_packed_fields();
     test_draft_comparison();
     test_wrapped_spans_and_clipping();

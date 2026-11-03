@@ -80,7 +80,7 @@ void TuiDocumentEditor::load() {
         format = PacketDocumentFormat::Json;
         editing = true;
         cursor = 0;
-        message = "Edit values; keep field names and array sizes. Ctrl+S applies locally; nothing is sent.";
+        message = "Edit values; keep field names and array sizes. Ctrl+S applies changes.";
         return;
     }
     path = paths[selected];
@@ -94,7 +94,7 @@ void TuiDocumentEditor::load() {
     format = document->format;
     editing = true;
     cursor = 0;
-    message = "Complete value loaded. Ctrl+S applies to the draft; nothing is sent.";
+    message = "Complete value loaded. Ctrl+S applies changes to the draft.";
 }
 
 void TuiDocumentEditor::cancel() {
@@ -312,7 +312,7 @@ TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
         page.primary.list_key = "document.paths";
         page.primary.list_generation = source.id;
         page.primary.selected = selected;
-        page.shortcuts = {"Arrows or j/k select a value | Enter opens the complete document | Nothing sent"};
+        page.shortcuts = {"Arrows or j/k select a value | Enter opens the complete document"};
         page.actions = {{"Enter Open", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
     }
     page.message = message;

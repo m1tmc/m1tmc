@@ -296,10 +296,10 @@ Element styled_line(const string& contents, const vector<TuiTextRange>& ranges, 
 }
 
 Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelArea* area, bool investigation) {
-    const bool text_area = panel.text_area || panel.caret.has_value();
+    const bool text_area = panel.text_area || (panel.caret.has_value() && !panel.viewport_owned);
     const size_t heading_rows = !panel.heading.empty() && rows > 1 ? 1 : 0;
     const size_t visible = rows > heading_rows ? rows - heading_rows : 1;
-    const bool scrollbar = tui_selectable_list(panel) && panel.total_rows.value_or(panel.lines.size()) > visible;
+    const bool scrollbar = (tui_selectable_list(panel) || panel.viewport_owned) && panel.total_rows.value_or(panel.lines.size()) > visible;
     const size_t content_columns = columns > 1 && scrollbar ? columns - 1 : columns;
     const size_t width = text_area ? content_columns : std::max(content_columns, PANEL_BORDER_COLUMNS + 1) - PANEL_BORDER_COLUMNS;
     vector<string> wrapped;
@@ -414,18 +414,18 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     if (heading_rows) {
         body = vbox({text(terminal_text(panel.heading, width)) | color(tui_tone_color(TuiTone::Muted)), body | flex});
     }
-    string title_text = panel.title;
+    string title_text = panel.title + (panel.paused ? " | Paused" : "");
     if (investigation && panel.focused) {
         title_text = string(ftxui::Terminal::GetQuirks().ComponentAscii() ? "> " : "▸ ") + title_text;
     }
-    auto title = text(terminal_text(title_text, width)) | bold | color(investigation ? tui_tone_color(panel.focused ? TuiTone::Accent : TuiTone::Muted) : tui_colors().accent);
+    auto title = text(terminal_text(title_text, width)) | bold | color(panel.paused ? tui_tone_color(TuiTone::Error) : investigation ? tui_tone_color(panel.focused ? TuiTone::Accent : TuiTone::Muted) : tui_colors().accent);
     if (investigation && panel.focused) {
         title = title | underlined;
     }
     if (text_area) {
         return vbox({title, separator(), body | flex}) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
     }
-    return window(title, body | color(tui_colors().foreground)) | color(tui_tone_color(TuiTone::Muted)) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
+    return window(title, body | color(tui_colors().foreground)) | color(tui_tone_color(panel.paused ? TuiTone::Error : TuiTone::Muted)) | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(columns)) | flex;
 }
 
 }
@@ -481,7 +481,7 @@ bool tui_selectable_list(const TuiPanel& panel) {
 
 size_t tui_list_first_row(const TuiPanel& panel, size_t visible, size_t count) {
     size_t first = min(panel.offset, count > visible ? count - visible : 0);
-    if (panel.selected && (!tui_selectable_list(panel) || panel.reveal_selection)) {
+    if (panel.selected && ((!tui_selectable_list(panel) && !panel.viewport_owned) || panel.reveal_selection)) {
         if (tui_selectable_list(panel)) {
             const auto selected = min(*panel.selected, count ? count - 1 : 0);
             if (selected < first) {
@@ -507,7 +507,11 @@ size_t TuiPanelArea::scrollbar_offset(int y, int grab) const {
 
 namespace {
 
-string list_row_identity(const string& row) {
+string list_row_identity(const TuiPanel& panel, size_t index) {
+    if (index < panel.row_keys.size()) {
+        return panel.row_keys[index];
+    }
+    const auto& row = panel.lines[index];
     return row.starts_with("> ") || row.starts_with("  ") ? row.substr(2) : row;
 }
 
@@ -518,7 +522,7 @@ string TuiListViewports::key(const TuiPanel& panel, const string& context) const
 }
 
 void TuiListViewports::apply(TuiPanel& panel, const string& context) {
-    if (!tui_selectable_list(panel)) {
+    if (!tui_selectable_list(panel) || panel.viewport_owned) {
         return;
     }
     auto& state = lists[key(panel, context)];
@@ -528,14 +532,14 @@ void TuiListViewports::apply(TuiPanel& panel, const string& context) {
     }
     if (!state.reveal && !state.anchor.empty() && !panel.total_rows) {
         for (size_t row = 0; row < panel.lines.size(); ++row) {
-            if (list_row_identity(panel.lines[row]) == state.anchor) {
+            if (list_row_identity(panel, row) == state.anchor) {
                 state.offset = row;
                 break;
             }
         }
     }
     if (panel.selected && state.selected != panel.selected && (panel.total_rows || (*panel.selected >= panel.line_offset &&
-        *panel.selected - panel.line_offset < panel.lines.size() && list_row_identity(panel.lines[*panel.selected - panel.line_offset]) != state.selected_row))) {
+        *panel.selected - panel.line_offset < panel.lines.size() && list_row_identity(panel, *panel.selected - panel.line_offset) != state.selected_row))) {
         state.reveal = true;
     }
     panel.offset = panel.follow_selection ? 0 : state.offset;
@@ -543,23 +547,23 @@ void TuiListViewports::apply(TuiPanel& panel, const string& context) {
 }
 
 void TuiListViewports::remember(const TuiPanel& panel, const TuiPanelArea& area, const string& context) {
-    if (!tui_selectable_list(panel)) {
+    if (!tui_selectable_list(panel) || panel.viewport_owned) {
         return;
     }
     auto& state = lists[key(panel, context)];
     state.offset = area.first_row;
     state.selected = panel.selected;
     state.selected_row = panel.selected && *panel.selected >= panel.line_offset && *panel.selected - panel.line_offset < panel.lines.size()
-        ? list_row_identity(panel.lines[*panel.selected - panel.line_offset]) : string{};
+        ? list_row_identity(panel, *panel.selected - panel.line_offset) : string{};
     state.reveal = false;
     state.anchor.clear();
     if (area.first_row >= panel.line_offset && area.first_row - panel.line_offset < panel.lines.size()) {
-        state.anchor = list_row_identity(panel.lines[area.first_row - panel.line_offset]);
+        state.anchor = list_row_identity(panel, area.first_row - panel.line_offset);
     }
 }
 
 void TuiListViewports::reveal(const TuiPanel& panel, const string& context) {
-    if (tui_selectable_list(panel)) {
+    if (tui_selectable_list(panel) && !panel.viewport_owned) {
         auto& state = lists[key(panel, context)];
         state.reveal = true;
         state.anchor.clear();
@@ -577,33 +581,49 @@ bool TuiListViewports::mouse(const TuiPanel& panel, const TuiPanelArea& area, co
     if (!tui_selectable_list(panel)) {
         return false;
     }
-    auto& state = lists[key(panel, context)];
-    if (mouse.shift || mouse.meta || mouse.control) {
-        state.dragging = false;
+    if (panel.viewport_owned) {
         return false;
     }
-    if (state.dragging) {
+    auto& state = lists[key(panel, context)];
+    auto offset = state.offset;
+    if (!state.drag.mouse(area, mouse, offset)) {
+        return false;
+    }
+    scroll_to(panel, offset, context);
+    return true;
+}
+
+bool TuiScrollbarDrag::mouse(const TuiPanelArea& area, const ftxui::Mouse& mouse, size_t& offset) {
+    if (mouse.shift || mouse.meta || mouse.control) {
+        cancel();
+        return false;
+    }
+    if (dragging) {
         if (mouse.motion == ftxui::Mouse::Released) {
-            state.dragging = false;
+            cancel();
         } else if (mouse.button == ftxui::Mouse::Left) {
             const auto travel = area.track_rows > area.thumb_rows ? area.track_rows - area.thumb_rows : 1;
-            const auto offset = static_cast<long long>(state.drag_offset) +
-                static_cast<long long>(mouse.y - state.drag_y) * static_cast<long long>(area.maximum_offset) / static_cast<long long>(travel);
-            scroll_to(panel, static_cast<size_t>(std::clamp(offset, 0LL, static_cast<long long>(area.maximum_offset))), context);
+            const auto position = static_cast<long long>(start_offset) +
+                static_cast<long long>(mouse.y - start_y) * static_cast<long long>(area.maximum_offset) / static_cast<long long>(travel);
+            offset = static_cast<size_t>(std::clamp(position, 0LL, static_cast<long long>(area.maximum_offset)));
         }
         return true;
     }
     if (area.track_rows && area.scrollbar.Contain(mouse.x, mouse.y) && mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
         const auto row = static_cast<size_t>(mouse.y - area.scrollbar.y_min);
-        state.dragging = row >= area.thumb_start && row - area.thumb_start < area.thumb_rows;
-        state.drag_y = mouse.y;
-        state.drag_offset = area.first_row;
-        if (!state.dragging) {
-            scroll_to(panel, area.scrollbar_offset(mouse.y, static_cast<int>(area.thumb_rows / 2)), context);
+        dragging = row >= area.thumb_start && row - area.thumb_start < area.thumb_rows;
+        start_y = mouse.y;
+        start_offset = area.first_row;
+        if (!dragging) {
+            offset = area.scrollbar_offset(mouse.y, static_cast<int>(area.thumb_rows / 2));
         }
         return true;
     }
     return false;
+}
+
+void TuiScrollbarDrag::cancel() {
+    dragging = false;
 }
 
 void TuiListViewports::clear() {
@@ -612,7 +632,7 @@ void TuiListViewports::clear() {
 
 void TuiListViewports::cancel_drag() {
     for (auto& [key, state] : lists) {
-        state.dragging = false;
+        state.drag.cancel();
     }
 }
 
@@ -842,14 +862,14 @@ Element tui_button_label(const EntryState& state, bool selected, bool dangerous)
     }
     if (dangerous) {
         auto label = text(contents) | bold | color(tui_tone_color(TuiTone::Error)) | bgcolor(tui_colors().surface);
-        return state.focused ? label | underlined : label;
+        return state.focused ? label | underlined | bgcolor(tui_colors().selection) : label;
     }
     auto label = text(contents) | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface);
     if (state.focused) {
         return text(contents) | bold | underlined | color(tui_colors().accent) | bgcolor(tui_colors().selection);
     }
     if (selected) {
-        return text(contents) | bold | color(tui_tone_color(TuiTone::Overlap)) | bgcolor(tui_colors().surface);
+        return text(contents) | bold | color(tui_tone_color(TuiTone::Accent)) | bgcolor(tui_colors().surface);
     }
     return label;
 }

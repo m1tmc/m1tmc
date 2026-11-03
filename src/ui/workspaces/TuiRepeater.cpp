@@ -199,7 +199,7 @@ void TuiRepeater::create(const PacketHistoryEntry& entry) {
     comparing = false;
     cancel_input();
     detail_offset = 0;
-    message = "Created draft " + to_string(*created) + ". Nothing sent.";
+    message = "Created draft " + to_string(*created) + ".";
     reload();
 }
 
@@ -243,13 +243,13 @@ bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, stri
 
     switch (action) {
         case DraftAction::Edit:
-            message = "Draft updated. Nothing sent.";
+            message = "Draft updated.";
             break;
         case DraftAction::EditField:
-            message = "Field updated. Nothing sent.";
+            message = "Field updated.";
             break;
         case DraftAction::Reset:
-            message = "Draft restored to its original payload. Nothing sent.";
+            message = "Draft restored to its original payload.";
             break;
         case DraftAction::Delete:
             message = "Draft deleted.";
@@ -266,7 +266,7 @@ void TuiRepeater::send_selected() {
     }
 
     if (!send_ready) {
-        message = "Sending is unavailable for this connection. Local editing sends nothing.";
+        message = "Sending is unavailable for this connection. You can still edit the draft.";
         return;
     }
     const auto sent = access.send(*session, *selected);
@@ -455,7 +455,7 @@ void TuiRepeater::key(unsigned char value) {
             break;
         case 's': {
             if (!send_ready || !access.send) {
-                message = "Sending is unavailable for this connection. Local editing sends nothing.";
+                message = "Sending is unavailable for this connection. You can still edit the draft.";
                 break;
             }
             const auto encoded = encode_injected_packet(draft->packet, draft->context, nullopt);
@@ -497,7 +497,7 @@ string TuiRepeater::describe_send(uint64_t id) const {
         } else {
             status = "failed: " + send.error;
         }
-        return "Last send #" + to_string(send.sequence) + ": " + status + " | acceptance unknown";
+        return "Last send #" + to_string(send.sequence) + ": " + status;
     }
     return {};
 }
@@ -637,7 +637,7 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
     } else if (input_mode == InputMode::SendConfirmation && draft) {
         const string target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";
         page.prompt = "SEND draft " + to_string(draft->id) + " to " + target + " on session #" + to_string(session.value_or(0)) + "?";
-        page.shortcuts = {"Enter sends once | Esc cancels | Minecraft acceptance is not confirmed"};
+        page.shortcuts = {"Enter sends once | Esc cancels"};
         page.actions = {{"Enter Send once", '\r', true, false, true}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     }
     const size_t panel_rows = tui_panel_rows(page, rows);

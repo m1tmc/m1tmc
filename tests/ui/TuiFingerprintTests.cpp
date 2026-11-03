@@ -743,7 +743,7 @@ void test_filters_and_live_updates() {
     fixture.custom(ProtocolState::Play, "minecraft:brand", text("Fabric"), 902);
     browser.refresh();
 
-    require(fixture.reads == reads, "Paused research views must keep their selection stable during traffic.");
+    require(fixture.reads == reads && browser.render(40, 180).primary.paused, "Paused research views must keep their selection stable during traffic.");
 
     browser.key(' ');
     select_finding(browser, 2, FingerprintFindingKind::Conflict, "software.family", "multiple candidates");

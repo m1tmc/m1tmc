@@ -752,7 +752,9 @@ void test_nested_byte_navigation() {
         ui.back();
         require(contains(screen_lines(ui.render(columns, 36)), "Bytes | Read-only snapshot"), "Escape must close Help before leaving its source inspector.");
         ui.key(m1tmc::TERMINAL_KEY_LAYOUT);
-        require(!contains(screen_lines(ui.render(columns, 36)), "Layout controls"), "Layout controls must not replace nested inspector actions.");
+        require(contains(screen_lines(ui.render(columns, 36)), "r Reset pane sizes"), "Nested inspectors must expose shared layout controls.");
+        ui.back();
+        require(contains(screen_lines(ui.render(columns, 36)), "Bytes | Read-only snapshot"), "Escape must close layout controls before the inspector.");
         ui.back();
         require(!contains(screen_lines(ui.render(columns, 36)), "Bytes | Read-only snapshot"), "Escape must return to the inspector's source view.");
     };
@@ -1636,6 +1638,62 @@ void test_pane_dragging_and_preferences() {
         "Presentation changes must not create drafts or trigger network actions.");
 }
 
+void test_byte_divider_preferences() {
+    Fixture fixture;
+    auto large = packet(2, 1);
+    large.original.identifier = 32767;
+    large.original.payload.assign(4096, byte{0x41});
+    fixture.history.record(large);
+    FileDirectory directory;
+    const auto preferences_file = directory.root / "workbench.json";
+    auto ui = fixture.workspace();
+    ui.set_preferences_file(preferences_file);
+    ui.refresh();
+    const auto packets = pane_divider(ui.render(160, 40));
+    ui.key('u');
+    auto frame = ui.render(160, 40);
+    const auto original = pane_divider(frame);
+    ui.mouse(mouse_at(frame, "00000000", 65));
+    frame = ui.render(160, 40);
+    require(!contains(screen_lines(frame), "00000000") && contains(screen_lines(frame), "Payload offset 0"),
+        "Wheeling in read-only bytes must preserve selection while moving the visible grid.");
+    ui.escape("\x1b[C");
+    frame = ui.render(160, 40);
+    require(contains(screen_lines(frame), "00000000") && contains(screen_lines(frame), "Payload offset 1"),
+        "Keyboard navigation must reveal the selected byte again.");
+    drag_divider(ui, original, 8);
+    frame = ui.render(160, 40);
+    require(pane_divider(frame).x == original.x + 8 && m1tmc::load_tui_preferences(preferences_file)->panes.contains("bytes"),
+        "Read-only byte dividers must resize and save through the shared preference store.");
+    ui.key('u');
+    require(pane_divider(ui.render(160, 40)).x == packets.x, "Byte proportions must not change the packet workspace layout.");
+    ui.key('n');
+    ui.render(160, 40);
+    ui.key('u');
+    frame = ui.render(160, 40);
+    require(pane_divider(frame).x == original.x + 8, "Repeater bytes must reuse the saved inspector proportion.");
+    const auto edge = pane_divider(frame);
+    ui.key('e');
+    frame = ui.render(160, 40);
+    require(ui.caret().has_value(), "The editable grid must retain its cursor before resizing.");
+    const auto before_edit = m1tmc::load_tui_preferences(preferences_file)->panes.at("bytes").width_percent;
+    drag_divider(ui, edge, -8);
+    frame = ui.render(160, 40);
+    require(ui.caret().has_value(), "Divider resizing during byte editing must preserve the cursor.");
+    require(m1tmc::load_tui_preferences(preferences_file)->panes.at("bytes").width_percent < before_edit,
+        "Divider resizing during byte editing must save the new width.");
+    require(fixture.drafts.find(1)->packet.payload == large.original.payload && fixture.sends == 0,
+        "Divider resizing during byte editing must preserve the draft without sending.");
+    ui.key(27);
+    frame = ui.render(80, 24);
+    const auto stacked = pane_divider(frame);
+    require(stacked.stacked, "Byte details must stack on an 80-column terminal.");
+    drag_divider(ui, stacked, 1);
+    ui.render(80, 24);
+    require(m1tmc::load_tui_preferences(preferences_file)->panes.at("bytes").height_percent.has_value(),
+        "Byte panes must save narrow-terminal height separately from width.");
+}
+
 void test_packet_and_repeater_responsive_layout() {
     Fixture fixture;
     auto ui = fixture.workspace();
@@ -2353,11 +2411,21 @@ void test_entity_row_selection() {
     ui.refresh();
     ui.escape(keys[4]);
     auto frame = ui.render(120, 40);
-    click(ui, frame, "v Descending");
+    click(ui, frame, "i ID");
     frame = ui.render(120, 40);
     click(ui, frame, "Fox");
     frame = ui.render(120, 40);
-    require(contains(screen_lines(frame), "Type: Fox"), "Clicking a visible entity must select its details through the existing row navigation.");
+    require(contains(screen_lines(frame), "Type: Fox") && !contains(screen_lines(frame), "paused snapshot"),
+        "Clicking a visible entity must update its overview while observation remains live.");
+    snapshot.entries[1].last_sequence = 100;
+    snapshot.entries[1].name = "Nearby Fox";
+    ui.refresh();
+    frame = ui.render(120, 40);
+    require(contains(screen_lines(frame), "Name: Nearby Fox") && !contains(screen_lines(frame), "paused snapshot"),
+        "Mouse selection must retain the same lifetime and receive live identity updates when sorting changes its row.");
+    snapshot.entries[1].last_sequence = 0;
+    ui.refresh();
+    ui.render(120, 40);
     ui.key('\r');
     require(contains(screen_lines(ui.render(120, 40)), "Entity events"), "Enter must open the selected entity timeline.");
     ui.key(27);
@@ -2669,6 +2737,7 @@ int main() {
     test_packet_subsections();
     test_packet_catalog_workflow();
     test_pane_dragging_and_preferences();
+    test_byte_divider_preferences();
     test_packet_and_repeater_responsive_layout();
     test_file_mouse_opening();
     test_scrolled_file_mouse_opening();
