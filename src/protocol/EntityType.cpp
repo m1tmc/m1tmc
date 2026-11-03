@@ -21,6 +21,12 @@ using std::to_string;
 
 namespace {
 
+bool contains_string(const json& values, string_view value) {
+    return values.is_array() && std::any_of(values.begin(), values.end(), [value](const json& entry) {
+        return entry.is_string() && string_view(entry.get_ref<const string&>()) == value;
+    });
+}
+
 const json& entity_data() {
     static const auto data = json::parse(protocol_data::ENTITY_TYPES);
     return data;
@@ -111,7 +117,7 @@ const json* get_entity_metadata_semantics(int32_t protocol, string_view type, st
         return nullptr;
     }
     const auto* layout = metadata_layout(protocol, type);
-    if (!layout || std::find(layout->begin(), layout->end(), field) == layout->end()) {
+    if (!layout || !contains_string(*layout, field)) {
         return nullptr;
     }
     const auto& semantics = entity_data().at("metadata_semantics");
@@ -125,8 +131,7 @@ const json* get_entity_metadata_semantics(int32_t protocol, string_view type, st
         }
         const auto& serializers = rule.at("serializers");
         const auto& entities = rule.at("entities");
-        if (std::find(serializers.begin(), serializers.end(), serializer) != serializers.end() &&
-            (entities.empty() || std::find(entities.begin(), entities.end(), type) != entities.end())) {
+        if (contains_string(serializers, serializer) && (entities.empty() || contains_string(entities, type))) {
             return &rule;
         }
     }
@@ -145,7 +150,7 @@ optional<string_view> get_entity_metadata_enum(string_view name, std::int64_t va
 
 bool is_entity_metadata_registry(string_view name) {
     const auto& registries = entity_data().at("metadata_semantics").at("registries");
-    return std::find(registries.begin(), registries.end(), name) != registries.end();
+    return contains_string(registries, name);
 }
 
 }
