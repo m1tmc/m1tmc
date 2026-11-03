@@ -232,10 +232,15 @@ void test_stopped_session_connect() {
 
 void test_failed_upstream_connection() {
     io_context context;
-    tcp::acceptor refused(context, {address_v4::loopback(), 0});
+    tcp::acceptor refused(context);
+    refused.open(tcp::v4());
+    refused.bind({address_v4::loopback(), 0});
     const auto target = refused.local_endpoint();
-    refused.close();
+    size_t closed_notifications = 0;
     ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", target.port(), target}, ProxyMode::Relay, {}, {});
+    const auto listener = server.listen_endpoint();
+    require(listener != target, "The refused upstream must remain distinct from the proxy listener.");
+    server.set_session_closed_observer([&](uint64_t) { ++closed_notifications; });
     server.start();
 
     tcp::socket client(context);
@@ -247,9 +252,16 @@ void test_failed_upstream_connection() {
 
         disconnected = true;
     });
-    wait_until(context, [&disconnected] { return disconnected; });
+    try {
+        wait_until(context, [&disconnected] { return disconnected; });
+    } catch (const std::exception& error) {
+        throw std::runtime_error(string(error.what()) + "; active_sessions=" + std::to_string(server.session_snapshots().size()) +
+            "; closed_notifications=" + std::to_string(closed_notifications) + "; upstream_port=" + std::to_string(target.port()) +
+            "; listener_port=" + std::to_string(listener.port()) + "; client_read_completed=" + (disconnected ? "true" : "false"));
+    }
 
-    require(server.session_snapshots().empty(), "A failed upstream connection must leave no active session.");
+    require(server.session_snapshots().empty() && closed_notifications == 1,
+        "A failed upstream connection must remove its session and report its closure exactly once.");
 
     server.stop();
     server.start();

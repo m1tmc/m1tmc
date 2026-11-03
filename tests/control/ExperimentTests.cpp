@@ -2259,7 +2259,7 @@ void test_packet_capture_multiple_matches() {
 }
 
 void test_packet_capture_edit_and_limits() {
-    const auto run = [](const string& source, std::size_t size, bool success, string_view failure, bool edited) {
+    const auto run = [](string_view scenario, const string& source, std::size_t size, bool success, string_view failure, bool edited) {
         boost::asio::io_context context;
         unsigned sends = 0;
         auto event = slot_event();
@@ -2286,26 +2286,30 @@ void test_packet_capture_edit_and_limits() {
             [](string) {});
         require(runner.run(7, 772, source).contains("started"), "Capture test must parse.");
 
-        context.poll();
+        m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; }, string(scenario) + ": capture must enter Await before observation delivery.");
+        require(sends == 0, string(scenario) + ": no packet may be sent before the capture observation.");
         runner.observer()(7, event);
+        require(sends == 0, string(scenario) + ": observing a capture must not send inline.");
         context.run();
 
-        require((sends == 1) == success && runner.status().contains(success ? "completed" : failure), "Capture must enforce runtime limits before sending.");
+        const auto expected_phase = success ? m1tmc::ExperimentPhase::Completed : m1tmc::ExperimentPhase::Failed;
+        require(sends == (success ? 1U : 0U) && runner.snapshot().phase == expected_phase && runner.status().contains(success ? "completed" : failure),
+            string(scenario) + ": capture must enforce runtime limits before sending; sends=" + std::to_string(sends) + "; " + runner.status());
 
         if (edited) {
             require(event.original.payload[1] == std::byte{5}, "Template edits must preserve the source event.");
         }
     };
-    run("await c2s 52 1000\ncapture-packet p\nset p slotId=0\nsend p", 2, true, "", true);
-    run("await c2s 52 1000\ncapture-packet p\nset p slotId=9\nsend p", 2, false, "failed at line 3", false);
-    run("packet p c2s 52 0000\nawait s2c 32767 1000\ncapture-packet p\nsend p", 0, true, "", false);
-    run("await s2c 32767 1000\ncapture-packet p\nsend p", 4097, false, "4 KiB", false);
+    run("editable capture", "await c2s 52 1000\ncapture-packet p\nset p slotId=0\nsend p", 2, true, "", true);
+    run("invalid typed edit", "await c2s 52 1000\ncapture-packet p\nset p slotId=9\nsend p", 2, false, "failed at line 3", false);
+    run("empty capture replacing a template", "packet p c2s 52 0000\nawait s2c 32767 1000\ncapture-packet p\nsend p", 0, true, "", false);
+    run("oversized capture", "await s2c 32767 1000\ncapture-packet p\nsend p", 4097, false, "4 KiB", false);
     string source = "await s2c 32767 1000\n";
     for (int i = 0; i < 16; ++i) {
         source += "capture-packet p" + std::to_string(i) + "\n";
     }
-    run(source + "capture-packet p0\nsend p0", 4096, true, "", false);
-    run(source + "capture-packet overflow\nsend p0", 4096, false, "budget", false);
+    run("replacement at the template budget", source + "capture-packet p0\nsend p0", 4096, true, "", false);
+    run("template budget overflow", source + "capture-packet overflow\nsend p0", 4096, false, "budget", false);
 }
 
 void test_buffer_run() {
