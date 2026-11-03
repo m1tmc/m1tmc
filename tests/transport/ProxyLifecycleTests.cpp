@@ -550,15 +550,23 @@ void test_connect_timeout_and_refusal() {
     for (const bool stalled : {false, true}) {
         io_context context;
         tcp::acceptor listener(context, {address_v4::loopback(), 0});
-        tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+        tcp::acceptor upstream(context);
+        upstream.open(tcp::v4());
+        upstream.bind({address_v4::loopback(), 0});
+        upstream.listen(1);
         const auto endpoint = upstream.local_endpoint();
         vector<tcp::socket> waiting;
         size_t connected = 0;
+        size_t completed = 0;
+        string last_connect_error;
         if (stalled) {
-            upstream.listen(1);
             for (size_t index = 0; index < 8; ++index) {
                 waiting.emplace_back(context);
                 waiting.back().async_connect(endpoint, [&](const error_code& error) {
+                    ++completed;
+                    if (error) {
+                        last_connect_error = error.message();
+                    }
                     if (!error) {
                         ++connected;
                     }
@@ -566,7 +574,10 @@ void test_connect_timeout_and_refusal() {
             }
             pump(context, milliseconds(40));
 
-            require(connected != 0 && connected < waiting.size(), "The loopback fixture must fill the upstream listen backlog without accepting connections.");
+            require(connected != 0 && connected < waiting.size(),
+                "The loopback fixture must fill the upstream listen backlog without accepting connections. connected=" + std::to_string(connected) +
+                    " completed=" + std::to_string(completed) + " pending=" + std::to_string(waiting.size() - completed) +
+                    " last_error=" + (last_connect_error.empty() ? "none" : last_connect_error));
         } else {
             upstream.close();
         }
@@ -580,8 +591,18 @@ void test_connect_timeout_and_refusal() {
         const weak_ptr<ProxySession> lifetime = session;
         size_t closures = 0;
         session->set_closed_callback([&] { ++closures; });
+        const auto connect_started = steady_clock::now();
         session->connect_to_server();
-        pump(context, milliseconds(140));
+        const auto completion_deadline = connect_started + milliseconds(140);
+        context.restart();
+        while (!session->is_closed()) {
+            require(context.run_one_until(completion_deadline) != 0, "The upstream connect must resolve within the original 140 ms observation budget.");
+        }
+        const auto connect_elapsed = steady_clock::now() - connect_started;
+        require(!stalled || connect_elapsed >= timeouts.connect,
+            "The stalled fixture must exercise the connect deadline rather than immediate refusal. connected=" + std::to_string(connected) +
+                " completed=" + std::to_string(completed) + " pending=" + std::to_string(waiting.size() - completed) +
+                " last_error=" + (last_connect_error.empty() ? "none" : last_connect_error));
 
         require(session->is_closed() && closures == 1, "Refused and stalled upstream connections must close the session within its connect deadline.");
 

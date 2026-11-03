@@ -148,7 +148,8 @@ void scripts_and_campaigns_share_execution_ownership() {
     require(campaign.has_value(), "Stopping the script must allow an explicitly requested campaign.");
     require(!service.start_script(0, "protocol 772\nshow-any number 42") && service.script_snapshot().run_id == *script,
         "An active campaign must reject a script without replacing its last accepted result.");
-    service.io_context().poll();
+    m1tmc::test::run_until(service.io_context(), [&] { return service.sends == 1; }, "The campaign must queue its first write before Stop.");
+    require(service.campaign_snapshot().cases.front().status == m1tmc::PacketCampaignCaseStatus::Queued, "The queued campaign write must still await transport confirmation before Stop.");
     service.stop_campaign(*campaign);
     require(service.sends == 1 && service.campaign_snapshot().status == m1tmc::PacketCampaignStatus::Stopping,
         "Stopping a campaign with a queued write must retain its pending transport outcome.");

@@ -113,14 +113,13 @@ void test_options() {
     }
 }
 
-void wait_until(io_context& context, const std::function<bool()>& ready) {
+void wait_until(io_context& context, const std::function<bool()>& ready, std::source_location location = std::source_location::current()) {
     const auto deadline = steady_clock::now() + milliseconds(2000);
-    while (!ready() && steady_clock::now() < deadline) {
-        context.restart();
-        context.run_for(milliseconds(5));
+    context.restart();
+    while (!ready()) {
+        require(context.run_one_until(deadline) != 0,
+            std::string("Asynchronous session operation did not complete within 2 seconds in ") + location.function_name(), location);
     }
-
-    require(ready(), "Asynchronous session operation did not complete.");
 }
 
 void test_session_ownership() {

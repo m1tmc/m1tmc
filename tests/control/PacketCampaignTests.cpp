@@ -292,10 +292,11 @@ void test_failures_and_session_closure() {
 
     Fixture changed;
     changed.start({1, 4, 1});
-    changed.pump();
+    m1tmc::test::run_until(changed.context, [&] { return changed.packets.size() == 1; }, "The context-change fixture must first queue its initial write.");
     changed.deliver(101);
     changed.session->state = ProtocolState::Configuration;
-    changed.pump(milliseconds(5));
+    m1tmc::test::run_until(changed.context, [&] { return changed.runner.snapshot().status != PacketCampaignStatus::Running; },
+        "The next scheduled case must recheck the changed session before the deadline.");
 
     require(changed.packets.size() == 1 && changed.runner.snapshot().status == PacketCampaignStatus::Failed,
         "Each new case must recheck the original session context.");

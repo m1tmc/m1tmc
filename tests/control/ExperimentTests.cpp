@@ -2236,11 +2236,17 @@ void test_packet_capture_multiple_matches() {
                 .contains("started"),
         "Multiple captures must start.");
 
-    context.poll();
+    m1tmc::test::run_until(context, [&] {
+        const auto state = runner.snapshot();
+        return state.phase == m1tmc::ExperimentPhase::AwaitingPacket && state.active_source_line == 1;
+    }, "The first capture must enter its own Await before observation delivery.");
     runner.observer()(7, slot_event());
-    context.poll();
+    m1tmc::test::run_until(context, [&] {
+        const auto state = runner.snapshot();
+        return state.phase == m1tmc::ExperimentPhase::AwaitingPacket && state.active_source_line == 3;
+    }, "The second capture must enter its own Await before observation delivery.");
 
-    require(runner.status().contains("waiting at line 3"), "First capture must not send before the second match.");
+    require(sends == 0 && runner.status().contains("waiting at line 3"), "First capture must not send before the second match.");
 
     auto event = slot_event();
     event.original.identifier = 32767;
