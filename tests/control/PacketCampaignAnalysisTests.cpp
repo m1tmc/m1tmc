@@ -132,7 +132,7 @@ struct Fixture {
 
         require(result.has_value(), result ? "" : result.error());
 
-        pump();
+        m1tmc::test::run_until(context, [&] { return sent.size() == 1; }, "The first campaign packet must be queued before the deadline.");
     }
 
     void written(uint64_t sequence = 101) {
@@ -218,7 +218,8 @@ void test_quiet_stopped_and_closed_windows() {
     Fixture quiet;
     quiet.start(5, 1);
     quiet.written();
-    quiet.pump(milliseconds(15));
+    m1tmc::test::run_until(quiet.context, [&] { return quiet.runner.snapshot().status == PacketCampaignStatus::Completed; },
+        "The quiet response window must finish before the deadline.");
     const auto result = quiet.runner.snapshot();
 
     require(result.status == PacketCampaignStatus::Completed && result.cases[0].responses.observed_packets == 0 &&

@@ -197,13 +197,13 @@ void test_serial_delivery_and_pacing() {
 
     require(fixture.packets.size() == 1, "The delay must begin after confirmation and duplicate receipts must not advance twice.");
 
-    fixture.pump(milliseconds(25));
+    m1tmc::test::run_until(fixture.context, [&] { return fixture.packets.size() >= 2; }, "The paced second case must be queued before the deadline.");
 
     require(fixture.packets.size() == 2 && fixture.send_times[1] - confirmed >= milliseconds(20), "The next send must respect post-write pacing.");
     require(fixture.packets[1].payload[1] == byte{1}, "Rejected cases must be skipped without changing case order.");
 
     fixture.deliver(102);
-    fixture.pump(milliseconds(25));
+    m1tmc::test::run_until(fixture.context, [&] { return fixture.packets.size() >= 3; }, "The unchanged baseline must be queued before the deadline.");
 
     require(fixture.packets.size() == 3 && fixture.packets[2].payload[1] == byte{2}, "An explicitly selected unchanged baseline must remain sendable.");
 

@@ -65,6 +65,15 @@ inline void require(bool condition, string_view message, std::source_location lo
     }
 }
 
+template <typename Context, typename Predicate>
+void run_until(Context& context, Predicate complete, string_view message, std::source_location location = std::source_location::current()) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    context.restart();
+    while (!complete()) {
+        require(context.run_one_until(deadline) != 0, message, location);
+    }
+}
+
 inline std::filesystem::path temporary_directory(string_view prefix) {
     static std::atomic<uint64_t> serial{0};
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();

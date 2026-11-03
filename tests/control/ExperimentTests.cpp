@@ -2195,7 +2195,8 @@ void test_packet_capture_snapshot() {
         [&](string line) { trace += line + "\n"; });
     require(runner.run(7, 772, "await c2s 0x11 1000\ncapture-packet click\nsend click").contains("started"), "Fresh click capture must start.");
 
-    context.poll();
+    require(context.run_one_for(std::chrono::seconds(1)) == 1, "Capture fixture dispatch must complete before the deadline.");
+    require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket, "Capture must enter Await before its original packet is observed.");
     runner.observer()(7, event);
     event.original.payload.clear();
 

@@ -6,6 +6,7 @@
 #include "ui/TuiWorkspace.hpp"
 
 #include <boost/asio/io_context.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include <algorithm>
 #include <array>
@@ -2007,7 +2008,18 @@ void test_packet_list_viewport() {
     require(mouse_at(frame, std::to_string(top + 1) + " c2s", 0) == top_position,
         "Keyboard navigation above the viewport must reveal the preceding packet at the top row.");
 
-    const auto thumb = mouse_at(frame, "┃", 0);
+    const auto scrollbar_x = pane_divider(frame).x - 1;
+    const string thumb_glyph = ftxui::Terminal::GetQuirks().ComponentAscii() ? "#" : "┃";
+    string thumb;
+    const auto lines = screen_lines(frame);
+    for (size_t row = 0; row < lines.size(); ++row) {
+        const auto column = m1tmc::tui_character_at_column(lines[row], static_cast<size_t>(scrollbar_x));
+        if (lines[row].substr(column, thumb_glyph.size()) == thumb_glyph) {
+            thumb = pointer(0, scrollbar_x, static_cast<int>(row));
+            break;
+        }
+    }
+    require(!thumb.empty(), "The packet scrollbar must expose its visible thumb in the active terminal character mode.");
     string first_packet;
     for (uint64_t sequence = packet_count; sequence > 0; --sequence) {
         const auto candidate = std::to_string(sequence) + " c2s";
@@ -2747,7 +2759,14 @@ int main() {
         test_nested_byte_navigation();
         test_operational_navigation();
         test_small_terminal_and_row_selection();
-        test_packet_list_viewport();
+        const auto previous_quirks = ftxui::Terminal::GetQuirks();
+        for (const bool ascii : {false, true}) {
+            auto quirks = previous_quirks;
+            quirks.SetComponentAscii(ascii);
+            ftxui::Terminal::SetQuirks(quirks);
+            test_packet_list_viewport();
+        }
+        ftxui::Terminal::SetQuirks(previous_quirks);
         test_pane_scrolling_and_boundaries();
         test_entity_row_selection();
         test_packet_byte_mouse_navigation();

@@ -99,13 +99,14 @@ void script_save_run_and_file_lifecycle() {
     scripts.key('d');
     scripts.key('y');
     const string external = "protocol 772\nshow-any number 99\n";
-    std::ofstream(directory.root / "calculation.m1t") << external;
+    std::ofstream(directory.root / "calculation.m1t", std::ios::binary) << external;
+    require(read(directory.root / "calculation.m1t") == external, "The external fixture must preserve exact source bytes before reload.");
     scripts.key('l');
     require(scripts.copy_selection() == external && starts == 2, "Reload must update the buffer without running the externally changed file.");
     scripts.key('f');
     scripts.key('D');
     require(scripts.render(30, 120).prompt.contains("Remove calculation.m1t"), "Removing a script must confirm its exact selected filename.");
-    std::ofstream(directory.root / "calculation.m1t") << "external replacement";
+    std::ofstream(directory.root / "calculation.m1t", std::ios::binary) << "external replacement";
     scripts.key('\r');
     require(std::filesystem::exists(directory.root / "calculation.m1t") && scripts.render(30, 120).message.contains("changed"),
         "Removal must not act on a file that changed after review.");
