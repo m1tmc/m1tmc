@@ -14,6 +14,7 @@ public:
     explicit TuiCampaigns(std::filesystem::path directory = {});
     void open();
     void close();
+    bool go_back();
     void cancel_input();
     bool input_active() const;
     bool inspecting_bytes() const;
@@ -23,20 +24,30 @@ public:
     void escape(std::string_view sequence);
     void navigate(int offset);
     void scroll_to(std::size_t offset);
+    std::string copy_selection() const;
     TuiPage render(std::size_t rows, std::size_t columns = 120);
 
 private:
     TuiTextInput text_input;
-    enum class View { Files, Run, Settings, Comparison };
-    enum class Input { None, File, Directory };
+    enum class View { Files, Run, Settings, Variants, Comparison };
+    enum class Input { None, File, Directory, Filter };
     void refresh_files();
-    void load_file(const std::filesystem::path& file);
+    void preview_file();
+    bool load_file(const std::filesystem::path& file);
     void inspect_packet();
     std::filesystem::path directory;
     std::vector<std::filesystem::path> files;
+    std::vector<std::string> file_labels;
     std::filesystem::path current_file;
     std::filesystem::path baseline_file;
+    std::string current_label;
+    std::string baseline_label;
     std::optional<PacketCampaignSnapshot> current;
+    std::optional<PacketMutationBatch> variants;
+    std::optional<SavedPacketInvestigation> preview;
+    std::filesystem::path preview_path;
+    std::string preview_error;
+    std::string filter;
     std::optional<PacketCampaignSnapshot> baseline;
     std::optional<PacketCampaignSettings> settings;
     TuiByteInspector inspector;

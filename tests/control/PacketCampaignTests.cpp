@@ -440,8 +440,8 @@ void test_tui_run_controls() {
         ui.paste(value);
     }
 
-    require(runs == 0 && contains(render_test_page(ui.render(24, 80), 80, 24), "Enter starts sending"),
-        "Pasted input must not start a campaign and the dialog must describe its send action.");
+    require(runs == 0 && contains(render_test_page(ui.render(24, 80), 80, 24), "Enter reviews selected cases"),
+        "Pasted input must not start a campaign and the dialog must describe its review action.");
 
     ui.key(27);
 
@@ -450,6 +450,8 @@ void test_tui_run_controls() {
     ui.key('R');
     ui.key(21);
     type(ui, "1 4 0");
+    ui.key('\r');
+    require(runs == 0, "Reviewing advanced options must not start the campaign.");
     ui.key('\r');
     fixture.pump();
 
@@ -465,6 +467,7 @@ void test_tui_run_controls() {
         "Stop must keep per-case write progress visible.");
 
     ui.key('R');
+    ui.key('\r');
     ui.key('\r');
     ui.close();
     fixture.pump();

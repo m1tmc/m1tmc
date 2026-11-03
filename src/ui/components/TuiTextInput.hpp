@@ -30,6 +30,7 @@ private:
     bool carriage_return = false;
 };
 
+bool tui_edit_line(std::string& text, std::size_t& cursor, std::string_view sequence);
 std::size_t tui_previous_character(std::string_view text, std::size_t cursor);
 std::size_t tui_next_character(std::string_view text, std::size_t cursor);
 std::size_t tui_character_column(std::string_view text, std::size_t cursor);

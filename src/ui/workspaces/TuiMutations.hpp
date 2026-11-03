@@ -47,14 +47,14 @@ private:
     void render_controls(TuiPage& page, std::size_t columns);
     bool experiment_running() const;
     void apply_input();
-    void generate_cases();
-    void generate_cases(const PacketMutationRecipe& recipe);
-    void save_batch();
-    void run_campaign();
+    bool generate_cases();
+    bool generate_cases(const PacketMutationRecipe& recipe);
+    bool save_batch();
+    bool run_campaign();
     void submit_campaign(const PacketCampaignOptions& options);
     void refresh_campaign();
-    void save_evidence();
-    void apply_settings();
+    bool save_evidence();
+    bool apply_settings();
     bool prepare_save_directory(const std::filesystem::path& file);
     const PacketCampaignCase* selected_campaign_case() const;
     const PacketCampaignResponse* selected_campaign_response() const;
@@ -92,6 +92,7 @@ private:
     Input editing = Input::None;
     std::string recipe_text{DEFAULT_RECIPE};
     std::string input;
+    std::size_t input_cursor = 0;
     std::string message;
     std::string detail;
 };

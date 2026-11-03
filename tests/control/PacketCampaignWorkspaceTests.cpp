@@ -352,9 +352,11 @@ void test_browser(const path& directory) {
     type(ui, (directory / "missing.json").string());
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Could not open") &&
+    require(contains(render_test_page(ui.render(24, 120), 120, 24), "regular saved file") &&
             contains(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"),
         "Failed loads must leave the current run intact.");
+    require(ui.input_active(), "Failed paths must stay editable for correction.");
+    ui.cancel_input();
 
     ui.key('o');
     type(ui, (directory / "prefix-evidence.json").string());
@@ -521,7 +523,9 @@ void test_settings_in_preview(const path& directory) {
     require(contains(render_test_page(ui.render(24, 120), 120, 24), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
 
     ui.key('\r');
-
+    require(sends == 0 && contains(render_test_page(ui.render(24, 120), 120, 24), "Confirm experiment"),
+        "Advanced run settings must pass through the shared final send confirmation.");
+    ui.key('\r');
     require(sends == 1 && generations == 2, "Only the explicit run confirmation may start a campaign.");
 
     active = run();

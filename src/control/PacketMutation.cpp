@@ -247,7 +247,22 @@ expected<PacketMutationRecipe, string> parse_field_recipe(istringstream& input) 
 
     string_view remaining = values;
     for (;;) {
-        const auto separator = remaining.find(',');
+        size_t separator = string_view::npos;
+        bool quoted = false;
+        bool escaped = false;
+        for (size_t index = 0; index < remaining.size(); ++index) {
+            const char character = remaining[index];
+            if (escaped) {
+                escaped = false;
+            } else if (quoted && character == '\\') {
+                escaped = true;
+            } else if (character == '"') {
+                quoted = !quoted;
+            } else if (!quoted && character == ',') {
+                separator = index;
+                break;
+            }
+        }
         const auto value = trim(remaining.substr(0, separator));
         if (!printable(value, MAXIMUM_MUTATION_VALUE_CHARACTERS) || recipe.values.size() == MAXIMUM_MUTATION_CASES) {
             return unexpected("Use 1..64 nonempty field values, each at most 128 printable characters. Commas separate values.");

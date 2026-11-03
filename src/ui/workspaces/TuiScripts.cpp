@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <charconv>
 #include <expected>
 #include <fstream>
 #include <utility>
@@ -29,6 +30,7 @@ namespace {
 
 constexpr size_t MAXIMUM_SCRIPT_NAME_CHARACTERS = 64;
 constexpr size_t MAXIMUM_SAVED_SCRIPTS = 128;
+constexpr size_t MAXIMUM_SCRIPT_DIRECTORY_ENTRIES = 4096;
 
 bool valid_name(string_view name) {
     if (name.empty() || name.size() > MAXIMUM_SCRIPT_NAME_CHARACTERS) {
@@ -40,6 +42,33 @@ bool valid_name(string_view name) {
         const bool digit = value >= '0' && value <= '9';
         return lower || upper || digit || value == '_' || value == '-';
     });
+}
+
+expected<string, string> read_script(const path& file) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(file, error))) {
+        return unexpected("Script must be an available regular file, not a symlink.");
+    }
+    std::ifstream stream(file, std::ios::binary);
+    string contents(MAXIMUM_SCRIPT_BYTES + 1, '\0');
+    stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!stream.is_open() || stream.bad() || (!stream && !stream.eof()) || stream.gcount() > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
+        return unexpected("Cannot read script, or file exceeds 64 KiB.");
+    }
+    contents.resize(static_cast<size_t>(stream.gcount()));
+    if (!valid_tui_utf8(contents)) {
+        return unexpected("Script file contains invalid UTF-8. Buffer unchanged.");
+    }
+    return contents;
+}
+
+size_t diagnostic_line(string_view message) {
+    if (!message.starts_with("Line ")) {
+        return 0;
+    }
+    size_t line = 0;
+    const auto parsed = std::from_chars(message.data() + 5, message.data() + message.size(), line);
+    return parsed.ec == std::errc{} ? line : 0;
 }
 
 size_t line_start(string_view text, size_t cursor) {
@@ -61,12 +90,13 @@ TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {
 }
 
 std::optional<std::int32_t> TuiScripts::execution_protocol() const {
-    const auto script = parse_experiment_script(text);
+    const auto& script = analyze();
     return script ? std::optional<std::int32_t>(script->protocol_version) : std::nullopt;
 }
 
-void TuiScripts::refresh(optional<uint64_t> value) {
+void TuiScripts::refresh(optional<uint64_t> value, optional<SessionSnapshot> current) {
     session = value;
+    connection = move(current);
 }
 
 void TuiScripts::open(optional<uint64_t> value) {
@@ -76,10 +106,14 @@ void TuiScripts::open(optional<uint64_t> value) {
 }
 
 bool TuiScripts::input_active() const {
-    return editing || naming || discarding;
+    return editing || naming || discarding || removing;
 }
 
 void TuiScripts::cancel_input() {
+    pending_run = false;
+    removing = false;
+    removing_file.clear();
+    removing_contents.clear();
     if (discarding) {
         discarding = false;
         message = "Discard cancelled. Buffer retained.";
@@ -104,6 +138,9 @@ void TuiScripts::close() {
 void TuiScripts::list() {
     const string previous = selected < files.size() ? files[selected] : name + ".m1t";
     files.clear();
+    preview_name.clear();
+    preview_text.clear();
+    preview_error.clear();
     std::error_code error;
     if (access.directory.empty()) {
         message = "Script workspace unavailable.";
@@ -115,7 +152,12 @@ void TuiScripts::list() {
         message_error = !message.empty();
         return;
     }
+    size_t scanned = 0;
     for (; entries != end && !error; entries.increment(error)) {
+        if (++scanned > MAXIMUM_SCRIPT_DIRECTORY_ENTRIES) {
+            message = "Directory scan limit reached; showing retained scripts.";
+            break;
+        }
         const auto& entry = *entries;
         if (entry.path().extension() == ".m1t" && valid_name(entry.path().stem().string()) && std::filesystem::is_regular_file(entry.symlink_status(error))) {
             files.push_back(entry.path().filename().string());
@@ -135,25 +177,13 @@ void TuiScripts::load(const string& filename) {
         message = "Unsaved edits: save or discard before loading another script.";
         return;
     }
-    std::error_code error;
-    const auto path = access.directory / filename;
-    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) {
-        message = "Script must be a regular file, not a symlink.";
+    auto contents = read_script(access.directory / filename);
+    if (!contents) {
+        message = contents.error();
+        message_error = true;
         return;
     }
-    std::ifstream stream(path, std::ios::binary);
-    string contents(MAXIMUM_SCRIPT_BYTES + 1, '\0');
-    stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
-    if (stream.bad() || (!stream && !stream.eof()) || stream.gcount() > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
-        message = "Cannot read script, or file exceeds 64 KiB.";
-        return;
-    }
-    contents.resize(static_cast<size_t>(stream.gcount()));
-    if (!valid_tui_utf8(contents)) {
-        message = "Script file contains invalid UTF-8. Buffer unchanged.";
-        return;
-    }
-    saved = move(contents);
+    saved = move(*contents);
     text = saved;
     text_input.reset();
     name = std::filesystem::path(filename).stem().string();
@@ -216,7 +246,6 @@ void TuiScripts::save() {
     name = input;
     saved = text;
     naming = false;
-    editing = false;
     list();
     const auto found = std::find(files.begin(), files.end(), name + ".m1t");
     if (found != files.end()) {
@@ -224,6 +253,135 @@ void TuiScripts::save() {
     }
     message_error = false;
     message = "Saved " + name + ".m1t. Nothing executed.";
+    if (pending_run) {
+        pending_run = false;
+        run_buffer(false);
+    }
+}
+
+const expected<ExperimentScript, string>& TuiScripts::analyze() const {
+    if (!analysis || analyzed_text != text) {
+        analysis = parse_experiment_script(text);
+        analyzed_text = text;
+    }
+    return *analysis;
+}
+
+bool TuiScripts::can_run(bool running) const {
+    const auto& script = analyze();
+    if (!script || !access.run || !script->input_types.empty() || !script->event_input.empty()) {
+        return false;
+    }
+    if (running) {
+        return false;
+    }
+    if (!experiment_requires_session(*script)) {
+        return true;
+    }
+    return session && (!connection || (connection->ready && connection->encrypted && connection->inspecting &&
+        connection->state == ProtocolState::Play && connection->protocol == script->protocol_version));
+}
+
+void TuiScripts::run_buffer(bool save_first) {
+    message_error = true;
+    if (file_view || trace_view) {
+        message = "Open the script buffer before running.";
+        return;
+    }
+    const auto& script = analyze();
+    if (!script) {
+        message = script.error();
+        return;
+    }
+    const bool running = access.snapshot && access.snapshot().active();
+    if (!can_run(running)) {
+        message = access.snapshot && access.snapshot().active() ? "A script is already running. Stop it before starting another." :
+            !script->input_types.empty() || !script->event_input.empty() ? "This script requires bound input or an observed event context." :
+            "Execution requires a ready connection matching this script's protocol.";
+        return;
+    }
+    if (save_first && (text != saved || name.empty())) {
+        pending_run = true;
+        input = name;
+        name_cursor = input.size();
+        name_input.reset();
+        if (name.empty()) {
+            naming = true;
+        } else {
+            save();
+            if (!naming) {
+                pending_run = false;
+            }
+        }
+        return;
+    }
+    if (text != saved || name.empty()) {
+        message = "Save the script, or choose Save and run.";
+        return;
+    }
+    const auto previous = access.snapshot ? access.snapshot().run_id : 0;
+    message = access.run(experiment_requires_session(*script) ? *session : 0, text);
+    message_error = access.snapshot && access.snapshot().run_id == previous;
+    if (!message_error) {
+        submitted_text = text;
+        submitted_name = name + ".m1t";
+        submitted_run = access.snapshot ? access.snapshot().run_id : 0;
+        editing = false;
+        if (access.snapshot) {
+            message.clear();
+        }
+    }
+}
+
+void TuiScripts::remove_selected() {
+    if (!file_view || selected >= files.size()) {
+        return;
+    }
+    if (files[selected] == name + ".m1t" && text != saved) {
+        message = "Save or discard this script's unsaved edits before removing its file.";
+        message_error = true;
+        return;
+    }
+    const auto contents = read_script(access.directory / files[selected]);
+    if (!contents) {
+        message = contents.error();
+        message_error = true;
+        return;
+    }
+    removing_file = files[selected];
+    removing_contents = *contents;
+    removing = true;
+}
+
+void TuiScripts::jump_to_error() {
+    const auto& script = analyze();
+    size_t line = script ? 0 : diagnostic_line(script.error());
+    if (!line && submitted_text == text && access.snapshot) {
+        line = access.snapshot().failure_source_line;
+    }
+    if (!line) {
+        message = "No error position in this buffer. Run errors refer to the submitted snapshot.";
+        return;
+    }
+    cursor = tui_text_position(text, line - 1, 0);
+    file_view = false;
+    trace_view = false;
+    editing = true;
+    first_column = 0;
+}
+
+string TuiScripts::copy_selection() const {
+    if (file_view && selected < files.size()) {
+        return read_script(access.directory / files[selected]).value_or("");
+    }
+    if (trace_view && access.trace) {
+        string result;
+        for (const auto& line : access.trace()) {
+            result += line + '\n';
+        }
+        return result;
+    }
+    return text;
 }
 
 void TuiScripts::insert(unsigned char value) {
@@ -236,7 +394,7 @@ void TuiScripts::insert(unsigned char value) {
 
 void TuiScripts::paste(unsigned char value) {
     if (naming) {
-        name_input.append(input, value, MAXIMUM_SCRIPT_NAME_CHARACTERS);
+        name_input.insert(input, name_cursor, value, MAXIMUM_SCRIPT_NAME_CHARACTERS);
         if (name_input.failed()) {
             message = name_input.error();
         }
@@ -249,9 +407,10 @@ void TuiScripts::name_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
         save();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-        name_input.backspace(input);
+        name_input.backspace(input, name_cursor);
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
+        name_cursor = 0;
         name_input.reset();
     } else {
         paste(value);
@@ -305,6 +464,34 @@ void TuiScripts::edit_key(unsigned char value) {
 }
 
 void TuiScripts::key(unsigned char value) {
+    if (removing) {
+        if (value == '\r' || value == '\n') {
+            const auto current = read_script(access.directory / removing_file);
+            if (!current || *current != removing_contents) {
+                message = "File changed or became unavailable. Cancel and select it again.";
+                message_error = true;
+                return;
+            }
+            std::error_code error;
+            if (!std::filesystem::remove(access.directory / removing_file, error) || error) {
+                message = "Cannot remove script: " + error.message();
+                message_error = true;
+                return;
+            }
+            if (removing_file == name + ".m1t") {
+                name.clear();
+                saved.clear();
+            }
+            removing = false;
+            message = "Script file removed. Working buffer retained; nothing executed.";
+            list();
+        }
+        return;
+    }
+    if (value == 7 && !naming && !discarding) {
+        run_buffer(true);
+        return;
+    }
     if (discarding) {
         discarding = false;
         if (value == 'y' || value == 'Y') {
@@ -324,6 +511,7 @@ void TuiScripts::key(unsigned char value) {
     if (value == TERMINAL_KEY_SAVE) {
         name_input.reset();
         input = name;
+        name_cursor = input.size();
         if (name.empty()) {
             naming = true;
         } else {
@@ -364,6 +552,7 @@ void TuiScripts::key(unsigned char value) {
             name_input.reset();
             naming = true;
             input = name;
+            name_cursor = input.size();
             break;
         case 'f':
             file_view = !file_view;
@@ -384,26 +573,23 @@ void TuiScripts::key(unsigned char value) {
                 message_error = !parse_experiment_script(text);
             }
             break;
-        case 'r': {
-            message_error = true;
-            const auto script = parse_experiment_script(text);
-            const bool local = script && !experiment_requires_session(*script);
-            if (file_view || trace_view) {
-                message = "Open the script editor before running.";
-            } else if (!local && !session) {
-                message = "No active session selected.";
-            } else if (text != saved || name.empty()) {
-                message = "Save the script before running.";
-            } else if (access.run) {
-                const auto previous = access.snapshot ? access.snapshot().run_id : 0;
-                message = access.run(local ? 0 : *session, text);
-                message_error = access.snapshot && access.snapshot().run_id == previous;
-                if (access.snapshot && !message_error) {
-                    message.clear();
-                }
+        case 'r':
+            run_buffer(false);
+            break;
+        case 'R':
+            run_buffer(true);
+            break;
+        case 'l':
+            if (!name.empty()) {
+                load(name + ".m1t");
             }
             break;
-        }
+        case 'D':
+            remove_selected();
+            break;
+        case 'g':
+            jump_to_error();
+            break;
         case 'x':
             if (access.stop) {
                 const bool active = access.snapshot && access.snapshot().active();
@@ -477,7 +663,11 @@ void TuiScripts::navigate(int amount) {
 }
 
 void TuiScripts::escape(string_view sequence) {
-    if (naming || discarding) {
+    if (naming) {
+        tui_edit_line(input, name_cursor, sequence);
+        return;
+    }
+    if (discarding || removing) {
         return;
     }
     const bool up = sequence == "\x1b[A" || sequence == "\x1bOA";
@@ -531,6 +721,21 @@ bool TuiScripts::place_cursor(size_t line, size_t column) {
 void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
     const auto position = tui_editor_panel(page.primary, text, cursor, columns, first_column, editing && !naming && !discarding);
     page.status.push_back("line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
+    page.primary.styles.resize(page.primary.lines.size());
+    for (size_t row = 0; row < page.primary.lines.size(); ++row) {
+        const auto& line = page.primary.lines[row];
+        const auto first = line.find_first_not_of(" \t");
+        if (first == string::npos || first_column) {
+            continue;
+        }
+        const auto end = line.find_first_of(" \t", first);
+        page.primary.styles[row].push_back({first, (end == string::npos ? line.size() : end) - first, TuiTone::Type});
+    }
+    const auto& checked = analyze();
+    const auto error_line = checked ? 0 : diagnostic_line(checked.error());
+    if (error_line && error_line <= page.primary.lines.size()) {
+        page.primary.styles[error_line - 1].push_back({0, page.primary.lines[error_line - 1].size(), TuiTone::Error});
+    }
     if (first_column) {
         page.status.back() += " | view from column " + to_string(first_column + 1);
     }
@@ -538,11 +743,11 @@ void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
 
 TuiPage TuiScripts::render(size_t rows, size_t columns) {
     TuiPage page;
-    const auto script = parse_experiment_script(text);
+    const auto& script = analyze();
     const bool local = script && !experiment_requires_session(*script);
     page.investigation = true;
     page.primary.focused = true;
-    page.title = "Scripts | " + (name.empty() ? string("untitled") : name + ".m1t");
+    page.title = string(file_view ? "Scripts | saved files | buffer: " : "Scripts | ") + (name.empty() ? string("untitled") : name + ".m1t");
     if (text != saved) {
         page.title += " *unsaved*";
     }
@@ -552,6 +757,10 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.title += " | no connection";
     }
     const auto run = access.snapshot ? optional<ExperimentSnapshot>{access.snapshot()} : std::nullopt;
+    const bool runnable = can_run(run && run->active());
+    page.status.push_back(text.empty() ? "No script content | open a saved script or create one" :
+        script ? "Syntax: valid | " + string(runnable ? "execution available" : "execution unavailable") : "Syntax: " + script.error());
+    page.status_tones.push_back(script || text.empty() ? TuiTone::Muted : TuiTone::Error);
     if (run) {
         string state;
         TuiTone tone = TuiTone::Muted;
@@ -582,7 +791,12 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             page.status_tones.push_back(TuiTone::Error);
         }
     } else {
-        page.status = {"Runner: " + (access.status ? access.status() : "unavailable")};
+        page.status.push_back("Runner: " + (access.status ? access.status() : "unavailable"));
+        page.status_tones.push_back(TuiTone::Muted);
+    }
+    if (run && run->run_id && run->run_id == submitted_run) {
+        page.status.push_back("Submitted: " + submitted_name + (submitted_text == text ? " | buffer matches" : " | buffer differs; run uses its accepted snapshot"));
+        page.status_tones.push_back(TuiTone::Muted);
     }
     if (file_view && !access.directory.empty()) {
         page.status.push_back("Directory: " + access.directory.string());
@@ -603,6 +817,21 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.secondary.lines = {files.empty() ? "No saved scripts" : "Selected file: " + files[selected],
             "Working buffer: " + (name.empty() ? string("untitled") : name + ".m1t"),
             string("Buffer: ") + (name.empty() ? "not saved" : text == saved ? "saved snapshot" : "modified; not saved"), "Format: .m1t experiment script"};
+        if (!files.empty()) {
+            if (preview_name != files[selected]) {
+                preview_name = files[selected];
+                auto contents = read_script(access.directory / preview_name);
+                preview_text = contents ? move(*contents) : "";
+                preview_error = contents ? "" : contents.error();
+            }
+            if (!preview_error.empty()) {
+                page.secondary.lines.push_back(preview_error);
+            } else {
+                page.secondary.lines.push_back("Selected file preview | opening does not execute:");
+                const auto preview = wrap_terminal_lines(preview_text, MAXIMUM_PANEL_LINE_CHARACTERS);
+                page.secondary.lines.insert(page.secondary.lines.end(), preview.begin(), preview.begin() + std::min(size_t{6}, preview.size()));
+            }
+        }
         if (!files.empty() && files[selected] == name + ".m1t" && text.starts_with('#')) {
             page.secondary.lines.push_back("Buffer note: " + terminal_text(string_view(text).substr(1, text.find('\n') - 1), 160));
         }
@@ -638,14 +867,33 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     }
     if (file_view) {
         page.actions = {{"Enter Open script", '\r', !files.empty()}, {"n New script", 'n', text == saved}, {"f Script buffer", 'f'},
-            {"s Save buffer", 's', text != saved}, {"t Last run", 't'}};
+            {"s Save buffer", 's', text != saved}, {"t Last run", 't'}, {"D Remove file", 'D', !files.empty()}, {"l Reload buffer", 'l', !name.empty() && text == saved}, {"y Copy script", 'y', !files.empty()}};
     } else {
-        page.actions = {{"n New script", 'n', text == saved}, {"e Edit", 'e'}, {"Ctrl+S Save", TERMINAL_KEY_SAVE}, {"s Save as", 's'}, {"f Saved scripts", 'f'}, {"d Discard", 'd', text != saved},
-            {"v Validate", 'v', static_cast<bool>(access.check)},
-            {"r Run", 'r', !trace_view && (local || session.has_value()) && text == saved && !name.empty() && static_cast<bool>(access.run)},
-            {"x Stop", 'x', access.stop && (!run || run->active())}, {trace_view ? "t Script buffer" : "t Trace", 't'}};
+        page.actions = {{"e Edit", 'e'}, {"f Saved scripts", 'f'}, {"n New script", 'n', text == saved}, {trace_view ? "t Script buffer" : "t Trace", 't'}};
+        if (access.stop && (!run || run->active())) {
+            page.actions.push_back({"x Stop", 'x'});
+        }
     }
-    if (run && (run->phase == ExperimentPhase::Failed || run->phase == ExperimentPhase::TimedOut || run->write_failed) && !input_active()) {
+    if (!file_view && !trace_view) {
+        const bool needs_save = text != saved || name.empty();
+        page.actions.insert(page.actions.begin(), {needs_save ? "R Save and run" : "r Run", static_cast<unsigned char>(needs_save ? 'R' : 'r'), runnable});
+        page.actions.push_back({"Ctrl+S Save", TERMINAL_KEY_SAVE});
+        if (!name.empty()) {
+            page.actions.push_back({"s Save as", 's'});
+        }
+        if (text != saved) {
+            page.actions.push_back({"d Discard", 'd'});
+        } else if (!name.empty()) {
+            page.actions.push_back({"l Reload file", 'l'});
+        }
+        if ((!script && diagnostic_line(script.error())) || (run && run->failure_source_line && submitted_text == text)) {
+            page.actions.push_back({"g Error position", 'g'});
+        }
+        if (!text.empty()) {
+            page.actions.push_back({"y Copy script", 'y'});
+        }
+    }
+    if (!file_view && run && (run->phase == ExperimentPhase::Failed || run->phase == ExperimentPhase::TimedOut || run->write_failed) && !input_active()) {
         page.secondary.title = "Last run error | #" + to_string(run->run_id);
         page.secondary.lines = wrap_terminal_lines(run->message + (run->write_error.empty() ? "" : "\n" + run->write_error), 4096);
         for (const auto& line : page.secondary.lines) {
@@ -653,16 +901,19 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         }
         page.stacked = columns < 110;
     }
-    if (naming) {
-        page.prompt = "Save name (without .m1t): " + input;
-        page.actions = {{"Enter Save", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+    if (removing) {
+        page.prompt = "Remove " + removing_file + "? Working buffer is retained.";
+        page.actions = {{"Enter Remove file", '\r', true, false, true}, {"Esc Keep file", TERMINAL_KEY_ESCAPE}};
+    } else if (naming) {
+        page.prompt = string(pending_run ? "Save and run as (without .m1t): " : "Save name (without .m1t): ") + input.substr(0, name_cursor) + '_' + input.substr(name_cursor);
+        page.actions = {{pending_run ? "Enter Save and run" : "Enter Save", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (discarding) {
         page.prompt = "Discard unsaved edits? y/N";
         page.actions = {{"y Discard", 'y'}, {"n Keep", 'n'}};
     } else if (editing) {
         page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
-            "Ctrl+E finish | Ctrl+S save | Ctrl+R discard (confirm) | Shift+drag: terminal selection"};
-        page.actions = {{"Ctrl+E Finish", TERMINAL_KEY_FINISH}, {"Ctrl+S Save", TERMINAL_KEY_SAVE}, {"Esc Finish", TERMINAL_KEY_ESCAPE}};
+            "Ctrl+E finish | Ctrl+S save | Ctrl+G save and run | Shift+drag: terminal selection"};
+        page.actions = {{"Ctrl+E Finish", TERMINAL_KEY_FINISH}, {"Ctrl+S Save", TERMINAL_KEY_SAVE}, {"Ctrl+G Save and run", 7, runnable}, {"Esc Finish", TERMINAL_KEY_ESCAPE}};
     }
     return page;
 }

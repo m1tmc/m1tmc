@@ -15,6 +15,7 @@
 #include <chrono>
 #include <csignal>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -67,6 +68,22 @@ string packet_id(std::int32_t id) {
 
 const char* direction(PacketDirection value) {
     return value == PacketDirection::ClientToServer ? "c2s" : "s2c";
+}
+
+string indexed_name(const CaptureIndexEntry& entry) {
+    const auto name = packet_name({entry.identifier, {}}, entry.context);
+    return name == "unknown" && !entry.name.empty() ? entry.name : name;
+}
+
+string phase_name(ProtocolState state) {
+    switch (state) {
+        case ProtocolState::Handshake: return "Handshake";
+        case ProtocolState::Status: return "Status";
+        case ProtocolState::Login: return "Login";
+        case ProtocolState::Configuration: return "Configuration";
+        case ProtocolState::Play: return "Play";
+    }
+    return "Unknown phase";
 }
 
 }
@@ -130,7 +147,7 @@ void CaptureBrowser::filter() {
         if (options.event && *options.event != CaptureIndex::event_name(entry.event)) {
             continue;
         }
-        if (!name_filter.empty() && !lower(packet_name({entry.identifier, {}}, entry.context)).contains(name_filter)) {
+        if (!name_filter.empty() && !lower(indexed_name(entry)).contains(name_filter)) {
             continue;
         }
         bool hidden = false;
@@ -541,7 +558,7 @@ bool CaptureBrowser::key(unsigned char value) {
         } else {
             editing = Input::Hex;
         }
-        input.clear();
+        input = value == '/' ? name_filter : value == 'f' && options.identifier ? packet_id(*options.identifier) : "";
         input_overflow = false;
         text_input.reset();
         message.clear();
@@ -695,6 +712,30 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
             to_string(search_errors) + search_status());
     }
     vector<string> content = details;
+    if (!detail_view && !help_view && !statistics_view && !comparison_view && current && !matches.empty()) {
+        const auto& entry = index.entries()[matches[selected]];
+        const auto* selected_payload = payload();
+        const auto name = !selected_payload ? "No packet payload" : payload_variant == CapturePayloadSelection::Original ? indexed_name(entry) :
+            packet_name({selected_payload->identifier, {}}, current->context);
+        content = {name + " | " + phase_name(current->context.state) + " | protocol " + to_string(current->context.protocol_version),
+            "Recorded connection " + to_string(entry.session + 1) + " | packet #" + to_string(current->sequence) + " | " + direction(current->context.direction),
+            entry.timestamp_unix_us <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())
+                ? tui_timestamp(static_cast<std::int64_t>(entry.timestamp_unix_us)) : "Timestamp outside display range",
+            "Event: " + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS))};
+        if (selected_payload) {
+            content.push_back("Payload: " + to_string(selected_payload->payload_size) + " bytes | " + (selected_payload->payload ? "full bytes retained" : "metadata only; bytes unavailable"));
+        }
+        if (current->event == "play_packet_delivery" || current->event == "play_packet_interception_delivery") {
+            content.push_back(entry.written ? "Written to socket; Minecraft acceptance remains unverified." : "Socket write was not confirmed. Enter opens the delivery details.");
+        }
+        if (options.hex && !details.empty() && details.front().starts_with("Hex match:")) {
+            content.push_back(details.front());
+        }
+        if (current->fields.value("dropped_events_before", std::uint64_t{0})) {
+            content.push_back("Capture reports dropped events before this record. Coverage is incomplete.");
+        }
+        content.push_back("Enter: complete record and provenance | u: bytes | b: baseline");
+    }
     if (comparison_view) {
         content = comparison;
         if (content.empty()) {
@@ -753,6 +794,14 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     page.message = message;
     page.shortcuts = {"Arrows select | { } details | Tab recorded connection | Esc back"};
     page.actions = {{"Enter Details", '\r'}, {"u Bytes", 'u'}, {"/ Name", '/'}, {"f ID", 'f'}, {"p Find bytes", 'p'}, {"i Statistics", 'i'}, {"? Help", '?'}};
+    if (!detail_view && !help_view && !statistics_view && !comparison_view) {
+        page.actions.push_back({"v Packet variant", 'v', current && (current->result || current->replacement)});
+        page.actions.push_back({"b Pin baseline", 'b', payload() != nullptr});
+        page.actions.push_back({"c Compare", 'c', baseline.has_value()});
+        if (!filters.empty() || options.hex) {
+            page.actions.push_back({"a Clear filters", 'a'});
+        }
+    }
     if (editing != Input::None) {
         const string label = input_label() + ": ";
         const size_t available = width > label.size() + 1 ? width - label.size() - 1 : 0;
@@ -772,7 +821,7 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
         for (size_t row = first; row < matches.size() && row - first < visible; ++row) {
             const auto& entry = index.entries()[matches[row]];
             page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' +
-                packet_name({entry.identifier, {}}, entry.context) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") +
+                indexed_name(entry) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") +
                 string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)) +
                 (index.sessions().size() > 1 && !options.session ? " | recorded connection " + to_string(entry.session + 1) : ""));
         }

@@ -5,6 +5,7 @@
 #include "control/PacketCampaign.hpp"
 
 #include <filesystem>
+#include <variant>
 
 namespace m1tmc {
 
@@ -14,6 +15,9 @@ struct PacketCampaignSettings {
     PacketMutationRecipe recipe;
     PacketCampaignOptions options;
 };
+
+using SavedPacketInvestigation = std::variant<PacketCampaignSnapshot, PacketCampaignSettings, PacketMutationBatch>;
+std::expected<SavedPacketInvestigation, std::string> load_packet_investigation(const std::filesystem::path& path);
 
 std::expected<std::string, std::string> serialize_packet_campaign_settings(const PacketCampaignSettings& settings);
 std::expected<PacketCampaignSettings, std::string> parse_packet_campaign_settings(std::string_view text);

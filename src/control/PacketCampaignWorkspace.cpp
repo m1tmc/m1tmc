@@ -4,6 +4,7 @@
 
 #include "control/PacketHex.hpp"
 #include "control/PacketInspection.hpp"
+#include "control/PacketMutationArchive.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -209,6 +210,10 @@ expected<string, string> read_file(const path& file, size_t maximum) {
     if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
         return unexpected("Choose a nonempty campaign path of at most 4096 characters.");
     }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(std::filesystem::status(file, error))) {
+        return unexpected("Choose an available regular saved file, not a directory, pipe or device.");
+    }
     ifstream input(file, ios::binary);
     if (!input) {
         return unexpected("Could not open the campaign file.");
@@ -373,6 +378,26 @@ expected<PacketCampaignSnapshot, string> parse_packet_campaign_evidence(string_v
 expected<PacketCampaignSnapshot, string> load_packet_campaign_evidence(const path& file) {
     const auto text = read_file(file, MAXIMUM_CAMPAIGN_EVIDENCE_BYTES);
     return text ? parse_packet_campaign_evidence(*text) : unexpected(text.error());
+}
+
+expected<SavedPacketInvestigation, string> load_packet_investigation(const path& file) {
+    const auto text = read_file(file, MAXIMUM_CAMPAIGN_EVIDENCE_BYTES);
+    if (!text) {
+        return unexpected(text.error());
+    }
+    auto run = parse_packet_campaign_evidence(*text);
+    if (run) {
+        return SavedPacketInvestigation{move(*run)};
+    }
+    auto settings = parse_packet_campaign_settings(*text);
+    if (settings) {
+        return SavedPacketInvestigation{move(*settings)};
+    }
+    auto variants = parse_packet_mutations(*text);
+    if (variants) {
+        return SavedPacketInvestigation{move(*variants)};
+    }
+    return unexpected("Cannot open saved results, settings or variants. " + run.error() + " Settings: " + settings.error() + " Variants: " + variants.error());
 }
 
 string describe_packet_campaign(const PacketCampaignSnapshot& campaign, optional<size_t> case_index) {

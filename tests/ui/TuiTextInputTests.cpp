@@ -365,6 +365,8 @@ void test_copyable_script_and_cursor_placement() {
     require(file_text(directory.root / "copyable.m1t") == "# café 狐😀\nwait 2\n",
         "Saving a mouse edit must preserve code bytes without a gutter or caret marker.");
 
+    require(scripts.render(24, 80).primary.caret.has_value(), "Saving must retain editor focus.");
+    scripts.key(m1tmc::TERMINAL_KEY_FINISH);
     page = scripts.render(24, 80);
     screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
 
@@ -462,7 +464,8 @@ void test_script_unicode_persistence_and_overflow() {
     scripts.key(19);
     scripts.key('\r');
 
-    require(!scripts.input_active() && file_text(file) == "# café 狐😀\nwait 1\n", "Restoring the saved buffer must recover from a rejected paste.");
+    require(scripts.render(24, 80).primary.caret.has_value() && file_text(file) == "# café 狐😀\nwait 1\n",
+        "Restoring and saving must recover from a rejected paste while retaining editor focus.");
 }
 
 void click_save(TuiConnection& connection) {
@@ -534,6 +537,22 @@ void test_settings_unicode_and_guards() {
     require(saves == 2 && saved.server_address == "localhost", "Explicit clear must recover the field after rejected input.");
 }
 
+void test_single_line_cursor_editing() {
+    string text = "é狐😀";
+    size_t cursor = text.size();
+    require(m1tmc::tui_edit_line(text, cursor, "\x1b[D") && cursor == string("é狐").size(),
+        "Left must move across a complete UTF-8 character in a single-line field.");
+    require(m1tmc::tui_edit_line(text, cursor, "\x1b[3~") && text == "é狐",
+        "Delete must remove the complete character at the field cursor.");
+    m1tmc::tui_edit_line(text, cursor, "\x1b[H");
+    require(cursor == 0, "Home must move to the start of the field.");
+    m1tmc::tui_edit_line(text, cursor, "\x1b[C");
+    require(cursor == string("é").size(), "Right must preserve multibyte character boundaries.");
+    m1tmc::tui_edit_line(text, cursor, "\x1b[F");
+    require(cursor == text.size() && !m1tmc::tui_edit_line(text, cursor, "\x1b[B"),
+        "End must move to the end; unrelated navigation must remain available to the workspace.");
+}
+
 void test_unicode_paths_and_live_filters() {
     Directory directory;
     const auto unicode_directory = directory.root / "captures-é-狐😀";
@@ -598,5 +617,6 @@ int main() {
     test_copyable_script_and_cursor_placement();
     test_script_unicode_persistence_and_overflow();
     test_settings_unicode_and_guards();
+    test_single_line_cursor_editing();
     test_unicode_paths_and_live_filters();
 }

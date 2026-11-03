@@ -685,8 +685,8 @@ void test_nested_byte_navigation() {
             "Closing variant bytes must preserve the selected experiment without stopping execution.");
     }
     ui.back();
-    require(contains(screen_lines(ui.render(120, 36)), "Repeater") && stops == 1,
-        "Leaving experiments must restore Repeater and preserve the existing stop-on-exit contract.");
+    require(contains(screen_lines(ui.render(120, 36)), "Repeater") && stops == 0,
+        "Leaving a local preview must restore Repeater without stopping an unrelated or absent run.");
 
     m1tmc::PacketCampaignSnapshot saved;
     saved.run_id = 9;
@@ -707,7 +707,7 @@ void test_nested_byte_navigation() {
         inspect(columns);
         require(contains(screen_lines(ui.render(columns, 36)), "Case 2 | Not attempted"), "Closing saved bytes must retain the selected historical result.");
     }
-    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0 && stops == 1,
+    require(fixture.sends == 0 && fixture.interception_commands == 0 && fixture.script_runs == 0 && stops == 0,
         "Inspector navigation must never send, run scripts or stop its source experiment.");
 }
 

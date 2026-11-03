@@ -245,7 +245,9 @@ void test_home_open_has_no_proxy_side_effects() {
     auto frame = connection.render(119, 40);
     connection.escape(m1tmc::test::mouse_at(frame, "Open capture", 0));
 
-    require(contains(connection.render(119, 40), "Capture path:"), "Home must offer capture opening without configuring or starting a proxy.");
+    require(contains(connection.render(119, 40), "Saved captures and folders"), "Home must offer capture browsing without starting a connection.");
+    connection.key('p');
+    connection.key(21);
 
     for (const unsigned char value : capture.string()) {
         connection.paste(value);

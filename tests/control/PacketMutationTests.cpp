@@ -202,6 +202,24 @@ void test_reproducible_bytes() {
     require(!generate_packet_mutations(source, recipe("bytes 1 0 3")), "Offsets outside the source must fail.");
 }
 
+void test_quoted_text_values() {
+    const m1tmc::PacketContext context{47, ProtocolState::Play, PacketDirection::ClientToServer};
+    const auto names = m1tmc::get_play_packet_names(context);
+    const auto name = std::ranges::find(names, "chat");
+    require(name != names.end(), "The legacy chat fixture must resolve through its actual protocol registry.");
+    const auto original = m1tmc::test::encode_minecraft_string("before");
+    const PacketMutationSource source{1, 1, context, {static_cast<std::int32_t>(name - names.begin()), original}};
+    const auto parsed = parse_packet_mutation_recipe(R"(field message "hello, world","quoted \"word\"")");
+    require(parsed && parsed->values.size() == 2, "Commas inside JSON-quoted text must remain in one candidate value.");
+    const auto batch = generate_packet_mutations(source, *parsed);
+    require(batch && batch->cases.size() == 2 && batch->cases.front().packet &&
+            batch->cases.front().packet->payload == m1tmc::test::encode_minecraft_string("hello, world") && batch->cases.back().packet &&
+            batch->cases.back().packet->payload == m1tmc::test::encode_minecraft_string("quoted \"word\"") && source.packet.payload == original,
+        "Quoted text generation must preserve complete strings and leave the source unchanged.");
+    const auto round_trip = parse_packet_mutation_recipe(m1tmc::packet_mutation_recipe_text(*parsed));
+    require(round_trip && round_trip->values == parsed->values, "Text values with delimiters must survive recipe presentation and reloading.");
+}
+
 void test_limits_and_parser() {
     for (const string_view text : {"", "shell echo", "bytes 0 1", "bytes 65 1", "bytes 2 -1", "bytes 2 18446744073709551616", "bytes 2 1 -1", "bytes 2 1 4096",
              "bytes 2 1 0 extra", "field slotId", "field slotId 0,", "field slotId ,1", "field slotId 1\n2"}) {
@@ -558,6 +576,7 @@ int main() {
         test_field_values();
         test_float_and_packed_fields();
         test_reproducible_bytes();
+        test_quoted_text_values();
         test_limits_and_parser();
         test_workspace();
         test_archive_and_scripts(directory);

@@ -66,8 +66,11 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
 }
 
 void TuiMutations::close() {
-    if (visible && session && access.stop) {
-        access.stop(*session);
+    if (visible) {
+        refresh_campaign();
+        if (experiment_running() && session && access.stop) {
+            access.stop(*session);
+        }
     }
     visible = false;
     cancel_input();
@@ -115,24 +118,7 @@ void TuiMutations::describe_selection() {
             detail = describe_packet_mutation_case(*batch, item.index);
             return;
         }
-        detail = "Case " + to_string(item.index) + " | " + item.change + "\n" + item.reason;
-        const auto field = std::ranges::find(fields, batch->recipe.field, &PacketFieldRange::path);
-        if (batch->recipe.mode != PacketMutationMode::ByteXor && field != fields.end()) {
-            detail += "\nOriginal: " + field->value;
-        }
-        if (item.packet) {
-            size_t changed = 0;
-            const auto& original = batch->source.packet.payload;
-            const auto& edited = item.packet->payload;
-            for (size_t index = 0; index < std::max(original.size(), edited.size()); ++index) {
-                if (index >= original.size() || index >= edited.size() || original[index] != edited[index]) {
-                    ++changed;
-                }
-            }
-            detail += "\nPayload: " + to_string(original.size()) + " -> " + to_string(edited.size()) + " bytes | changed positions: " + to_string(changed);
-        } else {
-            detail += "\nNo encoded variant. This case cannot be sent.";
-        }
+        detail = describe_packet_mutation_changes(*batch, item.index);
     }
 }
 
@@ -141,46 +127,51 @@ void TuiMutations::apply_input() {
         message = text_input.error();
         return;
     }
-    if (editing == Input::Recipe) {
-        generate_cases();
-    } else if (editing == Input::Campaign) {
-        run_campaign();
-    } else if (editing == Input::EvidencePath) {
-        save_evidence();
-    } else if (editing == Input::Timing || editing == Input::SettingsSave || editing == Input::SettingsLoad) {
-        apply_settings();
+    const auto purpose = editing;
+    bool applied = false;
+    if (purpose == Input::Recipe) {
+        applied = generate_cases();
+    } else if (purpose == Input::Campaign) {
+        applied = run_campaign();
+    } else if (purpose == Input::EvidencePath) {
+        applied = save_evidence();
+    } else if (purpose == Input::Timing || purpose == Input::SettingsSave || purpose == Input::SettingsLoad) {
+        applied = apply_settings();
     } else if (batch) {
-        save_batch();
+        applied = save_batch();
     }
-    const auto next_form = form;
-    cancel_input();
-    form = next_form;
+    if (applied && editing == purpose) {
+        editing = Input::None;
+        saving_run = 0;
+        input.clear();
+        text_input.reset();
+    }
 }
 
-void TuiMutations::generate_cases() {
+bool TuiMutations::generate_cases() {
     const auto recipe = parse_packet_mutation_recipe(input);
     if (!recipe) {
         message = recipe.error();
-        return;
+        return false;
     }
-    generate_cases(*recipe);
+    return generate_cases(*recipe);
 }
 
-void TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
+bool TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
     refresh_campaign();
     if (experiment_running()) {
         message = "Stop the experiment before generating another set of variants.";
-        return;
+        return false;
     }
     if (!session || !source || !access.generate) {
         message = "Mutation workspace is unavailable for this session.";
-        return;
+        return false;
     }
 
     auto generated = access.generate(*session, source->id, recipe);
     if (!generated) {
         message = generated.error();
-        return;
+        return false;
     }
     if (campaign) {
         preview_previous_run_id = campaign->run_id;
@@ -201,20 +192,39 @@ void TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
     viewing_responses = false;
     describe_selection();
     message = "Generated " + to_string(batch->cases.size()) + " cases. Source draft unchanged; nothing sent.";
+    return true;
 }
 
-void TuiMutations::run_campaign() {
+bool TuiMutations::run_campaign() {
     auto options = parse_packet_campaign_options(input);
     if (!options) {
         message = options.error();
-        return;
+        return false;
     }
     if (!session || !batch || !access.run) {
         message = "Campaign workspace is unavailable for this session.";
-        return;
+        return false;
     }
     options->write_timeout_ms = run_options.write_timeout_ms;
-    submit_campaign(*options);
+    if (options->last_case > batch->cases.size()) {
+        message = "Choose a range within the generated cases.";
+        return false;
+    }
+    if (std::ranges::none_of(batch->cases, [&](const auto& item) {
+            return item.index >= options->first_case && item.index <= options->last_case && packet_mutation_can_stage(item);
+        })) {
+        message = "No sendable variants in this selection. Invalid cases stay inspectable.";
+        return false;
+    }
+    run_options = *options;
+    selection = Selection::Range;
+    execution = {to_string(options->first_case), to_string(options->last_case), to_string(options->delay_ms), to_string(options->response_ms),
+        to_string(options->write_timeout_ms)};
+    form = Form::Execution;
+    reviewed_options = *options;
+    editing = Input::Confirmation;
+    input.clear();
+    return true;
 }
 
 void TuiMutations::submit_campaign(const PacketCampaignOptions& options) {
@@ -289,17 +299,18 @@ const PacketCampaignResponse* TuiMutations::selected_campaign_response() const {
     return &item->responses.packets[selected_response];
 }
 
-void TuiMutations::save_evidence() {
+bool TuiMutations::save_evidence() {
     refresh_campaign();
     if (!campaign || campaign->run_id != saving_run) {
         message = "The campaign changed. Reopen the evidence save dialog.";
-        return;
+        return false;
     }
     if (!prepare_save_directory(input)) {
-        return;
+        return false;
     }
     const auto saved = save_packet_campaign_evidence(input, *campaign);
     message = saved ? "Saved results. Minecraft acceptance remains unverified." : saved.error();
+    return saved.has_value();
 }
 
 bool TuiMutations::prepare_save_directory(const std::filesystem::path& file) {
@@ -314,42 +325,46 @@ bool TuiMutations::prepare_save_directory(const std::filesystem::path& file) {
     return true;
 }
 
-void TuiMutations::apply_settings() {
+bool TuiMutations::apply_settings() {
     if (editing == Input::SettingsSave) {
         const auto recipe = parse_packet_mutation_recipe(recipe_text);
         if (!recipe) {
             message = recipe.error();
-            return;
+            return false;
         }
         if (!prepare_save_directory(input)) {
-            return;
+            return false;
         }
         const auto saved = save_packet_campaign_settings(input, {*recipe, selected_options()});
         message = saved ? "Saved recipe and timing settings. F7 opens saved files." : saved.error();
-        return;
+        return saved.has_value();
     }
     refresh_campaign();
     if (campaign && (campaign->status == PacketCampaignStatus::Running || campaign->status == PacketCampaignStatus::Stopping)) {
         message = "Stop the current campaign before changing settings.";
-        return;
+        return false;
     }
     if (editing == Input::Timing) {
         auto options = parse_packet_campaign_options(input);
         if (!options) {
             message = options.error();
-            return;
+            return false;
         }
         options->write_timeout_ms = run_options.write_timeout_ms;
         run_options = *options;
         configured_options = true;
         selection = Selection::Range;
         message = "Timing settings updated. Nothing sent; r opens the explicit run dialog.";
-        return;
+        return true;
     }
     const auto loaded = load_packet_campaign_settings(input);
     if (!loaded) {
         message = loaded.error();
-        return;
+        return false;
+    }
+    if (loaded->recipe.mode != PacketMutationMode::ByteXor && std::ranges::find(fields, loaded->recipe.field, &PacketFieldRange::path) == fields.end()) {
+        message = "Saved field is unavailable in this source packet. Choose a matching source or adapt an advanced recipe.";
+        return false;
     }
     recipe_text = packet_mutation_recipe_text(loaded->recipe);
     run_options = loaded->options;
@@ -383,32 +398,38 @@ void TuiMutations::apply_settings() {
     detail_offset = 0;
     detail.clear();
     message = "Settings loaded. Configure variants to generate a fresh preview. Nothing sent.";
+    return true;
 }
 
-void TuiMutations::save_batch() {
+bool TuiMutations::save_batch() {
     if (input.empty()) {
         message = "A file path is required.";
-        return;
+        return false;
     }
     const std::filesystem::path file(input);
     const bool script = editing == Input::ScriptPath;
+    if (!prepare_save_directory(file)) {
+        return false;
+    }
     std::error_code error;
     if (script && !script_directory.empty() && file.parent_path() == script_directory) {
         std::filesystem::create_directories(script_directory, error);
     }
     if (error) {
         message = "Could not create the script directory: " + error.message();
-        return;
+        return false;
     }
 
     const auto saved = script ? save_packet_mutation_script(file, *batch) : save_packet_mutations(file, *batch);
     if (!saved) {
         message = saved.error();
+        return false;
     } else if (script) {
         message = "Saved script; rejected cases omitted. Nothing run or sent.";
     } else {
         message = "Saved reproducible mutation batch. Nothing sent.";
     }
+    return true;
 }
 
 bool TuiMutations::experiment_running() const {
@@ -540,6 +561,7 @@ void TuiMutations::edit_control() {
         input = values;
     }
     text_input.reset();
+    input_cursor = input.size();
     editing = Input::Control;
 }
 
@@ -670,7 +692,11 @@ void TuiMutations::paste(unsigned char value) {
     }
     if (editing != Input::None && editing != Input::Confirmation) {
         const bool expression = editing == Input::Recipe || editing == Input::Campaign || editing == Input::Timing;
-        text_input.append(input, value, limit, expression ? TuiTextLines::Whitespace : TuiTextLines::Single);
+        if (editing == Input::Control) {
+            text_input.insert(input, input_cursor, value, limit);
+        } else {
+            text_input.append(input, value, limit, expression ? TuiTextLines::Whitespace : TuiTextLines::Single);
+        }
         if (text_input.failed()) {
             message = text_input.error();
         }
@@ -703,6 +729,10 @@ void TuiMutations::navigate(int offset) {
 }
 
 void TuiMutations::escape(string_view sequence) {
+    if (editing == Input::Control) {
+        tui_edit_line(input, input_cursor, sequence);
+        return;
+    }
     if (form != Form::None && editing == Input::None) {
         if (const auto step = terminal_vertical_step(sequence)) {
             control_key(*step < 0 ? 'k' : 'j');
@@ -758,9 +788,10 @@ void TuiMutations::key(unsigned char value) {
             apply_control();
         } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
+            input_cursor = 0;
             text_input.reset();
         } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
-            text_input.backspace(input);
+            text_input.backspace(input, input_cursor);
         } else {
             paste(value);
         }
@@ -889,6 +920,9 @@ void TuiMutations::key(unsigned char value) {
             message =
                 created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Nothing sent; F2 opens drafts." : created.error();
         }
+    } else if (value == 'o') {
+        const PacketHistoryEntry original{batch->source.source_sequence, batch->source.context, batch->source.packet, false};
+        inspector.open(session.value_or(0), original, "Experiment original | read-only source snapshot");
     } else if (value == 'u') {
         if (!item.packet) {
             message = "This rejected value has no encoded candidate payload.";
@@ -900,7 +934,7 @@ void TuiMutations::key(unsigned char value) {
     } else if (value == 'w' || value == 'S') {
         editing = value == 'S' ? Input::ScriptPath : Input::JsonPath;
         const auto name = "mutations-" + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS);
-        input = value == 'S' ? (script_directory / (name + ".m1t")).string() : name + ".json";
+        input = value == 'S' ? (script_directory / (name + ".m1t")).string() : (campaign_directory / (name + ".json")).string();
     }
 }
 
@@ -935,7 +969,7 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
             page.primary.lines = {"Field          " + fields[selected_field].path};
             if (variation == PacketMutationMode::FieldValues) {
                 page.primary.lines.push_back("Values         " + values);
-                page.status.push_back("One variant per comma-separated value; source packet stays unchanged.");
+                page.status.push_back("One variant per value; JSON quotes preserve commas inside text. Source stays unchanged.");
             } else {
                 page.status.push_back("Generate supported numeric/boolean boundary values, including invalid cases.");
             }
@@ -951,6 +985,17 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
         page.primary.selected = selected_field;
         for (const auto& field : fields) {
             page.primary.lines.push_back(field.path + " = " + field.value);
+        }
+        if (selected_field < fields.size()) {
+            const auto& field = fields[selected_field];
+            page.secondary.title = "Selected field";
+            page.secondary.lines = {"Path: " + field.path, "Type: " + field.type, "Original: " + field.value,
+                "Payload range: " + to_string(field.offset) + " + " + to_string(field.length) + " bytes"};
+            for (const auto& [number, label] : field.encoding->choices) {
+                page.secondary.lines.push_back(label + " = " + number);
+            }
+            page.stacked = columns < 110;
+            page.primary_columns = columns / 2;
         }
         page.actions = {{"Enter Use field", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
     } else {
@@ -974,13 +1019,27 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
         const bool sendable = configured && std::ranges::any_of(batch->cases, [&](const auto& item) {
             return item.index >= configured->first_case && item.index <= configured->last_case && packet_mutation_can_stage(item);
         });
+        page.secondary.title = configured ? "Selection summary" : "Check settings";
+        if (!configured) {
+            page.secondary.lines = {configured.error()};
+            page.secondary.styles = {{{0, configured.error().size(), TuiTone::Error}}};
+        } else {
+            const auto valid = std::count_if(batch->cases.begin(), batch->cases.end(), [&](const auto& item) {
+                return item.index >= configured->first_case && item.index <= configured->last_case && packet_mutation_can_stage(item);
+            });
+            page.secondary.lines = {to_string(valid) + " sendable variants | " + to_string(configured->last_case - configured->first_case + 1 - valid) + " skipped",
+                "Review run opens the final transmission confirmation.", "Socket writes and subsequent traffic do not prove server acceptance."};
+        }
+        page.stacked = columns < 110;
+        page.primary_columns = columns / 2;
         page.actions = {{"Enter Change", '\r'}, {"s Apply selection", 's'}, {"c Review run", 'c', sendable && static_cast<bool>(access.run)}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
     }
     if (editing == Input::Control) {
         const auto separator = page.primary.lines[control_row].find("    ");
         const string label = page.primary.lines[control_row].substr(0, separator) + ": ";
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
-        page.prompt = label + tui_text_tail(input, available) + '_';
+        page.prompt = label + tui_text_tail(input.substr(0, input_cursor) + '_' + input.substr(input_cursor), available);
+        page.primary.lines[control_row] = label + tui_text_tail(input.substr(0, input_cursor) + '_' + input.substr(input_cursor), available);
         page.actions = {{"Enter Apply locally", '\r'}, {"Esc Cancel edit", TERMINAL_KEY_ESCAPE}};
         page.shortcuts = {"Enter applies locally | Ctrl+U clear | Esc cancels edit"};
     } else if (editing == Input::Confirmation && reviewed_options) {
@@ -991,6 +1050,7 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
                 ++invalid;
             }
         }
+        page.secondary = {};
         page.primary.title = "Confirm experiment | sends live traffic";
         page.sections.clear();
         page.primary.selectable = false;
@@ -1088,6 +1148,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
     page.actions = {{"N Configure variants", 'N', !running}, {"s Test selection", 's', candidate && !running && !viewing_responses},
         {"r Run experiment", 'r', candidate && !running && !viewing_responses && static_cast<bool>(access.run)},
         {"x Stop", 'x', running && static_cast<bool>(access.stop)}, {viewing_responses ? "v Test cases" : "v Traffic", 'v', active_case != nullptr},
+        {"o Original bytes", 'o', candidate && !viewing_responses},
         {"u Bytes", 'u', viewing_responses ? response && !response->payload_truncated : candidate && candidate->packet.has_value()},
         {technical ? "i Overview" : "i Technical details", 'i', batch.has_value()}, {"E Save results", 'E', campaign.has_value()}};
     if (technical) {
@@ -1139,8 +1200,8 @@ TuiPage TuiMutations::render(size_t rows, size_t columns) {
         }
         const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
         page.prompt = label + tui_text_tail(input, available) + '_';
-        page.actions = {{editing == Input::Campaign ? "Enter Start sending" : "Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
-        page.shortcuts = {editing == Input::Campaign ? "Enter starts sending selected cases | Esc cancels" : "Enter applies locally | Ctrl+U clear | Esc cancel"};
+        page.actions = {{editing == Input::Campaign ? "Enter Review run" : "Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {editing == Input::Campaign ? "Enter reviews selected cases | Final confirmation starts sending" : "Enter applies locally | Ctrl+U clear | Esc cancel"};
     }
     return page;
 }

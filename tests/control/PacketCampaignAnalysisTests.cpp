@@ -378,6 +378,7 @@ void test_tui(const path& directory) {
     ui.key(21);
     type(ui, "1 2 0 1000");
     ui.key('\r');
+    ui.key('\r');
     fixture.pump();
     fixture.written();
     fixture.observe(response("set_slot", {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}}));

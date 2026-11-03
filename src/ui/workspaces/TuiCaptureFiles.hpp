@@ -34,6 +34,8 @@ public:
     int exit_status() const;
 
 private:
+    void list_files(std::filesystem::path directory);
+    void navigate_files(int amount);
     void start_load(std::filesystem::path path, bool reload);
     void reload();
     std::string render_page(TuiPage page, std::size_t columns, std::size_t rows);
@@ -46,9 +48,15 @@ private:
     std::filesystem::path pending_path;
     TuiTextInput text;
     std::string input;
+    std::size_t path_cursor = 0;
     std::string message;
+    std::filesystem::path directory;
+    std::vector<std::filesystem::path> files;
+    std::size_t selected = 0;
+    bool choosing = true;
+    TuiPageAreas areas;
     bool home;
-    bool editing = true;
+    bool editing = false;
     bool cancelled = false;
     bool reloading = false;
     bool close_requested = false;

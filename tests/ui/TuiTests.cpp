@@ -2142,7 +2142,10 @@ void test_script_editing_and_run_feedback() {
     for (const unsigned char value : string("wait 2")) {
         scripts.paste(value);
     }
-    const string expected = "protocol 772\n  wait 1\n  wait 2";
+    for (const unsigned char value : string("\nshow-any number 1")) {
+        scripts.paste(value);
+    }
+    const string expected = "protocol 772\n  wait 1\n  wait 2\nshow-any number 1";
     scripts.key(19);
     for (const unsigned char value : string("indented")) {
         scripts.paste(value);
@@ -2153,7 +2156,8 @@ void test_script_editing_and_run_feedback() {
         std::ifstream input(path);
         return string(std::istreambuf_iterator<char>(input), {});
     };
-    require(read(file) == expected, "Typed Enter must retain indentation while pasted content remains literal.");
+    require(read(file) == expected && scripts.render(24, 120).primary.caret, "Saving must retain editor focus and exact typed/pasted indentation.");
+    scripts.key(5);
     scripts.key('r');
     require(submitted == expected && contains_line(scripts.render(24, 120).status, "Runner: Running"), "Run must submit the exact saved buffer and expose engine state.");
     run.phase = m1tmc::ExperimentPhase::AwaitingPacket;

@@ -119,13 +119,13 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
             keys = "\ruy";
             break;
         case Page::Scripts:
-            keys = "\r";
+            keys = "\rDy";
             break;
         case Page::Logs:
             keys = "y";
             break;
         case Page::Campaigns:
-            keys = "\ruvbc";
+            keys = "\ruvbcy";
             break;
         default:
             return {};
@@ -456,7 +456,8 @@ void TuiWorkspace::refresh() {
         list_viewports.clear();
     }
     catalog.refresh(model.sessions, model.session);
-    scripts.refresh(model.session);
+    const auto script_connection = std::ranges::find(model.sessions, model.session.value_or(0), &SessionSnapshot::number);
+    scripts.refresh(model.session, script_connection == model.sessions.end() ? std::nullopt : std::optional<SessionSnapshot>{*script_connection});
     refresh_repeater();
     intercept.refresh_browser(model.sessions, model.session);
     entities.refresh(model.session);
@@ -549,6 +550,8 @@ void TuiWorkspace::select_page(Page next) {
     }
     if (next == Page::Scripts && page != next) {
         scripts.open(model.session);
+        const auto current = std::ranges::find(model.sessions, model.session.value_or(0), &SessionSnapshot::number);
+        scripts.refresh(model.session, current == model.sessions.end() ? std::nullopt : std::optional<SessionSnapshot>{*current});
     }
     if (next == Page::Entities && page != next) {
         entities.open(model.session);
@@ -675,7 +678,7 @@ void TuiWorkspace::back() {
     if (page == Page::Packets && model.back_packet_view()) {
         return;
     }
-    if ((page == Page::Entities && entities.go_back()) || (page == Page::Server && fingerprint.go_back())) {
+    if ((page == Page::Entities && entities.go_back()) || (page == Page::Server && fingerprint.go_back()) || (page == Page::Campaigns && campaigns.go_back())) {
         return;
     }
     select_page(Page::Packets);
@@ -1434,7 +1437,15 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
     if (page == Page::Scripts) {
-        scripts.key(value);
+        if (value == 'y') {
+            const auto contents = scripts.copy_selection();
+            if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
+                clipboard_request = clipboard_sequence(contents);
+                notice = "Script copied to terminal clipboard.";
+            }
+        } else {
+            scripts.key(value);
+        }
         return false;
     }
     if (page == Page::Server) {
@@ -1452,7 +1463,17 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
     if (page == Page::Campaigns) {
-        campaigns.key(value);
+        if (value == 'y' && !campaigns.inspecting_bytes()) {
+            const auto contents = campaigns.copy_selection();
+            if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
+                clipboard_request = clipboard_sequence(contents);
+                notice = "Investigation details copied to terminal clipboard.";
+            } else if (!contents.empty()) {
+                notice = "Details exceed the clipboard limit. Copy an individual case or packet.";
+            }
+        } else {
+            campaigns.key(value);
+        }
         return false;
     }
     if (page == Page::Entities) {
@@ -1567,7 +1588,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
             case Page::Status:
                 break;
         }
-        if (page == Page::Scripts || page == Page::Intercept || page == Page::Entities) {
+        if ((page == Page::Scripts && model.session) || page == Page::Intercept || page == Page::Entities) {
             const auto connection = model.connection_status();
             result.status.insert(result.status.begin(), connection.begin(), connection.end());
             if (!result.status_tones.empty()) {

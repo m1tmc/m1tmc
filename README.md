@@ -36,7 +36,7 @@ No Minecraft server plugin or game mod is required.
 
 - **Experiment scripts** - Automate packet operations using conditions, loops, variables, timing and packet events.
 - **JavaScript transformations** - Process live packet events and implement custom traffic behavior using an embedded JavaScript runtime.
-- **Script execution tools** - Validate scripts, inspect execution traces and stop running experiments.
+- **Script execution tools** - Edit with validation and readiness feedback, save without running, or explicitly Save and run. Inspect accepted-source feedback and stop running experiments.
 - **Reusable experiments** - Save and reload scripts, mutation recipes and campaign configurations.
 
 ### Investigation and research
@@ -50,7 +50,7 @@ No Minecraft server plugin or game mod is required.
 ### Captures and developer tools
 
 - **Traffic recording** - Save Minecraft Play traffic to JSONL files with configurable capture options and size limits.
-- **Offline analysis** - Reopen recordings, inspect packets, apply filters and examine capture statistics without a live connection.
+- **Offline analysis** - Browse capture folders, reopen recordings, inspect packets, apply filters and examine capture statistics without a live connection.
 - **Captured packet comparison** - Compare individual recorded packets at the byte and decoded-field level where the necessary data is available.
 - **Session management and diagnostics** - Inspect connection sessions, encryption, compression, capture activity and application logs.
 
@@ -139,6 +139,8 @@ Once connected, you can:
 - Use **Ctrl+F** to filter the packet display.
 - Press **?** for contextual help.
 - Open **F5 Server** for classified server observations, expandable command/channel groups, and their original packet evidence.
+- Open **F6 Scripts** to edit saved scripts. **Ctrl+S** saves and keeps editing; **Ctrl+G** explicitly saves and runs eligible source. Unsaved buffers survive workspace navigation.
+- Open **F7 Runs** to preview saved results, settings, and generated variants, inspect original evidence, or compare runs. Saved files cannot execute.
 - Open **F8 Status** for listener, selected-connection, traffic, and capture status. **Details** exposes retention and technical counters.
 - Open **F9 Logs** for operational events. Filter by severity or text, pause to inspect a message, and copy its full retained text.
 

@@ -44,12 +44,14 @@ vector<string> TuiWorkspace::help_reference() const {
             {"Packet experiments", "M in Repeater opens a local source snapshot. Opening sends nothing.",
                 "1/2/3: field values, supported boundaries, or advanced raw bytes.", "Enter edits a setting. G generates variants without sending.",
                 "N: configure variants. s: current case, all cases, or a contiguous range.", "r: execution settings, c: review, then Enter explicitly starts.",
-                "Delay paces confirmed writes. Observation follows each confirmed write.", "x or leaving experiments stops future cases; queued writes may finish.",
-                "Socket written does not mean Minecraft accepted the action.", "v: retained subsequent traffic. u: read-only bytes. i: technical details.",
+                "Delay paces confirmed writes. Observation follows each confirmed write.", "x or leaving an owned active experiment stops future cases; queued writes may finish.",
+                "Socket written does not mean Minecraft accepted the action.", "v: subsequent traffic. o: original bytes. u: candidate bytes. i: technical details.",
                 "E: save results. F7: historical results and comparisons; read-only.", "Advanced: g recipe; t timing; R textual run; p/l save/load settings.",
                 "d: copy a valid variant to an unsent draft. w: JSON. S: script export.", "Exports, edits, generation and loading settings do not execute.",
                 "Preview limits: 64 cases, 4 KiB source/variant payload.", "Raw layout is partial or unknown decoding. Invalid cases remain inspectable.",
-                "Recipes: field slotId 0,1,8,9; field x boundaries; bytes 16 0 [offset]."});
+                "Recipes: field slotId 0,1,8,9; field x boundaries; bytes 16 0 [offset].",
+                "Values may use JSON quotes, including commas within one text value.",
+                "Settings and recipe errors retain your input. Arrows/Home/End edit values."});
     } else if (byte_inspector_visible()) {
         lines.insert(lines.end(),
             {"Byte inspector", "Arrows/hjkl: move. +/-: length. f: byte/field selection.",
@@ -111,12 +113,17 @@ vector<string> TuiWorkspace::help_reference() const {
                 lines.insert(lines.end(),
                     {"Saved scripts", "First line: protocol <number>. Older scripts default to 772.",
                         "n: new. e: edit. f: files. Enter: load. t: execution trace.", "Files: click selects; double-click opens without running.",
-                        "Editor: click places the blinking caret; Shift+drag selects code.", "Ctrl+E: finish editing. Ctrl+S/s: save. v: validate.",
+                        "Editor: click places the blinking caret; Shift+drag selects code.", "Ctrl+E: finish editing. Ctrl+S: save and keep editing. v: validate.",
+                        "Ctrl+G (or R outside editing): Save and run explicitly; Save alone never runs.",
+                        "Syntax and readiness follow the current buffer and selected connection.",
+                        "l: reload the file after saving/discarding edits. D in Files: remove (confirm).",
+                        "g: jump to a current-buffer error. y: copy script or selected file.",
                         "r: run the saved buffer on the selected session; it may send packets.",
                         "x: stop future script steps. The runner is shared across sessions.",
                         "Tab: next active connection. d: discard unsaved changes (confirm).", "Esc leaves editing; a second Esc returns to packets.",
                         "The unsaved buffer is retained. Leaving the tab does not stop a run.",
-                        "Save and validate do not execute; r is the explicit run action."});
+                        "Run feedback identifies the submitted snapshot even if the editor changes.",
+                        "A running script must be stopped before starting another."});
                 break;
             case Page::Entities:
                 lines.insert(lines.end(),
@@ -160,8 +167,12 @@ vector<string> TuiWorkspace::help_reference() const {
             case Page::Campaigns:
                 lines.insert(lines.end(),
                     {"Saved experiment results", "Enter: open file. o: open path. D: directory. l/r: list files.",
-                        "Files: click selects; double-click opens the saved result.", "b: pin the opened run as baseline; open another, then c compares.",
-                        "c again: return to cases. v: responses. u: read-only bytes.", "j/k: select or scroll. [ ]: details. Settings are inspectable here.",
+                        "Files: click previews; double-click opens. /: filename filter. x: clear filter.",
+                        "Generated filenames show saved dates; i exposes exact filenames and identities.",
+                        "Saved variants, settings, and execution results keep their distinct meanings.", "b: pin the opened run as baseline; open another, then c compares.",
+                        "1: cases. 2: subsequent traffic. 3: comparison. B clears the baseline.",
+                        "c again: return to cases. v: responses. u: read-only bytes. y: copy details.",
+                        "Esc returns through packet, case, and file views before leaving Runs.", "j/k: select or scroll. [ ]: details. Settings are inspectable here.",
                         "Pending, queued and unconfirmed cases keep their saved status.",
                         "Different candidates or timing are flagged; causation is unverified.", "Opening or comparing saved files cannot send packets."});
                 break;

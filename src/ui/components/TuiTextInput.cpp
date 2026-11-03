@@ -177,6 +177,24 @@ void TuiTextInput::reject_overflow() {
     overflow = true;
 }
 
+bool tui_edit_line(std::string& text, std::size_t& cursor, std::string_view sequence) {
+    cursor = std::min(cursor, text.size());
+    if (sequence == "\x1b[D" || sequence == "\x1bOD") {
+        cursor = tui_previous_character(text, cursor);
+    } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
+        cursor = tui_next_character(text, cursor);
+    } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
+        cursor = 0;
+    } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
+        cursor = text.size();
+    } else if (sequence == "\x1b[3~") {
+        text.erase(cursor, tui_next_character(text, cursor) - cursor);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 size_t tui_previous_character(string_view text, size_t cursor) {
     cursor = min(cursor, text.size());
     if (cursor) {

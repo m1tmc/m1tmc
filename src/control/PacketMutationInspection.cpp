@@ -39,6 +39,21 @@ string describe_packet_mutations(const PacketMutationBatch& batch) {
     return output.str();
 }
 
+string describe_packet_mutation_changes(const PacketMutationBatch& batch, size_t index) {
+    if (!index || index > batch.cases.size()) {
+        return "Case does not exist in the current mutation batch.";
+    }
+    const auto& item = batch.cases[index - 1];
+    ostringstream output;
+    output << "Case " << item.index << " | " << item.change << '\n' << item.reason << '\n';
+    if (!item.packet) {
+        return output.str() + "No encoded variant. This case cannot be sent.";
+    }
+    output << compare_packet_fields(batch.source.packet, batch.source.context, *item.packet, batch.source.context);
+    output << "Payload changes (positional offsets):\n" << compare_packet_payloads(batch.source.packet.payload, item.packet->payload, "original", "candidate");
+    return output.str();
+}
+
 string describe_packet_mutation_case(const PacketMutationBatch& batch, size_t index) {
     if (!index || index > batch.cases.size()) {
         return "Case does not exist in the current mutation batch.";
