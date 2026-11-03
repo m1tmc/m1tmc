@@ -2019,8 +2019,13 @@ void test_replacement_runner() {
             ++cancellations;
             completion = {};
         });
+    const auto wait_for_replacement = [&](unsigned expected_arms) {
+        m1tmc::test::run_until(context, [&] { return arms >= expected_arms; }, "The scheduled replacement must arm before the deadline.");
+        require(arms == expected_arms && completion && runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingReplacement,
+            "Each run must arm exactly one replacement and wait for its outcome.");
+    };
     runner.run(7, 772, fixture.source);
-    context.poll();
+    wait_for_replacement(1);
 
     require(arms == 1 && sends == 0 && completion, "Replacement must wait before later sends.");
 
@@ -2036,7 +2041,7 @@ void test_replacement_runner() {
 
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.poll();
+    wait_for_replacement(2);
     stale = completion;
     runner.stop();
     stale(43);
@@ -2046,13 +2051,15 @@ void test_replacement_runner() {
 
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.run();
+    wait_for_replacement(3);
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::Failed; },
+        "The armed replacement must reach its actual timeout before the deadline.");
 
     require(sends == 1 && cancellations == 2 && runner.status().contains("timed out"), "Replacement timeout must disarm and prevent later sends.");
 
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.poll();
+    wait_for_replacement(4);
     completion(std::unexpected("Session closed"));
     context.run();
 
@@ -2060,7 +2067,7 @@ void test_replacement_runner() {
 
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.poll();
+    wait_for_replacement(5);
     stale(99);
 
     require(runner.status().contains("waiting for replacement"), "Old generations must not complete new replacements.");
@@ -2084,7 +2091,8 @@ void test_replacement_runner() {
     permission->store(false);
     const auto previous_arms = arms;
     context.restart();
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped; },
+        "Revoked permission must stop the queued submission before the deadline.");
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && arms == previous_arms,
         "Cancellation before the first scheduled step must prevent preparation and arming without becoming an execution failure.");
 }

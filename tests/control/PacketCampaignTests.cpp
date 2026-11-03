@@ -305,7 +305,11 @@ void test_failures_and_session_closure() {
 void test_unconfirmed_write() {
     Fixture fixture;
     fixture.start({1, 4, 0, 5});
-    fixture.pump(milliseconds(15));
+    m1tmc::test::run_until(fixture.context, [&] { return !fixture.packets.empty(); }, "The unconfirmed-write fixture must queue its initial packet.");
+    require(fixture.packets.size() == 1 && fixture.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Queued,
+        "Exactly one packet must await confirmation before the write timeout is processed.");
+    m1tmc::test::run_until(fixture.context, [&] { return fixture.runner.snapshot().status == PacketCampaignStatus::Failed; },
+        "The queued packet must reach its write-confirmation timeout.");
     auto result = fixture.runner.snapshot();
 
     require(result.status == PacketCampaignStatus::Failed && result.cases[0].status == PacketCampaignCaseStatus::Unconfirmed && fixture.packets.size() == 1,
@@ -326,12 +330,17 @@ void test_unconfirmed_write() {
     fixture.runner.stop();
     Fixture stopped;
     stopped.start({1, 4, 0, 100});
-    stopped.pump(milliseconds(40));
+    m1tmc::test::run_until(stopped.context, [&] { return !stopped.packets.empty(); }, "The stop fixture must queue its initial packet.");
+    require(stopped.packets.size() == 1 && stopped.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Queued,
+        "Stop must be tested with exactly one write still awaiting confirmation.");
     stopped.runner.stop();
-    stopped.pump(milliseconds(70));
+    require(stopped.runner.snapshot().status == PacketCampaignStatus::Stopping, "Stop must retain the queued write until its outcome resolves.");
+    m1tmc::test::run_until(stopped.context, [&] { return stopped.runner.snapshot().status == PacketCampaignStatus::Failed; },
+        "The stopped campaign must retain and reach its original write-confirmation timeout.");
 
     require(
-        stopped.runner.snapshot().status == PacketCampaignStatus::Failed && stopped.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Unconfirmed,
+        stopped.runner.snapshot().status == PacketCampaignStatus::Failed && stopped.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Unconfirmed &&
+            stopped.packets.size() == 1,
         "Stopping must preserve the queued packet's original write confirmation deadline.");
 }
 

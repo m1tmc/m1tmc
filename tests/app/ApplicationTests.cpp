@@ -237,18 +237,21 @@ void test_failed_upstream_connection() {
     refused.bind({address_v4::loopback(), 0});
     const auto target = refused.local_endpoint();
     size_t closed_notifications = 0;
-    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", target.port(), target}, ProxyMode::Relay, {}, {});
+    m1tmc::ProxyTimeouts timeouts;
+    timeouts.connect = milliseconds(100);
+    ProxyServer server(context, {address_v4::loopback(), 0}, {"127.0.0.1", target.port(), target}, ProxyMode::Relay, {}, {}, timeouts);
     const auto listener = server.listen_endpoint();
     require(listener != target, "The refused upstream must remain distinct from the proxy listener.");
     server.set_session_closed_observer([&](uint64_t) { ++closed_notifications; });
     server.start();
 
     tcp::socket client(context);
+    const auto connect_started = steady_clock::now();
     client.connect(server.listen_endpoint());
     array<byte, 1> data{};
     bool disconnected = false;
     client.async_read_some(buffer(data), [&disconnected](const error_code& error, size_t) {
-        require(static_cast<bool>(error), "An unavailable upstream must close the accepted client connection.");
+        require(static_cast<bool>(error), "An unavailable upstream must close the client after connection failure or the configured connect timeout.");
 
         disconnected = true;
     });
@@ -257,7 +260,9 @@ void test_failed_upstream_connection() {
     } catch (const std::exception& error) {
         throw std::runtime_error(string(error.what()) + "; active_sessions=" + std::to_string(server.session_snapshots().size()) +
             "; closed_notifications=" + std::to_string(closed_notifications) + "; upstream_port=" + std::to_string(target.port()) +
-            "; listener_port=" + std::to_string(listener.port()) + "; client_read_completed=" + (disconnected ? "true" : "false"));
+            "; listener_port=" + std::to_string(listener.port()) + "; connect_timeout_ms=" + std::to_string(timeouts.connect.count()) +
+            "; elapsed_ms=" + std::to_string(std::chrono::duration_cast<milliseconds>(steady_clock::now() - connect_started).count()) +
+            "; client_read_completed=" + (disconnected ? "true" : "false"));
     }
 
     require(server.session_snapshots().empty() && closed_notifications == 1,
