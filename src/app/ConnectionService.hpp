@@ -75,6 +75,8 @@ protected:
     void start_experiments();
     std::expected<std::uint64_t, std::string> accept_script(
         const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
+    std::expected<std::uint64_t, std::string> accept_campaign(std::uint64_t session, const PacketMutationBatch& batch,
+        const PacketCampaignOptions& options, ExecutionPermission permission, bool replay_source);
     boost::asio::io_context context;
     ProxyOptions options;
     std::shared_ptr<PlayPacketCaptureWriter> capture;

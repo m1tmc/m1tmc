@@ -1424,14 +1424,15 @@ string ExperimentRunner::run(
     if ((!script->event_input.empty()) != (event != nullptr)) {
         return "Event handlers require their observed input and an explicit event-state lifetime.";
     }
-    if (session && (calls || inputs || event || !bound_inputs.empty())) {
+    const bool requires_session_reader = calls || inputs || event || !bound_inputs.empty();
+    if (session && (state->read_session || requires_session_reader)) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
         if (!binding || binding->number != session || binding->protocol != protocol_version ||
             (event ? !event->eligible_session(*binding) : !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
             if (event && event->state) {
                 event->state->invalidate();
             }
-            return "Typed workflows require a current eligible session reader; non-Play execution is observation-only.";
+            return "Execution requires a current eligible session reader; non-Play execution is observation-only.";
         }
         if (event && !event->spatial && !event->block) {
             binding->state = event->packet.original.context.state;

@@ -139,7 +139,7 @@ Once connected, you can:
 - Use **Ctrl+F** to filter the packet display.
 - Press **?** for contextual help.
 - Open **F5 Server** for classified server observations, expandable command/channel groups, and their original packet evidence.
-- Open **F6 Scripts** to edit saved scripts. **Ctrl+S** saves and keeps editing; **Ctrl+G** explicitly saves and runs eligible source. Unsaved buffers survive workspace navigation.
+- Open **F6 Scripts** to edit saved scripts. **Ctrl+S** saves and keeps editing; **Ctrl+G** explicitly saves and runs eligible source. Unsaved buffers survive workspace navigation and listener restarts. Scripts and campaigns run one at a time.
 - Open **F7 Runs** to preview saved results, settings, and generated variants, inspect original evidence, or compare runs. Saved files cannot execute.
 - Open **F8 Status** for listener, selected-connection, traffic, and capture status. **Details** exposes retention and technical counters.
 - Open **F9 Logs** for operational events. Filter by severity or text, pause to inspect a message, and copy its full retained text.

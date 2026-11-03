@@ -19,14 +19,22 @@ std::expected<std::uint64_t, std::string> ConnectionService::start_campaign(cons
     if (current == sessions.end()) {
         return std::unexpected("The approved campaign connection or protocol generation is no longer current.");
     }
+    return accept_campaign(binding.number, batch, options, std::move(permission), false);
+}
+
+std::expected<std::uint64_t, std::string> ConnectionService::accept_campaign(std::uint64_t session, const PacketMutationBatch& batch,
+    const PacketCampaignOptions& options, ExecutionPermission permission, bool replay_source) {
+    if (!campaign) {
+        return std::unexpected("Start the proxy before running a campaign.");
+    }
     if (script_snapshot().active()) {
         return std::unexpected("Stop the active Script or Workflow run before starting a campaign.");
     }
-    const auto started = campaign->start(binding.number, batch, options, std::move(permission));
+    const auto started = campaign->start(session, batch, options, std::move(permission));
     if (!started) {
         return std::unexpected(started.error());
     }
-    campaign_replay_source = false;
+    campaign_replay_source = replay_source;
     return campaign->snapshot().run_id;
 }
 

@@ -511,6 +511,26 @@ void TuiWorkspace::suspend() {
     view_dirty = true;
 }
 
+void TuiWorkspace::reset_connection() {
+    suspend();
+    filter_kind = 0;
+    filter_text.clear();
+    text_input.reset();
+    inspector.close();
+    mutations.close();
+    scripts.close();
+    scripts.refresh({});
+    entities.close();
+    fingerprint.close();
+    model.refresh({}, {});
+    model.select_packet_view(TuiPacketView::Live);
+    catalog.refresh({}, {});
+    repeater.refresh({}, false);
+    intercept.refresh_browser({}, {});
+    list_viewports.clear();
+    select_page(Page::Packets);
+}
+
 void TuiWorkspace::show_help(bool visible) {
     if (visible && !help) {
         previous_info_offset = info_offset;

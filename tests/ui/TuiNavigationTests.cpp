@@ -615,6 +615,83 @@ void test_script_buffer_and_resize() {
     require(contains(screen_lines(ui.render(80, 24)), "No active connection"), "Session closure must release the displayed packet snapshot.");
 }
 
+void test_listener_reset_preserves_local_work() {
+    FileDirectory directory;
+    Fixture fixture;
+    auto ui = fixture.workspace(directory.root / "scripts");
+    ui.refresh();
+    ui.key('b');
+    ui.key('w');
+    ui.key('h');
+    ui.escape(keys[3]);
+    ui.key('n');
+    type(ui, "protocol 772\nsend c2s 0x34 0005\n");
+    ui.key(7);
+    require(contains(screen_lines(ui.render(120, 30)), "Save and run as"), "The fixture must have a pending Save and run action.");
+
+    ui.reset_connection();
+    require(!ui.selected_session() && !ui.editing_script() && fixture.script_runs == 0 && fixture.sends == 0,
+        "Listener reset must clear the connection and pending execution without sending or running anything.");
+    ui.escape(keys[3]);
+    auto frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "*unsaved*") && contains(screen_lines(frame), "send c2s 0x34 0005"),
+        "Listener reset must retain the unsaved script buffer.");
+    ui.key(m1tmc::TERMINAL_KEY_SAVE);
+    type(ui, "retained");
+    ui.key('\r');
+    require(std::filesystem::exists(directory.root / "scripts" / "retained.m1t") && fixture.script_runs == 0,
+        "Saving after a reset must not resume a cancelled Save and run action.");
+
+    ui.escape(keys[0]);
+    ui.refresh();
+    require(ui.selected_session() == 2, "The later connection may reuse the old numeric session slot.");
+    ui.key('2');
+    require(contains(screen_lines(ui.render(120, 30)), "c2s 0x34"), "Hidden packet rules must survive listener reset.");
+    ui.key('3');
+    require(contains(screen_lines(ui.render(120, 30)), "Watched types | 1/32"), "Watched packet rules must survive listener reset.");
+    ui.key('1');
+    ui.key('B');
+    require(contains(screen_lines(ui.render(120, 30)), "No matching pins."), "A reused numeric session must not inherit pinned packets from the old listener.");
+    ui.reset_connection();
+    ui.escape(keys[3]);
+    frame = ui.render(120, 30);
+    require(contains(screen_lines(frame), "retained.m1t") && contains(screen_lines(frame), "send c2s 0x34 0005"),
+        "Repeated listener cleanup must preserve the loaded script and its saved snapshot.");
+}
+
+void test_listener_reset_cancels_packet_actions() {
+    Fixture fixture;
+    auto ui = fixture.workspace();
+    ui.refresh();
+    ui.key('n');
+    ui.key('s');
+    require(contains(screen_lines(ui.render(120, 30)), "SEND draft 1"), "The fixture must have a pending packet send.");
+    ui.reset_connection();
+    ui.refresh();
+    ui.escape(keys[1]);
+    ui.key('\r');
+    require(fixture.sends == 0, "A draft with a reused ID must not inherit an old send confirmation.");
+    ui.back();
+    ui.key('e');
+    ui.key(21);
+    type(ui, "0005");
+    require(contains(screen_lines(ui.render(120, 30)), "UNSAVED local bytes"), "The fixture must have an unapplied byte edit.");
+    ui.reset_connection();
+    ui.refresh();
+    ui.escape(keys[1]);
+    require(fixture.drafts.find(1)->packet.payload.back() == byte{0} && fixture.sends == 0,
+        "Listener cleanup must discard a pending byte edit without applying it to a reused draft.");
+    fixture.intercept.held = fixture.history.find(1);
+    ui.escape(keys[2]);
+    ui.key('f');
+    require(contains(screen_lines(ui.render(120, 30)), "Enter Confirm"), "The fixture must have a pending held-packet release.");
+    ui.reset_connection();
+    ui.refresh();
+    ui.escape(keys[2]);
+    ui.key('\r');
+    require(fixture.interception_commands == 0, "Listener cleanup must cancel pending interception actions.");
+}
+
 void click(TuiWorkspace& ui, const string& frame, string_view label, size_t occurrence = 0) {
     const auto pressed = mouse_at(frame, label, 0, occurrence);
     auto released = pressed;
@@ -2615,4 +2692,6 @@ int main() {
     test_editor_and_send_cancellation();
     test_interception_cancellation();
     test_script_buffer_and_resize();
+    test_listener_reset_preserves_local_work();
+    test_listener_reset_cancels_packet_actions();
 }

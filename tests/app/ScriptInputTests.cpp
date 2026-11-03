@@ -58,6 +58,110 @@ void immutable_local_inputs() {
     require(!service.start_script(0, SOURCE) && service.script_snapshot().run_id == id, "Missing bindings must not replace an existing accepted run.");
 }
 
+void plain_scripts_retain_session_binding() {
+    enum class Change { None, Generation, Identity, Readiness, Disconnect };
+    for (const auto change : {Change::None, Change::Generation, Change::Identity, Change::Readiness, Change::Disconnect}) {
+        boost::asio::io_context context;
+        std::optional<m1tmc::SessionSnapshot> session = m1tmc::SessionSnapshot{7, m1tmc::ProtocolState::Play, 772, true, true};
+        session->identity = "accepted-connection";
+        session->protocol_generation = 3;
+        unsigned sends = 0;
+        ExperimentRunner runner(context,
+            [&](auto, const auto&, auto) -> std::expected<std::uint64_t, std::string> { return ++sends; }, {}, {}, {},
+            [&](auto) { return session; });
+        runner.run(7, 772, "wait 50\nsend c2s 0x34 0005");
+        context.poll();
+        require(runner.snapshot().active() && sends == 0, "A plain script must wait before its explicitly requested send.");
+        switch (change) {
+            case Change::None:
+                break;
+            case Change::Generation:
+                ++session->protocol_generation;
+                break;
+            case Change::Identity:
+                session->identity = "replacement-connection";
+                break;
+            case Change::Readiness:
+                session->ready = false;
+                break;
+            case Change::Disconnect:
+                session.reset();
+                break;
+        }
+        context.run_for(milliseconds(200));
+        if (change == Change::None) {
+            require(sends == 1 && runner.snapshot().phase == ExperimentPhase::Completed,
+                "A plain script must still send on its unchanged accepted connection.");
+        } else {
+            require(sends == 0 && runner.snapshot().phase == ExperimentPhase::Failed,
+                "Plain scripts must reject changed connection identity, generation, readiness or lifetime before sending.");
+        }
+        session.reset();
+        const auto run = runner.snapshot().run_id;
+        runner.run(7, 772, "send c2s 0x34 0005");
+        require(runner.snapshot().run_id == run, "A missing connection must reject a plain script before accepting a new execution.");
+    }
+}
+
+class CampaignServiceHarness : public m1tmc::ConnectionService {
+public:
+    CampaignServiceHarness() {
+        session.identity = "campaign-connection";
+        start_experiments();
+        campaign = std::make_unique<m1tmc::PacketCampaignRunner>(io_context(),
+            [this](auto, const auto&, auto, auto) -> std::expected<std::uint64_t, std::string> {
+                ++sends;
+                return 101;
+            },
+            [this](auto) { return std::optional{session}; });
+    }
+
+    using ConnectionService::accept_campaign;
+
+    void confirm_write() {
+        m1tmc::PlayPacketEvent event;
+        event.session_id = session.identity;
+        event.delivery = m1tmc::PlayPacketDelivery{101, true, {}};
+        campaign->observer()(session.number, event);
+    }
+
+    unsigned sends = 0;
+
+private:
+    m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
+};
+
+void scripts_and_campaigns_share_execution_ownership() {
+    CampaignServiceHarness service;
+    const m1tmc::PacketMutationSource source{1, 81, {772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer},
+        {0x34, {std::byte{0}, std::byte{2}}}};
+    const auto recipe = m1tmc::parse_packet_mutation_recipe("field slotId 0,1");
+    require(recipe.has_value(), "The execution ownership fixture recipe must parse.");
+    const auto batch = m1tmc::generate_packet_mutations(source, *recipe);
+    require(batch.has_value(), "The execution ownership fixture batch must generate.");
+    const auto script = service.start_script(0, "protocol 772\nwait 1000\nshow-any number 42");
+    require(script.has_value(), "A local script must start through the shared service.");
+    require(!service.accept_campaign(7, *batch, {1, 2, 0}, {}, true) && service.campaign_snapshot().run_id == 0,
+        "The TUI campaign path must reject an active script without accepting or queuing cases.");
+    service.stop_script(*script);
+    const auto campaign = service.accept_campaign(7, *batch, {1, 2, 0}, {}, true);
+    require(campaign.has_value(), "Stopping the script must allow an explicitly requested campaign.");
+    require(!service.start_script(0, "protocol 772\nshow-any number 42") && service.script_snapshot().run_id == *script,
+        "An active campaign must reject a script without replacing its last accepted result.");
+    service.io_context().poll();
+    service.stop_campaign(*campaign);
+    require(service.sends == 1 && service.campaign_snapshot().status == m1tmc::PacketCampaignStatus::Stopping,
+        "Stopping a campaign with a queued write must retain its pending transport outcome.");
+    require(!service.start_script(0, "protocol 772\nshow-any number 42"), "A stopping campaign must retain execution ownership until its queued write resolves.");
+    service.confirm_write();
+    const auto next = service.start_script(0, "protocol 772\nshow-any number 42");
+    require(next && *next > *script, "A resolved campaign must release execution ownership for the next explicit script.");
+    service.io_context().restart();
+    service.io_context().run();
+    require(service.script_snapshot().phase == ExperimentPhase::Completed && service.sends == 1,
+        "The next local calculation must complete without executing cancelled campaign cases.");
+}
+
 void live_lifetimes() {
     boost::asio::io_context context;
     m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
@@ -141,6 +245,8 @@ int main() {
     try {
         declarations_and_limits();
         immutable_local_inputs();
+        plain_scripts_retain_session_binding();
+        scripts_and_campaigns_share_execution_ownership();
         live_lifetimes();
         std::puts("PASS: typed Script inputs, immutable snapshots, native entity reads and bound lifetime safeguards");
     } catch (const std::exception& error) {

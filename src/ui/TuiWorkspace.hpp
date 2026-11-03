@@ -34,6 +34,7 @@ public:
     TuiPreferencesAccess preferences_access();
     void cancel_drag();
     void suspend();
+    void reset_connection();
     void refresh();
     std::optional<std::uint64_t> selected_session() const;
     bool editing_script() const;

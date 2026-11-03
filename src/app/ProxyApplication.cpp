@@ -203,7 +203,11 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
         if (!batch) {
             return unexpected(batch.error());
         }
-        return campaign->start(number, *batch, options);
+        const auto started = accept_campaign(number, *batch, options, {}, true);
+        if (!started) {
+            return unexpected(started.error());
+        }
+        return {};
     };
     mutations.stop = [this](uint64_t number) {
         if (!campaign || campaign->snapshot().session != number) {

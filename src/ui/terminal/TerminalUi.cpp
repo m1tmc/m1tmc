@@ -59,8 +59,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     }
 
     void reset_workspaces() {
-        workspace = make_unique<TuiWorkspace>(sessions, history, drafts, status, interception, scripts, logs);
-        workspace->set_preferences_file(default_tui_preferences_path());
+        if (workspace) {
+            workspace->reset_connection();
+        } else {
+            workspace = make_unique<TuiWorkspace>(sessions, history, drafts, status, interception, scripts, logs);
+            workspace->set_preferences_file(default_tui_preferences_path());
+        }
         workspace_refresh = {};
         workspace->set_entities(entities);
         workspace->set_fingerprint(fingerprints);

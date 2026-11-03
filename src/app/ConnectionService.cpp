@@ -288,6 +288,10 @@ expected<uint64_t, string> ConnectionService::start_script(
 
 expected<uint64_t, string> ConnectionService::accept_script(
     const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& inputs) {
+    const auto current_campaign = campaign_snapshot();
+    if (current_campaign.status == PacketCampaignStatus::Running || current_campaign.status == PacketCampaignStatus::Stopping) {
+        return unexpected("Stop the active campaign and wait for its queued write before starting a Script or Workflow run.");
+    }
     if (!session.protocol ||
         (session.number && (event ? !event->eligible_session(session) : !session.ready || !session.encrypted || session.state != ProtocolState::Play))) {
         return unexpected("Execution requires an eligible observed event, or a ready encrypted Play session for ordinary scripts.");
