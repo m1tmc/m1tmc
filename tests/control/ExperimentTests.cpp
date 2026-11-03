@@ -150,7 +150,8 @@ void test_local_execution() {
     const string delayed = "protocol 772\nlet counter = 42\nwait 1000\nshow-any number {\"variable\":\"counter\"}\n";
     require(runner.run(0, 772, delayed).contains("started locally"), "A local delayed calculation must remain cancellable.");
     context.restart();
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().active_source_line != 0; },
+        "The local calculation must reach its delay before testing unrelated session closure.");
     runner.closed_observer()(7);
     require(runner.snapshot().active(), "Closing an unrelated Minecraft connection must not stop local execution.");
     require(runner.stop() == "Local calculation stopped.", "Stop must identify the local run honestly.");
@@ -746,8 +747,9 @@ void test_collection_iteration() {
     for (unsigned scenario = 0; scenario < 3; ++scenario) {
         context.restart();
         runner.run(7, 772, awaiting);
-        context.poll();
         for (unsigned index = 0; index < (scenario == 0 ? 3U : 1U); ++index) {
+            m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+                "Each iteration must arm Await before receiving its observation.");
             require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket && runner.snapshot().active_source_line == runner.snapshot().source_line,
                 "Each iteration must await a distinct future observation without blocking the dispatcher.");
             const auto event =
@@ -758,8 +760,6 @@ void test_collection_iteration() {
             } else if (scenario == 2) {
                 ++session.protocol_generation;
             }
-            context.restart();
-            context.poll();
         }
         context.restart();
         context.run();
@@ -782,7 +782,8 @@ void test_collection_iteration() {
         "\nforeach records object 2 " + data.dump() + "\nwait 1\nendfor\n" + suffix;
     context.restart();
     runner.run(7, 772, retained);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     auto event =
         events.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, {772, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient});
     event.protocol_generation = session.protocol_generation;
@@ -1039,12 +1040,15 @@ void test_packet_input_values() {
     const auto program =
         "packet output c2s 52 0000\nawait-packet first c2s 52 1000\nawait-packet later s2c 32767 1000\nset-input output slotId " + sum.dump() + "\nsend output";
     runner.run(7, 772, program);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     auto first = source.make_received_event({52, {std::byte{0}, std::byte{5}}}, c2s);
     first.protocol_generation = 3;
     runner.observer()(7, first);
     context.restart();
-    context.poll();
+    m1tmc::test::run_until(context, [&] {
+        return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket && runner.snapshot().source_line == 3;
+    }, "The later named Await must arm before the next observation.");
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket, "A later Await must remain a distinct future observation.");
     auto later = source.make_received_event({32767, {std::byte{1}}}, s2c);
     later.protocol_generation = 3;
@@ -1062,13 +1066,15 @@ void test_packet_input_values() {
     bounded += "send c2s 52 0000";
     context.restart();
     runner.run(7, 772, bounded);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     for (unsigned index = 0; index < 5 && runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; ++index) {
         auto large = source.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, s2c);
         large.protocol_generation = 3;
         runner.observer()(7, large);
-        context.restart();
-        context.poll();
+        m1tmc::test::run_until(context, [&] {
+            return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket || !runner.snapshot().active();
+        }, "Packet retention must reach the next Await or finish before the deadline.");
     }
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && runner.snapshot().message.find("1 MiB") != string::npos && sent.size() == 1,
         "Packet-value retention must fail explicitly at its shared budget without sending or queueing later work.");
@@ -1079,7 +1085,8 @@ void test_packet_input_values() {
     replacement += "send c2s 52 0000";
     context.restart();
     runner.run(7, 772, replacement);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     auto retained = source.make_received_event({32767, std::vector<std::byte>(65536, std::byte{255})}, s2c);
     retained.protocol_generation = 3;
     runner.observer()(7, retained);
@@ -1090,7 +1097,8 @@ void test_packet_input_values() {
     context.restart();
     runner.run(7, 772,
         "await-packet first s2c 32767 1000\nstore a object {\"packet\":\"first\"}\nstore b object {\"packet\":\"first\"}\nstore c object {\"packet\":\"first\"}\nsend c2s 52 0000");
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     runner.observer()(7, retained);
     context.restart();
     context.run();
@@ -1203,7 +1211,8 @@ void test_await_matching() {
     auto observe = runner.observer();
     runner.run(7, 772, fixture.source);
     observe(7, slot_event());
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
 
     require(runner.status().contains("waiting at line 1"), "Packets before arming must not be retained as matches.");
 
@@ -1250,7 +1259,8 @@ void test_await_matching() {
 
     require(sends == 0, "Matching must never send synchronously.");
 
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "The second Await must arm after the first match.");
 
     require(runner.status().contains("waiting at line 2"), "One event must consume only one armed wait.");
 
@@ -1278,11 +1288,13 @@ void test_await_timeout_and_stop() {
     fixture.write("await c2s 0x34 1000\nsend c2s 0x34 0000");
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before testing Stop.");
     runner.stop();
     runner.observer()(7, slot_event());
     runner.run(7, 772, fixture.source);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "The restarted Await must arm before its observation.");
 
     require(runner.status().contains("waiting"), "Restart must ignore old cancellation callbacks.");
 
@@ -1298,7 +1310,8 @@ void test_await_timeout_and_stop() {
             context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {});
         observer = temporary.observer();
         temporary.run(7, 772, fixture.source);
-        context.poll();
+        m1tmc::test::run_until(context, [&] { return temporary.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+            "The temporary runner must arm Await before destruction.");
     }
     observer(7, slot_event());
     context.run();
@@ -1396,7 +1409,8 @@ void test_variable_scripts() {
         },
         [](string) {});
     runner.run(7, 772, fixture.source);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     runner.observer()(7, slot_event());
     context.run();
 
@@ -1413,7 +1427,8 @@ void test_variable_scripts() {
     fixture.write("await c2s 0x34 1000\ncapture n missing\nsend c2s 0x34 0000");
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "Await must be active before delivering the next observation.");
     runner.observer()(7, slot_event());
     context.run();
 
@@ -1525,7 +1540,7 @@ void test_branch_execution() {
     fixture.write("repeat 16\nsend c2s 0x34 0000\nendrepeat");
     context.restart();
     runner.run(7, 772, fixture.source);
-    context.run_for(std::chrono::milliseconds(5));
+    m1tmc::test::run_until(context, [&] { return sent.size() > 3; }, "The repeated script must queue its first send before Stop.");
     runner.stop();
     context.restart();
     context.run();
@@ -1549,7 +1564,8 @@ void test_branch_await() {
     unsigned sends = 0;
     ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {});
     runner.run(7, 772, fixture.source);
-    context.poll();
+    m1tmc::test::run_until(context, [&] { return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket; },
+        "The selected branch must arm Await before its observation.");
 
     require(runner.status().contains("waiting at line 5"), "Only the selected branch may arm an await.");
 
@@ -2417,7 +2433,7 @@ void test_stop_restart_and_rejection() {
     std::size_t sends = 0;
     ExperimentRunner runner(context, [&](uint64_t, const MinecraftPacket&, PacketDirection) -> expected<uint64_t, string> { return ++sends; }, [](string) {});
     runner.run(2, 772, fixture.source);
-    context.run_for(std::chrono::milliseconds(5));
+    m1tmc::test::run_until(context, [&] { return sends != 0; }, "The first send must be queued before testing Stop.");
 
     require(sends == 1, "First send must execute before the delayed steps.");
     require(runner.stop().contains("not undone"), "Stop must explain queued sends remain queued.");
@@ -2517,7 +2533,8 @@ void test_session_closure_cancels_pending_steps() {
             [](uint64_t) {});
         require(runner.run(7, 772, source).contains("started"), "Closure fixture must start with a pending wait.");
 
-        context.poll();
+        m1tmc::test::run_until(context, [&] { return runner.snapshot().active_source_line != 0; },
+            "The closure fixture must enter its pending operation before session closure.");
         const auto closed = runner.closed_observer();
         closed(8);
 
@@ -2557,7 +2574,7 @@ void test_restart_from_output_callback() {
         });
     current = &runner;
     runner.run(1, 772, "send c2s 52 0001\nsend c2s 52 0003");
-    context.run_for(std::chrono::milliseconds(10));
+    m1tmc::test::run_until(context, [&] { return sessions.size() >= 2; }, "The restarted run must queue its first send before the deadline.");
 
     require(sessions == std::vector<uint64_t>{1, 2}, "Output from an old run must not overwrite or delay the new run's scheduled first step.");
 

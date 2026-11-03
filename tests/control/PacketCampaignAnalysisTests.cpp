@@ -120,11 +120,6 @@ struct Fixture {
                   return SessionSnapshot{number, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true};
               }) {}
 
-    void pump(milliseconds duration = milliseconds(1)) {
-        context.restart();
-        context.run_for(duration);
-    }
-
     void start(uint64_t window = 20, size_t last = 2, uint64_t delay = 0) {
         PacketCampaignOptions options{1, last, delay};
         options.response_ms = window;
@@ -192,18 +187,20 @@ void test_observation_boundaries() {
         result.cases[0].responses.packets[0].packet.payload == inventory.original.payload && result.cases[0].packet->payload == vector<byte>{byte{0}, byte{0}},
         "Evidence must retain both candidate and original response bytes.");
 
-    fixture.pump(milliseconds(10));
-
-    require(fixture.sent.size() == 1, "Another case must wait until the response window closes.");
-
-    fixture.pump(milliseconds(30));
+    m1tmc::test::run_until(fixture.context, [&] {
+        const bool completed = fixture.runner.snapshot().cases[0].responses.status == PacketCampaignWindowStatus::Completed;
+        require(completed || fixture.sent.size() == 1, "Another case must wait until the response window closes.");
+        return completed;
+    }, "The first response window must complete before the deadline.");
+    m1tmc::test::run_until(fixture.context, [&] { return fixture.sent.size() >= 2; }, "The second case must be queued after the first response window.");
 
     require(fixture.sent.size() == 2, "The next case must run after the completed window.");
 
     fixture.observe(inventory);
     fixture.written(102);
     fixture.observe(response("window_items", {byte{0}, byte{1}, byte{0}, byte{0}}, 202));
-    fixture.pump(milliseconds(40));
+    m1tmc::test::run_until(fixture.context, [&] { return fixture.runner.snapshot().status == PacketCampaignStatus::Completed; },
+        "The final response window must complete before the deadline.");
     result = fixture.runner.snapshot();
 
     require(
@@ -231,7 +228,7 @@ void test_quiet_stopped_and_closed_windows() {
     stopped.written();
     stopped.observe(response("set_player_inventory", {byte{1}, byte{0}}));
     stopped.runner.stop();
-    stopped.pump(milliseconds(5));
+    stopped.context.poll();
 
     require(stopped.sent.size() == 1 && stopped.runner.snapshot().cases[0].responses.status == PacketCampaignWindowStatus::Interrupted,
         "Stop during observation must keep evidence and prevent later cases.");
@@ -248,7 +245,8 @@ void test_quiet_stopped_and_closed_windows() {
     Fixture later;
     later.start(5, 1);
     later.written();
-    later.pump(milliseconds(15));
+    m1tmc::test::run_until(later.context, [&] { return later.runner.snapshot().status == PacketCampaignStatus::Completed; },
+        "The response window must complete before a later session closure.");
     later.runner.closed_observer()(1);
 
     require(later.runner.snapshot().status == PacketCampaignStatus::Completed && later.runner.snapshot().session_closed &&
@@ -261,7 +259,7 @@ void test_disconnect_and_retention() {
     disconnect.start(100);
     disconnect.written();
     disconnect.observe(response("kick_disconnect", {byte{8}, byte{0}, byte{3}, byte{'b'}, byte{'y'}, byte{'e'}}));
-    disconnect.pump(milliseconds(5));
+    disconnect.context.poll();
 
     require(disconnect.runner.snapshot().status == PacketCampaignStatus::Failed && disconnect.sent.size() == 1 &&
             disconnect.runner.snapshot().cases[0].responses.disconnect_packets == 1,
@@ -380,7 +378,7 @@ void test_tui(const path& directory) {
     type(ui, "1 2 0 1000");
     ui.key('\r');
     ui.key('\r');
-    fixture.pump();
+    m1tmc::test::run_until(fixture.context, [&] { return !fixture.sent.empty(); }, "The TUI campaign must queue its first packet before confirmation.");
     fixture.written();
     fixture.observe(response("set_slot", {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}}));
     ui.key('v');
