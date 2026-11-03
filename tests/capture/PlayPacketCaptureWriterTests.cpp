@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
+#include "capture/CaptureComparison.hpp"
+#include "capture/CaptureReader.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "events/PlayPacketEventSource.hpp"
@@ -105,6 +107,15 @@ void test_login_capture_redaction() {
         "Automatic capture must never persist Login payloads even when full capture was configured before Login observation existed.");
     require(line.find(local["original"]["payload_hex"].get<string>()) == string::npos && event.original.payload == payload,
         "Metadata redaction must omit sensitive bytes without mutating the in-memory observation.");
+    const auto reopened = m1tmc::parse_capture_record(line);
+    require(reopened && reopened->original && reopened->original->payload_size == payload.size() && !reopened->original->payload &&
+            reopened->result_is_original && !reopened->result && !reopened->replacement,
+        "Reopening a Login capture must not recover redacted bytes through either the original packet or its result alias.");
+    for (const auto variant : {m1tmc::CapturePayloadSelection::Original, m1tmc::CapturePayloadSelection::Result}) {
+        const auto snapshot = m1tmc::snapshot_capture_packet(*reopened, variant, file.string(), 1);
+        require(snapshot && snapshot->packet.payload_size == payload.size() && !snapshot->packet.payload,
+            "Original and result packet exports must both retain metadata-only Login redaction.");
+    }
     input.close();
     writer->reset();
     std::filesystem::remove(file);

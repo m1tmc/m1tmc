@@ -21,7 +21,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <source_location>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -134,15 +137,18 @@ struct Fixture {
     ProxyServer& server;
     tcp::socket client, peer;
     AesCfb8Cipher client_encryptor, peer_decryptor, peer_encryptor, client_decryptor;
+    std::source_location scenario;
 
-    Fixture(ProxyMode mode = ProxyMode::AgentIntercept, shared_ptr<PlayPacketEventDispatcher> events = {}, int32_t version = 772, ProxyTimeouts timeouts = {})
-        : Fixture(make_shared<Network>(mode, move(events), timeouts), version, SECRET, byte{44}) {}
+    Fixture(ProxyMode mode = ProxyMode::AgentIntercept, shared_ptr<PlayPacketEventDispatcher> events = {}, int32_t version = 772, ProxyTimeouts timeouts = {},
+        std::source_location scenario = std::source_location::current())
+        : Fixture(make_shared<Network>(mode, move(events), timeouts), version, SECRET, byte{44}, scenario) {}
 
-    Fixture(shared_ptr<Network> network, int32_t version, MinecraftSharedSecret secret, byte ciphertext_byte)
+    Fixture(shared_ptr<Network> network, int32_t version, MinecraftSharedSecret secret, byte ciphertext_byte,
+        std::source_location scenario = std::source_location::current())
         : network(move(network)), protocol_version(version), shared_secret(secret), ciphertext_byte(ciphertext_byte), context(this->network->context),
           upstream(this->network->upstream), keys(this->network->keys), server(this->network->server), client(context), peer(context),
           client_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), peer_decryptor(AesCfb8Cipher::create_decryptor(secret).value()),
-          peer_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), client_decryptor(AesCfb8Cipher::create_decryptor(secret).value()) {
+          peer_encryptor(AesCfb8Cipher::create_encryptor(secret).value()), client_decryptor(AesCfb8Cipher::create_decryptor(secret).value()), scenario(scenario) {
         bool connected = false;
         upstream.async_accept(peer, [&](const error_code& error) {
             require(!error, "Fixture upstream must accept the proxy.");
@@ -189,14 +195,28 @@ struct Fixture {
 
     void server_packet(span<const byte> data) { write(peer, buffer(encrypted(peer_encryptor, data))); }
 
-    void expect_upstream(span<const byte> plaintext) {
-        require(encrypted(peer_decryptor, receive(peer, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()),
-            "Upstream plaintext must preserve frame boundaries, bytes and ordering.");
+    void expect_upstream(span<const byte> plaintext, std::source_location location = std::source_location::current()) {
+        expect_plaintext(peer, peer_decryptor, plaintext, "Upstream", location);
     }
 
-    void expect_client(span<const byte> plaintext) {
-        require(encrypted(client_decryptor, receive(client, plaintext.size())) == vector<byte>(plaintext.begin(), plaintext.end()),
-            "Client plaintext must preserve frame boundaries, bytes and ordering.");
+    void expect_client(span<const byte> plaintext, std::source_location location = std::source_location::current()) {
+        expect_plaintext(client, client_decryptor, plaintext, "Client", location);
+    }
+
+    void expect_plaintext(tcp::socket& socket, AesCfb8Cipher& decryptor, span<const byte> plaintext, std::string_view destination,
+        std::source_location location) {
+        const auto actual = encrypted(decryptor, receive(socket, plaintext.size()));
+        require(actual.size() == plaintext.size(), "Decryption must preserve the expected plaintext size.", location);
+        const auto mismatch = std::mismatch(plaintext.begin(), plaintext.end(), actual.begin(), actual.end());
+        if (mismatch.first != plaintext.end()) {
+            const auto offset = static_cast<size_t>(mismatch.first - plaintext.begin());
+            require(false,
+                std::string(destination) + " plaintext mismatch in " + scenario.function_name() + " at byte " + std::to_string(offset) +
+                    " of " + std::to_string(plaintext.size()) + ": expected " + std::to_string(std::to_integer<unsigned>(*mismatch.first)) +
+                    ", received " + std::to_string(std::to_integer<unsigned>(*mismatch.second)) +
+                    ". Frame boundaries, bytes and ordering must be preserved.",
+                location);
+        }
     }
 
     void begin_login() {

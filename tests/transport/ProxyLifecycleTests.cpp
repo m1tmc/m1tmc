@@ -401,15 +401,18 @@ void test_selective_transport_order_and_transition() {
     InterceptionCommand edit{InterceptionAction::EditField};
     edit.sequence = held.held->sequence;
     edit.expected_revision = held.edit_revision;
-    edit.expression = "slotId=9";
-    fixture.server.interception_command(1, edit);
+    edit.expression = "slotId=7";
+    require(fixture.server.interception_command(1, edit).contains("saved locally"), "The selective edit must pass validation before forwarding.");
+    const auto edited = fixture.server.interception_snapshot(1);
+    require(edited.held && edited.held->packet.payload == vector<byte>{byte{0}, byte{5}} && edited.edit_revision > held.edit_revision,
+        "An accepted selective edit must advance its revision while preserving the original packet.");
     InterceptionCommand release{InterceptionAction::Forward};
     release.sequence = held.held->sequence;
-    release.expected_revision = fixture.server.interception_snapshot(1).edit_revision;
-    fixture.server.interception_command(1, release);
-    fixture.expect_upstream(framed({0x34, {byte{0}, byte{9}}}, COMPRESSION));
+    release.expected_revision = edited.edit_revision;
+    require(fixture.server.interception_command(1, release).contains("Edited held packet queued"), "Explicit forwarding must queue the accepted selective edit.");
+    fixture.expect_upstream(framed({0x34, {byte{0}, byte{7}}}, COMPRESSION));
     require(fixture.server.interception_command(1, release).contains("changed"), "A stale release must not duplicate the selectively held packet.");
-    fixture.server.interception_command(1, arm);
+    require(fixture.server.interception_command(1, arm).contains("armed"), "The transition fixture must rearm after selective forwarding.");
     fixture.client_packet(held_frame);
     fixture.until([&] { return fixture.server.interception_snapshot(1).held.has_value(); });
     const auto transition = framed({play_packet_identifier(772, S2C, "start_configuration"), {}}, COMPRESSION);
@@ -419,8 +422,14 @@ void test_selective_transport_order_and_transition() {
 }
 
 void test_manual_hold_timer_replacement() {
+    vector<PlayPacketEvent> receipts;
     Fixture fixture;
     fixture.enter_play();
+    fixture.server.set_packet_observer([&](uint64_t, const PlayPacketEvent& event) {
+        if (event.delivery) {
+            receipts.push_back(event);
+        }
+    });
     InterceptionCommand command{InterceptionAction::Arm, C2S, 0x34};
     command.timeout_ms = 100;
     require(fixture.server.interception_command(1, command).contains("armed"), "A timed hold must arm before timer replacement.");
@@ -430,8 +439,11 @@ void test_manual_hold_timer_replacement() {
     auto held = fixture.server.interception_snapshot(1);
     InterceptionCommand release{InterceptionAction::Forward};
     release.sequence = held.held->sequence;
-    fixture.server.interception_command(1, release);
+    require(fixture.server.interception_command(1, release).contains("queued unchanged"), "Explicit forwarding must queue the original timed hold.");
     fixture.expect_upstream(original);
+    fixture.until([&] { return !receipts.empty(); });
+    require(receipts.size() == 1 && receipts.front().delivery->written && receipts.front().delivery->held_sequence == release.sequence,
+        "The original timed hold must complete its write once with the matching sequence.");
     command.hold_mode = m1tmc::InterceptionHoldMode::UntilReleased;
     require(fixture.server.interception_command(1, command).contains("armed"), "Unlimited mode must arm after canceling a timed hold.");
     fixture.client_packet(original);
@@ -441,10 +453,12 @@ void test_manual_hold_timer_replacement() {
     held = fixture.server.interception_snapshot(1);
     require(held.held && held.held->sequence == sequence && held.hold_mode == m1tmc::InterceptionHoldMode::UntilReleased,
         "A canceled timer must not release a later unlimited hold.");
+    require(receipts.size() == 1 && fixture.peer.available() == 0, "Canceling the old timer must not duplicate or transmit either held packet.");
     fixture.server.stop();
     fixture.context.restart();
     fixture.context.run();
     require(fixture.server.session_snapshots().empty(), "Disconnect must clean up an unlimited hold without waiting for a timer.");
+    require(receipts.size() == 1, "Disconnect and canceled timers must not complete the original write again.");
 }
 
 void test_disconnect_has_absolute_deadline() {

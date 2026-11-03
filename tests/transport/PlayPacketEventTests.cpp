@@ -41,6 +41,13 @@ struct ProxySessionTestAccess {
         }
     }
     static void inspect(ProxySession& session, std::span<const std::byte> bytes, PacketDirection direction) { session.inspect_received_data(bytes, direction); }
+    static void ready_for_replacement(ProxySession& session) {
+        configuration(session, false);
+        session.protocol_state = ProtocolState::Play;
+        session.agent_encryption_enabled = true;
+    }
+    static void advance_generation(ProxySession& session) { ++session.protocol_generation; }
+    static void expire_replacement(ProxySession& session, PacketReplacement::Clock::time_point now) { session.expire_script_replacement(now); }
     static std::optional<std::vector<std::byte>> boundary(ProxySession& session, std::span<const std::byte> bytes) {
         return session.process_client_encryption_boundary(bytes);
     }
@@ -319,6 +326,46 @@ void test_configuration_transport_observation() {
         require(!result && session->is_closed() && events.size() == 1 && events[0].decode_error &&
                 m1tmc::experiment_packet_value(events[0])->at("decodeStatus") == "malformed",
             "Malformed and out-of-order Configuration completion must remain ineligible and retain the existing fatal inspection policy.");
+    }
+}
+
+void test_replacement_completion_reasons() {
+    enum class End { Timeout, Cancelled, Invalidated };
+    for (const auto end : {End::Timeout, End::Cancelled, End::Invalidated}) {
+        boost::asio::io_context context;
+        const auto session = std::make_shared<m1tmc::ProxySession>(
+            boost::asio::ip::tcp::socket(context), context, m1tmc::UpstreamTarget{"unused", 25565, {}}, m1tmc::ProxyMode::AgentIntercept, nullptr, nullptr);
+        m1tmc::ProxySessionTestAccess::ready_for_replacement(*session);
+        auto permission = std::make_shared<atomic<bool>>(true);
+        vector<string> errors;
+        require(session->arm_script_replacement({52, {byte{0}, byte{5}}}, PacketDirection::ClientToServer, 1000,
+                    [&](std::expected<std::uint64_t, string> result) {
+                        require(!result, "Ending an unmatched replacement must report a failure, not a send.");
+                        errors.push_back(result.error());
+                    },
+                    permission).has_value(),
+            "The socket-free lifecycle fixture must arm a valid replacement.");
+        const auto now = m1tmc::PacketReplacement::Clock::now();
+        const auto expired = now + seconds(2);
+        string reason;
+        if (end == End::Timeout) {
+            reason = "timed out";
+        } else if (end == End::Cancelled) {
+            permission->store(false);
+            reason = "cancelled";
+        } else {
+            m1tmc::ProxySessionTestAccess::advance_generation(*session);
+            reason = "protocol generation changed";
+        }
+        m1tmc::ProxySessionTestAccess::expire_replacement(*session, end == End::Timeout ? expired : now);
+        require(errors.size() == 1 && errors.front().contains(reason),
+            "Timeout, permission cancellation and protocol invalidation must retain their distinct completion reasons.");
+        require(permission->load() == (end != End::Cancelled),
+            "Unmanaged replacement completion must leave execution permission with the owning script.");
+        m1tmc::ProxySessionTestAccess::expire_replacement(*session, expired);
+        session->stop();
+        context.run();
+        require(errors.size() == 1, "Repeated expiry, shutdown and cancelled timer handlers must not complete a replacement twice.");
     }
 }
 
@@ -635,6 +682,7 @@ int main() {
     test_login_transport_observation();
     test_early_transport_observation();
     test_configuration_transport_observation();
+    test_replacement_completion_reasons();
     test_interception_write_receipts();
     test_write_queue_resource_limits();
     test_source_identity_order_and_outcomes();

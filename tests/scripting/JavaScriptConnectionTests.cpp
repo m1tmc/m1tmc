@@ -5,9 +5,12 @@
 #include "app/ConnectionService.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
+#include <algorithm>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <mutex>
+#include <stdexcept>
 
 namespace {
 
@@ -54,13 +57,22 @@ public:
     auto dispatcher() const { return observations ? observations->dispatcher() : nullptr; }
     auto runtime() const { return javascript; }
 
-    void drain() {
+    void drain(std::function<string()> diagnostics = {}) {
         observations->dispatcher()->close();
         auto barrier = javascript->synchronize();
         require(barrier.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "The real dispatcher and JavaScript worker must drain promptly.");
         const auto result = barrier.get();
         if (!result) {
-            throw std::runtime_error(result.error());
+            string error = result.error();
+            for (const auto& message : javascript->take_messages()) {
+                if (message.error) {
+                    error += '\n' + message.text;
+                }
+            }
+            if (diagnostics) {
+                error += '\n' + diagnostics();
+            }
+            throw std::runtime_error(error);
         }
     }
 };
@@ -318,12 +330,84 @@ void test_file_modules_and_session_state() {
         "The normal script option must support imported functions and independent session state.");
 }
 
+void test_protocol_phases_and_play_scopes() {
+    Output output;
+    ScriptFile file(R"JS(
+        let bound = false;
+        m1tmc.onPacket(packet => {
+            if (packet.state === 'handshake' && packet.protocolGeneration !== '0') throw Error('initial generation');
+            if (packet.state === 'login') {
+                if (packet.payload.join(',') !== '222,173') throw Error('explicit Login observation');
+                m1tmc.log('global-login:' + packet.sequence);
+            }
+            if (packet.state === 'play' && !bound) {
+                bound = true;
+                m1tmc.onPacket(next => {
+                    if (next.state !== 'play') throw Error('Login payload reached Play subscription');
+                    m1tmc.log('scoped:' + next.sequence);
+                }, {session: packet});
+                m1tmc.waitPacket(next => {
+                    if (next.state !== 'play') throw Error('Login payload reached Play predicate');
+                    return true;
+                }, {session: packet}).then(next => m1tmc.log('waited:' + next.sequence));
+            }
+        });
+    )JS");
+    Service service(file.options());
+    service.start_events();
+    PlayPacketEventSource source;
+    auto handshake = source.make_received_event({127, {}}, {772, ProtocolState::Handshake, PacketDirection::ClientToServer});
+    handshake.protocol_generation = 0;
+    auto login = source.make_received_event({127, {byte{222}, byte{173}}}, {772, ProtocolState::Login, PacketDirection::ClientToServer});
+    login.protocol_generation = 1;
+    auto delayed_login = source.make_received_event({127, {byte{222}, byte{173}}}, login.original.context);
+    delayed_login.protocol_generation = 1;
+    auto first_play = received(source);
+    first_play.protocol_generation = 2;
+    auto next_play = received(source);
+    next_play.protocol_generation = 2;
+    const auto expected_sequence = std::to_string(next_play.sequence);
+    for (const auto& event : {handshake, login, first_play, delayed_login, next_play}) {
+        require(service.dispatcher()->publish(event), "The real dispatcher must accept early observations and a delayed Login event.");
+    }
+    service.drain([&] { return output.text(); });
+    require(service.runtime()->snapshot().processed_packets == 5, "Unscoped observers must receive all phases, including generation zero.");
+    service.stop_proxy();
+    const auto log = output.text();
+    require(log.contains("global-login:" + std::to_string(login.sequence)) && log.contains("global-login:" + std::to_string(delayed_login.sequence)) &&
+            log.contains("scoped:" + expected_sequence) && log.contains("waited:" + expected_sequence) && !log.contains("JavaScript error:"),
+        "Explicit all-state observation must preserve raw Login bytes while Play-scoped subscriptions and waits receive only matching Play traffic.");
+}
+
+void test_drain_preserves_callback_errors() {
+    Output output;
+    ScriptFile file("m1tmc.onPacket(() => { throw Error('underlying generation failure'); });");
+    Service service(file.options());
+    service.start_events();
+    PlayPacketEventSource source;
+    require(service.dispatcher()->publish(received(source)), "The failure fixture must reach the real scripting subscription.");
+    string error;
+    try {
+        service.drain([&] { return output.text(); });
+    } catch (const std::runtime_error& failure) {
+        error = failure.what();
+    }
+    require(error.contains("underlying generation failure") && !service.runtime()->snapshot().accepting_events &&
+            service.runtime()->snapshot().processed_packets == 0,
+        "A callback failure must stop the runtime and retain its actual JavaScript error in integration-test diagnostics.");
+    service.stop_proxy();
+}
+
 void test_encrypted_proxy_delivery() {
     Output output;
     ScriptFile file(R"JS(
         m1tmc.onPacket(p => {
             if (p.origin !== 'received' || p.injected || p.proxyGeneration !== '1') throw Error('original provenance');
-            if (p.protocolGeneration === null || BigInt(p.protocolGeneration) < 1n) throw Error('protocol generation');
+            if (p.protocolGeneration === null ||
+                (p.state === 'handshake' ? p.protocolGeneration !== '0' : BigInt(p.protocolGeneration) < 1n)) {
+                throw Error('protocol generation: ' + p.state + ':' + p.protocolGeneration);
+            }
+            m1tmc.log('received:' + p.sequence + ':' + p.protocolGeneration);
             if (p.name === 'held_item_slot') {
                 const field = p.decoded.fields.find(f => f.name === 'slotId');
                 if (p.direction !== 'c2s' || p.protocolVersion !== 772 || p.decoded.status !== 'complete') throw Error('live context');
@@ -336,8 +420,10 @@ void test_encrypted_proxy_delivery() {
     )JS");
     Service service(file.options());
     service.start_events();
+    std::vector<m1tmc::PlayPacketEvent> observed;
     {
         m1tmc::test::proxy::Fixture fixture(m1tmc::ProxyMode::AgentIntercept, service.dispatcher());
+        fixture.server.set_packet_observer([&](auto, const auto& event) { observed.push_back(event); });
         fixture.enter_play();
         const auto slot = m1tmc::test::proxy::framed({52, {byte{0}, byte{7}}}, m1tmc::test::proxy::COMPRESSION);
         fixture.client_packet(slot);
@@ -346,10 +432,23 @@ void test_encrypted_proxy_delivery() {
         fixture.server_packet(unknown);
         fixture.expect_client(unknown);
     }
-    service.drain();
-    require(service.runtime()->snapshot().processed_packets == 3, "The live proxy path must not duplicate original events.");
+    service.drain([&] { return output.text(); });
+    require(!observed.empty() && observed.front().original.context.state == ProtocolState::Handshake && observed.front().protocol_generation == 0,
+        "The live proxy must publish its initial Handshake with generation zero.");
+    const auto play_packets = std::count_if(observed.begin(), observed.end(), [](const auto& event) {
+        return event.original.context.state == ProtocolState::Play;
+    });
+    require(play_packets == 3 && observed.size() > static_cast<std::size_t>(play_packets) &&
+            service.runtime()->snapshot().processed_packets == observed.size(),
+        "JavaScript must receive every inspected protocol phase exactly once, including the three original Play packets.");
     service.stop_proxy();
     const auto log = output.text();
+    for (const auto& event : observed) {
+        const auto marker = "JavaScript: received:" + std::to_string(event.sequence) + ':' + std::to_string(*event.protocol_generation) + '\n';
+        const auto position = log.find(marker);
+        require(position != string::npos && log.find(marker, position + marker.size()) == string::npos,
+            "Every original observation must be delivered to JavaScript exactly once with its original sequence and generation.");
+    }
     require(log.find("JavaScript: slot:5:0,5") != string::npos && log.find("JavaScript: slot:7:0,7") != string::npos &&
             log.find("JavaScript: unknown:91") != string::npos && log.find("JavaScript error:") == string::npos,
         "Real encrypted/compressed forwarding must deliver each original packet once to the application script without modifying forwarded bytes.");
@@ -366,7 +465,11 @@ int main(int argc, char** argv) {
                 std::cerr << "Sandbox blocked encrypted socket integration: " << error.what() << '\n';
                 return 77;
             }
-            throw;
+            std::cerr << "Encrypted socket integration failed: " << error.what() << '\n';
+            return 1;
+        } catch (const std::exception& error) {
+            std::cerr << "JavaScript proxy integration failed: " << error.what() << '\n';
+            return 1;
         }
         return 0;
     }
@@ -377,4 +480,6 @@ int main(int argc, char** argv) {
     test_idle_reporting_and_teardown();
     test_async_proxy_stop();
     test_file_modules_and_session_state();
+    test_protocol_phases_and_play_scopes();
+    test_drain_preserves_callback_errors();
 }

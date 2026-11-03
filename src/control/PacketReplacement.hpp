@@ -78,6 +78,7 @@ public:
     PacketReplacementResult offer(const MinecraftPacket& outgoing, const PacketContext& context, std::uint64_t sequence, std::vector<std::byte> frame,
         std::optional<std::int32_t> compression, Clock::time_point now, const PlayPacketEvent* event = nullptr);
     bool active() const;
+    bool permission_revoked() const;
     Clock::time_point deadline() const;
     void cancel();
 

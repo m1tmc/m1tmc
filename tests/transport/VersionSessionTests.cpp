@@ -97,6 +97,8 @@ void verify_capture(const path& file, const vector<PlayPacketEvent>& events, int
     require(input.is_open() && !events.empty(), "The complete session capture must be readable after flushing.");
 
     size_t position = 0;
+    size_t redacted_login_packets = 0;
+    size_t retained_packets = 0;
     const auto stats = read_capture(
         input,
         [&](const CaptureRecord& record, uint64_t) {
@@ -105,12 +107,24 @@ void verify_capture(const path& file, const vector<PlayPacketEvent>& events, int
             const auto& event = events[position++];
 
             require(record.session == event.session_id && record.sequence == event.sequence && record.context.protocol_version == version &&
-                    record.context.direction == event.original.context.direction,
-                "Reopened capture records must preserve their owning session, sequence, protocol and direction.");
+                    record.context.state == event.original.context.state && record.context.direction == event.original.context.direction,
+                "Reopened capture records must preserve their owning session, sequence, protocol, state and direction.");
 
-            if (record.original) {
-                require(record.original->identifier == event.original.identifier && record.original->payload == event.original.payload,
-                    "Captured plaintext packet bytes must match the actual proxy observation.");
+            if (!event.delivery && !event.interception) {
+                require(record.original && record.original->identifier == event.original.identifier &&
+                        record.original->payload_size == event.original.payload.size(),
+                    "Every original observation must retain its packet identity and payload size.");
+                if (event.original.context.state == ProtocolState::Login) {
+                    ++redacted_login_packets;
+                    require(record.fields.at("payload_mode") == "metadata" && !record.original->payload &&
+                            (!record.result || !record.result->payload) && (!record.replacement || !record.replacement->payload) &&
+                            !record.fields.at("original").contains("payload_hex") && !record.fields.at("original").contains("decoded"),
+                        "Login capture records must not expose payloads through original bytes, result aliases, replacements or decoded fields.");
+                } else {
+                    ++retained_packets;
+                    require(record.fields.at("payload_mode") == "full" && record.original->payload == event.original.payload,
+                        "Full capture outside Login must preserve the exact plaintext observation bytes.");
+                }
             }
             if (event.interception && event.interception->replacement) {
                 require(record.replacement && record.replacement->payload == event.interception->replacement->payload,
@@ -123,6 +137,7 @@ void verify_capture(const path& file, const vector<PlayPacketEvent>& events, int
         [](uint64_t, string_view error) { require(false, error); });
     require(!stats.io_error && stats.invalid == 0 && stats.records == events.size() && position == events.size(),
         "Every accepted capture event must reopen without loss or invalid records.");
+    require(redacted_login_packets > 0 && retained_packets > 0, "Every session fixture must verify both Login redaction and full packet retention.");
 }
 
 void exercise_encrypted_session(const ProtocolDefinition& definition, optional<int32_t> selected_compression, const path& capture_file) {

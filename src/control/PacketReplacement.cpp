@@ -339,6 +339,10 @@ bool PacketReplacement::active() const {
     return request.has_value();
 }
 
+bool PacketReplacement::permission_revoked() const {
+    return permission && !permission->load();
+}
+
 PacketReplacement::Clock::time_point PacketReplacement::deadline() const {
     return replacement_deadline;
 }

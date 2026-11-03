@@ -181,13 +181,13 @@ void ProxySession::schedule_script_replacement_timeout() {
 }
 
 void ProxySession::expire_script_replacement(PacketReplacement::Clock::time_point now) {
-    vector<ReplacementCompletion> completions;
+    vector<std::pair<ReplacementCompletion, string>> completions;
     bool changed = false;
     for (auto& rule : script_replacements) {
         if (!rule.packet.active()) {
             continue;
         }
-        const bool cancelled = rule.view.permission && !rule.view.permission->load();
+        const bool cancelled = rule.packet.permission_revoked();
         const bool invalid = !can_inject() || rule.view.protocol_generation != protocol_generation || rule.view.context.state != protocol_state ||
             rule.view.context.protocol_version != client_protocol_version;
         if (!cancelled && !invalid && now < rule.packet.deadline()) {
@@ -196,21 +196,21 @@ void ProxySession::expire_script_replacement(PacketReplacement::Clock::time_poin
         changed = true;
         rule.packet.cancel();
         rule.view.active = false;
-        rule.view.message = invalid ? "Revoked; session or protocol generation changed."
-            : cancelled             ? "Disarmed; source or permission invalidated."
-                                    : "Expired before a qualifying packet arrived.";
+        rule.view.message = invalid ? "Replacement invalidated; session or protocol generation changed."
+            : cancelled             ? "Replacement cancelled; source or permission invalidated."
+                                    : "Replacement timed out before a qualifying packet arrived.";
         if (rule.view.permission) {
             rule.view.permission->store(false);
         }
         if (rule.completion) {
-            completions.push_back(move(rule.completion));
+            completions.emplace_back(move(rule.completion), rule.view.message);
         }
     }
     if (changed) {
         schedule_script_replacement_timeout();
     }
-    for (auto& completion : completions) {
-        completion(unexpected("Replacement expired or was cancelled; packet forwarding remains unchanged."));
+    for (auto& [completion, reason] : completions) {
+        completion(unexpected(move(reason)));
     }
 }
 

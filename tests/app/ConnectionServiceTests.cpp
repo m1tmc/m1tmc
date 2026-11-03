@@ -244,7 +244,9 @@ void test_live_observer() {
         require(session == 1, "The service observer must preserve the session number.");
 
         observed.push_back(event);
-        service.set_packet_observer({});
+        if (event.original.context.state == ProtocolState::Play) {
+            service.set_packet_observer({});
+        }
     });
 
     require(service.begin_start(settings).has_value(), "The live observer fixture must start.");
@@ -266,23 +268,27 @@ void test_live_observer() {
         write(socket, buffer(data));
     };
     send(client, {0, encode_minecraft_string("Tester")});
-    wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Login; });
+    wait_until(service, [&] { return observed.size() == 2 && service.session_snapshots().front().state == ProtocolState::Login; });
     auto success = encode_minecraft_string("00000000-0000-0000-0000-000000000000");
     const auto name = encode_minecraft_string("Tester");
     success.insert(success.end(), name.begin(), name.end());
     send(peer, {2, success});
     wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Play; });
     send(peer, {32767, {std::byte{0x41}}});
-    wait_until(service, [&] { return observed.size() == 1; });
+    wait_until(service, [&] { return !observed.empty() && observed.back().original.context.state == ProtocolState::Play; });
 
-    require(observed.front().original.identifier == 32767 && observed.front().original.payload == std::vector{std::byte{0x41}},
+    require(observed.size() == 4 && observed[0].original.context.state == ProtocolState::Handshake && observed[0].protocol_generation == 0 &&
+            observed[1].original.context.state == ProtocolState::Login && observed[1].original.name == "login_start" &&
+            observed[2].original.context.state == ProtocolState::Login && observed[2].original.name == "login_success",
+        "The service observer must receive each original protocol phase, including generation-zero Handshake and Login, before Play.");
+    require(observed.back().original.identifier == 32767 && observed.back().original.payload == std::vector{std::byte{0x41}},
         "Live observers must receive unknown packet bytes without a file capture.");
 
     send(peer, {32766, {std::byte{0x42}}});
     context.restart();
     context.run_for(milliseconds(20));
 
-    require(observed.size() == 1 && service.session_snapshots().size() == 1,
+    require(observed.size() == 4 && service.session_snapshots().size() == 1,
         "An observer must be able to unregister itself without disrupting forwarding or session lifetime.");
 }
 

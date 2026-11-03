@@ -307,6 +307,21 @@ void test_selective_hold_policy() {
         "Existing manual consumers must retain order unless the new policy is explicit.");
 }
 
+void test_rejected_edit_forwards_original() {
+    PacketInterception queue;
+    const auto original = encode_injected_packet(SLOT, C2S, 8);
+    require(original.has_value(), "The compressed original slot packet must encode.");
+    require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, m1tmc::InterceptionPolicy::SelectedOnly).has_value(),
+        "The rejected-edit fixture must arm a selective hold.");
+    require(queue.offer(SLOT, C2S, 1, *original, NOW).step == InterceptionStep::Held, "The original packet must be held.");
+    const auto revision = queue.revision();
+    require(!queue.edit_field(1, "slotId=9") && !queue.edited() && queue.revision() == revision,
+        "A rejected first edit must leave no replacement or revision change.");
+    const auto forwarded = queue.forward(1, 8);
+    require(forwarded && *forwarded == *original, "Forward after a rejected edit must retain the exact original compressed frame.");
+    require(!queue.forward(1, 8), "The original packet must only be released once.");
+}
+
 void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketContext& context, bool edit,
     m1tmc::InterceptionPolicy policy = m1tmc::InterceptionPolicy::PreserveOrder) {
     PacketInterception queue;
@@ -399,6 +414,7 @@ int main() {
     test_encrypted_stream(true, 0, C2S, false, m1tmc::InterceptionPolicy::SelectedOnly);
     test_disconnect_and_old_deadline();
     test_edit_lifecycle();
+    test_rejected_edit_forwards_original();
     test_unlimited_holds();
     test_small_packet_burst();
     test_rules();
