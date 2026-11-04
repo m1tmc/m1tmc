@@ -4,7 +4,9 @@
 
 #include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
@@ -110,6 +112,25 @@ struct AgentSocketFile::State {
     path file;
     struct stat identity{};
     bool claimed = false;
+    int lock_descriptor = -1;
+
+    ~State() { release_lock(); }
+
+    void release_lock() {
+        if (lock_descriptor >= 0) {
+            ::close(std::exchange(lock_descriptor, -1));
+        }
+    }
+
+    static string record(const struct stat& status) {
+#ifdef __APPLE__
+        const auto changed = status.st_ctimespec;
+#else
+        const auto changed = status.st_ctim;
+#endif
+        return "m1tmc-agent-socket-v1 " + std::to_string(status.st_dev) + " " + std::to_string(status.st_ino) + " " +
+            std::to_string(changed.tv_sec) + " " + std::to_string(changed.tv_nsec) + "\n";
+    }
 };
 
 AgentSocketFile::AgentSocketFile(path file) : state(std::make_unique<State>()) {
@@ -120,7 +141,45 @@ AgentSocketFile::~AgentSocketFile() {
     remove();
 }
 
-void AgentSocketFile::prepare() {}
+void AgentSocketFile::prepare() {
+    const path lock_file = state->file.string() + ".lock";
+    state->lock_descriptor = ::open(lock_file.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+    if (state->lock_descriptor < 0) {
+        throw std::system_error(errno, std::generic_category(), "Could not open the agent socket ownership lock");
+    }
+    struct stat lock_status{};
+    if (::fstat(state->lock_descriptor, &lock_status) != 0) {
+        throw std::system_error(errno, std::generic_category(), "Could not inspect the agent socket ownership lock");
+    }
+    if (!S_ISREG(lock_status.st_mode) || lock_status.st_uid != getuid() || lock_status.st_nlink != 1 || (lock_status.st_mode & 0077) != 0) {
+        throw std::runtime_error("Agent socket ownership lock must be a private regular file owned by the current user");
+    }
+    if (::flock(state->lock_descriptor, LOCK_EX | LOCK_NB) != 0) {
+        throw std::system_error(errno, std::generic_category(), "Agent socket ownership lock is in use");
+    }
+
+    struct stat current{};
+    if (::lstat(state->file.c_str(), &current) != 0 || !S_ISSOCK(current.st_mode) || current.st_uid != getuid()) {
+        return;
+    }
+    const auto expected = State::record(current);
+    string recorded(expected.size() + 1, '\0');
+    const auto count = ::pread(state->lock_descriptor, recorded.data(), recorded.size(), 0);
+    if (count != static_cast<ssize_t>(expected.size()) || string_view(recorded.data(), expected.size()) != expected) {
+        return;
+    }
+
+    // Only our recorded endpoint is recoverable. Refused connections also occur on live, bound sockets before listen().
+    const auto parent = state->file.parent_path().empty() ? path(".") : state->file.parent_path();
+    create_private_directory(parent);
+    struct stat checked{};
+    if (::lstat(state->file.c_str(), &checked) != 0 || !S_ISSOCK(checked.st_mode) || State::record(checked) != expected) {
+        throw std::runtime_error("Agent socket path changed during recovery");
+    }
+    if (::unlink(state->file.c_str()) != 0) {
+        throw std::system_error(errno, std::generic_category(), "Could not remove the abandoned agent socket");
+    }
+}
 
 void AgentSocketFile::claim() {
     if (::lstat(state->file.c_str(), &state->identity) != 0) {
@@ -132,10 +191,19 @@ void AgentSocketFile::claim() {
     state->claimed = true;
     std::filesystem::permissions(state->file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
         std::filesystem::perm_options::replace);
+    if (::lstat(state->file.c_str(), &state->identity) != 0) {
+        throw std::system_error(errno, std::generic_category(), "Could not record the bound agent socket");
+    }
+    const auto record = State::record(state->identity);
+    if (::pwrite(state->lock_descriptor, record.data(), record.size(), 0) != static_cast<ssize_t>(record.size()) ||
+        ::ftruncate(state->lock_descriptor, static_cast<off_t>(record.size())) != 0) {
+        throw std::runtime_error("Could not record agent socket ownership");
+    }
 }
 
 void AgentSocketFile::remove() {
     if (!state->claimed) {
+        state->release_lock();
         return;
     }
     struct stat current{};
@@ -145,6 +213,8 @@ void AgentSocketFile::remove() {
         std::filesystem::remove(state->file, ignored);
     }
     state->claimed = false;
+    // Keep the lock file in place so future instances always lock the same inode.
+    state->release_lock();
 }
 
 }

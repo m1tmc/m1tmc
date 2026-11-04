@@ -24,6 +24,12 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #include <aclapi.h>
@@ -469,8 +475,12 @@ void test_shutdown_preserves_replaced_path() {
 
         require(std::filesystem::remove(directory.socket_path()), "The test must unlink the old socket pathname.");
 
-        AgentKeyReceiver replacement(context, directory.socket_path(), handler);
-        replacement.start();
+        stream_protocol::acceptor replacement(context, stream_protocol::endpoint(directory.socket_path().string()));
+        stream_protocol::socket connection(context);
+        replacement.async_accept(connection, [&](const error_code& error) {
+            require(!error, "The replacement socket must accept the connection.");
+            ++callbacks;
+        });
         old_receiver.stop();
 
         require(is_agent_socket(directory.socket_path()), "Stopping an old receiver must preserve a socket bound by its replacement.");
@@ -479,7 +489,17 @@ void test_shutdown_preserves_replaced_path() {
         pump(context);
 
         require(callbacks == 1, "The replacement receiver must remain reachable after the old receiver stops.");
+#ifndef _WIN32
+        bool rejected = false;
+        try {
+            AgentKeyReceiver contender(context, directory.socket_path(), handler);
+        } catch (const boost::system::system_error&) {
+            rejected = true;
+        }
+        require(rejected && is_agent_socket(directory.socket_path()), "An obsolete ownership record must not reclaim a replacement socket.");
+#endif
     }
+    require(std::filesystem::remove(directory.socket_path()), "The raw replacement fixture must remove its endpoint after closing.");
     {
         AgentKeyReceiver receiver(context, directory.socket_path(), handler);
 
@@ -541,10 +561,109 @@ void test_invalid_configuration_and_existing_path() {
         AgentKeyReceiver second(context, directory.socket_path(), handler);
     } catch (const boost::system::system_error&) {
         rejected = true;
+    } catch (const std::system_error&) {
+        rejected = true;
     }
 
     require(rejected && is_agent_socket(directory.socket_path()), "A failed second receiver must not remove the first receiver's socket.");
 }
+
+#ifndef _WIN32
+void test_abnormal_termination_recovery() {
+    SocketDirectory directory;
+    int ready[2];
+    require(::pipe(ready) == 0, "The crash fixture needs a readiness pipe.");
+    const auto child = ::fork();
+    require(child >= 0, "The crash fixture must fork its receiver.");
+    if (child == 0) {
+        ::close(ready[0]);
+        try {
+            io_context context;
+            AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+            receiver.start();
+            const char started = '1';
+            if (::write(ready[1], &started, 1) != 1) {
+                ::_exit(2);
+            }
+            for (;;) {
+                ::pause();
+            }
+        } catch (...) {
+            ::_exit(1);
+        }
+    }
+    ::close(ready[1]);
+    char started = 0;
+    const auto count = ::read(ready[0], &started, 1);
+    ::close(ready[0]);
+    try {
+        require(count == 1 && started == '1', "The child receiver must bind before testing ownership.");
+        io_context context;
+        bool rejected = false;
+        try {
+            AgentKeyReceiver contender(context, directory.socket_path(), [](AgentKey) { return true; });
+        } catch (const std::system_error&) {
+            rejected = true;
+        }
+        require(rejected && is_agent_socket(directory.socket_path()), "A live process must retain its endpoint and ownership lock.");
+        AgentKeyReceiver independent(context, directory.socket_path().parent_path() / "other.sock", [](AgentKey) { return true; });
+        independent.start();
+    } catch (...) {
+        ::kill(child, SIGKILL);
+        ::waitpid(child, nullptr, 0);
+        throw;
+    }
+    require(::kill(child, SIGKILL) == 0 && ::waitpid(child, nullptr, 0) == child,
+        "The fixture must terminate the receiver without running cleanup.");
+    require(is_agent_socket(directory.socket_path()), "Abnormal termination must leave an actual abandoned endpoint.");
+
+    io_context context;
+    size_t callbacks = 0;
+    AgentKeyReceiver recovered(context, directory.socket_path(), [&](AgentKey) {
+        ++callbacks;
+        return true;
+    });
+    recovered.start();
+    stream_protocol::socket client(context);
+    client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+    write(client, buffer(message_for(42)));
+    pump(context);
+    array<byte, 1> acknowledgement{};
+    read(client, buffer(acknowledgement));
+    require(callbacks == 1 && acknowledgement[0] == byte{1}, "The recovered endpoint must retain registration and acknowledgement semantics.");
+    client.close();
+    recovered.stop();
+    require(!agent_socket_path_exists(directory.socket_path()), "The recovered receiver must clean up normally.");
+}
+
+void test_unrecorded_socket_is_preserved() {
+    SocketDirectory directory;
+    io_context context;
+    stream_protocol::acceptor bound(context);
+    bound.open();
+    bound.bind(stream_protocol::endpoint(directory.socket_path().string()));
+    for (const bool listening : {false, true}) {
+        if (listening) {
+            bound.listen();
+        }
+        bool rejected = false;
+        try {
+            AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+        } catch (const boost::system::system_error&) {
+            rejected = true;
+        }
+        require(rejected && is_agent_socket(directory.socket_path()), "Unrecorded live sockets must survive, including before listen.");
+    }
+    bound.close();
+    bool rejected = false;
+    try {
+        AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+    } catch (const boost::system::system_error&) {
+        rejected = true;
+    }
+    require(rejected && is_agent_socket(directory.socket_path()), "Unrecorded leftovers must remain untouched without proof of ownership.");
+}
+#endif
 
 #ifdef _WIN32
 void test_privileged_inherited_socket_acl() {
@@ -629,6 +748,10 @@ void test_insecure_inherited_socket_acl() {
 
 int main() {
     try {
+#ifndef _WIN32
+        test_abnormal_termination_recovery();
+        test_unrecorded_socket_is_preserved();
+#endif
         test_fragmented_message_and_repeated_start();
         test_invalid_and_truncated_messages();
         test_idle_and_partial_connections_expire();
