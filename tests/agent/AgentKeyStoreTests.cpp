@@ -243,9 +243,34 @@ void test_concurrent_registration_and_consumption() {
     require(!store.purge_expired(), "Concurrent consumption must leave no retained keys or expiry deadline.");
 }
 
+void test_selection_ownership() {
+    AgentKeyStore store;
+    auto first = make_key(42, byte{0x21}, byte{0x31});
+    auto second = make_key(42, byte{0x22}, byte{0x32});
+    const auto token = m1tmc::sha256_digest(first.shared_secret);
+    require(token && store.store(first) && store.store(second), "Independent logins in one JVM must register independently.");
+    require(!store.selection_session(first.fingerprint, *token), "An unclaimed login must not own a proxy session.");
+    require(store.take(first.fingerprint, "first-session").has_value(), "The matching encrypted login must bind input ownership.");
+    require(store.selection_session(first.fingerprint, *token) == "first-session", "Input authentication must resolve the exact claimed login.");
+    require(!store.selection_session(second.fingerprint, *token), "A shared JVM PID must not mix separate login identities.");
+    auto invalid = *token;
+    invalid[0] ^= byte{1};
+    require(!store.selection_session(first.fingerprint, invalid), "An incorrect selection token must not authenticate.");
+    store.forget_session("unrelated-session");
+    require(store.selection_session(first.fingerprint, *token).has_value(), "Closing another session must retain the current owner.");
+    store.forget_session("first-session");
+    require(!store.selection_session(first.fingerprint, *token), "Disconnect must revoke old input credentials immediately.");
+    const auto other_token = m1tmc::sha256_digest(second.shared_secret);
+    require(store.take(second.fingerprint, "replacement-session").has_value() && other_token, "Reconnect must bind only its own encrypted login.");
+    require(store.selection_session(second.fingerprint, *other_token) == "replacement-session", "Replacement sessions must use their new login fingerprint.");
+    store.clear();
+    require(!store.selection_session(second.fingerprint, *other_token), "Stopping the agent must clear active input ownership.");
+}
+
 }
 
 int main() {
+    test_selection_ownership();
     test_fingerprint_known_vector();
     test_out_of_order_connections_and_single_use();
     test_duplicates_capacity_and_expiry();

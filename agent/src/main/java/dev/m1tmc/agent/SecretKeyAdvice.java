@@ -106,6 +106,7 @@ public final class SecretKeyAdvice {
             if (acknowledgement.get(0) != REGISTRATION_ACCEPTED) {
                 throw new IOException("Proxy rejected the login secret");
             }
+            ClientInputCapture.login(ciphertextFingerprint, plaintext, socketPath);
             System.err.println("[m1tmc-agent] Login secret registered with m1tmc.");
         } catch (Exception exception) {
             System.err.println("[m1tmc-agent] Could not register login secret: " + exception.getMessage());

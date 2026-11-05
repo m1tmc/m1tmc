@@ -205,6 +205,9 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
     }
     const auto world = world_snapshot(pick_session);
     const auto& binding = current.binding;
+    if (current.client_input && std::chrono::steady_clock::now() - input_seen > std::chrono::milliseconds(200)) {
+        observations->activity().set_client_input(binding.request, false);
+    }
     const auto sessions = session_snapshots();
     const auto session = std::find_if(sessions.begin(), sessions.end(), [this](const auto& value) { return value.number == pick_session; });
     if (session == sessions.end() || !session->can_observe_entities() || session->identity != binding.session ||
@@ -400,15 +403,48 @@ void ConnectionService::start_agent() {
             }
             return accepted;
         });
+        agent->set_input_handler([this](const AgentInput& input) { return handle_agent_input(input); });
         agent->start();
     } catch (const system_error& failure) {
         string message = "Java-agent socket '" + options.agent_socket->string() + "': " + failure.code().message() + '.';
         if (failure.code() == address_in_use) {
-            message +=
-                " Another proxy may be using this path, or a socket file remains from an earlier run. Stop other proxies and check that the path is unused before removing a leftover socket.";
+            message += " Another proxy may be using this path, or a socket file remains from an earlier run. Stop other proxies and check that the path is unused before removing a leftover socket.";
         }
         throw runtime_error(message);
     }
+}
+
+std::uint64_t ConnectionService::handle_agent_input(const AgentInput& input) {
+    if (!keys || !observations) {
+        return 0;
+    }
+    const auto owner = keys->selection_session(input.fingerprint, input.token);
+    if (!owner) {
+        return 0;
+    }
+    const auto pending = world_pick_snapshot();
+    const auto& binding = pending.binding;
+    if (!binding.persistent_block || binding.region || binding.session != *owner ||
+        (pending.phase != WorldPickPhase::Waiting && pending.phase != WorldPickPhase::Observed)) {
+        return 0;
+    }
+    const auto source = world_snapshot(pick_session);
+    if (!source || source->release != input.release) {
+        return 0;
+    }
+    input_seen = std::chrono::steady_clock::now();
+    observations->activity().set_client_input(binding.request, true);
+    if (input.sequence) {
+        const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        if (input.request != binding.request || input.timestamp_ms > static_cast<std::uint64_t>(time) ||
+            static_cast<std::uint64_t>(time) - input.timestamp_ms > 250) {
+            return binding.request;
+        }
+        WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}};
+        auto result = target_observed_world(target);
+        observations->activity().capture_client_block(binding.request, input.sequence, move(result));
+    }
+    return binding.request;
 }
 
 void ConnectionService::start_events() {

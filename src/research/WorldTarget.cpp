@@ -35,16 +35,30 @@ bool valid_position(const EntityPosition& value) {
 
 std::string viewpoint_issue(const WorldTargetInput& input, std::chrono::steady_clock::time_point now) {
     const auto& observed = input.observed;
-    const auto viewpoint = observed_player_viewpoint(observed.protocol, observed.player, observed.orientation, now);
-    if (!viewpoint.available) {
-        return viewpoint.issue;
+    if (!input.client_camera) {
+        const auto viewpoint = observed_player_viewpoint(observed.protocol, observed.player, observed.orientation, now);
+        if (!viewpoint.available) {
+            return viewpoint.issue;
+        }
+    } else {
+        const auto& camera = *input.client_camera;
+        double length = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(camera.origin[axis]) || std::abs(camera.origin[axis]) > 30000000 || !std::isfinite(camera.direction[axis])) {
+                return "Client camera contains invalid coordinates";
+            }
+            length += camera.direction[axis] * camera.direction[axis];
+        }
+        if (std::abs(length - 1) > 0.001) {
+            return "Client camera direction is not a unit vector";
+        }
     }
     if (!input.source || !input.source->dimension.available || !observed.world_sequence || observed.dimension.empty()) {
         return "Observed world/dimension data is unavailable";
     }
     const auto& source = *input.source;
     if (source.session != observed.session || source.protocol != observed.protocol || source.protocol_generation != observed.protocol_generation ||
-        source.dimension_sequence != observed.world_sequence || source.world_name != observed.dimension || observed.player->world != observed.world) {
+        source.dimension_sequence != observed.world_sequence || source.world_name != observed.dimension || (!input.client_camera && observed.player->world != observed.world)) {
         return "Player and terrain belong to different connection, protocol or dimension observations";
     }
     return {};
@@ -127,6 +141,7 @@ WorldTargetResult target_observed_world(
     }
     WorldTargetResult result;
     result.source = input.source;
+    result.client_camera = input.client_camera.has_value();
     result.player = input.observed.player;
     result.orientation = input.observed.orientation;
     result.maximum_distance = maximum_distance;
@@ -152,6 +167,13 @@ WorldTargetResult target_observed_world(
     result.eye_evidence = viewpoint.eye_evidence;
     result.origin = viewpoint.origin;
     result.direction = viewpoint.direction;
+    if (input.client_camera) {
+        result.orientation = {};
+        result.origin = input.client_camera->origin;
+        result.direction = input.client_camera->direction;
+        result.eye_height = 0;
+        result.eye_evidence = "Actual Minecraft rendered camera at the consumed mouse press";
+    }
     std::unordered_map<std::uint64_t, const WorldChunk*> chunks;
     chunks.reserve(input.source->chunks.size());
     for (const auto& chunk : input.source->chunks) {
@@ -215,7 +237,7 @@ WorldTargetResult target_observed_world(
                 block_hit = WorldRayHit{hit->distance, ray_point(result.origin, result.direction, hit->distance), cell, state, chunk->loaded_sequence, {},
                     hit->verified ? "Vanilla " + geometry->version.release + " outline shape at the observed block state; empty targeting context. Visual and collision shapes are separate."
                         : hit->fluid ? "Observed fluid-level volume approximation; neighbor-dependent fluid surface interpolation unavailable."
-                                     : "Full-voxel fallback: version-specific or context-dependent outline unavailable."};
+                                     : "Full-voxel fallback: version-specific or context-dependent outline unavailable.", hit->verified};
             }
         }
         if (geometry) {
@@ -246,7 +268,7 @@ WorldTargetResult target_observed_world(
                             block_hit ? block_hit->distance : maximum_distance);
                         if (hit && hit->verified && (!block_hit || hit->distance < block_hit->distance)) {
                             block_hit = WorldRayHit{hit->distance, ray_point(result.origin, result.direction, hit->distance), position, adjacent_state,
-                                neighbor->loaded_sequence, {}, "Vanilla " + geometry->version.release + " outline with position offset or extended bounds; empty targeting context."};
+                                neighbor->loaded_sequence, {}, "Vanilla " + geometry->version.release + " outline with position offset or extended bounds; empty targeting context.", true};
                         }
                     }
                 }
@@ -270,6 +292,9 @@ WorldTargetResult target_observed_world(
     const auto* entity_geometry = builtin_entity_geometry_version(input.source->protocol, input.source->release);
     const bool reference_geometry = entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
     for (const auto& entity : input.observed.entities) {
+        if (input.client_camera) {
+            break;
+        }
         if (stop.stop_requested()) {
             result.cancelled = true;
             return finish();
@@ -313,12 +338,15 @@ WorldTargetResult target_observed_world(
         result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain" : "No intersection within the configured distance";
     } else if (result.first_unknown && *result.first_unknown <= result.intersections.front().distance) {
         result.message = "Candidate beyond unavailable terrain: a nearer obstruction cannot be excluded; selection withheld";
+    } else if (input.client_camera && block_hit && !block_hit->shape_verified) {
+        result.message = "No reliable block target: matching outline geometry is unavailable or context-dependent";
     } else if (entity_hit && ambiguous) {
         result.message = "Ambiguous approximate entity target: multiple entity proxies meet the ray at nearly the same distance";
     } else {
         result.selectable = true;
-        result.message = entity_hit ? "Looked-at entity candidate · approximate box and eye origin"
-                                    : "Looked-at block candidate · full-voxel geometry and approximate eye origin";
+        result.message = input.client_camera ? "Block selected from Minecraft mouse input and actual camera · observed outline geometry"
+            : entity_hit ? "Looked-at entity candidate · approximate box and eye origin"
+                         : "Looked-at block candidate · full-voxel geometry and approximate eye origin";
     }
     if (result.entities_unavailable) {
         result.message += "; " + std::to_string(result.entities_unavailable) + " entities lack supported geometry/position";

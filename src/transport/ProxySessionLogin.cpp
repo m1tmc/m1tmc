@@ -146,7 +146,7 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
         return;
     }
 
-    auto agent_key = agent_key_store->take(*fingerprint);
+    auto agent_key = agent_key_store->take(*fingerprint, play_event_source.identity());
     if (!agent_key) {
         osyncstream(cout) << "[ERROR] [Protocol] No matching Java-agent key for this login. Check the -javaagent JVM argument and agent socket path in this Minecraft profile, restart Minecraft, then reconnect.\n";
         close_connection();

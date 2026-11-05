@@ -60,3 +60,19 @@ tasks.test {
     dependsOn(agentProtocolTests)
     failOnNoDiscoveredTests.set(false)
 }
+
+val clientInputTests = tasks.register<JavaExec>("clientInputTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    jvmArgs(
+        "-javaagent:${tasks.jar.get().archiveFile.get().asFile.absolutePath}",
+        "-Dm1tmc.agent.clientMappings=${layout.projectDirectory.file("src/test/resources/input-mappings.txt").asFile.absolutePath}",
+        "-Dm1tmc.agent.clientRelease=input-fixture"
+    )
+    mainClass.set("dev.m1tmc.agent.ClientInputTests")
+}
+
+tasks.test {
+    dependsOn(clientInputTests)
+}

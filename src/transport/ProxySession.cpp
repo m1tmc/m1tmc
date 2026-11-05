@@ -241,6 +241,9 @@ void ProxySession::close_connection() {
     client_socket.close(ignored_error);
     server_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
     server_socket.close(ignored_error);
+    if (agent_key_store) {
+        agent_key_store->forget_session(play_event_source.identity());
+    }
     agent_client_decryptor.reset();
     agent_server_encryptor.reset();
     agent_server_decryptor.reset();

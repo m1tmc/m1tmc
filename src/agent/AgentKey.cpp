@@ -4,6 +4,9 @@
 
 #include <openssl/crypto.h>
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
 #include <limits>
 
 namespace m1tmc {
@@ -25,6 +28,50 @@ constexpr size_t PROCESS_IDENTIFIER_OFFSET = AGENT_MESSAGE_MAGIC.size();
 constexpr size_t FINGERPRINT_OFFSET = PROCESS_IDENTIFIER_OFFSET + sizeof(uint64_t);
 constexpr size_t SHARED_SECRET_OFFSET = FINGERPRINT_OFFSET + AgentKeyFingerprint{}.size();
 
+}
+
+optional<AgentInput> decode_agent_input(span<const byte> message) {
+    if (message.size() != AGENT_INPUT_BYTE_COUNT || message[0] != byte{'M'} || message[1] != byte{'1'} ||
+        message[2] != byte{'I'} || message[3] != byte{'1'}) {
+        return nullopt;
+    }
+    AgentInput input;
+    std::copy_n(message.begin() + 4, 32, input.fingerprint.begin());
+    std::copy_n(message.begin() + 36, 32, input.token.begin());
+    size_t offset = 68;
+    const auto integer = [&]() {
+        uint64_t value = 0;
+        for (size_t index = 0; index < 8; ++index) {
+            value = (value << 8) | to_integer<uint64_t>(message[offset++]);
+        }
+        return value;
+    };
+    input.request = integer();
+    input.sequence = integer();
+    input.timestamp_ms = integer();
+    for (auto* vector : {&input.origin, &input.direction}) {
+        for (auto& component : *vector) {
+            component = std::bit_cast<double>(integer());
+            if (!std::isfinite(component)) {
+                return nullopt;
+            }
+        }
+    }
+    bool terminated = false;
+    for (; offset < message.size(); ++offset) {
+        const auto value = to_integer<unsigned char>(message[offset]);
+        if (value == 0) {
+            terminated = true;
+        } else if (terminated || value < 32 || value > 126) {
+            return nullopt;
+        } else {
+            input.release += static_cast<char>(value);
+        }
+    }
+    if (input.release.empty() || !terminated) {
+        return nullopt;
+    }
+    return input;
 }
 
 void AgentKey::clear_secret() {

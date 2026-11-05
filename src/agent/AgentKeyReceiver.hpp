@@ -24,6 +24,8 @@ public:
     ~AgentKeyReceiver();
     AgentKeyReceiver(const AgentKeyReceiver&) = delete;
     AgentKeyReceiver& operator=(const AgentKeyReceiver&) = delete;
+    using InputHandler = std::function<std::uint64_t(const AgentInput&)>;
+    void set_input_handler(InputHandler handler);
     void start();
     void stop();
 

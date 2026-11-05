@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package dev.m1tmc.agent;
+
+import net.bytebuddy.asm.Advice;
+
+public final class MouseInputAdvice {
+    @Advice.OnMethodEnter(skipOn = Advice.OnNonDefaultValue.class, suppress = Throwable.class)
+    public static boolean enter(@Advice.This Object mouse, @Advice.Argument(0) long window,
+            @Advice.Argument(1) int button, @Advice.Argument(2) int action) {
+        return ClientInputCapture.mouse(mouse, window, button, action);
+    }
+
+    public static final class Frame {
+        @Advice.OnMethodExit(suppress = Throwable.class)
+        public static void exit(@Advice.This Object mouse) {
+            ClientInputCapture.frame(mouse);
+        }
+    }
+
+    public static final class Disconnect {
+        @Advice.OnMethodEnter(suppress = Throwable.class)
+        public static void enter() {
+            ClientInputCapture.disconnect();
+        }
+    }
+}

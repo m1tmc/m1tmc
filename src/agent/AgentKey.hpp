@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace m1tmc {
 
@@ -22,6 +23,21 @@ struct AgentKey {
 
     void clear_secret();
 };
+
+inline constexpr std::size_t AGENT_INPUT_RELEASE_BYTES = 32;
+inline constexpr std::size_t AGENT_INPUT_BYTE_COUNT = 4 + AgentKeyFingerprint{}.size() + Sha256Digest{}.size() +
+    3 * sizeof(std::uint64_t) + 6 * sizeof(double) + AGENT_INPUT_RELEASE_BYTES;
+struct AgentInput {
+    AgentKeyFingerprint fingerprint{};
+    Sha256Digest token{};
+    std::uint64_t request = 0;
+    std::uint64_t sequence = 0;
+    std::uint64_t timestamp_ms = 0;
+    std::array<double, 3> origin{};
+    std::array<double, 3> direction{};
+    std::string release;
+};
+std::optional<AgentInput> decode_agent_input(std::span<const std::byte> message);
 
 std::optional<AgentKey> decode_agent_key(std::span<const std::byte> message);
 std::optional<AgentKeyFingerprint> fingerprint_agent_secret(std::span<const std::byte> encrypted_secret);

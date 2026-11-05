@@ -7,9 +7,15 @@
 
 namespace m1tmc {
 
+struct ClientCamera {
+    std::array<double, 3> origin{};
+    std::array<double, 3> direction{};
+};
+
 struct WorldTargetInput {
     std::shared_ptr<const WorldSnapshot> source;
     EntityTargetSnapshot observed;
+    std::optional<ClientCamera> client_camera = {};
 };
 
 struct WorldRayHit {
@@ -20,6 +26,7 @@ struct WorldRayHit {
     std::uint64_t chunk_lifetime = 0;
     std::optional<TargetEntity> entity;
     std::string geometry;
+    bool shape_verified = false;
 };
 
 struct WorldTargetResult {
@@ -35,6 +42,7 @@ struct WorldTargetResult {
     std::string eye_evidence;
     std::string message;
     bool selectable = false;
+    bool client_camera = false;
     bool cancelled = false;
     std::size_t cells = 0;
     std::size_t entities_tested = 0;

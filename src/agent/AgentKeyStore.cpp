@@ -2,6 +2,8 @@
 
 #include "agent/AgentKeyStore.hpp"
 
+#include <openssl/crypto.h>
+
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -66,7 +68,7 @@ bool AgentKeyStore::store(AgentKey key) {
     return true;
 }
 
-optional<AgentKey> AgentKeyStore::take(const AgentKeyFingerprint& fingerprint) {
+optional<AgentKey> AgentKeyStore::take(const AgentKeyFingerprint& fingerprint, const std::string& session) {
     lock_guard lock(store_mutex);
     expire(now());
     const auto entry = entries.find(fingerprint);
@@ -74,6 +76,11 @@ optional<AgentKey> AgentKeyStore::take(const AgentKeyFingerprint& fingerprint) {
         return nullopt;
     }
     optional<AgentKey> key(entry->second.key);
+    if (!session.empty() && selection_owners.size() < capacity) {
+        if (const auto token = sha256_digest(key->shared_secret)) {
+            selection_owners.insert_or_assign(fingerprint, SelectionOwner{*token, session});
+        }
+    }
     entry->second.key.clear_secret();
     entries.erase(entry);
     return key;
@@ -91,12 +98,37 @@ optional<AgentKeyStore::Clock::time_point> AgentKeyStore::purge_expired() {
     return next_expiry;
 }
 
+optional<std::string> AgentKeyStore::selection_session(const AgentKeyFingerprint& fingerprint, const Sha256Digest& token) {
+    lock_guard lock(store_mutex);
+    const auto found = selection_owners.find(fingerprint);
+    if (found == selection_owners.end() || CRYPTO_memcmp(found->second.token.data(), token.data(), token.size()) != 0) {
+        return nullopt;
+    }
+    return found->second.session;
+}
+
+void AgentKeyStore::forget_session(const std::string& session) {
+    lock_guard lock(store_mutex);
+    for (auto owner = selection_owners.begin(); owner != selection_owners.end();) {
+        if (owner->second.session == session) {
+            OPENSSL_cleanse(owner->second.token.data(), owner->second.token.size());
+            owner = selection_owners.erase(owner);
+        } else {
+            ++owner;
+        }
+    }
+}
+
 void AgentKeyStore::clear() {
     lock_guard lock(store_mutex);
     for (auto& [fingerprint, entry] : entries) {
         entry.key.clear_secret();
     }
     entries.clear();
+    for (auto& [fingerprint, owner] : selection_owners) {
+        OPENSSL_cleanse(owner.token.data(), owner.token.size());
+    }
+    selection_owners.clear();
 }
 
 }

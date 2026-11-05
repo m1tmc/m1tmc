@@ -79,6 +79,7 @@ struct WorldPickBinding {
     std::uint64_t loss_epoch = 0;
     std::uint64_t after_sequence = 0;
     bool region = false;
+    bool persistent_block = false;
 };
 
 struct WorldPickCorner {
@@ -98,6 +99,9 @@ struct WorldPickSnapshot {
     std::optional<WorldActivityEntry> target;
     std::string message;
     std::array<std::optional<WorldPickCorner>, 2> corners{};
+    bool client_input = false;
+    std::uint64_t input_sequence = 0;
+    std::shared_ptr<const WorldTargetResult> client_target = {};
 };
 
 class WorldActivity {
@@ -108,6 +112,8 @@ public:
     std::expected<void, std::string> arm_pick(WorldPickBinding binding);
     void cancel_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot pick_snapshot() const;
+    void set_client_input(std::uint64_t request, bool available);
+    bool capture_client_block(std::uint64_t request, std::uint64_t sequence, WorldTargetResult result);
     std::expected<void, std::string> capture_look_corner(
         std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);
     std::shared_ptr<const WorldActivitySnapshot> snapshot(

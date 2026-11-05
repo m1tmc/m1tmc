@@ -4,6 +4,7 @@
 
 #include "WorldActivityTestSupport.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
+#include "research/WorldTarget.hpp"
 #include "codec/PacketReader.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 
@@ -94,6 +95,12 @@ public:
     }
 
     WorldPickSnapshot pick() const { return observations->activity().pick_snapshot(); }
+
+    bool client_click(std::uint64_t sequence, WorldTargetResult result) {
+        const auto request = pick().binding.request;
+        observations->activity().set_client_input(request, true);
+        return observations->activity().capture_client_block(request, sequence, std::move(result));
+    }
 
     void finish() { observations->dispatcher()->close(); }
 

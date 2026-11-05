@@ -49,6 +49,8 @@ void WorldActivity::cancel_pick_locked(const string& reason) {
     pick.phase = WorldPickPhase::Cancelled;
     pick.target.reset();
     pick.corners = {};
+    pick.client_input = false;
+    pick.client_target.reset();
     last_region_attempt.reset();
     pick.message = reason;
 }
@@ -63,6 +65,32 @@ void WorldActivity::cancel_pick(uint64_t request, const string& reason) {
 WorldPickSnapshot WorldActivity::pick_snapshot() const {
     lock_guard lock(mutex);
     return pick;
+}
+
+void WorldActivity::set_client_input(uint64_t request, bool available) {
+    lock_guard lock(mutex);
+    if (pick.binding.request == request && pick.binding.persistent_block && !pick.binding.region &&
+        (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed)) {
+        pick.client_input = available;
+    }
+}
+
+bool WorldActivity::capture_client_block(uint64_t request, uint64_t sequence, WorldTargetResult result) {
+    lock_guard lock(mutex);
+    const auto& source = result.source;
+    const auto& binding = pick.binding;
+    if (!request || request != binding.request || !binding.persistent_block || binding.region || !pick.client_input ||
+        (pick.phase != WorldPickPhase::Waiting && pick.phase != WorldPickPhase::Observed) || !result.client_camera || sequence <= pick.input_sequence ||
+        !source || source->session != binding.session || source->protocol != binding.protocol || source->protocol_generation != binding.protocol_generation ||
+        source->world_name != binding.dimension || source->dimension_sequence != binding.world_sequence || source->loss_epoch != binding.loss_epoch) {
+        return false;
+    }
+    pick.input_sequence = sequence;
+    pick.phase = WorldPickPhase::Waiting;
+    pick.target.reset();
+    pick.message = result.message;
+    pick.client_target = make_shared<const WorldTargetResult>(move(result));
+    return true;
 }
 
 void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
@@ -81,6 +109,9 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
     if (entry.protocol_generation != pick.binding.protocol_generation || entry.protocol != pick.binding.protocol ||
         entry.world_sequence != pick.binding.world_sequence || entry.dimension != pick.binding.dimension) {
         cancel_pick_locked("Pick cancelled: connection protocol or world changed");
+        return;
+    }
+    if (pick.client_input) {
         return;
     }
     if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer ||

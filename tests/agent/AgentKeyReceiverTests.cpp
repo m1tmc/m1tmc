@@ -744,10 +744,44 @@ void test_insecure_inherited_socket_acl() {
 }
 #endif
 
+void test_input_protocol_on_existing_endpoint() {
+    SocketDirectory directory;
+    io_context context;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+    std::vector<std::uint64_t> sequences;
+    receiver.set_input_handler([&](const m1tmc::AgentInput& input) {
+        require(input.release == "1.21.8", "Input capability must identify its exact Minecraft release.");
+        sequences.push_back(input.sequence);
+        return std::uint64_t{0x0102030405060708};
+    });
+    receiver.start();
+    for (const auto sequence : {0, 1, 2}) {
+        std::array<byte, m1tmc::AGENT_INPUT_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'I'}, byte{'1'}};
+        message[83] = static_cast<byte>(sequence);
+        const std::string release = "1.21.8";
+        for (size_t index = 0; index < release.size(); ++index) {
+            message[140 + index] = static_cast<byte>(release[index]);
+        }
+        stream_protocol::socket client(context);
+        client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+        write(client, buffer(message.data(), 3));
+        pump(context);
+        require(sequences.size() == static_cast<size_t>(sequence), "Partial headers must not publish input.");
+        write(client, buffer(message.data() + 3, message.size() - 3));
+        pump(context);
+        std::array<byte, 8> response{};
+        read(client, buffer(response));
+        require(response == std::array<byte, 8>{byte{1}, byte{2}, byte{3}, byte{4}, byte{5}, byte{6}, byte{7}, byte{8}},
+            "Agent arming must be acknowledged with the exact big-endian request identity.");
+    }
+    require(sequences == std::vector<std::uint64_t>{0, 1, 2}, "The bounded existing local endpoint must accept polling and repeated distinct clicks.");
+}
+
 }
 
 int main() {
     try {
+        test_input_protocol_on_existing_endpoint();
 #ifndef _WIN32
         test_abnormal_termination_recovery();
         test_unrecorded_socket_is_preserved();

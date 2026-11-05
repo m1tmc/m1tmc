@@ -318,10 +318,53 @@ void check_performance() {
     require(target_observed_world(input, 8192, cancelled.get_token()).cancelled, "Cancelled work must stop without delivering a selection.");
 }
 
+void check_actual_client_camera() {
+    auto source = air_world(0, 20);
+    source->release = "1.21.8";
+    block(*source, {301, 1, 0});
+    auto input = ray(source);
+    input.client_camera = m1tmc::ClientCamera{{0.5, 1.62, 0.5}, {1, 0, 0}};
+    input.observed.player.reset();
+    input.observed.orientation = {};
+    auto result = target_observed_world(input);
+    require(result.client_camera && result.origin == input.client_camera->origin && result.intersections.front().block == WorldBlockPosition{301, 1, 0},
+        "A captured rendered camera must target beyond gameplay reach without substituting a stale packet viewpoint.");
+    require(result.selectable == result.intersections.front().shape_verified,
+        "Captured clicks must distinguish matching verified shapes from unavailable outline geometry.");
+    if (m1tmc::builtin_block_geometry(source->protocol, source->release)) {
+        require(result.selectable, "A matching local geometry dataset must enable a 300-block client-camera selection.");
+        const auto mapping = m1tmc::builtin_block_states();
+        const auto* states = mapping->states(source->protocol, source->release);
+        const auto upper = std::find_if(states->begin(), states->end(), [](const auto& value) {
+            return value.name == "minecraft:oak_slab" && value.properties.at("type") == "top" && value.properties.at("waterlogged") == "false";
+        });
+        require(upper != states->end(), "The client-camera shape fixture requires the matching release's slab state.");
+        block(*source, {5, 1, 0}, static_cast<std::uint16_t>(upper - states->begin()));
+        input.client_camera->origin[1] = 1.25;
+        const auto gap = target_observed_world(input);
+        require(gap.selectable && gap.intersections.front().block == WorldBlockPosition{301, 1, 0},
+            "An actual camera ray through a slab's empty half must reach the distant observed block.");
+        input.client_camera->origin[1] = 1.75;
+        const auto solid = target_observed_world(input);
+        require(solid.selectable && solid.intersections.front().block == WorldBlockPosition{5, 1, 0},
+            "The same captured camera above the slab boundary must select its verified outline.");
+    } else {
+        require(!result.selectable && result.message.find("geometry") != std::string::npos,
+            "Missing release-specific geometry must withhold actual-camera selection explicitly.");
+        std::puts("Matching local client-camera shape checks skipped: optional 1.21.8 geometry is unavailable.");
+    }
+    input.client_camera->direction = {0, 0, 0};
+    require(!target_observed_world(input).selectable, "Invalid captured camera vectors must never fabricate a target.");
+    input.client_camera->direction = {1, 0, 0};
+    input.observed.session = "stale-client";
+    require(!target_observed_world(input).selectable, "The actual camera must still belong to the active observed-world session.");
+}
+
 }
 
 int main() {
     try {
+        check_actual_client_camera();
         check_partial_shapes();
         check_direction();
         check_voxels();

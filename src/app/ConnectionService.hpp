@@ -112,6 +112,8 @@ private:
     std::uint64_t startup_generation = 0;
     std::uint64_t pick_dispatcher_drops = 0;
     std::uint64_t pick_session = 0;
+    std::chrono::steady_clock::time_point input_seen{};
+    std::uint64_t handle_agent_input(const AgentInput& input);
 };
 
 }
