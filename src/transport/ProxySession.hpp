@@ -61,7 +61,7 @@ public:
     bool can_inject() const;
     SessionSnapshot snapshot(std::uint64_t number) const;
     PacketHistorySnapshot history_snapshot(const PacketHistoryFilter& filter) const;
-    EntityTargetSnapshot targeting_snapshot() const;
+    EntityTargetSnapshot targeting_snapshot(std::string_view release = {}) const;
     EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const;
     EntitySnapshot entity_snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50, std::span<const std::string> named_uuids = {}) const;
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;

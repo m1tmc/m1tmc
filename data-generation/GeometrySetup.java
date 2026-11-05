@@ -11,10 +11,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipFile;
 
 public class GeometrySetup {
-    private static final String SERVER_SHA256 = "2349d9a8f0d4be2c40e7692890ef46a4b07015e7955b075460d02793be7fbbe7";
 
-    private static String digest(Path file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    private static String digest(Path file, String algorithm) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance(algorithm);
         try (var input = Files.newInputStream(file)) {
             byte[] buffer = new byte[65536];
             int count;
@@ -40,15 +39,22 @@ public class GeometrySetup {
         Path temporary = null;
         int exitCode = 0;
         try {
-            if (args.length != 3) {
-                throw new IllegalArgumentException("Usage: java GeometrySetup.java <official-1.21.8-server.jar> <m1tmc-geometry> <ExtractGeometry.java>. Requires Java 21+; client and modified JARs are unsupported.");
+            if (args.length != 9) {
+                throw new IllegalArgumentException("Usage: java GeometrySetup.java <server.jar> <m1tmc-geometry> <ExtractGeometry.java> <mappings.txt> <release> <protocol> <server-sha1> <mappings-sha1> <metadata-sha1>. Hashes must come from official version metadata. Requires JDK 17+ or the release Java requirement, whichever is newer.");
             }
             Path server = Path.of(args[0]).toAbsolutePath();
             Path validator = Path.of(args[1]).toAbsolutePath();
             Path extractor = Path.of(args[2]).toAbsolutePath();
-            if (Runtime.version().feature() < 21 || !Files.isRegularFile(server) || Files.size(server) > 128 * 1024 * 1024 ||
-                    !digest(server).equals(SERVER_SHA256)) {
-                throw new IllegalArgumentException("Select the unmodified official Minecraft 1.21.8 server bundle and use Java 21+. No Minecraft files are downloaded.");
+            Path mappings = Path.of(args[3]).toAbsolutePath();
+            String release = args[4];
+            int protocol = Integer.parseInt(args[5]);
+            if (!release.matches("[A-Za-z0-9._+-]{1,80}") || protocol < 0 || !args[6].matches("[0-9a-f]{40}") ||
+                    !args[7].matches("[0-9a-f]{40}") || !args[8].matches("[0-9a-f]{40}")) {
+                throw new IllegalArgumentException("Invalid release or official provenance");
+            }
+            if (Runtime.version().feature() < 17 || !Files.isRegularFile(server) || Files.size(server) > 128 * 1024 * 1024 ||
+                    !digest(server, "SHA-1").equals(args[6]) || !digest(mappings, "SHA-1").equals(args[7])) {
+                throw new IllegalArgumentException("Server or official mappings checksum mismatch, or incompatible Java runtime.");
             }
             Process location = new ProcessBuilder(validator.toString(), "directory").redirectError(ProcessBuilder.Redirect.INHERIT).start();
             if (!location.waitFor(10, TimeUnit.SECONDS)) {
@@ -66,12 +72,14 @@ public class GeometrySetup {
             temporary = Files.createTempDirectory(root, "setup-");
             Path bundleCopy = temporary.resolve("server.jar");
             Files.copy(server, bundleCopy);
-            if (!digest(bundleCopy).equals(SERVER_SHA256)) {
+            if (!digest(bundleCopy, "SHA-1").equals(args[6])) {
                 throw new IllegalArgumentException("The server bundle changed during setup.");
             }
             List<String> classpath = new ArrayList<>();
             try (ZipFile bundle = new ZipFile(bundleCopy.toFile())) {
-                for (String kind : List.of("versions", "libraries")) {
+                if (bundle.getEntry("META-INF/versions.list") == null) {
+                    classpath.add(bundleCopy.toString());
+                } else for (String kind : List.of("versions", "libraries")) {
                     String index;
                     try (var input = bundle.getInputStream(bundle.getEntry("META-INF/" + kind + ".list"))) {
                         index = new String(input.readAllBytes(), StandardCharsets.UTF_8);
@@ -85,7 +93,7 @@ public class GeometrySetup {
                         try (var input = bundle.getInputStream(bundle.getEntry("META-INF/" + kind + "/" + fields[2]))) {
                             Files.copy(input, target);
                         }
-                        if (!digest(target).equals(fields[0])) {
+                        if (!digest(target, "SHA-256").equals(fields[0])) {
                             throw new IllegalArgumentException("Server runtime dependency checksum mismatch.");
                         }
                         classpath.add(target.toString());
@@ -93,9 +101,13 @@ public class GeometrySetup {
                 }
             }
             String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-            System.out.println("Generating optional Minecraft 1.21.8 geometry locally…");
-            run(List.of(java, "-Xmx512m", "-cp", String.join(File.pathSeparator, classpath), extractor.toString(), "1.21.8",
-                temporary.resolve("WorldGeometry772.json.gz").toString()), temporary);
+            String provenance = "{\"release\":\"" + release + "\",\"protocol\":" + protocol + ",\"server_sha1\":\"" + args[6] + "\",\"mappings_sha1\":\"" + args[7] +
+                "\",\"metadata_sha1\":\"" + args[8] + "\",\"runtime_sha256\":\"" + digest(Path.of(classpath.get(0)), "SHA-256") + "\"}";
+            Path provenancePath = temporary.resolve("provenance.json");
+            Files.writeString(provenancePath, provenance);
+            System.out.println("Generating Minecraft " + release + " geometry locally…");
+            run(List.of(java, "-Xmx512m", "-cp", String.join(File.pathSeparator, classpath), extractor.toString(), release,
+                Integer.toString(protocol), mappings.toString(), provenancePath.toString(), temporary.resolve("WorldGeometry.json.gz").toString()), temporary);
             run(List.of(validator.toString(), "import", temporary.toString()), temporary);
             System.out.println("Generation succeeded. Validated geometry is installed for this user. Restart running applications or refresh geometry in Pro.");
         } catch (Exception error) {

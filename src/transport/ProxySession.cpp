@@ -297,8 +297,8 @@ PacketHistorySnapshot ProxySession::history_snapshot(const PacketHistoryFilter& 
     return packet_history->snapshot(filter);
 }
 
-EntityTargetSnapshot ProxySession::targeting_snapshot() const {
-    return entity_tracker ? entity_tracker->targeting_snapshot() : EntityTargetSnapshot{};
+EntityTargetSnapshot ProxySession::targeting_snapshot(std::string_view release) const {
+    return entity_tracker ? entity_tracker->targeting_snapshot(release) : EntityTargetSnapshot{};
 }
 
 EntityViewpoint ProxySession::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const {

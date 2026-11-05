@@ -34,7 +34,7 @@ std::uint16_t state(const m1tmc::BlockStateMapping& mapping, std::string_view na
 
 void shapes() {
     const auto mapping = m1tmc::builtin_block_states();
-    const auto table = m1tmc::builtin_block_geometry(772);
+    const auto table = m1tmc::builtin_block_geometry(772, "1.21.8");
     require(table && table->states.size() == mapping->states(772)->size(), "Vanilla shape tables must match every verified state identity.");
     require(!m1tmc::builtin_block_geometry(769) && !m1tmc::builtin_block_geometry(772, "1.21.7"), "Unverified releases must not borrow geometry silently.");
     const auto bottom = state(*mapping, "minecraft:oak_slab", {{"type", "bottom"}, {"waterlogged", "false"}});
@@ -81,8 +81,8 @@ void dataset_versions() {
         "Geometry availability must identify the exact recorded dataset release.");
     require(m1tmc::builtin_block_geometry(772, "1.21.8") == blocks && m1tmc::get_entity_type_dimensions(772, "player", "1.21.8"),
         "Both geometry datasets must accept their recorded protocol and release.");
-    require(m1tmc::builtin_block_geometry(772) == blocks && m1tmc::get_entity_type_dimensions(772, "player"),
-        "An unknown release must preserve the existing explicit reference-dataset fallback.");
+    require(!m1tmc::builtin_block_geometry(772) && !m1tmc::get_entity_type_dimensions(772, "player"),
+        "An unknown release must not choose a dataset from a shared protocol number.");
     for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
         require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
             "Sharing a protocol number must not grant geometry for a different or unverified release.");
@@ -103,24 +103,24 @@ void entities() {
     entity.protocol = 772;
     entity.type_name = "player";
     entity.pose = m1tmc::EntityPose{5, 12, false};
-    auto geometry = m1tmc::observed_entity_geometry(entity);
+    auto geometry = m1tmc::observed_entity_geometry(entity, "1.21.8");
     require(geometry && geometry->height == 1.5 && geometry->adjusted, "Observed crouching must update the reference player height.");
     entity.observations["Scale"] = {"2", "entity_update_attributes", 13, 0, false};
-    geometry = m1tmc::observed_entity_geometry(entity);
+    geometry = m1tmc::observed_entity_geometry(entity, "1.21.8");
     require(geometry && geometry->height == 3 && std::abs(geometry->width - 1.2) < 1e-6, "Observed scale must affect both width and height.");
     entity.observations["Scale"].stale = true;
-    require(m1tmc::observed_entity_geometry(entity)->height == 1.5, "Stale attribute observations must not adjust a reference box.");
+    require(m1tmc::observed_entity_geometry(entity, "1.21.8")->height == 1.5, "Stale attribute observations must not adjust a reference box.");
     entity.type_name = "armor_stand";
     entity.pose.reset();
     entity.observations["Metadata: client_flags"] = {"16", "entity_metadata", 14, 0, false};
-    require(m1tmc::observed_entity_geometry(entity)->height == 0, "A marker armor stand must not be presented with an invented full-size hitbox.");
+    require(m1tmc::observed_entity_geometry(entity, "1.21.8")->height == 0, "A marker armor stand must not be presented with an invented full-size hitbox.");
     entity.type_name = "interaction";
     entity.observations["Metadata: width"] = {"2.25", "entity_metadata", 15, 0, false};
     entity.observations["Metadata: height"] = {"0.75", "entity_metadata", 15, 0, false};
-    geometry = m1tmc::observed_entity_geometry(entity);
+    geometry = m1tmc::observed_entity_geometry(entity, "1.21.8");
     require(geometry && geometry->width == 2.25 && geometry->height == 0.75, "Interaction entity bounds must use observed dimensions.");
     entity.protocol = 769;
-    require(!m1tmc::observed_entity_geometry(entity), "Unverified protocols must report missing dimensions rather than reuse a newer release table.");
+    require(!m1tmc::observed_entity_geometry(entity, "1.21.8"), "Unverified protocols must report missing dimensions rather than reuse a newer release table.");
 }
 
 }
@@ -133,7 +133,7 @@ int main() {
         entity.protocol = 772;
         entity.type_name = "player";
         entity.observations["Scale"] = {"2", "entity_update_attributes", 1, 0, false};
-        require(!m1tmc::observed_entity_geometry(entity) && m1tmc::observed_entity_scale(entity) == 2,
+        require(!m1tmc::observed_entity_geometry(entity, "1.21.8") && m1tmc::observed_entity_scale(entity) == 2,
             "Missing reference dimensions must not suppress independently observed scale.");
         std::puts("PASS: geometry-free fallback. Local-runtime shape integration checks require optional geometry setup.");
         return 0;
@@ -142,7 +142,7 @@ int main() {
     cold.protocol = 772;
     cold.type_name = "player";
     cold.observations["Scale"] = {"2", "entity_update_attributes", 1, 0, false};
-    const auto cold_bounds = m1tmc::observed_entity_geometry(cold);
+    const auto cold_bounds = m1tmc::observed_entity_geometry(cold, "1.21.8");
     require(cold_bounds && cold_bounds->height == 3.6 && m1tmc::observed_entity_scale(cold) == 2,
         "Entity dimensions and observed scale must be available independently before the large block catalog is initialized.");
     shapes();

@@ -4,6 +4,7 @@
 
 #include "EntityTypeData.hpp"
 #include "LocalGeometry.hpp"
+#include "BlockState.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -60,12 +61,23 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 
 }
 
-const GeometryDatasetVersion* builtin_entity_geometry_version() {
-    return local_geometry() ? &supported_local_geometry_version() : nullptr;
+const GeometryDatasetVersion* builtin_entity_geometry_version(std::int32_t protocol, std::string_view release) {
+    const auto geometry = local_geometry(protocol, release);
+    static const auto versions = [] {
+        std::map<std::pair<std::int32_t, std::string>, GeometryDatasetVersion> result;
+        if (const auto mapping = builtin_block_states()) {
+            for (const auto& [key, states] : mapping->releases) {
+                result.emplace(key, GeometryDatasetVersion{key.first, key.second});
+            }
+        }
+        return result;
+    }();
+    const auto found = versions.find({protocol, std::string(release)});
+    return geometry && found != versions.end() ? &found->second : nullptr;
 }
 
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
-    const auto geometry = local_geometry();
+    const auto geometry = local_geometry(protocol, release);
     if (!geometry || !geometry->blocks->version.matches(protocol, release)) {
         return {};
     }

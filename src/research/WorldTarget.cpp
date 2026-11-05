@@ -267,7 +267,7 @@ WorldTargetResult target_observed_world(
     std::optional<WorldRayHit> entity_hit;
     bool ambiguous = false;
     const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
-    const auto* entity_geometry = builtin_entity_geometry_version();
+    const auto* entity_geometry = builtin_entity_geometry_version(input.source->protocol, input.source->release);
     const bool reference_geometry = entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
     for (const auto& entity : input.observed.entities) {
         if (stop.stop_requested()) {

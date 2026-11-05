@@ -45,12 +45,12 @@ ViewpointEvidence evidence(const PlayPacketEvent& event, std::string_view name) 
     return {event.sequence, event.timestamp_unix_us, event.original.identifier, event.original.context.direction, std::string(name)};
 }
 
-TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false) {
+TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false, std::string_view release = {}) {
     TargetEntity result{entity.id, entity.generation, entity.world, entity.type_name.value_or(""),
         entity.position_issue.empty() ? entity.position : std::nullopt, entity.pose};
     result.scale = observed_entity_scale(entity);
     if (dimensions) {
-        if (const auto geometry = observed_entity_geometry(entity)) {
+        if (const auto geometry = observed_entity_geometry(entity, release)) {
             result.dimensions = std::array<double, 2>{geometry->width, geometry->height};
             result.geometry = geometry->evidence;
         }
@@ -275,7 +275,7 @@ void EntityTracker::invalidate_rotation(const PlayPacketEvent& event, std::strin
     }
 }
 
-EntityTargetSnapshot EntityTracker::targeting_snapshot() const {
+EntityTargetSnapshot EntityTracker::targeting_snapshot(std::string_view release) const {
     EntityTargetSnapshot result;
     result.session = viewpoint_session;
     result.protocol = viewpoint_protocol;
@@ -291,9 +291,9 @@ EntityTargetSnapshot EntityTracker::targeting_snapshot() const {
             continue;
         }
         if (entity.local_player) {
-            result.player = target_entity(entity, true);
+            result.player = target_entity(entity, true, release);
         } else {
-            result.entities.push_back(target_entity(entity, true));
+            result.entities.push_back(target_entity(entity, true, release));
         }
     }
     return result;

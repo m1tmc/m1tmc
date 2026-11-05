@@ -29,9 +29,20 @@ int main(int argc, char** argv) {
                 std::cerr << result.error() << '\n';
                 return 1;
             }
+            std::cout << "Geometry imported and validated.\n";
+            return 0;
+        } else if (argc == 4 && arguments[1] == "status") {
+            const auto protocol = std::stoi(arguments[2].string());
+            const auto geometry = m1tmc::local_geometry(protocol, arguments[3].string());
+            if (!geometry) {
+                std::cerr << "Compatible geometry is unavailable.\n";
+                return 1;
+            }
+            std::cout << "Validated Minecraft " << geometry->blocks->version.release << " geometry (protocol " << protocol << ").\n";
+            return 0;
         } else if (argc != 2 || arguments[1] != "status") {
-            std::cerr << "Usage: m1tmc-geometry status | directory | import <generated-directory>\n"
-                         "Generate optional geometry using Java 21+ and GeometrySetup.java with an official 1.21.8 server JAR.\n";
+            std::cerr << "Usage: m1tmc-geometry status [protocol release] | directory | import <generated-directory>\n"
+                         "Generate geometry with GeometrySetup.java, official release artifacts and their metadata checksums.\n";
             return 1;
         }
         std::cout << m1tmc::local_geometry_status() << '\n';

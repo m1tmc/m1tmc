@@ -40,6 +40,8 @@ struct BlockGeometryTable {
     std::vector<std::vector<GeometryBox>> shapes;
     std::vector<BlockGeometryState> states;
     GeometryDatasetVersion version;
+    std::string runtime_sha256;
+    std::string provenance;
     std::span<const GeometryBox> boxes(std::int32_t index) const;
 };
 

@@ -30,11 +30,13 @@ std::string gzip(std::string text) {
     return output;
 }
 
-json synthetic_blocks() {
+json synthetic_blocks(std::int32_t protocol = 772, std::string_view release = "1.21.8") {
     json blocks{{"format", 2}, {"release", "1.21.8"}, {"protocol", 772}, {"runtime_sha256", m1tmc::geometry_runtime_sha256},
         {"shapes", json::array({json::array({{0, 0, 0, 1, 1, 1}})})}, {"states", json::array()}, {"identities", json::array()}};
     const auto mapping = m1tmc::builtin_block_states();
-    for (const auto& state : *mapping->states(772, "1.21.8")) {
+    blocks["release"] = release;
+    blocks["protocol"] = protocol;
+    for (const auto& state : *mapping->states(protocol, release)) {
         std::string identity = "Block{" + state.name + '}';
         for (const auto& [name, value] : state.properties) {
             identity += identity.back() == '}' ? "[" : ",";
@@ -49,10 +51,12 @@ json synthetic_blocks() {
     return blocks;
 }
 
-json synthetic_entities() {
+json synthetic_entities(std::int32_t protocol = 772, std::string_view release = "1.21.8") {
     json entities{{"format", 1}, {"release", "1.21.8"}, {"protocol", 772}, {"runtime_sha256", m1tmc::geometry_runtime_sha256},
         {"dimensions", json::object()}};
-    for (std::int32_t id = 0; const auto name = m1tmc::get_entity_type_name(772, id); ++id) {
+    entities["release"] = release;
+    entities["protocol"] = protocol;
+    for (std::int32_t id = 0; const auto name = m1tmc::get_entity_type_name(protocol, id); ++id) {
         entities["dimensions"][*name] = {1, 1};
     }
     return entities;
@@ -139,7 +143,7 @@ void verify(const std::filesystem::path& directory) {
     for (int thread = 0; thread < 4; ++thread) {
         readers.push_back(std::async(std::launch::async, [] {
             for (int call = 0; call < 1000; ++call) {
-                require(m1tmc::builtin_block_geometry(772) && m1tmc::get_entity_type_dimensions(772, "player"), "Concurrent readers must see valid snapshots.");
+                require(m1tmc::builtin_block_geometry(772, "1.21.8") && m1tmc::get_entity_type_dimensions(772, "player", "1.21.8"), "Concurrent readers must see valid snapshots.");
             }
         }));
     }
@@ -154,6 +158,38 @@ void verify(const std::filesystem::path& directory) {
     require(!m1tmc::reload_local_geometry() && m1tmc::local_geometry() == current, "Invalid refresh must retain the validated snapshot.");
 }
 
+void verify_multiple_releases(const std::filesystem::path& directory) {
+    std::shared_ptr<const m1tmc::LocalGeometry> previous;
+    for (const auto& [protocol, release] : std::vector<std::pair<int, std::string>>{{772, "1.21.7"}, {769, "1.21.4"}}) {
+        auto blocks = synthetic_blocks(protocol, release);
+        auto entities = synthetic_entities(protocol, release);
+        json provenance{{"release", release}, {"protocol", protocol}, {"server_sha1", std::string(40, 'a')}, {"mappings_sha1", std::string(40, 'b')},
+            {"metadata_sha1", std::string(40, 'c')}, {"runtime_sha256", std::string(64, 'd')}};
+        blocks["format"] = 3;
+        entities["format"] = 2;
+        blocks["runtime_sha256"] = entities["runtime_sha256"] = provenance["runtime_sha256"];
+        blocks["provenance"] = entities["provenance"] = provenance;
+        save(directory / "WorldGeometry.json.gz", gzip(blocks.dump()));
+        save(directory / "EntityGeometry.json", entities.dump());
+        require(m1tmc::import_local_geometry(directory).has_value(), "A release-aware dataset must publish independently.");
+        const auto loaded = m1tmc::local_geometry(protocol, release);
+        require(loaded && loaded->blocks->version.release == release && m1tmc::get_entity_type_dimensions(protocol, "player", release),
+            "Block and entity lookups must select the exact dataset.");
+        require(m1tmc::reload_local_geometry(protocol, release).has_value(), "Versioned cache entries must reload independently.");
+        require(!m1tmc::local_geometry(protocol, "") && !m1tmc::get_entity_type_dimensions(protocol, "player"),
+            "Protocol-only requests must not choose a geometry release.");
+        entities["provenance"]["runtime_sha256"] = std::string(64, 'e');
+        save(directory / "EntityGeometry.json", entities.dump());
+        require(!m1tmc::import_local_geometry(directory) && m1tmc::local_geometry(protocol, release),
+            "Mismatched provenance must preserve the usable release dataset.");
+        if (previous) {
+            require(m1tmc::local_geometry(previous->blocks->version.protocol, previous->blocks->version.release) == previous,
+                "Publishing a different release must preserve existing snapshots.");
+        }
+        previous = m1tmc::local_geometry(protocol, release);
+    }
+}
+
 }
 
 int main() {
@@ -165,6 +201,7 @@ int main() {
 #endif
     try {
         verify(temporary / "synthetic");
+        verify_multiple_releases(temporary / "multiple");
         std::filesystem::remove_all(temporary);
     } catch (...) {
         std::filesystem::remove_all(temporary);

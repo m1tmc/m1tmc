@@ -101,9 +101,9 @@ std::optional<EntityAliasServer> ProxyServer::entity_alias_server(uint64_t numbe
     return active_session(number) ? std::optional<EntityAliasServer>{{target.host, target.port}} : std::nullopt;
 }
 
-EntityTargetSnapshot ProxyServer::targeting_snapshot(uint64_t number) const {
+EntityTargetSnapshot ProxyServer::targeting_snapshot(uint64_t number, std::string_view release) const {
     const auto session = active_session(number);
-    return session ? session->targeting_snapshot() : EntityTargetSnapshot{};
+    return session ? session->targeting_snapshot(release) : EntityTargetSnapshot{};
 }
 
 EntityViewpoint ProxyServer::viewpoint_snapshot(uint64_t number, int32_t id, uint64_t lifetime) const {

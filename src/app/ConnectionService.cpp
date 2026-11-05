@@ -224,7 +224,8 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
 }
 
 EntityTargetSnapshot ConnectionService::targeting_snapshot(uint64_t number) const {
-    return proxy ? proxy->targeting_snapshot(number) : EntityTargetSnapshot{};
+    const auto source = world_snapshot(number);
+    return proxy ? proxy->targeting_snapshot(number, source ? source->release : std::string_view{}) : EntityTargetSnapshot{};
 }
 
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {

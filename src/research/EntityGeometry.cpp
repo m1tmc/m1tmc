@@ -33,7 +33,7 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
     if (!dimensions) {
         return {};
     }
-    const auto* version = builtin_entity_geometry_version();
+    const auto* version = builtin_entity_geometry_version(entity.protocol, release);
     ObservedEntityGeometry result{(*dimensions)[0], (*dimensions)[1], false,
         "Vanilla " + version->release + " type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"};
     const auto value = [&](const std::string& key) -> std::optional<double> {

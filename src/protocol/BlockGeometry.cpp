@@ -47,19 +47,40 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             }
             return true;
         });
-        const auto& version = supported_local_geometry_version();
         auto result = std::make_shared<BlockGeometryTable>();
         result->version = {document.at("protocol").get<std::int32_t>(), document.at("release").get<std::string>()};
         const auto mapping = builtin_block_states();
         const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
         if (!identities || !document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
-            document.at("format") != 2 || document.at("protocol") != version.protocol || result->version.release != version.release ||
-            document.at("runtime_sha256").get<std::string>() != std::string(geometry_runtime_sha256) ||
+            (document.at("format") != 2 && document.at("format") != 3) || document.at("protocol") != result->version.protocol ||
             !document.at("states").is_array() || !document.at("shapes").is_array() || !document.at("identities").is_array() ||
             !result->version.matches(result->version.protocol) ||
             document.at("states").size() != identities->size() || document.at("shapes").size() > 8192 ||
             document.at("identities").size() != identities->size()) {
             return {};
+        }
+        result->runtime_sha256 = document.at("runtime_sha256").get<std::string>();
+        if (document.at("format") == 2) {
+            if (result->version.protocol != 772 || result->version.release != "1.21.8" || result->runtime_sha256 != geometry_runtime_sha256) {
+                return {};
+            }
+        } else {
+            const auto& provenance = document.at("provenance");
+            if (!provenance.is_object() || provenance.size() != 6 || provenance.at("release") != result->version.release ||
+                provenance.at("protocol") != result->version.protocol) {
+                return {};
+            }
+            for (const auto name : {"server_sha1", "mappings_sha1", "metadata_sha1", "runtime_sha256"}) {
+                const auto hash = provenance.at(name).get<std::string>();
+                const std::size_t length = std::string_view(name) == "runtime_sha256" ? 64 : 40;
+                if (hash.size() != length || hash.find_first_not_of("0123456789abcdef") != std::string::npos) {
+                    return {};
+                }
+            }
+            if (provenance.at("runtime_sha256") != result->runtime_sha256) {
+                return {};
+            }
+            result->provenance = provenance.dump();
         }
         std::size_t total_boxes = 0;
         for (const auto& shape : document.at("shapes")) {
@@ -150,8 +171,8 @@ std::shared_ptr<const BlockGeometryTable> builtin_block_geometry() {
 }
 
 std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t protocol, std::string_view release) {
-    const auto table = builtin_block_geometry();
-    return table && table->version.matches(protocol, release) ? table : nullptr;
+    const auto geometry = local_geometry(protocol, release);
+    return geometry ? geometry->blocks : nullptr;
 }
 
 std::array<double, 3> block_geometry_offset(const BlockGeometryState& state, const std::array<std::int32_t, 3>& position) {
