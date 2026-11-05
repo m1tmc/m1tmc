@@ -15,6 +15,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,7 +27,7 @@ public final class ClientInputCapture {
     private static final String RENDERER = "net.minecraft.client.renderer.GameRenderer";
     private static final String VECTOR = "net.minecraft.world.phys.Vec3";
     private static final String WINDOW = "com.mojang.blaze3d.platform.Window";
-    private static final int INPUT_BYTES = 4 + 32 + 32 + Long.BYTES * 3 + Double.BYTES * 6 + 32;
+    private static final int INPUT_BYTES = 4 + 32 + 32 + Long.BYTES * 6 + Double.BYTES * 6 + 32;
     private static final long LEASE_NANOS = TimeUnit.MILLISECONDS.toNanos(150);
     private static final ArrayBlockingQueue<Click> clicks = new ArrayBlockingQueue<>(64);
     private static volatile Credentials credentials;
@@ -33,7 +35,7 @@ public final class ClientInputCapture {
     private static volatile Object loginConnection;
     private static volatile boolean accessFailed;
     private static volatile ClassLoader clientLoader;
-    private static volatile Armed armed;
+    private static final AtomicReference<Armed> armed = new AtomicReference<>();
     private static volatile Access access;
     private static ClientMappings mappings;
     private static String release;
@@ -41,7 +43,7 @@ public final class ClientInputCapture {
 
     private record Credentials(byte[] fingerprint, byte[] token, Path socket) {}
     private record Context(Object mouse, Object connection, Object level) {}
-    private record Armed(Credentials credentials, Context context, long request, long expires) {}
+    private record Armed(Credentials credentials, Context context, long revision, long request, long expires, AtomicLong dropped, boolean revoked) {}
     private record Click(Armed armed, long sequence, long timestamp, double[] origin, double[] direction) {}
 
     private ClientInputCapture() {}
@@ -55,20 +57,18 @@ public final class ClientInputCapture {
     }
 
     public static void login(byte[] fingerprint, byte[] secret, Path socket) throws Exception {
-        if (mappings == null) {
-            return;
-        }
-        armed = null;
+        Credentials login = new Credentials(fingerprint.clone(), MessageDigest.getInstance("SHA-256").digest(secret), socket);
         context = null;
         clicks.clear();
         loginConnection = null;
-        credentials = new Credentials(fingerprint.clone(), MessageDigest.getInstance("SHA-256").digest(secret), socket);
+        credentials = login;
+        armed.set(new Armed(login, null, 0, 0, 0, new AtomicLong(), false));
     }
 
     public static void disconnect() {
         credentials = null;
         loginConnection = null;
-        armed = null;
+        armed.set(null);
         context = null;
         clicks.clear();
     }
@@ -96,7 +96,7 @@ public final class ClientInputCapture {
             }
             Context previous = context;
             if (next == null || previous == null || next.connection != previous.connection || next.level != previous.level) {
-                armed = null;
+                expireCapture(true);
             }
             context = next;
         } catch (Throwable failure) {
@@ -104,18 +104,27 @@ public final class ClientInputCapture {
                 accessFailed = true;
                 System.err.println("[m1tmc-agent] Mouse capture unavailable for this client: " + failure);
             }
-            armed = null;
+            expireCapture(true);
             context = null;
         }
+    }
+
+    private static boolean active(Armed state) {
+        return state != null && state.request != 0 && !state.revoked && state.credentials == credentials && System.nanoTime() < state.expires;
+    }
+
+    private static void expireCapture(boolean revoke) {
+        armed.updateAndGet(state -> state == null ? null : new Armed(state.credentials, state.context, state.revision,
+            state.request, 0, state.dropped, state.revoked || revoke));
     }
 
     public static boolean mouse(Object mouse, long window, int button, int action) {
         if (action != 1 || (button != 0 && button != 1)) {
             return false;
         }
-        Armed selection = armed;
+        Armed selection = armed.get();
         Access current = access;
-        if (selection == null || current == null || selection.credentials != credentials || System.nanoTime() >= selection.expires) {
+        if (!active(selection) || current == null) {
             return false;
         }
         try {
@@ -124,12 +133,44 @@ public final class ClientInputCapture {
                     !current.gameplay(mouse, window)) {
                 return false;
             }
+        } catch (Throwable failure) {
+            return false;
+        }
+        Armed latest = armed.get();
+        if (!active(latest) || latest.revision != selection.revision || latest.request != selection.request) {
+            return false;
+        }
+        try {
             double[][] camera = current.camera(mouse);
             Click click = new Click(selection, ++sequence, System.currentTimeMillis(), camera[0], camera[1]);
-            return clicks.offer(click);
+            if (!clicks.offer(click)) {
+                selection.dropped.incrementAndGet();
+            }
         } catch (Throwable failure) {
-            armed = null;
+            selection.dropped.incrementAndGet();
+        }
+        return true;
+    }
+
+    private static boolean applyControl(Credentials login, Context game, long revision, long request, long started) {
+        if (login == null || login != credentials || revision < 0 || request < 0) {
             return false;
+        }
+        while (true) {
+            Armed previous = armed.get();
+            if (previous == null || previous.credentials != login || revision < previous.revision ||
+                    (revision == previous.revision && (request != previous.request || previous.revoked))) {
+                return false;
+            }
+            Context current = context;
+            if (request != 0 && (game == null || current == null || current.connection != game.connection || current.level != game.level)) {
+                return false;
+            }
+            AtomicLong dropped = request != 0 && revision != previous.revision ? new AtomicLong() : previous.dropped;
+            Armed next = new Armed(login, game, revision, request, request == 0 ? 0 : started + LEASE_NANOS, dropped, false);
+            if (armed.compareAndSet(previous, next)) {
+                return true;
+            }
         }
     }
 
@@ -149,27 +190,26 @@ public final class ClientInputCapture {
                     }
                 }
                 if (login == null || game == null) {
-                    armed = null;
+                    expireCapture(false);
                     continue;
                 }
-                if (click != null && (click.armed.credentials != login || click.armed.context.connection != game.connection ||
-                        click.armed.context.level != game.level)) {
+                Armed state = armed.get();
+                if (click != null && (state == null || click.armed.credentials != login || click.armed.revision != state.revision ||
+                        click.armed.request != state.request || click.armed.context.connection != game.connection || click.armed.context.level != game.level)) {
                     continue;
                 }
                 long started = System.nanoTime();
-                long request = exchange(login, click);
-                if (credentials == login && context != null && context.connection == game.connection && context.level == game.level) {
-                    armed = request == 0 ? null : new Armed(login, game, request, started + LEASE_NANOS);
-                }
+                long[] control = exchange(login, click);
+                applyControl(login, game, control[0], control[1], started);
             } catch (Throwable failure) {
-                armed = null;
+                expireCapture(false);
             }
         }
     }
 
-    private static long exchange(Credentials login, Click click) throws IOException {
+    private static long[] exchange(Credentials login, Click click) throws IOException {
         ByteBuffer message = ByteBuffer.allocate(INPUT_BYTES);
-        message.put(new byte[] {'M', '1', 'I', '1'}).put(login.fingerprint).put(login.token);
+        message.put(new byte[] {'M', '1', 'I', '2'}).put(login.fingerprint).put(login.token);
         message.putLong(click == null ? 0 : click.armed.request);
         message.putLong(click == null ? 0 : click.sequence);
         message.putLong(click == null ? 0 : click.timestamp);
@@ -180,9 +220,14 @@ public final class ClientInputCapture {
         }
         byte[] version = release.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         message.put(version);
-        message.position(message.capacity());
+        message.position(INPUT_BYTES - Long.BYTES * 3);
+        Armed state = armed.get();
+        boolean current = state != null && state.credentials == login;
+        message.putLong(current ? state.revision : 0);
+        message.putLong(current && active(state) ? state.request : 0);
+        message.putLong(current ? state.dropped.get() : 0);
         message.flip();
-        ByteBuffer response = ByteBuffer.allocate(Long.BYTES);
+        ByteBuffer response = ByteBuffer.allocate(Long.BYTES * 2);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
         try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX); Selector selector = Selector.open()) {
             channel.configureBlocking(false);
@@ -210,7 +255,8 @@ public final class ClientInputCapture {
                 }
             }
         }
-        return response.flip().getLong();
+        response.flip();
+        return new long[] {response.getLong(), response.getLong()};
     }
 
     private static final class Access {
@@ -242,7 +288,7 @@ public final class ClientInputCapture {
                 String json = new String(resource.readNBytes(65536), java.nio.charset.StandardCharsets.UTF_8);
                 Matcher identity = Pattern.compile("\\\"id\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").matcher(json);
                 if (!identity.find() || !release.equals(identity.group(1))) {
-                    throw new IOException("Client release does not match configured mappings");
+                    throw new IOException("Client release does not match the automatically resolved mappings");
                 }
             }
             minecraft = mappings.field(loader, MOUSE, "minecraft");

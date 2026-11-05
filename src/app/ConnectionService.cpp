@@ -143,6 +143,9 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
     if (!observations || !observations->running()) {
         return unexpected("Start an inspectable Minecraft connection before picking");
     }
+    if (world_pick_snapshot().phase == WorldPickPhase::Disarming) {
+        return unexpected("Wait for Minecraft input capture to stop before starting another selection");
+    }
     const auto world = world_snapshot(number);
     for (const auto& session : session_snapshots()) {
         if (session.number != number) {
@@ -160,6 +163,10 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
         if (armed) {
             pick_session = number;
             pick_dispatcher_drops = drops;
+            ++input_control.revision;
+            const auto current = observations->activity().pick_snapshot();
+            input_control.request = current.binding.persistent_block ? current.binding.request : 0;
+            retained_pick = {};
         }
         return armed;
     }
@@ -190,23 +197,64 @@ expected<void, string> ConnectionService::capture_world_corner(
 }
 
 void ConnectionService::cancel_world_pick(uint64_t request, const string& reason) {
-    if (observations) {
+    if (!observations) {
+        return;
+    }
+    const auto current = observations->activity().pick_snapshot();
+    if (request && request != current.binding.request) {
+        return;
+    }
+    if (current.phase == WorldPickPhase::Disarming ||
+        (!input_control.request && (current.phase == WorldPickPhase::Idle || current.phase == WorldPickPhase::Cancelled ||
+            current.phase == WorldPickPhase::Unavailable))) {
+        return;
+    }
+    if (input_control.request == current.binding.request && input_control.request) {
+        ++input_control.revision;
+        input_control.request = 0;
+    }
+    if (current.binding.persistent_block && std::chrono::steady_clock::now() < input_lease_until) {
+        observations->activity().disarm_client_input(current.binding.request, reason);
+    } else {
         observations->activity().cancel_pick(request, reason);
     }
 }
 
-WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
+WorldPickSnapshot ConnectionService::world_pick_snapshot() {
+    const auto now = std::chrono::steady_clock::now();
+    if (retained_pick.phase == WorldPickPhase::Disarming) {
+        if (now < input_lease_until) {
+            return retained_pick;
+        }
+        retained_pick.phase = WorldPickPhase::Cancelled;
+        retained_pick.client_input = false;
+        retained_pick.capture_pending = false;
+        input_lease_until = {};
+    }
     if (!observations) {
-        return {};
+        return retained_pick;
     }
     auto current = observations->activity().pick_snapshot();
+    if (!current.binding.request && retained_pick.binding.request) {
+        return retained_pick;
+    }
+    if (current.phase == WorldPickPhase::Disarming) {
+        if (now >= input_lease_until) {
+            observations->activity().cancel_pick(current.binding.request, current.message);
+            input_lease_until = {};
+        }
+        return observations->activity().pick_snapshot();
+    }
     if (current.phase != WorldPickPhase::Waiting && current.phase != WorldPickPhase::Observed) {
-        return current;
+        if (input_control.request && current.binding.request == input_control.request) {
+            cancel_world_pick(current.binding.request, current.message);
+        }
+        return observations->activity().pick_snapshot();
     }
     const auto world = world_snapshot(pick_session);
     const auto& binding = current.binding;
-    if (current.client_input && std::chrono::steady_clock::now() - input_seen > std::chrono::milliseconds(200)) {
-        observations->activity().set_client_input(binding.request, false);
+    if ((current.client_input || current.capture_pending) && now >= input_lease_until) {
+        observations->activity().set_client_input(binding.request, false, false, current.dropped_input);
     }
     const auto sessions = session_snapshots();
     const auto session = std::find_if(sessions.begin(), sessions.end(), [this](const auto& value) { return value.number == pick_session; });
@@ -215,12 +263,12 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() const {
         world->protocol_generation != binding.protocol_generation || world->dimension_sequence != binding.world_sequence ||
         world->world_name != binding.dimension || world->loss_epoch != binding.loss_epoch || !observations->running() ||
         observations->dropped_events() != pick_dispatcher_drops) {
-        observations->activity().cancel_pick(binding.request, "Pick cancelled: connection, world or observation continuity changed");
+        cancel_world_pick(binding.request, "Pick cancelled: connection, world or observation continuity changed");
     } else if (current.target && current.target->entity) {
         const auto entity = entity_snapshot(pick_session, "id:" + to_string(*current.target->entity), false, 1);
         if (entity.entries.empty() || entity.entries.front().state != EntityState::Spawned || entity.entries.front().generation != current.target->lifetime ||
             entity.entries.front().world != current.target->world) {
-            observations->activity().cancel_pick(binding.request, "Pick cancelled: the target entity was removed, replaced or lost from tracking");
+            cancel_world_pick(binding.request, "Pick cancelled: the target entity was removed, replaced or lost from tracking");
         }
     }
     return observations->activity().pick_snapshot();
@@ -414,37 +462,47 @@ void ConnectionService::start_agent() {
     }
 }
 
-std::uint64_t ConnectionService::handle_agent_input(const AgentInput& input) {
+AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input) {
     if (!keys || !observations) {
-        return 0;
+        return {};
     }
     const auto owner = keys->selection_session(input.fingerprint, input.token);
     if (!owner) {
-        return 0;
+        return {};
     }
     const auto pending = world_pick_snapshot();
     const auto& binding = pending.binding;
-    if (!binding.persistent_block || binding.region || binding.session != *owner ||
-        (pending.phase != WorldPickPhase::Waiting && pending.phase != WorldPickPhase::Observed)) {
-        return 0;
+    if (binding.session != *owner) {
+        return {input_control.revision, 0};
+    }
+    if (pending.phase == WorldPickPhase::Disarming) {
+        if (input.control_revision == input_control.revision && input.active_request == 0) {
+            observations->activity().cancel_pick(binding.request, pending.message);
+            input_lease_until = {};
+        }
+        return {input_control.revision, 0};
+    }
+    if (!binding.persistent_block || binding.region || pending.phase != WorldPickPhase::Waiting || input_control.request != binding.request) {
+        return {input_control.revision, 0};
     }
     const auto source = world_snapshot(pick_session);
     if (!source || source->release != input.release) {
-        return 0;
+        return {input_control.revision, 0};
     }
-    input_seen = std::chrono::steady_clock::now();
-    observations->activity().set_client_input(binding.request, true);
-    if (input.sequence) {
+    const bool acknowledged = input.control_revision == input_control.revision && input.active_request == binding.request;
+    input_lease_until = std::chrono::steady_clock::now() + AGENT_INPUT_LEASE;
+    observations->activity().set_client_input(binding.request, acknowledged, !acknowledged,
+        acknowledged ? input.dropped_observations : pending.dropped_input);
+    if (input.sequence && acknowledged) {
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        if (input.request != binding.request || input.timestamp_ms > static_cast<std::uint64_t>(time) ||
-            static_cast<std::uint64_t>(time) - input.timestamp_ms > 250) {
-            return binding.request;
+        if (input.request == binding.request && input.timestamp_ms <= static_cast<std::uint64_t>(time) &&
+            static_cast<std::uint64_t>(time) - input.timestamp_ms <= 250) {
+            WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}};
+            auto result = target_observed_world(target);
+            observations->activity().capture_client_block(binding.request, input.sequence, move(result));
         }
-        WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}};
-        auto result = target_observed_world(target);
-        observations->activity().capture_client_block(binding.request, input.sequence, move(result));
     }
-    return binding.request;
+    return input_control;
 }
 
 void ConnectionService::start_events() {
@@ -459,6 +517,9 @@ void ConnectionService::start_events() {
         javascript_loss = javascript->loss_sink();
     }
 #endif
+    if (observations) {
+        retained_pick = world_pick_snapshot();
+    }
     observations = make_unique<ConnectionObservations>(context,
         ConnectionObservations::Outputs{
             options.play_log, capture, move(javascript_sink), move(javascript_sessions), move(javascript_loss), javascript_reporter});

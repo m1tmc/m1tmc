@@ -32,7 +32,7 @@ constexpr size_t SHARED_SECRET_OFFSET = FINGERPRINT_OFFSET + AgentKeyFingerprint
 
 optional<AgentInput> decode_agent_input(span<const byte> message) {
     if (message.size() != AGENT_INPUT_BYTE_COUNT || message[0] != byte{'M'} || message[1] != byte{'1'} ||
-        message[2] != byte{'I'} || message[3] != byte{'1'}) {
+        message[2] != byte{'I'} || message[3] != byte{'2'}) {
         return nullopt;
     }
     AgentInput input;
@@ -58,7 +58,7 @@ optional<AgentInput> decode_agent_input(span<const byte> message) {
         }
     }
     bool terminated = false;
-    for (; offset < message.size(); ++offset) {
+    for (; offset < message.size() - 3 * sizeof(uint64_t); ++offset) {
         const auto value = to_integer<unsigned char>(message[offset]);
         if (value == 0) {
             terminated = true;
@@ -71,6 +71,9 @@ optional<AgentInput> decode_agent_input(span<const byte> message) {
     if (input.release.empty() || !terminated) {
         return nullopt;
     }
+    input.control_revision = integer();
+    input.active_request = integer();
+    input.dropped_observations = integer();
     return input;
 }
 

@@ -9,16 +9,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 final class ClientMappings {
+    private static final Set<String> CAPTURE_TYPES = Set.of("net.minecraft.client.Minecraft", "net.minecraft.client.MouseHandler", "net.minecraft.client.Camera", "net.minecraft.client.renderer.GameRenderer", "net.minecraft.world.phys.Vec3", "com.mojang.blaze3d.platform.Window", "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl");
     private final Map<String, String> classes = new HashMap<>();
     private final Map<String, String> members = new HashMap<>();
 
     static ClientMappings read(Path path) throws IOException {
+        return read(Files.readString(path));
+    }
+
+    static ClientMappings read(String content) {
         ClientMappings mappings = new ClientMappings();
         String owner = null;
-        for (String line : Files.readAllLines(path)) {
+        for (String line : content.split("\\R")) {
             if (line.isBlank() || line.startsWith("#")) {
+                continue;
+            }
+            if (line.startsWith(" ") && owner == null) {
                 continue;
             }
             String[] parts = line.trim().split(" -> ");
@@ -26,8 +35,10 @@ final class ClientMappings {
                 continue;
             }
             if (!line.startsWith(" ")) {
-                owner = parts[0];
-                mappings.classes.put(owner, parts[1].replace(":", ""));
+                owner = CAPTURE_TYPES.contains(parts[0]) ? parts[0] : null;
+                if (owner != null) {
+                    mappings.classes.put(owner, parts[1].replace(":", ""));
+                }
             } else if (owner != null) {
                 String declaration = parts[0].replaceFirst("^(\\d+:\\d+:)+", "");
                 String name = declaration.substring(declaration.indexOf(' ') + 1);

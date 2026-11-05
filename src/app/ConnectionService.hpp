@@ -39,7 +39,7 @@ public:
     std::expected<void, std::string> capture_world_corner(
         std::uint64_t session, std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners);
     void cancel_world_pick(std::uint64_t request, const std::string& reason);
-    WorldPickSnapshot world_pick_snapshot() const;
+    WorldPickSnapshot world_pick_snapshot();
     std::size_t pending_world_chunks() const;
     EntityTargetSnapshot targeting_snapshot(std::uint64_t session) const;
     EntityViewpoint viewpoint_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t lifetime) const;
@@ -112,8 +112,10 @@ private:
     std::uint64_t startup_generation = 0;
     std::uint64_t pick_dispatcher_drops = 0;
     std::uint64_t pick_session = 0;
-    std::chrono::steady_clock::time_point input_seen{};
-    std::uint64_t handle_agent_input(const AgentInput& input);
+    AgentInputControl input_control;
+    WorldPickSnapshot retained_pick;
+    std::chrono::steady_clock::time_point input_lease_until{};
+    AgentInputControl handle_agent_input(const AgentInput& input);
 };
 
 }

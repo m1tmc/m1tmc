@@ -13,12 +13,26 @@ import net.bytebuddy.pool.TypePool;
 
 public final class ClientMappingTests {
     public static void main(String[] arguments) throws Exception {
-        if (arguments.length != 2) {
-            throw new IllegalArgumentException("Expected official client mappings and matching vanilla client JAR paths");
+        ClientMappings mappings;
+        String clientJar;
+        if (arguments.length == 3 && arguments[0].equals("--automatic")) {
+            clientJar = arguments[1];
+            try (var loader = new java.net.URLClassLoader(new java.net.URL[] {Path.of(clientJar).toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+                var resolved = new ClientMappingProvisioner(Path.of(arguments[2]), ClientMappingProvisioner::download).resolve(loader);
+                if (resolved == null) {
+                    throw new AssertionError("The real Minecraft client must supply its own release identity");
+                }
+                mappings = resolved.mappings();
+                System.out.println("Automatically detected and provisioned official client mappings for " + resolved.release());
+            }
+        } else if (arguments.length == 2) {
+            mappings = ClientMappings.read(Path.of(arguments[0]));
+            clientJar = arguments[1];
+        } else {
+            throw new IllegalArgumentException("Expected mappings and client JAR, or --automatic client-JAR cache-directory");
         }
-        ClientMappings mappings = ClientMappings.read(Path.of(arguments[0]));
         try (var locator = new ClassFileLocator.Compound(
-                new ClassFileLocator.ForJarFile(new java.util.jar.JarFile(arguments[1])),
+                new ClassFileLocator.ForJarFile(new java.util.jar.JarFile(clientJar)),
                 ClassFileLocator.ForClassLoader.ofSystemLoader())) {
             TypePool pool = TypePool.Default.of(locator);
             String mouse = "net.minecraft.client.MouseHandler";

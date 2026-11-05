@@ -85,6 +85,8 @@ set_target_properties(m1tmc_agent_ipc_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 if(WIN32 AND MSVC)
     target_link_options(m1tmc_agent_ipc_tests PRIVATE "/MANIFEST:EMBED" "/MANIFESTINPUT:${PROJECT_SOURCE_DIR}/cmake/Windows.manifest")
 endif()
+m1tmc_add_test(agent_input_control_tests agent/AgentInputControlTests.cpp m1tmc_connection)
+set_tests_properties(agent_input_control_tests PROPERTIES LABELS sockets TIMEOUT 15)
 m1tmc_add_test(agent_key_store_tests agent/AgentKeyStoreTests.cpp m1tmc_agent)
 m1tmc_add_test(agent_session_tests agent/AgentSessionTests.cpp m1tmc_agent)
 m1tmc_add_test(draft_sending_tests transport/DraftSendingTests.cpp m1tmc_transport)

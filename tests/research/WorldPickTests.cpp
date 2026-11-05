@@ -209,8 +209,7 @@ void check_persistent_client_blocks() {
         require(state.phase == WorldPickPhase::Waiting && state.client_input && state.input_sequence == sequence && state.client_target,
             "Successful and unknown-geometry targets must preserve armed capture.");
     }
-    require(!activity.capture_client_block(1, 2, result) && !activity.capture_client_block(99, 4, result),
-        "Replayed clicks and stale requests must be rejected.");
+    require(!activity.capture_client_block(1, 2, result) && !activity.capture_client_block(99, 4, result), "Replayed clicks and stale requests must be rejected.");
     auto foreign = std::make_shared<m1tmc::WorldSnapshot>(*source);
     foreign->session = "replaced-session";
     auto stale = result;
@@ -222,11 +221,11 @@ void check_persistent_client_blocks() {
     missing.source = unloaded;
     auto failure = m1tmc::target_observed_world(missing);
     require(!failure.selectable && failure.first_unknown, "Unloaded terrain must remain explicitly unavailable.");
-    require(activity.capture_client_block(1, 4, failure) && activity.pick_snapshot().phase == WorldPickPhase::Waiting,
-        "An unsuccessful click must leave continuous capture armed.");
+    require(activity.capture_client_block(1, 4, failure) && activity.pick_snapshot().phase == WorldPickPhase::Waiting, "An unsuccessful click must leave continuous capture armed.");
+    activity.disarm_client_input(1, "Disabled by user");
+    require(activity.pick_snapshot().phase == WorldPickPhase::Disarming && activity.pick_snapshot().client_input && activity.pick_snapshot().capture_pending && !activity.capture_client_block(1, 5, result), "Pending disable must retain honest capture state while rejecting queued selection updates.");
     activity.cancel_pick(1, "Disabled by user");
-    require(!activity.capture_client_block(1, 5, result) && !activity.pick_snapshot().client_input,
-        "Explicit disable must reject late clicks and revoke input capture.");
+    require(!activity.capture_client_block(1, 5, result) && !activity.pick_snapshot().client_input, "Explicit disable must reject late clicks and revoke input capture.");
 }
 
 }

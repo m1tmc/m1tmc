@@ -13,6 +13,8 @@ import java.util.Arrays;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
 
 public final class ClientInputTests {
@@ -85,6 +87,11 @@ public final class ClientInputTests {
         Arrays.fill(secret, (byte)0x72);
         byte[] token = MessageDigest.getInstance("SHA-256").digest(secret);
         AtomicBoolean enabled = new AtomicBoolean(false);
+        AtomicLong revision = new AtomicLong(0);
+        AtomicLong maximumDropped = new AtomicLong();
+        AtomicBoolean saturating = new AtomicBoolean();
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch unblock = new CountDownLatch(1);
         AtomicBoolean running = new AtomicBoolean(true);
         var events = new CopyOnWriteArrayList<byte[]>();
         var responses = new CopyOnWriteArrayList<Long>();
@@ -93,17 +100,22 @@ public final class ClientInputTests {
             Thread worker = new Thread(() -> {
                 while (running.get()) {
                     try (SocketChannel channel = server.accept()) {
-                        ByteBuffer message = ByteBuffer.allocate(172);
+                        ByteBuffer message = ByteBuffer.allocate(196);
                         while (message.hasRemaining() && channel.read(message) >= 0) {}
                         require(!message.hasRemaining(), "Input messages must be complete.");
                         byte[] data = message.array();
                         require(Arrays.equals(Arrays.copyOfRange(data, 4, 36), fingerprint), "Input must retain its exact login fingerprint.");
                         require(Arrays.equals(Arrays.copyOfRange(data, 36, 68), token), "Input must authenticate using the login token.");
+                        maximumDropped.accumulateAndGet(message.getLong(188), Math::max);
+                        if (saturating.get()) {
+                            blocked.countDown();
+                            require(unblock.await(80, TimeUnit.MILLISECONDS), "Queue saturation must finish within the live capture lease.");
+                        }
                         if (message.getLong(76) != 0) {
                             events.add(data);
                         }
                         long request = enabled.get() ? 7 : 0;
-                        ByteBuffer reply = ByteBuffer.allocate(8).putLong(request).flip();
+                        ByteBuffer reply = ByteBuffer.allocate(16).putLong(revision.get()).putLong(request).flip();
                         while (reply.hasRemaining()) {
                             channel.write(reply);
                         }
@@ -120,21 +132,25 @@ public final class ClientInputTests {
             Mouse mouse = new Mouse();
             mouse.client.renderer.camera.level = mouse.client.level;
             mouse.turn(0);
+            mouse.press(42, 0, 1, 0);
+            require(mouse.gameplayPresses == 1, "A mouse class loaded before mapping provisioning must preserve normal gameplay.");
             ClientInputCapture.login(fingerprint, secret, socket);
+            ClientInputTestAgent.releaseDownload.countDown();
             mouse.turn(0);
             mouse.press(42, 0, 1, 0);
-            require(mouse.gameplayPresses == 1, "Disarmed Minecraft input must retain its original behavior.");
+            require(mouse.gameplayPresses == 2, "Disarmed Minecraft input must retain its original behavior.");
             await(() -> {
                 mouse.turn(0);
                 return responses.contains(0L);
             }, "The real agent worker must contact the local channel.");
+            revision.set(1);
             enabled.set(true);
             await(() -> responses.contains(7L), "Capture must receive an explicit arm acknowledgement.");
             Thread.sleep(30);
             mouse.press(42, 0, 1, 0);
             mouse.press(42, 1, 1, 0);
             await(() -> events.size() == 2, "Repeated actual instrumented method calls must emit distinct click observations without rearming.");
-            require(mouse.gameplayPresses == 1, "Armed left/right presses must skip gameplay dispatch.");
+            require(mouse.gameplayPresses == 2, "Armed left/right presses must skip gameplay dispatch.");
             ByteBuffer first = ByteBuffer.wrap(events.get(0));
             ByteBuffer second = ByteBuffer.wrap(events.get(1));
             require(first.getLong(68) == 7 && second.getLong(76) > first.getLong(76), "Clicks must carry request identity and increasing input sequence.");
@@ -154,28 +170,45 @@ public final class ClientInputTests {
             mouse.client.focused = true;
             mouse.press(99, 0, 1, 0);
             mouse.press(42, 2, 1, 0);
-            require(mouse.gameplayPresses == 7, "GUI, overlay, ungrabbed, unfocused, other-window and unrelated button actions must pass through.");
+            require(mouse.gameplayPresses == 8, "GUI, overlay, ungrabbed, unfocused, other-window and unrelated button actions must pass through.");
+            saturating.set(true);
+            require(blocked.await(1, TimeUnit.SECONDS), "The worker must be paused while the input queue is saturated.");
+            for (int click = 0; click < 256; ++click) {
+                mouse.press(42, 0, 1, 0);
+            }
+            require(mouse.gameplayPresses == 8, "A saturated bounded input queue must never leak an armed press into gameplay.");
+            saturating.set(false);
+            unblock.countDown();
+            await(() -> maximumDropped.get() > 0, "Dropped observations must be explicitly reported while capture remains armed.");
             int replies = responses.size();
+            revision.set(2);
             enabled.set(false);
             await(() -> responses.size() > replies && responses.get(responses.size() - 1) == 0, "Disabling must revoke the agent's arm acknowledgement.");
             Thread.sleep(25);
             mouse.press(42, 0, 1, 0);
-            require(mouse.gameplayPresses == 8 && events.size() == 2, "Disabling must restore gameplay and stop input observations.");
+            require(mouse.gameplayPresses == 9, "Disabling must restore gameplay and stop input observations.");
+            revision.set(1);
             enabled.set(true);
-            await(() -> responses.get(responses.size() - 1) == 7, "Selection must be explicitly rearmed.");
+            int staleReplies = responses.size();
+            await(() -> responses.size() > staleReplies, "The old arm command must reach the client.");
+            Thread.sleep(25);
+            mouse.press(42, 0, 1, 0);
+            require(mouse.gameplayPresses == 10, "An obsolete arm revision must not reactivate an acknowledged disabled request.");
+            revision.set(3);
+            await(() -> responses.get(responses.size() - 1) == 7, "A newer explicit request may rearm selection.");
             Thread.sleep(25);
             mouse.client.listener = new Object();
             mouse.turn(0);
             mouse.press(42, 0, 1, 0);
-            require(mouse.gameplayPresses == 9, "A replaced client connection must not inherit the old session's capture ownership.");
+            require(mouse.gameplayPresses == 11, "A replaced client connection must not inherit the old session's capture ownership.");
             new Listener().disconnect(new Object());
             mouse.press(42, 1, 1, 0);
-            require(mouse.gameplayPresses == 10, "Disconnect must immediately restore normal input.");
+            require(mouse.gameplayPresses == 12, "Disconnect must immediately restore normal input.");
             ClientInputCapture.login(fingerprint, secret, directory.resolve("missing.sock"));
             mouse.turn(0);
             Thread.sleep(200);
             mouse.press(42, 0, 1, 0);
-            require(mouse.gameplayPresses == 11, "Unavailable local communication must fail open for gameplay.");
+            require(mouse.gameplayPresses == 13, "Unavailable local communication must fail open for gameplay.");
             running.set(false);
             ClientInputCapture.disconnect();
             server.close();
@@ -185,6 +218,13 @@ public final class ClientInputTests {
             ClientInputCapture.disconnect();
             Files.deleteIfExists(socket);
             Files.delete(directory);
+            if (ClientInputTestAgent.cache != null) {
+                try (var files = Files.walk(ClientInputTestAgent.cache)) {
+                    for (var path : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                        Files.delete(path);
+                    }
+                }
+            }
         }
         System.out.println("Synthetic mapped Minecraft input tests passed (no real client mouse verification).");
     }

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,8 +26,7 @@ struct AgentKey {
 };
 
 inline constexpr std::size_t AGENT_INPUT_RELEASE_BYTES = 32;
-inline constexpr std::size_t AGENT_INPUT_BYTE_COUNT = 4 + AgentKeyFingerprint{}.size() + Sha256Digest{}.size() +
-    3 * sizeof(std::uint64_t) + 6 * sizeof(double) + AGENT_INPUT_RELEASE_BYTES;
+inline constexpr std::size_t AGENT_INPUT_BYTE_COUNT = 4 + AgentKeyFingerprint{}.size() + Sha256Digest{}.size() + 6 * sizeof(std::uint64_t) + 6 * sizeof(double) + AGENT_INPUT_RELEASE_BYTES;
 struct AgentInput {
     AgentKeyFingerprint fingerprint{};
     Sha256Digest token{};
@@ -36,7 +36,15 @@ struct AgentInput {
     std::array<double, 3> origin{};
     std::array<double, 3> direction{};
     std::string release;
+    std::uint64_t control_revision = 0;
+    std::uint64_t active_request = 0;
+    std::uint64_t dropped_observations = 0;
 };
+struct AgentInputControl {
+    std::uint64_t revision = 0;
+    std::uint64_t request = 0;
+};
+inline constexpr auto AGENT_INPUT_LEASE = std::chrono::milliseconds(150);
 std::optional<AgentInput> decode_agent_input(std::span<const std::byte> message);
 
 std::optional<AgentKey> decode_agent_key(std::span<const std::byte> message);

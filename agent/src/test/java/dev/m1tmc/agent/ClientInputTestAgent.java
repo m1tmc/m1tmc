@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package dev.m1tmc.agent;
+
+import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+
+public final class ClientInputTestAgent {
+    static final CountDownLatch releaseDownload = new CountDownLatch(1);
+    static Path cache;
+
+    public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
+        cache = Files.createTempDirectory("m1tmc-input-agent-");
+        var fixture = new ClientProvisioningTests.Fixture();
+        var resolver = new ClientMappingProvisioner(cache, (uri, limit) -> {
+            try {
+                if (!releaseDownload.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new java.io.IOException("Fixture did not release initial mapping provisioning");
+                }
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new java.io.IOException(failure);
+            }
+            return fixture.fetch(uri, limit);
+        });
+        M1tmcAgent.install(instrumentation, resolver);
+    }
+}

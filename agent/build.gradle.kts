@@ -10,6 +10,9 @@ repositories {
 
 dependencies {
     implementation("net.bytebuddy:byte-buddy:1.18.14")
+    implementation("com.google.code.gson:gson:2.11.0") {
+        exclude(group = "com.google.errorprone", module = "error_prone_annotations")
+    }
 }
 
 java {
@@ -43,6 +46,10 @@ tasks.jar {
         into("META-INF/m1tmc")
     }
 
+    from("gradle/LICENSE") {
+        into("META-INF/m1tmc/gson")
+    }
+
     from(configurations.runtimeClasspath.get().map { dependency ->
         if (dependency.isDirectory) dependency else zipTree(dependency)
     })
@@ -61,18 +68,31 @@ tasks.test {
     failOnNoDiscoveredTests.set(false)
 }
 
+val clientInputTestAgent = tasks.register<Jar>("clientInputTestAgent") {
+    dependsOn(tasks.testClasses)
+    archiveFileName.set("input-test-agent.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
+    from(sourceSets.test.get().output)
+    from("src/test/resources/minecraft")
+    manifest {
+        attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
+    }
+}
+
 val clientInputTests = tasks.register<JavaExec>("clientInputTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
+    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
     classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
-    jvmArgs(
-        "-javaagent:${tasks.jar.get().archiveFile.get().asFile.absolutePath}",
-        "-Dm1tmc.agent.clientMappings=${layout.projectDirectory.file("src/test/resources/input-mappings.txt").asFile.absolutePath}",
-        "-Dm1tmc.agent.clientRelease=input-fixture"
-    )
+    jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}")
     mainClass.set("dev.m1tmc.agent.ClientInputTests")
 }
 
+val clientProvisioningTests = tasks.register<JavaExec>("clientProvisioningTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.ClientProvisioningTests")
+}
+
 tasks.test {
-    dependsOn(clientInputTests)
+    dependsOn(clientInputTests, clientProvisioningTests)
 }

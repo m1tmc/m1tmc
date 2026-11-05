@@ -50,6 +50,7 @@ void WorldActivity::cancel_pick_locked(const string& reason) {
     pick.target.reset();
     pick.corners = {};
     pick.client_input = false;
+    pick.capture_pending = false;
     pick.client_target.reset();
     last_region_attempt.reset();
     pick.message = reason;
@@ -57,7 +58,7 @@ void WorldActivity::cancel_pick_locked(const string& reason) {
 
 void WorldActivity::cancel_pick(uint64_t request, const string& reason) {
     lock_guard lock(mutex);
-    if ((!request || request == pick.binding.request) && (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed)) {
+    if ((!request || request == pick.binding.request) && (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed || pick.phase == WorldPickPhase::Disarming)) {
         cancel_pick_locked(reason);
     }
 }
@@ -67,11 +68,22 @@ WorldPickSnapshot WorldActivity::pick_snapshot() const {
     return pick;
 }
 
-void WorldActivity::set_client_input(uint64_t request, bool available) {
+void WorldActivity::set_client_input(uint64_t request, bool available, bool pending, uint64_t dropped) {
     lock_guard lock(mutex);
     if (pick.binding.request == request && pick.binding.persistent_block && !pick.binding.region &&
         (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed)) {
         pick.client_input = available;
+        pick.capture_pending = pending;
+        pick.dropped_input = dropped;
+    }
+}
+
+void WorldActivity::disarm_client_input(uint64_t request, const string& reason) {
+    lock_guard lock(mutex);
+    if (request == pick.binding.request && pick.binding.persistent_block) {
+        pick.phase = WorldPickPhase::Disarming;
+        pick.capture_pending = true;
+        pick.message = reason;
     }
 }
 
@@ -111,7 +123,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
         cancel_pick_locked("Pick cancelled: connection protocol or world changed");
         return;
     }
-    if (pick.client_input) {
+    if (pick.client_input || pick.capture_pending) {
         return;
     }
     if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer ||

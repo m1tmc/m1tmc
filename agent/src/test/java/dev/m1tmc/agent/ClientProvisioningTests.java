@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package dev.m1tmc.agent;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class ClientProvisioningTests {
+    static final class Fixture {
+        final Map<URI, byte[]> artifacts = new HashMap<>();
+        final AtomicInteger requests = new AtomicInteger();
+        final URI metadata = URI.create("https://piston-meta.mojang.com/fixture/version.json");
+        final URI mappings = URI.create("https://piston-data.mojang.com/fixture/client.txt");
+        final String release = "input-fixture";
+        final byte[] mappingBytes;
+
+        Fixture() throws Exception {
+            try (var resource = ClientProvisioningTests.class.getResourceAsStream("/input-mappings.txt")) {
+                mappingBytes = resource.readAllBytes();
+            }
+            JsonObject downloads = new JsonObject();
+            downloads.add("client_mappings", artifact(mappings, mappingBytes));
+            JsonObject version = new JsonObject();
+            version.addProperty("id", release);
+            version.add("downloads", downloads);
+            byte[] versionBytes = bytes(version);
+            JsonObject entry = artifact(metadata, versionBytes);
+            entry.addProperty("id", release);
+            JsonArray versions = new JsonArray();
+            versions.add(entry);
+            JsonObject manifest = new JsonObject();
+            manifest.add("versions", versions);
+            artifacts.put(ClientMappingProvisioner.MANIFEST, bytes(manifest));
+            artifacts.put(metadata, versionBytes);
+            artifacts.put(mappings, mappingBytes);
+        }
+
+        byte[] fetch(URI uri, int limit) throws IOException {
+            requests.incrementAndGet();
+            byte[] value = artifacts.get(uri);
+            if (value == null || value.length > limit) {
+                throw new IOException("Unexpected or oversized artifact request: " + uri);
+            }
+            return value;
+        }
+    }
+
+    static JsonObject artifact(URI uri, byte[] bytes) throws Exception {
+        JsonObject artifact = new JsonObject();
+        artifact.addProperty("url", uri.toString());
+        artifact.addProperty("sha1", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(bytes)));
+        artifact.addProperty("size", bytes.length);
+        return artifact;
+    }
+
+    static byte[] bytes(JsonObject object) {
+        return object.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    static void require(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        Path root = Files.createTempDirectory("m1tmc-mappings-test-");
+        try (var loader = new URLClassLoader(new java.net.URL[] {Path.of("src/test/resources/minecraft").toUri().toURL()},
+                ClassLoader.getPlatformClassLoader())) {
+            Fixture fixture = new Fixture();
+            Path cache = root.resolve("cache");
+            var resolver = new ClientMappingProvisioner(cache, fixture::fetch);
+            require(ClientMappingProvisioner.detectRelease(loader).equals(fixture.release), "Release detection must use the running client's version.json.");
+            var initial = resolver.resolve(loader);
+            require(initial.release().equals(fixture.release) && fixture.requests.get() == 3,
+                "A fresh client must automatically resolve manifest, authenticated metadata and matching mappings.");
+            require(initial.mappings().member("net.minecraft.client.MouseHandler", "onPress(long,int,int,int)").equals("press"),
+                "Provisioned mappings must initialize the actual mapped input API.");
+            var offline = new ClientMappingProvisioner(cache, (uri, limit) -> { throw new IOException("Network is unavailable"); });
+            require(offline.resolve(loader).release().equals(fixture.release), "Verified cached mappings must work without any network or user configuration.");
+            String sha = artifact(fixture.mappings, fixture.mappingBytes).get("sha1").getAsString();
+            Files.writeString(cache.resolve(sha + ".txt"), "corrupted");
+            resolver.resolve(loader);
+            require(fixture.requests.get() == 4, "Corrupted mappings must be reacquired and hash-verified from the cached official descriptor.");
+            Files.delete(cache.resolve(sha + ".txt"));
+            fixture.artifacts.put(fixture.mappings, "wrong mapping bytes".getBytes(StandardCharsets.UTF_8));
+            boolean rejected = false;
+            try {
+                resolver.resolve(loader);
+            } catch (IOException expected) {
+                rejected = true;
+            }
+            require(rejected && !Files.exists(cache.resolve(sha + ".txt")), "Hash mismatches must never become usable cached mappings.");
+            if (cache.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                require(Files.getPosixFilePermissions(cache).equals(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")),
+                    "Reusable mapping artifacts must be cached in a private directory.");
+            }
+            require(ClientMappingProvisioner.detectRelease(ClassLoader.getPlatformClassLoader()) == null,
+                "A JVM without Minecraft identity must retain the existing non-input agent behavior.");
+        } finally {
+            try (var files = Files.walk(root)) {
+                for (Path path : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    Files.delete(path);
+                }
+            }
+        }
+        System.out.println("Automatic client release, initial provisioning, cached provisioning and integrity tests passed.");
+    }
+}

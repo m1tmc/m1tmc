@@ -102,6 +102,12 @@ public:
         return observations->activity().capture_client_block(request, sequence, std::move(result));
     }
 
+    void disarm_client(std::uint64_t request) {
+        if (pick().phase != WorldPickPhase::Cancelled) {
+            observations->activity().disarm_client_input(request, "Selection disabled");
+        }
+    }
+
     void finish() { observations->dispatcher()->close(); }
 
     void change_dimension(const std::string& name) {

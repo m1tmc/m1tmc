@@ -58,7 +58,7 @@ struct AgentConnection {
     stream_protocol::socket socket;
     steady_timer deadline;
     array<byte, AGENT_INPUT_BYTE_COUNT> message{};
-    array<byte, 8> acknowledgement{};
+    array<byte, 16> acknowledgement{};
     size_t message_size = AGENT_REGISTRATION_BYTE_COUNT;
     bool finished = false;
 };
@@ -174,9 +174,10 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
                 finish_connection(connection);
                 return;
             }
-            const auto request = input_handler(*input);
+            const auto control = input_handler(*input);
             for (size_t index = 0; index < 8; ++index) {
-                connection->acknowledgement[index] = static_cast<byte>(request >> ((7 - index) * 8));
+                connection->acknowledgement[index] = static_cast<byte>(control.revision >> ((7 - index) * 8));
+                connection->acknowledgement[8 + index] = static_cast<byte>(control.request >> ((7 - index) * 8));
             }
             async_write(connection->socket, buffer(connection->acknowledgement),
                 [self = shared_from_this(), connection](const error_code&, size_t) { self->finish_connection(connection); });
@@ -217,7 +218,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
                 }
                 const auto& header = connection->message;
                 if (header[0] != byte{'M'} || header[1] != byte{'1'} ||
-                    !((header[2] == byte{'K'} && header[3] == byte{'2'}) || (header[2] == byte{'I'} && header[3] == byte{'1'}))) {
+                    !((header[2] == byte{'K'} && header[3] == byte{'2'}) || (header[2] == byte{'I'} && header[3] == byte{'2'}))) {
                     self->finish_connection(connection);
                     return;
                 }
