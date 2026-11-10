@@ -110,6 +110,14 @@ public final class AgentProtocolTests {
         }
     }
 
+    private static Method isolatedEncryptionMethod() throws Exception {
+        var type = new net.bytebuddy.ByteBuddy().redefine(dev.m1tmc.agent.fixture.IsolatedEncryption.class)
+            .make()
+            .load(ClassLoader.getPlatformClassLoader(), net.bytebuddy.dynamic.loading.ClassLoadingStrategy.Default.WRAPPER)
+            .getLoaded();
+        return type.getMethod("encrypt", Key.class, byte[].class);
+    }
+
     private static byte[] readRegistration(SocketChannel connection, String incompleteMessage) throws IOException {
         ByteBuffer message = ByteBuffer.allocate(REGISTRATION_BYTES);
         while (message.hasRemaining()) {
@@ -317,6 +325,7 @@ public final class AgentProtocolTests {
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)0);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)-1);
             testConcurrentRegistrations(encrypt, keys);
+            testWireProtocolAndAcknowledgement(isolatedEncryptionMethod(), keys, (byte)1);
         }
         System.out.println("Agent protocol tests passed.");
     }

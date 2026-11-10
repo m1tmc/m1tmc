@@ -2,9 +2,9 @@
 
 package dev.m1tmc.agent;
 
+import static net.bytebuddy.matcher.ElementMatchers.hasDescriptor;
+import static net.bytebuddy.matcher.ElementMatchers.is;
 import static net.bytebuddy.matcher.ElementMatchers.named;
-import static net.bytebuddy.matcher.ElementMatchers.returns;
-import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -19,13 +19,16 @@ import net.bytebuddy.asm.Advice;
 final class ClientInstrumentation {
     private ClientInstrumentation() {}
 
-    static void start(Instrumentation instrumentation, ClientMappingProvisioner provisioner) {
+    static void start(Instrumentation instrumentation, ClientMappingProvisioner provisioner) throws Exception {
         if (!instrumentation.isRetransformClassesSupported()) {
             System.err.println("[m1tmc-agent] Mouse capture unavailable: this JVM cannot retransform loaded client classes.");
             return;
         }
         var candidates = new ArrayBlockingQueue<ClassLoader>(8);
-        candidates.offer(ClassLoader.getSystemClassLoader());
+        ClassLoader system = ClassLoader.getSystemClassLoader();
+        if (system.getResource("net/fabricmc/loader/api/FabricLoader.class") == null) {
+            candidates.offer(system);
+        }
         ClassFileTransformer discovery = new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> type, ProtectionDomain domain, byte[] bytes) {
@@ -62,49 +65,73 @@ final class ClientInstrumentation {
                     if (resolved == null) {
                         continue;
                     }
-                    install(instrumentation, resolved);
+                    FabricRuntime fabric = FabricRuntime.detect(loader, resolved.release());
+                    if (fabric != null) {
+                        resolved = new ClientMappingProvisioner.Resolved(resolved.release(), resolved.mappings().remap(fabric));
+                        System.err.println("[m1tmc-agent] Resolved Fabric mouse mappings for " + resolved.release() + " (" + fabric.namespace + ").");
+                    }
+                    install(instrumentation, resolved, loader);
                     instrumentation.removeTransformer(discovery);
                     return;
                 }
             } catch (Throwable failure) {
+                ClientInputCapture.hookFailed();
                 instrumentation.removeTransformer(discovery);
-                System.err.println("[m1tmc-agent] Automatic mouse capture unavailable: " + failure.getMessage());
+                while (failure instanceof java.lang.reflect.InvocationTargetException && failure.getCause() != null) {
+                    failure = failure.getCause();
+                }
+                System.err.println("[m1tmc-agent] Automatic mouse capture unavailable: " + failure);
             }
         }, "m1tmc-client-mappings");
         bootstrap.setDaemon(true);
         bootstrap.start();
     }
 
-    static void install(Instrumentation instrumentation, ClientMappingProvisioner.Resolved resolved) {
+    static void install(Instrumentation instrumentation, ClientMappingProvisioner.Resolved resolved, ClassLoader clientLoader) {
         ClientMappings mappings = resolved.mappings();
         String mouse = "net.minecraft.client.MouseHandler";
         String listener = "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl";
         String press = mappings.member(mouse, "onPress(long,int,int,int)");
         String turn = mappings.member(mouse, "turnPlayer(double)");
-        String disconnect = mappings.member(listener, "onDisconnect(net.minecraft.network.DisconnectionDetails)");
+        String disconnectOwner = "net.minecraft.network.PacketListener";
+        String disconnect = mappings.member(disconnectOwner, "onDisconnect(net.minecraft.network.DisconnectionDetails)");
+        ClientInputCapture.configure(mappings, resolved.release());
         new AgentBuilder.Default()
             .disableClassFormatChanges()
             .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
-            .with(AgentBuilder.Listener.StreamWriting.toSystemError().withErrorsOnly())
-            .type(named(mappings.type(mouse)))
+            .with(new AgentBuilder.Listener.Adapter() {
+                @Override
+                public void onTransformation(net.bytebuddy.description.type.TypeDescription type, ClassLoader loader,
+                        net.bytebuddy.utility.JavaModule module, boolean loaded, net.bytebuddy.dynamic.DynamicType dynamicType) {
+                    if (loader == clientLoader) {
+                        ClientInputCapture.hookInstalled(type.getName().equals(mappings.type(mouse)));
+                    }
+                }
+
+                @Override
+                public void onError(String type, ClassLoader loader, net.bytebuddy.utility.JavaModule module, boolean loaded, Throwable failure) {
+                    ClientInputCapture.hookFailed();
+                    System.err.println("[m1tmc-agent] Mouse capture unavailable: client transformation failed for " + type + ": " + failure);
+                }
+            })
+            .type(named(mappings.type(mouse)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                var presses = named(press).and(takesArguments(long.class, int.class, int.class, int.class)).and(returns(void.class));
-                var frames = named(turn).and(takesArguments(double.class)).and(returns(void.class));
+                var presses = named(press).and(hasDescriptor(mappings.descriptor(mouse, "onPress(long,int,int,int)")));
+                var frames = named(turn).and(hasDescriptor(mappings.descriptor(mouse, "turnPlayer(double)")));
                 if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
                     throw new IllegalStateException("Mapped mouse input methods are incompatible with this client");
                 }
                 return builder.visit(Advice.to(MouseInputAdvice.class).on(presses))
                     .visit(Advice.to(MouseInputAdvice.Frame.class).on(frames));
             })
-            .type(named(mappings.type(listener)))
+            .type(named(mappings.type(listener)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                var methods = named(disconnect).and(takesArguments(1)).and(returns(void.class));
+                var methods = named(disconnect).and(hasDescriptor(mappings.descriptor(disconnectOwner, "onDisconnect(net.minecraft.network.DisconnectionDetails)")));
                 if (type.getDeclaredMethods().filter(methods).size() != 1) {
                     throw new IllegalStateException("Mapped client disconnect method is incompatible with this client");
                 }
                 return builder.visit(Advice.to(MouseInputAdvice.Disconnect.class).on(methods));
             })
             .installOn(instrumentation);
-        ClientInputCapture.configure(mappings, resolved.release());
     }
 }

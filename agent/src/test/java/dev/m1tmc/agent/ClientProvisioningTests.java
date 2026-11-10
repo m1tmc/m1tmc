@@ -26,8 +26,13 @@ public final class ClientProvisioningTests {
         final byte[] mappingBytes;
 
         Fixture() throws Exception {
+            this(false);
+        }
+
+        Fixture(boolean incompatibleInput) throws Exception {
             try (var resource = ClientProvisioningTests.class.getResourceAsStream("/input-mappings.txt")) {
-                mappingBytes = resource.readAllBytes();
+                String mappings = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+                mappingBytes = (incompatibleInput ? mappings.replace(" -> press", " -> missingPress") : mappings).getBytes(StandardCharsets.UTF_8);
             }
             JsonObject downloads = new JsonObject();
             downloads.add("client_mappings", artifact(mappings, mappingBytes));

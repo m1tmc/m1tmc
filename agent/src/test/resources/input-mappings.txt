@@ -26,3 +26,6 @@ com.mojang.blaze3d.platform.Window -> dev.m1tmc.agent.ClientInputTests$Window:
     long getWindow() -> handle
 net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl -> dev.m1tmc.agent.ClientInputTests$Listener:
     void onDisconnect(net.minecraft.network.DisconnectionDetails) -> disconnect
+net.minecraft.network.DisconnectionDetails -> java.lang.Object:
+net.minecraft.network.PacketListener -> dev.m1tmc.agent.ClientInputTests$Listener:
+    void onDisconnect(net.minecraft.network.DisconnectionDetails) -> disconnect

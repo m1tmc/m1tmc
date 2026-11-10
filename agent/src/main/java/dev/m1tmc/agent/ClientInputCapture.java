@@ -34,6 +34,8 @@ public final class ClientInputCapture {
     private static volatile Context context;
     private static volatile Object loginConnection;
     private static volatile boolean accessFailed;
+    private static volatile boolean mouseHook;
+    private static volatile boolean disconnectHook;
     private static volatile ClassLoader clientLoader;
     private static final AtomicReference<Armed> armed = new AtomicReference<>();
     private static volatile Access access;
@@ -56,6 +58,20 @@ public final class ClientInputCapture {
         worker.start();
     }
 
+    static void hookInstalled(boolean mouse) {
+        if (mouse) {
+            mouseHook = true;
+        } else {
+            disconnectHook = true;
+        }
+    }
+
+    static void hookFailed() {
+        accessFailed = true;
+        expireCapture(true);
+        context = null;
+    }
+
     public static void login(byte[] fingerprint, byte[] secret, Path socket) throws Exception {
         Credentials login = new Credentials(fingerprint.clone(), MessageDigest.getInstance("SHA-256").digest(secret), socket);
         context = null;
@@ -74,7 +90,7 @@ public final class ClientInputCapture {
     }
 
     public static void frame(Object mouse) {
-        if (accessFailed) {
+        if (accessFailed || !mouseHook || !disconnectHook) {
             return;
         }
         try {
@@ -153,7 +169,7 @@ public final class ClientInputCapture {
     }
 
     private static boolean applyControl(Credentials login, Context game, long revision, long request, long started) {
-        if (login == null || login != credentials || revision < 0 || request < 0) {
+        if (accessFailed || !mouseHook || !disconnectHook || login == null || login != credentials || revision < 0 || request < 0) {
             return false;
         }
         while (true) {
@@ -189,7 +205,7 @@ public final class ClientInputCapture {
                         System.err.println("[m1tmc-agent] Mouse capture unavailable for this client: " + failure);
                     }
                 }
-                if (login == null || game == null) {
+                if (accessFailed || !mouseHook || !disconnectHook || login == null || game == null) {
                     expireCapture(false);
                     continue;
                 }

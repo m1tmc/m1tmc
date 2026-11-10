@@ -96,3 +96,49 @@ val clientProvisioningTests = tasks.register<JavaExec>("clientProvisioningTests"
 tasks.test {
     dependsOn(clientInputTests, clientProvisioningTests)
 }
+
+val fabricRuntimeTests = tasks.register<JavaExec>("fabricRuntimeTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.FabricRuntimeTests")
+}
+
+val clientRuntimeTestAgent = tasks.register<Jar>("clientRuntimeTestAgent") {
+    dependsOn(tasks.testClasses)
+    archiveFileName.set("runtime-test-agent.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
+    from(sourceSets.test.get().output)
+    manifest {
+        attributes("Agent-Class" to "dev.m1tmc.agent.ClientRuntimeTests", "Can-Retransform-Classes" to "true")
+    }
+}
+
+val clientRuntimeTests = tasks.register<JavaExec>("clientRuntimeTests") {
+    dependsOn(tasks.testClasses, tasks.jar, clientRuntimeTestAgent)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.ClientRuntimeTests")
+    doFirst {
+        args(providers.gradleProperty("clientPid").get(), clientRuntimeTestAgent.get().archiveFile.get().asFile.absolutePath)
+    }
+}
+
+val clientClassLoaderTests = tasks.register<JavaExec>("clientClassLoaderTests") {
+    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=isolated")
+    mainClass.set("dev.m1tmc.agent.ClientClassLoaderTests")
+}
+
+val clientInputFailureTests = tasks.register<JavaExec>("clientInputFailureTests") {
+    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=incompatible")
+    mainClass.set("dev.m1tmc.agent.ClientInputFailureTests")
+}
+
+tasks.test {
+    dependsOn(fabricRuntimeTests, clientClassLoaderTests, clientInputFailureTests)
+}

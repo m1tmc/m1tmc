@@ -78,6 +78,16 @@ public final class ClientInputTests {
         require(condition.getAsBoolean(), message);
     }
 
+    private static void login(byte[] fingerprint, byte[] secret, java.nio.file.Path socket) throws Exception {
+        ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
+            .getMethod("login", byte[].class, byte[].class, java.nio.file.Path.class).invoke(null, fingerprint, secret, socket);
+    }
+
+    private static void disconnect() throws Exception {
+        ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
+            .getMethod("disconnect").invoke(null);
+    }
+
     public static void main(String[] arguments) throws Exception {
         var directory = Files.createTempDirectory("m1tmc-input-");
         var socket = directory.resolve("agent.sock");
@@ -89,6 +99,8 @@ public final class ClientInputTests {
         AtomicBoolean enabled = new AtomicBoolean(false);
         AtomicLong revision = new AtomicLong(0);
         AtomicLong maximumDropped = new AtomicLong();
+        AtomicLong acknowledgedRevision = new AtomicLong();
+        AtomicLong acknowledgedRequest = new AtomicLong();
         AtomicBoolean saturating = new AtomicBoolean();
         CountDownLatch blocked = new CountDownLatch(1);
         CountDownLatch unblock = new CountDownLatch(1);
@@ -107,6 +119,8 @@ public final class ClientInputTests {
                         require(Arrays.equals(Arrays.copyOfRange(data, 4, 36), fingerprint), "Input must retain its exact login fingerprint.");
                         require(Arrays.equals(Arrays.copyOfRange(data, 36, 68), token), "Input must authenticate using the login token.");
                         maximumDropped.accumulateAndGet(message.getLong(188), Math::max);
+                        acknowledgedRevision.set(message.getLong(172));
+                        acknowledgedRequest.set(message.getLong(180));
                         if (saturating.get()) {
                             blocked.countDown();
                             require(unblock.await(80, TimeUnit.MILLISECONDS), "Queue saturation must finish within the live capture lease.");
@@ -129,12 +143,13 @@ public final class ClientInputTests {
             }, "input-test-server");
             worker.setDaemon(true);
             worker.start();
+            Listener listener = new Listener();
             Mouse mouse = new Mouse();
             mouse.client.renderer.camera.level = mouse.client.level;
             mouse.turn(0);
             mouse.press(42, 0, 1, 0);
             require(mouse.gameplayPresses == 1, "A mouse class loaded before mapping provisioning must preserve normal gameplay.");
-            ClientInputCapture.login(fingerprint, secret, socket);
+            login(fingerprint, secret, socket);
             ClientInputTestAgent.releaseDownload.countDown();
             mouse.turn(0);
             mouse.press(42, 0, 1, 0);
@@ -145,8 +160,8 @@ public final class ClientInputTests {
             }, "The real agent worker must contact the local channel.");
             revision.set(1);
             enabled.set(true);
-            await(() -> responses.contains(7L), "Capture must receive an explicit arm acknowledgement.");
-            Thread.sleep(30);
+            await(() -> acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7,
+                "Capture must confirm the explicit arm revision before suppressing gameplay.");
             mouse.press(42, 0, 1, 0);
             mouse.press(42, 1, 1, 0);
             await(() -> events.size() == 2, "Repeated actual instrumented method calls must emit distinct click observations without rearming.");
@@ -180,11 +195,10 @@ public final class ClientInputTests {
             saturating.set(false);
             unblock.countDown();
             await(() -> maximumDropped.get() > 0, "Dropped observations must be explicitly reported while capture remains armed.");
-            int replies = responses.size();
             revision.set(2);
             enabled.set(false);
-            await(() -> responses.size() > replies && responses.get(responses.size() - 1) == 0, "Disabling must revoke the agent's arm acknowledgement.");
-            Thread.sleep(25);
+            await(() -> acknowledgedRevision.get() == 2 && acknowledgedRequest.get() == 0,
+                "Disabling must be acknowledged by the client before normal gameplay is confirmed.");
             mouse.press(42, 0, 1, 0);
             require(mouse.gameplayPresses == 9, "Disabling must restore gameplay and stop input observations.");
             revision.set(1);
@@ -201,21 +215,21 @@ public final class ClientInputTests {
             mouse.turn(0);
             mouse.press(42, 0, 1, 0);
             require(mouse.gameplayPresses == 11, "A replaced client connection must not inherit the old session's capture ownership.");
-            new Listener().disconnect(new Object());
+            listener.disconnect(new Object());
             mouse.press(42, 1, 1, 0);
             require(mouse.gameplayPresses == 12, "Disconnect must immediately restore normal input.");
-            ClientInputCapture.login(fingerprint, secret, directory.resolve("missing.sock"));
+            login(fingerprint, secret, directory.resolve("missing.sock"));
             mouse.turn(0);
             Thread.sleep(200);
             mouse.press(42, 0, 1, 0);
             require(mouse.gameplayPresses == 13, "Unavailable local communication must fail open for gameplay.");
             running.set(false);
-            ClientInputCapture.disconnect();
+            disconnect();
             server.close();
             worker.join(1000);
         } finally {
             running.set(false);
-            ClientInputCapture.disconnect();
+            disconnect();
             Files.deleteIfExists(socket);
             Files.delete(directory);
             if (ClientInputTestAgent.cache != null) {

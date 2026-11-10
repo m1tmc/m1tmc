@@ -7,21 +7,25 @@ import net.bytebuddy.asm.Advice;
 public final class MouseInputAdvice {
     @Advice.OnMethodEnter(skipOn = Advice.OnNonDefaultValue.class, suppress = Throwable.class)
     public static boolean enter(@Advice.This Object mouse, @Advice.Argument(0) long window,
-            @Advice.Argument(1) int button, @Advice.Argument(2) int action) {
-        return ClientInputCapture.mouse(mouse, window, button, action);
+            @Advice.Argument(1) int button, @Advice.Argument(2) int action) throws Throwable {
+        return (boolean)ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
+            .getMethod("mouse", Object.class, long.class, int.class, int.class)
+            .invoke(null, mouse, window, button, action);
     }
 
     public static final class Frame {
         @Advice.OnMethodExit(suppress = Throwable.class)
-        public static void exit(@Advice.This Object mouse) {
-            ClientInputCapture.frame(mouse);
+        public static void exit(@Advice.This Object mouse) throws Throwable {
+            ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
+                .getMethod("frame", Object.class).invoke(null, mouse);
         }
     }
 
     public static final class Disconnect {
         @Advice.OnMethodEnter(suppress = Throwable.class)
-        public static void enter() {
-            ClientInputCapture.disconnect();
+        public static void enter() throws Throwable {
+            ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
+                .getMethod("disconnect").invoke(null);
         }
     }
 }

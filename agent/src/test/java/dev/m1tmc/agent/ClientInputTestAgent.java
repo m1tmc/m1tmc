@@ -8,13 +8,16 @@ import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 
 public final class ClientInputTestAgent {
-    static final CountDownLatch releaseDownload = new CountDownLatch(1);
-    static Path cache;
+    public static final CountDownLatch releaseDownload = new CountDownLatch(1);
+    public static Path cache;
+    static Instrumentation instrumentation;
+    static ClientMappingProvisioner resolver;
 
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
         cache = Files.createTempDirectory("m1tmc-input-agent-");
-        var fixture = new ClientProvisioningTests.Fixture();
-        var resolver = new ClientMappingProvisioner(cache, (uri, limit) -> {
+        var fixture = new ClientProvisioningTests.Fixture("incompatible".equals(arguments));
+        ClientInputTestAgent.instrumentation = instrumentation;
+        resolver = new ClientMappingProvisioner(cache, (uri, limit) -> {
             try {
                 if (!releaseDownload.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
                     throw new java.io.IOException("Fixture did not release initial mapping provisioning");
@@ -25,6 +28,8 @@ public final class ClientInputTestAgent {
             }
             return fixture.fetch(uri, limit);
         });
-        M1tmcAgent.install(instrumentation, resolver);
+        if (!"isolated".equals(arguments)) {
+            M1tmcAgent.install(instrumentation, resolver);
+        }
     }
 }
