@@ -12,6 +12,7 @@ struct ObservedEntityGeometry {
     bool adjusted = false;
     std::string evidence;
     std::optional<double> scale = {};
+    bool targetable = true;
     bool operator==(const ObservedEntityGeometry&) const = default;
 };
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "WorldFixtureSupport.hpp"
+#include "WorldEntityPickTestSupport.hpp"
 #include "WorldMousePickTestSupport.hpp"
 #include "agent/AgentSocketTestSupport.hpp"
 #include "app/ConnectionService.hpp"
@@ -105,7 +106,7 @@ m1tmc::AgentInputControl exchange(Service& service, const std::filesystem::path&
     return control;
 }
 
-void check_controls(bool region) {
+void check_controls(bool region, bool entity = false) {
     const auto directory = m1tmc::test::temporary_directory("m1ic-");
     struct Cleanup {
         std::filesystem::path directory;
@@ -161,8 +162,9 @@ void check_controls(bool region) {
         source->dimension_sequence, source->loss_epoch};
     binding.persistent_input = true;
     binding.region = region;
+    binding.entity = entity;
     auto input = service.bind_input(source->session);
-    if (region) {
+    if (region || entity) {
         const auto chunk = m1tmc::test::world::payload(fixture, "chunk");
         for (int x = -3; x <= 16; ++x) {
             std::vector<std::byte> data;
@@ -179,6 +181,11 @@ void check_controls(bool region) {
         send(peer, event.original.identifier, event.original.payload);
         until(service, [&] { const auto world = service.world_snapshot(1); return world && world->block(253, 131, 80) == 1; });
     }
+    if (entity) {
+        const auto event = m1tmc::test::entity_pick::spawn(43, "zombie", {200, 131, 80.5});
+        send(peer, event.original.identifier, event.original.payload);
+        until(service, [&] { return !service.targeting_snapshot(1).entities.empty(); });
+    }
     const auto armed = service.arm_world_pick(1, binding);
     require(armed.has_value(), "The real service must arm its accepted observed world: " + (armed ? std::string{} : armed.error()));
     auto control = exchange(service, socket, input);
@@ -186,11 +193,11 @@ void check_controls(bool region) {
         "Issuing an arm command must not claim that client capture is already active.");
     input.control_revision = control.revision;
     input.active_request = control.request;
-    input.dropped_observations = region ? 0 : 4;
+    input.dropped_observations = region || entity ? 0 : 4;
     exchange(service, socket, input);
     require(service.world_pick_snapshot().client_input && service.world_pick_snapshot().dropped_input == input.dropped_observations,
         "The applied arm acknowledgement and dropped observations must reach World selection state.");
-    if (region) {
+    if (region || entity) {
         input.request = 1;
         input.origin = {-47.5, 131.5, 80.5};
         input.direction = {1, 0, 0};
@@ -201,9 +208,16 @@ void check_controls(bool region) {
             require(active.request == 1 && active.revision == control.revision, "Each authenticated click must keep the same capture revision armed.");
         }
         const auto selected = service.world_pick_snapshot();
-        require(selected.completed_regions.size() == 2 && selected.completed_regions.front().corners[0]->distance > 300 &&
-                selected.completed_regions.back().corners[1]->position == m1tmc::WorldBlockPosition{253, 131, 80},
-            "Actual authenticated socket observations must raycast distant blocks and preserve two regions without UI polling.");
+        if (entity) {
+            require(selected.client_inputs.size() == 4 && selected.client_inputs.front().target->selectable &&
+                    selected.client_inputs.back().target->intersections.front().entity->id == 43 &&
+                    selected.client_inputs.front().target->intersections.front().distance > 200,
+                "Actual authenticated socket clicks must target observed entity boxes at extended range in the same armed request.");
+        } else {
+            require(selected.completed_regions.size() == 2 && selected.completed_regions.front().corners[0]->distance > 300 &&
+                    selected.completed_regions.back().corners[1]->position == m1tmc::WorldBlockPosition{253, 131, 80},
+                "Actual authenticated socket observations must raycast distant blocks and preserve two regions without UI polling.");
+        }
         auto stale = input;
         --stale.control_revision;
         stale.sequence = 5;
@@ -238,7 +252,7 @@ void check_controls(bool region) {
     std::this_thread::sleep_for(m1tmc::AGENT_INPUT_LEASE + 20ms);
     require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Cancelled,
         "Loss of acknowledgement must complete disarming only after the last granted lease expires.");
-    if (region) {
+    if (region || entity) {
         binding.request = 3;
         require(service.arm_world_pick(1, binding).has_value(), "Region mode must permit explicit rearming after safe expiry.");
         control = exchange(service, socket, input);
@@ -265,7 +279,7 @@ void check_controls(bool region) {
         input.request = 0;
         exchange(service, socket, input);
     }
-    binding.request = region ? 5 : 3;
+    binding.request = region || entity ? 5 : 3;
     require(service.arm_world_pick(1, binding).has_value(), "The fixture must rearm before testing session shutdown.");
     control = exchange(service, socket, input);
     input.control_revision = control.revision;
@@ -287,6 +301,7 @@ int main() {
         m1tmc::test::MousePickGeometry geometry;
         check_controls(false);
         check_controls(true);
+        check_controls(false, true);
         std::puts("PASS: authenticated native input controls, acknowledgement, stale state, lease expiry and session replacement");
         return 0;
     } catch (const std::exception& failure) {

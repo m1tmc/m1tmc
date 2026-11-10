@@ -51,6 +51,8 @@ m1tmc_add_test(world_activity_tests research/WorldActivityTests.cpp m1tmc_connec
 target_link_libraries(m1tmc_world_activity_tests PRIVATE ZLIB::ZLIB)
 m1tmc_add_test(world_pick_tests research/WorldPickTests.cpp m1tmc_connection)
 target_link_libraries(m1tmc_world_pick_tests PRIVATE ZLIB::ZLIB)
+m1tmc_add_test(world_entity_pick_tests research/WorldEntityPickTests.cpp m1tmc_connection)
+target_link_libraries(m1tmc_world_entity_pick_tests PRIVATE ZLIB::ZLIB)
 m1tmc_add_test(world_region_pick_tests research/WorldRegionPickTests.cpp m1tmc_connection)
 target_link_libraries(m1tmc_world_region_pick_tests PRIVATE ZLIB::ZLIB)
 m1tmc_add_test(world_pov_tests research/WorldPovTests.cpp m1tmc_connection)

@@ -201,31 +201,31 @@ void check_persistent_client_blocks() {
         source->dimension_sequence, source->loss_epoch};
     binding.persistent_input = true;
     require(activity.arm_pick(binding).has_value(), "Persistent block capture must use the established world-pick binding.");
-    require(!activity.capture_client_block(1, 1, result), "Unacknowledged instrumentation must not deliver captured clicks.");
+    require(!activity.capture_client_target(1, 1, result), "Unacknowledged instrumentation must not deliver captured clicks.");
     activity.set_client_input(1, true);
     for (std::uint64_t sequence : {1, 2, 3}) {
-        require(activity.capture_client_block(1, sequence, result), "Each fresh client click must update the same request without rearming.");
+        require(activity.capture_client_target(1, sequence, result), "Each fresh client click must update the same request without rearming.");
         const auto state = activity.pick_snapshot();
         require(state.phase == WorldPickPhase::Waiting && state.client_input && state.input_sequence == sequence && state.client_target,
             "Successful and unknown-geometry targets must preserve armed capture.");
     }
-    require(!activity.capture_client_block(1, 2, result) && !activity.capture_client_block(99, 4, result), "Replayed clicks and stale requests must be rejected.");
+    require(!activity.capture_client_target(1, 2, result) && !activity.capture_client_target(99, 4, result), "Replayed clicks and stale requests must be rejected.");
     auto foreign = std::make_shared<m1tmc::WorldSnapshot>(*source);
     foreign->session = "replaced-session";
     auto stale = result;
     stale.source = foreign;
-    require(!activity.capture_client_block(1, 4, stale), "A click from a replaced proxy session must never affect the current selection.");
+    require(!activity.capture_client_target(1, 4, stale), "A click from a replaced proxy session must never affect the current selection.");
     auto missing = input;
     auto unloaded = std::make_shared<m1tmc::WorldSnapshot>(*source);
     unloaded->chunks = {};
     missing.source = unloaded;
     auto failure = m1tmc::target_observed_world(missing);
     require(!failure.selectable && failure.first_unknown, "Unloaded terrain must remain explicitly unavailable.");
-    require(activity.capture_client_block(1, 4, failure) && activity.pick_snapshot().phase == WorldPickPhase::Waiting, "An unsuccessful click must leave continuous capture armed.");
+    require(activity.capture_client_target(1, 4, failure) && activity.pick_snapshot().phase == WorldPickPhase::Waiting, "An unsuccessful click must leave continuous capture armed.");
     activity.disarm_client_input(1, "Disabled by user");
-    require(activity.pick_snapshot().phase == WorldPickPhase::Disarming && activity.pick_snapshot().client_input && activity.pick_snapshot().capture_pending && !activity.capture_client_block(1, 5, result), "Pending disable must retain honest capture state while rejecting queued selection updates.");
+    require(activity.pick_snapshot().phase == WorldPickPhase::Disarming && activity.pick_snapshot().client_input && activity.pick_snapshot().capture_pending && !activity.capture_client_target(1, 5, result), "Pending disable must retain honest capture state while rejecting queued selection updates.");
     activity.cancel_pick(1, "Disabled by user");
-    require(!activity.capture_client_block(1, 5, result) && !activity.pick_snapshot().client_input, "Explicit disable must reject late clicks and revoke input capture.");
+    require(!activity.capture_client_target(1, 5, result) && !activity.pick_snapshot().client_input, "Explicit disable must reject late clicks and revoke input capture.");
 }
 
 }

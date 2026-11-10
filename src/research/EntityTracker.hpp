@@ -133,6 +133,7 @@ struct TargetEntity {
     std::optional<std::array<double, 2>> dimensions = {};
     std::string geometry = {};
     std::optional<double> scale = {};
+    bool geometry_supported = false;
 };
 
 struct EntityTargetSnapshot {

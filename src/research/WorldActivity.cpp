@@ -33,7 +33,7 @@ WorldActivity::WorldActivity(WorldActivityLimits configured) : limits(configured
 
 std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
     lock_guard lock(mutex);
-    if (!binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation ||
+    if ((binding.entity && binding.region) || !binding.request || binding.request <= pick.binding.request || binding.session.empty() || !binding.protocol_generation ||
         !supports_observed_world(binding.protocol) || binding.dimension.empty() || !binding.world_sequence || !limits.sessions || !limits.discrete) {
         return std::unexpected("Picking requires a supported observed-world protocol, current dimension data and a fresh request");
     }
@@ -50,6 +50,7 @@ void WorldActivity::cancel_pick_locked(const string& reason) {
     pick.target.reset();
     pick.corners = {};
     pick.completed_regions.clear();
+    pick.client_inputs.clear();
     pick.client_input = false;
     pick.capture_pending = false;
     pick.client_target.reset();
@@ -80,9 +81,9 @@ void WorldActivity::set_client_input(uint64_t request, bool available, bool pend
             last_region_attempt.reset();
             pick.message = "Select corner A";
         }
-        if (pick.binding.region && available && dropped > pick.dropped_input) {
+        if ((pick.binding.region || pick.binding.entity) && available && dropped > pick.dropped_input) {
             pick.phase = WorldPickPhase::Unavailable;
-            pick.message = "Region capture stopped: click observations were lost; enable Region mode again";
+            pick.message = "Minecraft selection stopped: click observations were lost; enable the mode again";
         }
         pick.client_input = available;
         pick.capture_pending = pending;
@@ -99,17 +100,20 @@ void WorldActivity::disarm_client_input(uint64_t request, const string& reason) 
     }
 }
 
-void WorldActivity::acknowledge_regions(uint64_t request, uint64_t through_sequence) {
+void WorldActivity::acknowledge_selections(uint64_t request, uint64_t through_sequence) {
     lock_guard lock(mutex);
     if (request != pick.binding.request) {
         return;
+    }
+    while (!pick.client_inputs.empty() && pick.client_inputs.front().sequence <= through_sequence) {
+        pick.client_inputs.pop_front();
     }
     while (!pick.completed_regions.empty() && pick.completed_regions.front().input_sequence <= through_sequence) {
         pick.completed_regions.pop_front();
     }
 }
 
-bool WorldActivity::capture_client_block(uint64_t request, uint64_t sequence, WorldTargetResult result) {
+bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, WorldTargetResult result) {
     lock_guard lock(mutex);
     const auto& source = result.source;
     const auto& binding = pick.binding;
@@ -119,9 +123,9 @@ bool WorldActivity::capture_client_block(uint64_t request, uint64_t sequence, Wo
         source->world_name != binding.dimension || source->dimension_sequence != binding.world_sequence || source->loss_epoch != binding.loss_epoch) {
         return false;
     }
-    if (binding.region && pick.input_sequence && sequence != pick.input_sequence + 1) {
+    if ((binding.region || binding.entity) && pick.input_sequence && sequence != pick.input_sequence + 1) {
         pick.phase = WorldPickPhase::Unavailable;
-        pick.message = "Region capture stopped: click observation sequence gap; enable Region mode again";
+        pick.message = "Minecraft selection stopped: click observation sequence gap; enable the mode again";
         return false;
     }
     pick.input_sequence = sequence;
@@ -158,7 +162,15 @@ bool WorldActivity::capture_client_block(uint64_t request, uint64_t sequence, Wo
             pick.message = "Corner A captured — select corner B";
         }
     } else {
+        if (binding.entity && pick.client_inputs.size() >= limits.client_inputs) {
+            pick.phase = WorldPickPhase::Unavailable;
+            pick.message = "Entity selection stopped: input queue is full; enable Entity mode again";
+            return false;
+        }
         pick.client_target = make_shared<const WorldTargetResult>(move(result));
+        if (binding.entity) {
+            pick.client_inputs.push_back({sequence, pick.client_target});
+        }
     }
     return true;
 }
@@ -173,6 +185,25 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
         pick.message = "Pick cancelled: the observed entity lifetime ended or lost tracking continuity";
         return;
     }
+    if (pick.binding.entity && entry.session == pick.binding.session && entry.protocol_generation == pick.binding.protocol_generation &&
+        (entry.kind == "remove" || entry.kind == "superseded" || entry.kind == "tracking_gap" || entry.kind == "tracking_evicted")) {
+        for (auto& input : pick.client_inputs) {
+            if (!input.target || input.target->intersections.empty()) {
+                continue;
+            }
+            const auto& target = input.target->intersections.front().entity;
+            if (target && entry.entity == target->id && entry.lifetime == target->lifetime && entry.world == target->world) {
+                auto unavailable = *input.target;
+                unavailable.selectable = false;
+                unavailable.message = "Entity target unavailable: its observed lifetime ended or lost continuity";
+                const auto previous = input.target;
+                input.target = make_shared<const WorldTargetResult>(move(unavailable));
+                if (pick.client_target == previous) {
+                    pick.client_target = input.target;
+                }
+            }
+        }
+    }
     if (pick.phase != WorldPickPhase::Waiting || entry.session != pick.binding.session) {
         return;
     }
@@ -181,7 +212,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
         cancel_pick_locked("Pick cancelled: connection protocol or world changed");
         return;
     }
-    if (pick.client_input || pick.capture_pending) {
+    if (pick.client_input || pick.capture_pending || pick.binding.entity) {
         return;
     }
     if (entry.sequence <= pick.binding.after_sequence || entry.direction != PacketDirection::ClientToServer ||

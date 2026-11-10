@@ -36,9 +36,23 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
     const auto* version = builtin_entity_geometry_version(entity.protocol, release);
     ObservedEntityGeometry result{(*dimensions)[0], (*dimensions)[1], false,
         "Vanilla " + version->release + " type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"};
+    if (entity.observation_gaps.contains("metadata")) {
+        result.targetable = false;
+        result.evidence += "; metadata continuity lost, reference defaults cannot establish the hitbox";
+    }
+    const auto attribute_gap = entity.observation_gaps.find("attributes");
+    const auto scale_observation = entity.observations.find("Scale");
+    if (attribute_gap != entity.observation_gaps.end() &&
+        (scale_observation == entity.observations.end() || scale_observation->second.sequence <= attribute_gap->second)) {
+        result.targetable = false;
+    }
     const auto value = [&](const std::string& key) -> std::optional<double> {
         const auto entry = entity.observations.find(key);
-        if (entry == entity.observations.end() || entry->second.stale) {
+        if (entry == entity.observations.end()) {
+            return {};
+        }
+        if (entry->second.stale) {
+            result.targetable = false;
             return {};
         }
         if (entry->second.value == "true") {
@@ -50,13 +64,25 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
         double number = 0;
         const auto& text = entry->second.value;
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
-        return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && std::isfinite(number) ? std::optional{number} : std::nullopt;
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(number)) {
+            result.targetable = false;
+            return {};
+        }
+        return number;
     };
     const auto adjust = [&](const std::string& description) {
         result.adjusted = true;
         result.evidence += "; " + description;
     };
     const auto& type = *entity.type_name;
+    if (entity.pose && (entity.pose->stale || (type != "player" && entity.pose->value != 0))) {
+        result.targetable = false;
+        result.evidence += "; unsupported or stale observed pose";
+    }
+    if (type == "painting" || type == "item_frame" || type == "glow_item_frame" || type == "shulker" || type == "ender_dragon") {
+        result.targetable = false;
+        result.evidence += "; specialized hitbox placement is unavailable";
+    }
     if (type == "player" && entity.pose && !entity.pose->stale) {
         switch (entity.pose->value) {
             case 0:
@@ -74,6 +100,7 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
                 result.width = result.height = 0.2;
                 break;
             default:
+                result.targetable = false;
                 result.evidence += "; unsupported observed pose, reference standing size retained";
                 break;
         }
@@ -84,6 +111,8 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
         result.width *= factor;
         result.height *= factor;
         adjust("observed baby; vanilla age scaling approximation for this type");
+    } else if (baby && *baby != 0) {
+        result.targetable = false;
     }
     if (type == "armor_stand") {
         if (const auto flags = value("Metadata: client_flags"); flags && *flags >= 0 && *flags <= 255 && *flags == std::floor(*flags)) {
@@ -94,12 +123,16 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
                 result.height *= 0.5;
             }
             adjust("observed armor stand flags");
+        } else if (flags) {
+            result.targetable = false;
         }
     } else if (type == "slime" || type == "magma_cube") {
         if (const auto size = value("Metadata: size"); size && *size >= 1 && *size <= 127 && *size == std::floor(*size)) {
             result.width *= *size;
             result.height *= *size;
             adjust("observed slime size");
+        } else if (size) {
+            result.targetable = false;
         }
     } else if (type == "interaction") {
         const auto width = value("Metadata: width");
@@ -108,12 +141,19 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
             result.width = *width;
             result.height = *height;
             adjust("observed interaction dimensions");
+        } else if (width || height) {
+            result.targetable = false;
         }
     } else if (type == "area_effect_cloud") {
         if (const auto radius = value("Metadata: radius"); radius && *radius >= 0 && *radius <= 32) {
             result.width = *radius * 2;
             adjust("observed cloud radius");
+        } else if (radius) {
+            result.targetable = false;
         }
+    }
+    if (entity.observations.contains("Scale") && !observed_entity_scale(entity)) {
+        result.targetable = false;
     }
     if (const auto scale = observed_entity_scale(entity)) {
         result.scale = scale;

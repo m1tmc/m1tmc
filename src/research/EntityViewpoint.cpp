@@ -53,6 +53,7 @@ TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false, 
         if (const auto geometry = observed_entity_geometry(entity, release)) {
             result.dimensions = std::array<double, 2>{geometry->width, geometry->height};
             result.geometry = geometry->evidence;
+            result.geometry_supported = geometry->targetable && !entity.observation_gaps.contains("lifetime");
         }
     }
     return result;

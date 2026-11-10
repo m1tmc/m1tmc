@@ -45,9 +45,9 @@ void check_persistent_mouse_regions() {
                 completed.corners[0]->state == 1 && completed.corners[0]->client_camera,
             "Every queued pair must retain its ordered coordinates and release-specific geometry ownership.");
     }
-    service.acknowledge_regions(request + 1, 4);
+    service.acknowledge_selections(request + 1, 4);
     require(service.pick().completed_regions.size() == 2, "Foreign acknowledgements must not discard pending completions.");
-    service.acknowledge_regions(request, 2);
+    service.acknowledge_selections(request, 2);
     require(service.pick().completed_regions.size() == 1 && service.pick().completed_regions.front().input_sequence == 4,
         "Acknowledging the first region must retain the second ordered completion.");
     require(service.client_click(5, first) && service.client_click(6, first), "Distinct clicks on the same block must both be accepted.");
@@ -105,24 +105,24 @@ void check_region_backpressure() {
     require(activity.arm_pick(binding).has_value(), "The bounded capture fixture must arm.");
     activity.set_client_input(1, true);
     for (std::uint64_t sequence = 1; sequence <= 5; ++sequence) {
-        require(activity.capture_client_block(1, sequence, target), "Available queue capacity must retain ordered corners.");
+        require(activity.capture_client_target(1, sequence, target), "Available queue capacity must retain ordered corners.");
     }
-    require(!activity.capture_client_block(1, 6, target) && activity.pick_snapshot().phase == WorldPickPhase::Unavailable &&
+    require(!activity.capture_client_target(1, 6, target) && activity.pick_snapshot().phase == WorldPickPhase::Unavailable &&
             activity.pick_snapshot().completed_regions.size() == 2 && activity.pick_snapshot().message.find("queue is full") != std::string::npos,
         "Overflow must stop explicitly without overwriting any earlier completion or allowing further selection.");
     binding.request = 2;
     require(activity.arm_pick(binding).has_value(), "An explicit fresh request must reset backpressure state.");
     activity.set_client_input(2, true);
-    require(activity.capture_client_block(2, 7, target), "A fresh request must accept corner A.");
-    require(!activity.capture_client_block(2, 9, target) && activity.pick_snapshot().phase == WorldPickPhase::Unavailable &&
+    require(activity.capture_client_target(2, 7, target), "A fresh request must accept corner A.");
+    require(!activity.capture_client_target(2, 9, target) && activity.pick_snapshot().phase == WorldPickPhase::Unavailable &&
             activity.pick_snapshot().message.find("sequence gap") != std::string::npos,
         "A missing ordered observation must stop capture without completing a pair from nonadjacent clicks.");
     binding.request = 3;
     require(activity.arm_pick(binding).has_value(), "A fresh request must permit input-loss testing.");
     activity.set_client_input(3, true);
-    require(activity.capture_client_block(3, 10, target), "The input-loss fixture must capture corner A.");
+    require(activity.capture_client_target(3, 10, target), "The input-loss fixture must capture corner A.");
     activity.set_client_input(3, true, false, 1);
-    require(activity.pick_snapshot().phase == WorldPickPhase::Unavailable && !activity.capture_client_block(3, 12, target),
+    require(activity.pick_snapshot().phase == WorldPickPhase::Unavailable && !activity.capture_client_target(3, 12, target),
         "Reported input loss must stop region capture before subsequent clicks can bridge the missing corner.");
 }
 

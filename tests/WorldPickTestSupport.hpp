@@ -119,11 +119,11 @@ public:
     bool client_click(std::uint64_t sequence, WorldTargetResult result) {
         const auto request = pick().binding.request;
         observations->activity().set_client_input(request, true);
-        return observations->activity().capture_client_block(request, sequence, std::move(result));
+        return observations->activity().capture_client_target(request, sequence, std::move(result));
     }
 
-    void acknowledge_regions(std::uint64_t request, std::uint64_t sequence) {
-        observations->activity().acknowledge_regions(request, sequence);
+    void acknowledge_selections(std::uint64_t request, std::uint64_t sequence) {
+        observations->activity().acknowledge_selections(request, sequence);
     }
 
     void disarm_client(std::uint64_t request) {

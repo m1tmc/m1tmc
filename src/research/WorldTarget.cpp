@@ -292,7 +292,7 @@ WorldTargetResult target_observed_world(
     const auto* entity_geometry = builtin_entity_geometry_version(input.source->protocol, input.source->release);
     const bool reference_geometry = entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
     for (const auto& entity : input.observed.entities) {
-        if (input.client_camera) {
+        if (input.client_camera && !input.entities_only) {
             break;
         }
         if (stop.stop_requested()) {
@@ -303,8 +303,13 @@ WorldTargetResult target_observed_world(
             ++result.entities_unavailable;
             continue;
         }
+        if (input.client_camera && (!reference_geometry || !entity.geometry_supported || !entity.dimensions || !entity.lifetime)) {
+            ++result.entities_unavailable;
+            continue;
+        }
         const auto dimensions = approximate_dimensions(entity, reference_geometry);
-        if (!dimensions) {
+        if (!dimensions || !std::isfinite((*dimensions)[0]) || !std::isfinite((*dimensions)[1]) ||
+            (*dimensions)[0] <= 0 || (*dimensions)[1] <= 0 || (*dimensions)[0] > 512 || (*dimensions)[1] > 512) {
             ++result.entities_unavailable;
             continue;
         }
@@ -316,7 +321,7 @@ WorldTargetResult target_observed_world(
         if (!intersection || (block_hit && *intersection >= block_hit->distance - 1e-6)) {
             continue;
         }
-        if (entity_hit && std::abs(*intersection - entity_hit->distance) < 0.1) {
+        if (entity_hit && std::abs(*intersection - entity_hit->distance) < (input.client_camera ? 1e-6 : 0.1)) {
             ambiguous = true;
         } else if (!entity_hit || *intersection < entity_hit->distance) {
             ambiguous = false;
@@ -325,7 +330,8 @@ WorldTargetResult target_observed_world(
             entity_hit = WorldRayHit{*intersection, ray_point(result.origin, result.direction, *intersection), {}, {}, 0, entity,
                 reference_geometry && !entity.geometry.empty() ? entity.geometry : entity.type == "player"
                     ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
-                    : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable."};
+                    : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable.",
+                reference_geometry && entity.geometry_supported};
         }
     }
     if (entity_hit) {
@@ -338,13 +344,17 @@ WorldTargetResult target_observed_world(
         result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain" : "No intersection within the configured distance";
     } else if (result.first_unknown && *result.first_unknown <= result.intersections.front().distance) {
         result.message = "Candidate beyond unavailable terrain: a nearer obstruction cannot be excluded; selection withheld";
-    } else if (input.client_camera && block_hit && !block_hit->shape_verified) {
+    } else if (input.client_camera && block_hit && !block_hit->shape_verified && (!entity_hit || block_hit->distance <= entity_hit->distance)) {
         result.message = "No reliable block target: matching outline geometry is unavailable or context-dependent";
+    } else if (input.entities_only && !entity_hit) {
+        result.message = "Entity target unavailable: no supported observed hitbox before terrain occlusion";
     } else if (entity_hit && ambiguous) {
-        result.message = "Ambiguous approximate entity target: multiple entity proxies meet the ray at nearly the same distance";
+        result.message = input.client_camera ? "Entity target unavailable: overlapping hitboxes meet the ray at the same distance"
+                                             : "Ambiguous approximate entity target: multiple entity proxies meet the ray at nearly the same distance";
     } else {
         result.selectable = true;
-        result.message = input.client_camera ? "Block selected from Minecraft mouse input and actual camera · observed outline geometry"
+        result.message = input.client_camera && entity_hit ? "Entity selected from Minecraft mouse input and actual camera · observed dimensions; last received position"
+            : input.client_camera ? "Block selected from Minecraft mouse input and actual camera · observed outline geometry"
             : entity_hit ? "Looked-at entity candidate · approximate box and eye origin"
                          : "Looked-at block candidate · full-voxel geometry and approximate eye origin";
     }
@@ -363,17 +373,17 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
         return issue;
     }
     if (!result.source || !current.source || !same_world_source(*result.source, *current.source) || result.source->loss_epoch != current.source->loss_epoch ||
-        !result.player || !current.observed.player || result.player->lifetime != current.observed.player->lifetime ||
-        result.player->world != current.observed.player->world) {
+        (!result.client_camera && (!result.player || !current.observed.player || result.player->lifetime != current.observed.player->lifetime ||
+            result.player->world != current.observed.player->world))) {
         return "Target calculation belongs to an earlier connection, world or player lifetime";
     }
     if (!same_world_blocks(*result.source, *current.source)) {
         return "Observed terrain changed during targeting; select looked-at target again";
     }
-    if (result.orientation.position.sequence != current.observed.orientation.position.sequence ||
+    if (!result.client_camera && (result.orientation.position.sequence != current.observed.orientation.position.sequence ||
         result.orientation.angles.sequence != current.observed.orientation.angles.sequence || result.player->pose != current.observed.player->pose || result.player->dimensions != current.observed.player->dimensions || result.player->scale != current.observed.player->scale ||
         result.orientation.crouch_intent != current.observed.orientation.crouch_intent ||
-        result.orientation.pose_intent_changed != current.observed.orientation.pose_intent_changed) {
+        result.orientation.pose_intent_changed != current.observed.orientation.pose_intent_changed)) {
         return "Player position, orientation or pose changed during targeting; try again";
     }
     if (!result.intersections.empty() && result.intersections.front().entity) {
@@ -381,7 +391,8 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
         const auto found = std::find_if(current.observed.entities.begin(), current.observed.entities.end(),
             [&](const auto& entity) { return entity.id == target.id && entity.lifetime == target.lifetime && entity.world == target.world; });
         if (found == current.observed.entities.end() || !found->position || !target.position || found->position->sequence != target.position->sequence ||
-            found->pose != target.pose || found->dimensions != target.dimensions || found->geometry != target.geometry) {
+            found->pose != target.pose || found->dimensions != target.dimensions || found->geometry != target.geometry ||
+            found->scale != target.scale || found->geometry_supported != target.geometry_supported) {
             return "Entity target moved, despawned or changed lifetime during targeting; try again";
         }
     }

@@ -16,6 +16,7 @@ struct WorldTargetInput {
     std::shared_ptr<const WorldSnapshot> source;
     EntityTargetSnapshot observed;
     std::optional<ClientCamera> client_camera = {};
+    bool entities_only = false;
 };
 
 struct WorldRayHit {

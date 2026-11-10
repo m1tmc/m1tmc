@@ -196,9 +196,9 @@ expected<void, string> ConnectionService::capture_world_corner(
     return unexpected("The intended live connection is no longer available");
 }
 
-void ConnectionService::acknowledge_world_regions(uint64_t request, uint64_t through_sequence) {
+void ConnectionService::acknowledge_world_selections(uint64_t request, uint64_t through_sequence) {
     if (observations) {
-        observations->activity().acknowledge_regions(request, through_sequence);
+        observations->activity().acknowledge_selections(request, through_sequence);
     }
 }
 
@@ -260,8 +260,8 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() {
     const auto world = world_snapshot(pick_session);
     const auto& binding = current.binding;
     if ((current.client_input || current.capture_pending) && now >= input_lease_until) {
-        if (binding.region) {
-            cancel_world_pick(binding.request, "Region capture stopped: input capture lease expired; enable Region mode again");
+        if (binding.region || binding.entity) {
+            cancel_world_pick(binding.request, "Minecraft selection stopped: input capture lease expired; enable the mode again");
             return observations->activity().pick_snapshot();
         }
         observations->activity().set_client_input(binding.request, false, false, current.dropped_input);
@@ -500,33 +500,42 @@ AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input)
         return {input_control.revision, 0};
     }
     const bool acknowledged = input.control_revision == input_control.revision && input.active_request == binding.request;
-    if (binding.region && pending.client_input && !acknowledged) {
+    if ((binding.region || binding.entity) && pending.client_input && !acknowledged) {
         return input_control;
     }
     input_lease_until = std::chrono::steady_clock::now() + AGENT_INPUT_LEASE;
     observations->activity().set_client_input(binding.request, acknowledged, !acknowledged,
         acknowledged ? input.dropped_observations : pending.dropped_input);
-    if (binding.region && acknowledged && input.dropped_observations > pending.dropped_input) {
-        cancel_world_pick(binding.request, "Region capture stopped: click observations were lost; enable Region mode again");
+    if ((binding.region || binding.entity) && acknowledged && input.dropped_observations > pending.dropped_input) {
+        cancel_world_pick(binding.request, "Minecraft selection stopped: click observations were lost; enable the mode again");
         return input_control;
     }
     if (input.sequence > pending.input_sequence && acknowledged) {
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         if (input.request == binding.request && input.timestamp_ms <= static_cast<std::uint64_t>(time) &&
             static_cast<std::uint64_t>(time) - input.timestamp_ms <= 250) {
-            WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}};
+            WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}, binding.entity};
             auto result = target_observed_world(target);
-            if (binding.region) {
+            if (binding.entity && result.selectable) {
+                auto current = target;
+                current.source = world_snapshot(pick_session);
+                current.observed = targeting_snapshot(pick_session);
+                const auto issue = world_target_unavailable(result, current);
+                if (!issue.empty()) {
+                    result.selectable = false;
+                    result.message = issue;
+                }
+            } else if (binding.region) {
                 const auto current_source = world_snapshot(pick_session);
                 if (!current_source || !same_world_blocks(*source, *current_source)) {
                     result.selectable = false;
                     result.message = "Observed terrain changed during targeting";
                 }
             }
-            observations->activity().capture_client_block(binding.request, input.sequence, move(result));
+            observations->activity().capture_client_target(binding.request, input.sequence, move(result));
             world_pick_snapshot();
-        } else if (binding.region && input.request == binding.request) {
-            cancel_world_pick(binding.request, "Region capture stopped: stale click observation; enable Region mode again");
+        } else if ((binding.region || binding.entity) && input.request == binding.request) {
+            cancel_world_pick(binding.request, "Minecraft selection stopped: stale click observation; enable the mode again");
         }
     }
     return input_control;

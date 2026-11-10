@@ -38,7 +38,7 @@ public:
     std::expected<void, std::string> arm_world_pick(std::uint64_t session, WorldPickBinding binding);
     std::expected<void, std::string> capture_world_corner(
         std::uint64_t session, std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners);
-    void acknowledge_world_regions(std::uint64_t request, std::uint64_t through_sequence);
+    void acknowledge_world_selections(std::uint64_t request, std::uint64_t through_sequence);
     void cancel_world_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot world_pick_snapshot();
     std::size_t pending_world_chunks() const;
