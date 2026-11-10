@@ -199,7 +199,7 @@ void check_persistent_client_blocks() {
     m1tmc::WorldActivity activity;
     m1tmc::WorldPickBinding binding{1, source->session, source->protocol, source->protocol_generation, source->world_name,
         source->dimension_sequence, source->loss_epoch};
-    binding.persistent_block = true;
+    binding.persistent_input = true;
     require(activity.arm_pick(binding).has_value(), "Persistent block capture must use the established world-pick binding.");
     require(!activity.capture_client_block(1, 1, result), "Unacknowledged instrumentation must not deliver captured clicks.");
     activity.set_client_input(1, true);

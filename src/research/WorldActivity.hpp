@@ -65,6 +65,7 @@ struct WorldActivityLimits {
     std::size_t discrete = 1536;
     std::size_t movement = 256;
     std::size_t movement_per_second = 32;
+    std::size_t completed_regions = 32;
 };
 
 enum class WorldPickPhase { Idle, Waiting, Observed, Disarming, Cancelled, Unavailable };
@@ -79,7 +80,7 @@ struct WorldPickBinding {
     std::uint64_t loss_epoch = 0;
     std::uint64_t after_sequence = 0;
     bool region = false;
-    bool persistent_block = false;
+    bool persistent_input = false;
 };
 
 struct WorldPickCorner {
@@ -91,6 +92,15 @@ struct WorldPickCorner {
     std::string eye_evidence;
     std::string geometry;
     double distance = 0;
+    std::uint64_t chunk_lifetime = 0;
+    std::uint64_t observation_sequence = 0;
+    std::optional<std::uint16_t> state;
+    bool client_camera = false;
+};
+
+struct WorldPickRegion {
+    std::uint64_t input_sequence = 0;
+    std::array<std::optional<WorldPickCorner>, 2> corners{};
 };
 
 struct WorldPickSnapshot {
@@ -104,6 +114,7 @@ struct WorldPickSnapshot {
     std::uint64_t dropped_input = 0;
     std::uint64_t input_sequence = 0;
     std::shared_ptr<const WorldTargetResult> client_target = {};
+    std::deque<WorldPickRegion> completed_regions = {};
 };
 
 class WorldActivity {
@@ -116,6 +127,7 @@ public:
     WorldPickSnapshot pick_snapshot() const;
     void set_client_input(std::uint64_t request, bool available, bool pending = false, std::uint64_t dropped = 0);
     void disarm_client_input(std::uint64_t request, const std::string& reason);
+    void acknowledge_regions(std::uint64_t request, std::uint64_t through_sequence);
     bool capture_client_block(std::uint64_t request, std::uint64_t sequence, WorldTargetResult result);
     std::expected<void, std::string> capture_look_corner(
         std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);

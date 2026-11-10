@@ -49,7 +49,7 @@ public:
     int protocol = 772;
     std::uint64_t next_request = 0;
 
-    void prepare(int selected_protocol, bool chunks = true) {
+    void prepare(int selected_protocol, bool chunks = true, bool observe_release = false) {
         protocol = selected_protocol;
         options.play_log = PlayLogMode::None;
         start_events();
@@ -60,6 +60,22 @@ public:
         const auto source = world::fixture(protocol);
         auto registry = world::registry(protocol, world::payload(source, "registry"));
         send(registry);
+        if (observe_release) {
+            const auto* definition = get_protocol_definition(protocol);
+            std::vector<std::byte> packs;
+            world::integer(packs, 1);
+            for (const auto* value : {"minecraft", "core", "1.21.8"}) {
+                world::text(packs, value);
+            }
+            PlayPacketEvent offered;
+            offered.original.context = {protocol, ProtocolState::Configuration, PacketDirection::ServerToClient};
+            offered.original.identifier = definition->chunks->known_pack_offer;
+            offered.original.payload = packs;
+            send(offered);
+            offered.original.context.direction = PacketDirection::ClientToServer;
+            offered.original.identifier = definition->chunks->known_pack_reply;
+            send(offered);
+        }
         ProxySessionTestAccess::context(*session, protocol, ProtocolState::Play, 5);
         send(world::event(protocol, "login", 0, world::payload(source, "login")));
         if (chunks) {
@@ -96,10 +112,18 @@ public:
 
     WorldPickSnapshot pick() const { return observations->activity().pick_snapshot(); }
 
+    void activate_client() {
+        observations->activity().set_client_input(pick().binding.request, true);
+    }
+
     bool client_click(std::uint64_t sequence, WorldTargetResult result) {
         const auto request = pick().binding.request;
         observations->activity().set_client_input(request, true);
         return observations->activity().capture_client_block(request, sequence, std::move(result));
+    }
+
+    void acknowledge_regions(std::uint64_t request, std::uint64_t sequence) {
+        observations->activity().acknowledge_regions(request, sequence);
     }
 
     void disarm_client(std::uint64_t request) {

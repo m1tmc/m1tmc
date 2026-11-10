@@ -49,6 +49,7 @@ void WorldActivity::cancel_pick_locked(const string& reason) {
     pick.phase = WorldPickPhase::Cancelled;
     pick.target.reset();
     pick.corners = {};
+    pick.completed_regions.clear();
     pick.client_input = false;
     pick.capture_pending = false;
     pick.client_target.reset();
@@ -58,7 +59,9 @@ void WorldActivity::cancel_pick_locked(const string& reason) {
 
 void WorldActivity::cancel_pick(uint64_t request, const string& reason) {
     lock_guard lock(mutex);
-    if ((!request || request == pick.binding.request) && (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed || pick.phase == WorldPickPhase::Disarming)) {
+    if ((!request || request == pick.binding.request) &&
+        (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed || pick.phase == WorldPickPhase::Disarming ||
+            pick.phase == WorldPickPhase::Unavailable)) {
         cancel_pick_locked(reason);
     }
 }
@@ -70,8 +73,17 @@ WorldPickSnapshot WorldActivity::pick_snapshot() const {
 
 void WorldActivity::set_client_input(uint64_t request, bool available, bool pending, uint64_t dropped) {
     lock_guard lock(mutex);
-    if (pick.binding.request == request && pick.binding.persistent_block && !pick.binding.region &&
+    if (pick.binding.request == request && pick.binding.persistent_input &&
         (pick.phase == WorldPickPhase::Waiting || pick.phase == WorldPickPhase::Observed)) {
+        if (pick.binding.region && available && !pick.client_input) {
+            pick.corners = {};
+            last_region_attempt.reset();
+            pick.message = "Select corner A";
+        }
+        if (pick.binding.region && available && dropped > pick.dropped_input) {
+            pick.phase = WorldPickPhase::Unavailable;
+            pick.message = "Region capture stopped: click observations were lost; enable Region mode again";
+        }
         pick.client_input = available;
         pick.capture_pending = pending;
         pick.dropped_input = dropped;
@@ -80,10 +92,20 @@ void WorldActivity::set_client_input(uint64_t request, bool available, bool pend
 
 void WorldActivity::disarm_client_input(uint64_t request, const string& reason) {
     lock_guard lock(mutex);
-    if (request == pick.binding.request && pick.binding.persistent_block) {
+    if (request == pick.binding.request && pick.binding.persistent_input) {
         pick.phase = WorldPickPhase::Disarming;
         pick.capture_pending = true;
         pick.message = reason;
+    }
+}
+
+void WorldActivity::acknowledge_regions(uint64_t request, uint64_t through_sequence) {
+    lock_guard lock(mutex);
+    if (request != pick.binding.request) {
+        return;
+    }
+    while (!pick.completed_regions.empty() && pick.completed_regions.front().input_sequence <= through_sequence) {
+        pick.completed_regions.pop_front();
     }
 }
 
@@ -91,17 +113,53 @@ bool WorldActivity::capture_client_block(uint64_t request, uint64_t sequence, Wo
     lock_guard lock(mutex);
     const auto& source = result.source;
     const auto& binding = pick.binding;
-    if (!request || request != binding.request || !binding.persistent_block || binding.region || !pick.client_input ||
+    if (!request || request != binding.request || !binding.persistent_input || !pick.client_input ||
         (pick.phase != WorldPickPhase::Waiting && pick.phase != WorldPickPhase::Observed) || !result.client_camera || sequence <= pick.input_sequence ||
         !source || source->session != binding.session || source->protocol != binding.protocol || source->protocol_generation != binding.protocol_generation ||
         source->world_name != binding.dimension || source->dimension_sequence != binding.world_sequence || source->loss_epoch != binding.loss_epoch) {
+        return false;
+    }
+    if (binding.region && pick.input_sequence && sequence != pick.input_sequence + 1) {
+        pick.phase = WorldPickPhase::Unavailable;
+        pick.message = "Region capture stopped: click observation sequence gap; enable Region mode again";
         return false;
     }
     pick.input_sequence = sequence;
     pick.phase = WorldPickPhase::Waiting;
     pick.target.reset();
     pick.message = result.message;
-    pick.client_target = make_shared<const WorldTargetResult>(move(result));
+    if (binding.region) {
+        if (!result.selectable || result.cancelled || result.intersections.empty() || !result.intersections.front().block) {
+            pick.message = "Target unavailable — retry the current corner";
+            return true;
+        }
+        if (pick.corners[0] && pick.completed_regions.size() >= limits.completed_regions) {
+            pick.phase = WorldPickPhase::Unavailable;
+            pick.message = "Region capture stopped: completed-region queue is full; enable Region mode again";
+            return false;
+        }
+        const auto& hit = result.intersections.front();
+        WorldPickCorner corner;
+        corner.position = *hit.block;
+        corner.eye_evidence = result.eye_evidence;
+        corner.geometry = hit.geometry;
+        corner.distance = hit.distance;
+        corner.chunk_lifetime = hit.chunk_lifetime;
+        corner.observation_sequence = source->observation_sequence;
+        corner.state = hit.state;
+        corner.client_camera = true;
+        const auto index = pick.corners[0] ? 1u : 0u;
+        pick.corners[index] = move(corner);
+        if (index == 1) {
+            pick.completed_regions.push_back({sequence, pick.corners});
+            pick.corners = {};
+            pick.message = "Region selected — ready for another region";
+        } else {
+            pick.message = "Corner A captured — select corner B";
+        }
+    } else {
+        pick.client_target = make_shared<const WorldTargetResult>(move(result));
+    }
     return true;
 }
 
@@ -178,7 +236,8 @@ std::expected<void, string> WorldActivity::capture_corner(WorldPickCorner corner
 std::expected<void, string> WorldActivity::capture_look_corner(
     uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, uint64_t after_sequence) {
     lock_guard lock(mutex);
-    if (!request || request != pick.binding.request || !pick.binding.region || pick.phase != WorldPickPhase::Waiting) {
+    if (!request || request != pick.binding.request || !pick.binding.region || pick.phase != WorldPickPhase::Waiting ||
+        pick.client_input || pick.capture_pending) {
         return std::unexpected("Region capture is no longer waiting on this request");
     }
     if (expected_corners != (pick.corners[0] ? 1u : 0u)) {
@@ -205,6 +264,9 @@ std::expected<void, string> WorldActivity::capture_look_corner(
     corner.eye_evidence = result.eye_evidence;
     corner.geometry = hit.geometry;
     corner.distance = hit.distance;
+    corner.chunk_lifetime = hit.chunk_lifetime;
+    corner.observation_sequence = source->observation_sequence;
+    corner.state = hit.state;
     return capture_corner(move(corner), after_sequence);
 }
 

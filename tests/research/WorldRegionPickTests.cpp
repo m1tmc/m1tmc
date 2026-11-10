@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "WorldRegionPickTestSupport.hpp"
+#include "WorldMousePickTestSupport.hpp"
 
 #include <cstdio>
 
@@ -12,6 +13,118 @@ using m1tmc::WorldPickPhase;
 using m1tmc::test::require;
 using m1tmc::test::region_pick::Service;
 using m1tmc::test::world::block_action;
+
+void check_persistent_mouse_regions() {
+    Service service;
+    service.prepare(772, true, true);
+    m1tmc::test::target::load_corridor(service);
+    m1tmc::test::target::change_block(service, {253, 131, 80}, 1);
+    m1tmc::test::target::change_block(service, {237, 132, 80}, 1);
+    auto binding = service.binding();
+    binding.region = true;
+    binding.persistent_input = true;
+    const auto request = service.arm(binding);
+    const auto ray = [&](double height) {
+        auto input = m1tmc::test::target::input(service);
+        input.client_camera = m1tmc::ClientCamera{{-47.5, height, 80.5}, {1, 0, 0}};
+        return m1tmc::target_observed_world(input);
+    };
+    const auto first = ray(131.5);
+    const auto second = ray(132.5);
+    require(first.selectable && second.selectable && first.intersections.front().distance > 300 && second.intersections.front().distance > 280,
+        "Captured cameras must use the existing release-aware raycaster for two distant blocks: " + first.message + " / " + second.message);
+    for (std::uint64_t sequence : {1, 2, 3, 4}) {
+        require(service.client_click(sequence, sequence % 2 ? first : second), "Each ordered click must reach persistent region capture.");
+    }
+    auto result = service.pick();
+    require(result.phase == WorldPickPhase::Waiting && result.client_input && !result.corners[0] && result.completed_regions.size() == 2,
+        "Four clicks without a UI poll must queue two complete regions and reset pending corners without rearming.");
+    for (const auto& completed : result.completed_regions) {
+        require(completed.corners[0]->position == WorldBlockPosition{253, 131, 80} &&
+                completed.corners[1]->position == WorldBlockPosition{237, 132, 80} && completed.corners[0]->chunk_lifetime &&
+                completed.corners[0]->state == 1 && completed.corners[0]->client_camera,
+            "Every queued pair must retain its ordered coordinates and release-specific geometry ownership.");
+    }
+    service.acknowledge_regions(request + 1, 4);
+    require(service.pick().completed_regions.size() == 2, "Foreign acknowledgements must not discard pending completions.");
+    service.acknowledge_regions(request, 2);
+    require(service.pick().completed_regions.size() == 1 && service.pick().completed_regions.front().input_sequence == 4,
+        "Acknowledging the first region must retain the second ordered completion.");
+    require(service.client_click(5, first) && service.client_click(6, first), "Distinct clicks on the same block must both be accepted.");
+    result = service.pick();
+    const auto& identical = result.completed_regions.back();
+    require(WorldBlockRegion::from_corners(identical.corners[0]->position, identical.corners[1]->position).volume() == 1,
+        "Direct mouse clicks must bypass the packet duplicate-interaction heuristic.");
+    require(service.client_click(7, second), "The next click must begin another pair.");
+    const auto failed = ray(400.5);
+    require(!failed.selectable && service.client_click(8, failed) && service.pick().corners[0]->position == WorldBlockPosition{237, 132, 80} &&
+            !service.pick().corners[1] && service.pick().completed_regions.back().input_sequence == 6,
+        "Unavailable terrain must leave the current stage and previous completed region intact.");
+    require(!service.capture(request, first, 1), "Observed look must not interfere with active mouse capture.");
+    auto foreign = std::make_shared<m1tmc::WorldSnapshot>(*first.source);
+    auto stale = first;
+    stale.source = foreign;
+    for (int boundary = 0; boundary < 4; ++boundary) {
+        *foreign = *first.source;
+        if (boundary == 0) {
+            foreign->session = "replacement";
+        } else if (boundary == 1) {
+            ++foreign->protocol_generation;
+        } else if (boundary == 2) {
+            ++foreign->dimension_sequence;
+        } else {
+            ++foreign->loss_epoch;
+        }
+        require(!service.client_click(9, stale) && service.pick().input_sequence == 8,
+            "Source, dimension and continuity changes must never contribute the next corner.");
+    }
+    m1tmc::test::target::change_block(service, {237, 132, 80}, 0);
+    const auto changed = ray(132.5);
+    require(!changed.selectable && service.client_click(9, changed) && service.pick().corners[0]->position == WorldBlockPosition{237, 132, 80},
+        "A changed block must be recast from current terrain without inventing a second corner or rewriting frozen coordinates.");
+    service.disarm_client(request);
+    require(!service.client_click(10, first), "Disarming must reject late clicks even while input consumption remains acknowledged.");
+    service.cancel(request);
+    require(!service.client_click(11, first), "Cancelled requests must reject late observations.");
+}
+
+void check_region_backpressure() {
+    auto source = m1tmc::test::target::air_world(0, 2);
+    source->release = "1.21.8";
+    m1tmc::test::target::block(*source, {20, 1, 0});
+    auto input = m1tmc::test::target::ray(source);
+    input.client_camera = m1tmc::ClientCamera{{0.5, 1.5, 0.5}, {1, 0, 0}};
+    const auto target = m1tmc::target_observed_world(input);
+    m1tmc::WorldActivityLimits limits;
+    limits.completed_regions = 2;
+    m1tmc::WorldActivity activity(limits);
+    m1tmc::WorldPickBinding binding{1, source->session, source->protocol, source->protocol_generation, source->world_name,
+        source->dimension_sequence, source->loss_epoch};
+    binding.region = true;
+    binding.persistent_input = true;
+    require(activity.arm_pick(binding).has_value(), "The bounded capture fixture must arm.");
+    activity.set_client_input(1, true);
+    for (std::uint64_t sequence = 1; sequence <= 5; ++sequence) {
+        require(activity.capture_client_block(1, sequence, target), "Available queue capacity must retain ordered corners.");
+    }
+    require(!activity.capture_client_block(1, 6, target) && activity.pick_snapshot().phase == WorldPickPhase::Unavailable &&
+            activity.pick_snapshot().completed_regions.size() == 2 && activity.pick_snapshot().message.find("queue is full") != std::string::npos,
+        "Overflow must stop explicitly without overwriting any earlier completion or allowing further selection.");
+    binding.request = 2;
+    require(activity.arm_pick(binding).has_value(), "An explicit fresh request must reset backpressure state.");
+    activity.set_client_input(2, true);
+    require(activity.capture_client_block(2, 7, target), "A fresh request must accept corner A.");
+    require(!activity.capture_client_block(2, 9, target) && activity.pick_snapshot().phase == WorldPickPhase::Unavailable &&
+            activity.pick_snapshot().message.find("sequence gap") != std::string::npos,
+        "A missing ordered observation must stop capture without completing a pair from nonadjacent clicks.");
+    binding.request = 3;
+    require(activity.arm_pick(binding).has_value(), "A fresh request must permit input-loss testing.");
+    activity.set_client_input(3, true);
+    require(activity.capture_client_block(3, 10, target), "The input-loss fixture must capture corner A.");
+    activity.set_client_input(3, true, false, 1);
+    require(activity.pick_snapshot().phase == WorldPickPhase::Unavailable && !activity.capture_client_block(3, 12, target),
+        "Reported input loss must stop region capture before subsequent clicks can bridge the missing corner.");
+}
 
 void check_interactions(int protocol) {
     Service service;
@@ -155,9 +268,12 @@ void check_lifecycle() {
 
 int main() {
     try {
+        m1tmc::test::MousePickGeometry geometry;
         for (const int protocol : {769, 770, 771, 772}) {
             check_interactions(protocol);
         }
+        check_persistent_mouse_regions();
+        check_region_backpressure();
         check_cancellation_and_identical();
         check_look_and_mixed();
         check_unloaded_corner();
