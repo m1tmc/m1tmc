@@ -271,18 +271,18 @@
       {
         "compareTo": "$compareTo",
         "fields": {
-          "0": "i8",
-          "1": "varint",
-          "2": "f32",
-          "3": "string",
-          "4": "string",
-          "5": [
+          "byte": "i8",
+          "int": "varint",
+          "float": "f32",
+          "string": "string",
+          "component": "string",
+          "optional_component": [
             "option",
             "string"
           ],
-          "6": "slot",
-          "7": "bool",
-          "8": [
+          "item_stack": "slot",
+          "boolean": "bool",
+          "rotations": [
             "container",
             [
               {
@@ -299,20 +299,20 @@
               }
             ]
           ],
-          "9": "position",
-          "10": [
+          "block_pos": "position",
+          "optional_block_pos": [
             "option",
             "position"
           ],
-          "11": "varint",
-          "12": [
+          "direction": "varint",
+          "optional_uuid": [
             "option",
             "UUID"
           ],
-          "13": "varint",
-          "14": "nbt",
-          "15": "particle",
-          "16": [
+          "block_state": "varint",
+          "compound_tag": "nbt",
+          "particle": "particle",
+          "villager_data": [
             "container",
             [
               {
@@ -329,8 +329,8 @@
               }
             ]
           ],
-          "17": "optvarint",
-          "18": "varint"
+          "optional_unsigned_int": "optvarint",
+          "pose": "varint"
         }
       }
     ],
@@ -352,7 +352,33 @@
                   },
                   {
                     "name": "type",
-                    "type": "varint"
+                    "type": [
+                      "mapper",
+                      {
+                        "type": "varint",
+                        "mappings": {
+                          "0": "byte",
+                          "1": "int",
+                          "2": "float",
+                          "3": "string",
+                          "4": "component",
+                          "5": "optional_component",
+                          "6": "item_stack",
+                          "7": "boolean",
+                          "8": "rotations",
+                          "9": "block_pos",
+                          "10": "optional_block_pos",
+                          "11": "direction",
+                          "12": "optional_uuid",
+                          "13": "block_state",
+                          "14": "compound_tag",
+                          "15": "particle",
+                          "16": "villager_data",
+                          "17": "optional_unsigned_int",
+                          "18": "pose"
+                        }
+                      }
+                    ]
                   }
                 ]
               ]
@@ -1877,7 +1903,7 @@
             "type": "i8"
           },
           {
-            "name": "headPitch",
+            "name": "headYaw",
             "type": "i8"
           },
           {
@@ -5109,5 +5135,27 @@
         ]
       }
     }
+  },
+  "entity_metadata_validation": {
+    "source": "https://piston-data.mojang.com/v1/objects/8d9b65467c7913fcf6f5b2e729d44a1e00fde150/client.jar",
+    "source_sha256": "a49b4a56c5bbe15c9ed9fe53efa9a591f265a1f5ba7d6aa9739a58ea7a92b79d",
+    "mappings_source": "https://piston-data.mojang.com/v1/objects/e4d540e0cba05a6097e885dffdf363e621f87d3f/client.txt",
+    "mappings_sha1": "e4d540e0cba05a6097e885dffdf363e621f87d3f",
+    "method": "Static javap -p -c -constants inspection using official mappings; SHA-1 checked against official release metadata; no runtime execution or redistributed bytecode",
+    "observation_source_protocol": 756,
+    "corrections": [
+      "Serializer labels follow actual wire registration order"
+    ]
+  },
+  "entity_spawn_validation": {
+    "source": "https://piston-data.mojang.com/v1/objects/8d9b65467c7913fcf6f5b2e729d44a1e00fde150/client.jar",
+    "source_sha256": "a49b4a56c5bbe15c9ed9fe53efa9a591f265a1f5ba7d6aa9739a58ea7a92b79d",
+    "mappings_source": "https://piston-data.mojang.com/v1/objects/e4d540e0cba05a6097e885dffdf363e621f87d3f/client.txt",
+    "mappings_sha1": "e4d540e0cba05a6097e885dffdf363e621f87d3f",
+    "method": "Static javap -p -c -constants inspection using official mappings; SHA-1 checked against official release metadata; no runtime execution or redistributed bytecode",
+    "observation_source_protocol": 756,
+    "corrections": [
+      "Living spawn headPitch label corrected to headYaw from mapped yHeadRot byte field"
+    ]
   }
 }

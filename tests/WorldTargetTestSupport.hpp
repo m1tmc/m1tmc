@@ -58,7 +58,7 @@ inline PlayPacketEvent correction(int protocol, int flags = 0, float yaw = 30, f
         world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
         data.push_back(static_cast<std::byte>(flags));
         world::integer(data, 7);
-        if (protocol <= 761) {
+        if (protocol >= 755 && protocol <= 761) {
             data.push_back(std::byte{0});
         }
     } else {

@@ -142,7 +142,7 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
     }
     if (correction) {
         const auto* dismount = field(packet.fields, "dismountVehicle");
-        if (event.original.context.protocol_version >= 757 && event.original.context.protocol_version <= 761 && dismount && dismount->integer == 1) {
+        if (event.original.context.protocol_version >= 755 && event.original.context.protocol_version <= 761 && dismount && dismount->integer == 1) {
             orientation.vehicle.reset();
             orientation.riding = false;
             orientation.riding_unknown = false;
@@ -254,6 +254,11 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
         rotation.pitch = pitch && std::abs(*pitch) <= 90 ? pitch : std::nullopt;
         rotation.body_evidence = evidence(event, name);
         rotation.pitch_evidence = evidence(event, name);
+        if (name == "spawn_entity_living" && field(packet.fields, "headYaw")) {
+            rotation.head_yaw = read_angle("headYaw");
+            rotation.head_evidence = evidence(event, name);
+            rotation.head_stale = !rotation.head_yaw;
+        }
         if (name == "sync_entity_position") {
             rotation.teleport_sequence = event.sequence;
             rotation.head_stale = rotation.head_yaw.has_value();

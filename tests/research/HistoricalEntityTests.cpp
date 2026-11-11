@@ -62,7 +62,7 @@ PlayPacketEvent profile(int protocol, const std::string& name, bool remove = fal
 }
 
 PlayPacketEvent health(const Release& release, float value = 17.5f) {
-    Bytes bytes{std::byte{43}, std::byte{9}, static_cast<std::byte>(release.health_serializer)};
+    Bytes bytes{std::byte{43}, static_cast<std::byte>(release.protocol < 755 ? 8 : 9), static_cast<std::byte>(release.health_serializer)};
     fixed(bytes, std::bit_cast<std::uint32_t>(value), 4);
     bytes.push_back(std::byte{255});
     return packet(release.protocol, "entity_metadata", std::move(bytes));
@@ -115,7 +115,7 @@ void check_identity_and_metadata(const Release& release) {
         "Updated profiles must refresh the matching current UUID while retained snapshots remain immutable.");
     observe(tracker, profile(protocol, {}, true), 9);
     require(current(tracker).state == EntityState::Spawned, "Profile removal must not invent an entity despawn.");
-    observe(tracker, packet(protocol, "entity_destroy", {std::byte{1}, std::byte{43}}), 10);
+    observe(tracker, test::pov::remove(protocol, 43), 10);
     observe(tracker, test::pov::spawn(protocol, 43, "zombie"), 11);
     const auto replacement = current(tracker);
     require(replacement.generation != lifetime && replacement.type_id == release.zombie && !replacement.observations.contains("Health") && !replacement.pose &&
@@ -164,7 +164,13 @@ void check_properties(const Release& release) {
     observe(tracker, packet(protocol, "entity_equipment", equipment), 3);
     require(current(tracker).observations.at("Equipment: main hand").meaning->value == "Diamond Sword x1",
         "Historical NBT item stacks and component stacks must use their exact item registry.");
-    Bytes attributes{std::byte{43}, static_cast<std::byte>(release.scale < 0 ? 1 : 2)};
+    Bytes attributes{std::byte{43}};
+    const int count = release.scale < 0 ? 1 : 2;
+    if (protocol < 755) {
+        fixed(attributes, count, 4);
+    } else {
+        integer(attributes, count);
+    }
     if (protocol < 766) {
         text(attributes, "minecraft:generic.max_health");
     } else {
@@ -212,6 +218,120 @@ void check_properties(const Release& release) {
     require(current(tracker).observations.at("Passengers").meaning->group == EntityObservationGroup::Relationships &&
             !current(tracker, 44).observations.contains("Passengers"),
         "Passenger evidence must belong to the observed vehicle without being copied to a referenced entity.");
+    Bytes attachment;
+    fixed(attachment, 43, 4);
+    fixed(attachment, 44, 4);
+    observe(tracker, packet(protocol, "attach_entity", attachment), 7);
+    require(current(tracker).observations.at("Leash holder").value == "44" &&
+            !current(tracker, 44).observations.contains("Leash holder"),
+        "Attachment packets must preserve leash ownership rather than create a vehicle relationship.");
+    Bytes status;
+    fixed(status, 43, 4);
+    status.push_back(std::byte{2});
+    observe(tracker, packet(protocol, "entity_status", status), 8);
+    require(current(tracker).observations.at("Entity status").value == "2", "Entity status must retain observed evidence without a guessed event meaning.");
+}
+
+void check_116_117_metadata(int protocol) {
+    const int living = protocol < 755 ? 7 : 8;
+    const int mob = living + 7;
+    const int animal = mob + 2;
+    EntityTracker tracker;
+    std::uint64_t sequence = 0;
+    const auto metadata = [&](int index, int serializer, Bytes value) {
+        Bytes bytes{std::byte{43}, static_cast<std::byte>(index), static_cast<std::byte>(serializer)};
+        bytes.insert(bytes.end(), value.begin(), value.end());
+        bytes.push_back(std::byte{255});
+        observe(tracker, packet(protocol, "entity_metadata", std::move(bytes)), ++sequence);
+    };
+    for (const auto* type : {"cow", "sheep", "pig", "creeper", "skeleton", "fox", "zombie"}) {
+        observe(tracker, test::pov::spawn(protocol, 43, type), ++sequence);
+        Bytes value;
+        fixed(value, std::bit_cast<std::uint32_t>(12.5f), 4);
+        metadata(living + 1, 2, value);
+        metadata(0, 0, {std::byte{0x22}});
+        metadata(living, 0, {std::byte{3}});
+        auto entity = current(tracker);
+        require(entity.type_name == type && entity.uuid == "01010101-0101-0101-0101-010101010101" &&
+                entity.rotation.head_yaw == 52.03125 && !entity.rotation.head_stale &&
+                entity.rotation.head_evidence.packet_name == "spawn_entity_living" && entity.rotation.head_evidence.sequence == sequence - 3 &&
+                entity.observations.at("Health").value == "12.5" && entity.observations.at("Metadata: shared_flags").meaning->value == "sneaking, invisible" &&
+                entity.observations.at("Metadata: living_entity_flags").meaning->value == "using item, off hand selected",
+            "Common mobs must use verified inherited fields and shared flags in their own lifetime.");
+    }
+    observe(tracker, test::pov::spawn(protocol, 43, "pig"), ++sequence);
+    metadata(animal, 7, {std::byte{1}});
+    metadata(animal + 1, 1, {std::byte{40}});
+    require(current(tracker).observations.at("Metadata: saddle").meaning->value == "yes" &&
+            current(tracker).observations.at("Metadata: boost_time").serializer == "int",
+        "Historical pig saddle and boost fields must follow verified ageable inheritance.");
+    observe(tracker, test::pov::spawn(protocol, 43, "sheep"), ++sequence);
+    metadata(animal, 0, {std::byte{0x1e}});
+    require(current(tracker).observations.at("Metadata: wool").serializer == "byte" && !current(tracker).observations.at("Metadata: wool").meaning,
+        "Named packed mob metadata must preserve its value without unverified enum interpretation.");
+    observe(tracker, test::pov::spawn(protocol, 43, "creeper"), ++sequence);
+    metadata(mob + 2, 7, {std::byte{1}});
+    require(current(tracker).observations.at("Metadata: is_powered").meaning->value == "yes",
+        "Historical creeper powered state must use its own verified metadata index.");
+    observe(tracker, test::pov::spawn(protocol, 43), ++sequence);
+    metadata(living + 9, 0, {std::byte{0x41}});
+    require(current(tracker).observations.at("Metadata: player_mode_customisation").meaning->value == "cape, hat",
+        "Player skin flags must use the release-specific LivingEntity boundary.");
+    observe(tracker, test::target::pose(protocol, 43, protocol < 755 ? 6 : 7), ++sequence);
+    require(current(tracker).observations.at("Metadata: pose").meaning->value == "Dying",
+        "Dying pose must not be interpreted as Long jumping before 1.17.");
+    metadata(250, 99, {});
+    require(current(tracker).observations.at("Metadata: pose").stale,
+        "Unknown serializers must invalidate semantic freshness without accepting a metadata prefix.");
+    auto object = test::pov::spawn(protocol, 43, "arrow", {1.125, 63.5, -2.25}, 64, 32);
+    object.original.payload.resize(object.original.payload.size() - 6);
+    fixed(object.original.payload, 8000, 2);
+    fixed(object.original.payload, static_cast<std::uint16_t>(-16000), 2);
+    fixed(object.original.payload, 4000, 2);
+    observe(tracker, object, ++sequence);
+    auto entity = current(tracker);
+    require(entity.type_name == "arrow" && entity.position->x == 1.125 && entity.rotation.body_yaw == 90 && entity.rotation.pitch == 45 &&
+            entity.observations.at("Velocity").value == "1 / -2 / 0.5" && !entity.observations.contains("Health"),
+        "Historical object spawns must preserve their pitch/yaw ordering and establish fresh metadata ownership.");
+    auto malformed = test::pov::remove(protocol, 43);
+    malformed.original.payload.pop_back();
+    observe(tracker, malformed, ++sequence);
+    require(current(tracker).state == EntityState::Spawned, "Truncated singular and counted removals must not remove a valid lifetime.");
+    auto unknown = object;
+    Bytes identity{std::byte{43}};
+    identity.insert(identity.end(), 16, std::byte{1});
+    integer(identity, 9999);
+    identity.insert(identity.end(), object.original.payload.begin() + 18, object.original.payload.end());
+    unknown.original.payload = std::move(identity);
+    observe(tracker, unknown, ++sequence);
+    entity = current(tracker);
+    require(entity.type_id == 9999 && !entity.type_name && entity.position->x == 1.125 && entity.observations.at("Velocity").value == "1 / -2 / 0.5",
+        "Unknown object types must retain exact identity and spatial evidence without an invented type name.");
+}
+
+void check_historical_respawn(int protocol) {
+    EntityTracker tracker;
+    std::array<std::byte, 16> uuid;
+    uuid.fill(std::byte{1});
+    tracker.set_local_profile("Local", uuid);
+    const auto source = test::world::fixture(protocol);
+    observe(tracker, packet(protocol, "login", test::world::payload(source, "login")), 1);
+    const auto before = tracker.snapshot().local_player;
+    require(before && before->uuid == "01010101-0101-0101-0101-010101010101" && before->name == "Local" &&
+            tracker.snapshot().dimension == "minecraft:overworld",
+        "Historical login must attach the session-owned local profile and dimension.");
+    observe(tracker, test::target::movement(protocol, "position_look"), 2);
+    observe(tracker, test::pov::spawn(protocol, 43, "zombie"), 3);
+    const auto remote = current(tracker);
+    observe(tracker, packet(protocol, "respawn", test::world::payload(source, "respawn_overworld")), 4);
+    const auto after = tracker.snapshot().local_player;
+    require(after && after->generation != before->generation && !after->position && after->observations.empty() &&
+            tracker.snapshot().dimension == "minecraft:overworld" &&
+            tracker.history(43, remote.generation).lifetimes.front().state == EntityState::WorldReset,
+        "Same-dimension respawn must establish a fresh local lifetime and close remote evidence.");
+    observe(tracker, packet(protocol, "respawn", test::world::payload(source, "respawn_nether")), 5);
+    require(tracker.snapshot().dimension == "minecraft:the_nether" && tracker.snapshot().local_player->generation != after->generation,
+        "String and inline-NBT dimension families must retain the observed world identity across travel.");
 }
 
 void check_768_sync() {
@@ -272,10 +392,16 @@ void check_pose_families() {
 
 int main() {
     try {
-        for (const auto release : {Release{757, 111, 107, 719, 2, -1}, Release{760, 116, 112, 755, 2, -1}, Release{761, 117, 113, 772, 3, -1},
+        for (const auto release : {Release{735, 105, 101, 595, 2, -1}, Release{751, 106, 102, 603, 2, -1},
+                 Release{755, 111, 107, 719, 2, -1}, Release{756, 111, 107, 719, 2, -1}, Release{757, 111, 107, 719, 2, -1},
+                 Release{760, 116, 112, 755, 2, -1}, Release{761, 117, 113, 772, 3, -1},
                  Release{764, 122, 118, 797, 3, -1}, Release{766, 128, 124, 837, 3, 19}, Release{768, 148, 144, 860, 3, 24}}) {
             check_identity_and_metadata(release);
             check_properties(release);
+        }
+        for (const int protocol : {735, 751, 755, 756}) {
+            check_116_117_metadata(protocol);
+            check_historical_respawn(protocol);
         }
         check_768_sync();
         check_reconfiguration(764);

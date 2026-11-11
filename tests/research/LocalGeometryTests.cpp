@@ -160,7 +160,7 @@ void verify(const std::filesystem::path& directory) {
 
 void verify_multiple_releases(const std::filesystem::path& directory) {
     std::shared_ptr<const m1tmc::LocalGeometry> previous;
-    for (const auto& [protocol, release] : std::vector<std::pair<int, std::string>>{{772, "1.21.7"}, {769, "1.21.4"}, {776, "26.2"}, {777, "26.3"}, {757, "1.18"}, {766, "1.20.5"}, {768, "1.21.3"}}) {
+    for (const auto& [protocol, release] : std::vector<std::pair<int, std::string>>{{754, "1.16.4"}, {754, "1.16.5"}, {772, "1.21.7"}, {769, "1.21.4"}, {776, "26.2"}, {777, "26.3"}, {757, "1.18"}, {766, "1.20.5"}, {768, "1.21.3"}}) {
         auto blocks = synthetic_blocks(protocol, release);
         auto entities = synthetic_entities(protocol, release);
         json provenance{{"release", release}, {"protocol", protocol}, {"server_sha1", std::string(40, 'a')}, {"mappings_sha1", std::string(40, 'b')},

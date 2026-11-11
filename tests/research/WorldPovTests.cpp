@@ -86,7 +86,7 @@ void check_local(int protocol) {
     source = m1tmc::test::target::input(service);
     require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
         "Unconfirmed server corrections must invalidate the old POV orientation.");
-    if (protocol >= 757) {
+    if (protocol >= 735) {
         service.send(m1tmc::test::target::teleport_confirmation(protocol, 8));
         source = m1tmc::test::target::input(service);
         require(source.observed.orientation.pending_teleport == 7,
@@ -104,7 +104,7 @@ void check_local(int protocol) {
     const auto corrected = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation);
     require(corrected.available && corrected.origin[0] == 29999900.25 && corrected.origin[2] == -29999900.25 && corrected.discontinuity,
         "Fresh confirmed corrections must retain double precision and a presentation discontinuity marker.");
-    if (protocol >= 757) {
+    if (protocol >= 735) {
         service.send(m1tmc::test::world::event(protocol, "camera", 0, {std::byte{43}}));
         source = m1tmc::test::target::input(service);
         require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
@@ -118,7 +118,7 @@ void check_local(int protocol) {
         source = m1tmc::test::target::input(service);
         require(source.observed.orientation.vehicle == 99 && !observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
             "A known local passenger must retain its vehicle relationship while withholding an unverified mounted eye origin.");
-        if (protocol <= 761) {
+        if (protocol >= 755 && protocol <= 761) {
             auto dismount = m1tmc::test::target::correction(protocol);
             dismount.original.payload.back() = std::byte{1};
             service.send(dismount);
@@ -215,14 +215,20 @@ void check_remote(int protocol) {
     require(!observed_entity_viewpoint(entity(service)).available, "A fresh position must not repair the unknown entity lifetime left by an unreadable spawn.");
     service.send(m1tmc::test::pov::spawn(protocol, 43));
     const auto lifetime = entity(service).generation;
-    service.send(m1tmc::test::world::event(protocol, "entity_destroy", 0, {std::byte{1}, std::byte{43}}));
+    service.send(m1tmc::test::pov::remove(protocol, 43));
     require(!observed_entity_viewpoint(entity(service)).available, "Removed lifetimes must not retain eligible POV state.");
     service.send(m1tmc::test::pov::spawn(protocol, 43, "zombie"));
     const auto replacement = entity(service);
     frame = observed_entity_viewpoint(replacement);
-    require(replacement.generation != lifetime && frame.available && frame.eye_height == 0 && !replacement.rotation.head_yaw &&
+    require(replacement.generation != lifetime && frame.available && frame.eye_height == 0 &&
             frame.eye_evidence.find("base position") != std::string::npos,
         "ID reuse must get a new rotation lifetime; non-player views must explicitly use the observed base when eye geometry is unavailable.");
+    if (protocol <= 756) {
+        require(replacement.rotation.head_yaw == 52.03125 && replacement.rotation.head_evidence.sequence == replacement.first_sequence,
+            "A verified living spawn must establish its own head yaw without retaining the previous lifetime's head evidence.");
+    } else {
+        require(!replacement.rotation.head_yaw, "Unverified spawn head labels must not inherit a previous lifetime's head yaw.");
+    }
     const auto held = observed_entity_viewpoint(replacement, std::chrono::steady_clock::now() + std::chrono::seconds(6));
     require(held.available && held.description.find("held / stale") != std::string::npos && held.origin == frame.origin,
         "Held remote packet state must retain its position and explicitly disclaim current freshness rather than extrapolate.");
@@ -232,7 +238,7 @@ void check_remote(int protocol) {
 
 int main() {
     try {
-        for (const auto protocol : {-1, 756, 778, 999999}) {
+        for (const auto protocol : {-1, 734, 778, 999999}) {
             require(!observed_player_viewpoint(protocol, {}, {}).available,
                 "Unsupported protocols must not produce a local-player viewpoint.");
             m1tmc::EntityRecord remote;
@@ -240,7 +246,7 @@ int main() {
             require(!observed_entity_viewpoint(remote).available,
                 "Unsupported protocols must not produce a remote entity viewpoint.");
         }
-        for (const int protocol : {757, 759, 761, 764, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777}) {
+        for (const int protocol : {735, 751, 755, 756, 757, 759, 761, 764, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777}) {
             check_narrow_viewpoint(protocol);
             check_local(protocol);
             check_remote(protocol);

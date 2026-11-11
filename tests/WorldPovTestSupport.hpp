@@ -18,7 +18,8 @@ inline PlayPacketEvent spawn(
     }
     require(type_id >= 0, "POV fixture type must exist in the bundled protocol registry.");
     const bool separate_player = type == "player" && protocol < 764;
-    const bool living = protocol < 759 && (type == "zombie" || type == "fox");
+    const bool living = protocol < 759 &&
+        (type == "zombie" || type == "fox" || type == "cow" || type == "sheep" || type == "pig" || type == "creeper" || type == "skeleton");
     const auto packet = separate_player ? "named_entity_spawn" : living ? "spawn_entity_living" : "spawn_entity";
     std::vector<std::byte> data;
     world::integer(data, id);
@@ -50,6 +51,15 @@ inline PlayPacketEvent spawn(
         }
     }
     return world::event(protocol, packet, 0, std::move(data));
+}
+
+inline PlayPacketEvent remove(int protocol, int id) {
+    std::vector<std::byte> data;
+    if (protocol != 755) {
+        world::integer(data, 1);
+    }
+    world::integer(data, id);
+    return world::event(protocol, protocol == 755 ? "destroy_entity" : "entity_destroy", 0, std::move(data));
 }
 
 inline PlayPacketEvent rotate(int protocol, int id, int yaw, int pitch = 0, bool head = false) {

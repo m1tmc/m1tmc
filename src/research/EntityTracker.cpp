@@ -713,7 +713,7 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     world_sequence = event.sequence;
     const auto* world_state = find_field(packet.fields, "worldState");
     const auto* world_name = world_state ? find_field(world_state->children, "name") : nullptr;
-    if (!world_name && event.original.context.protocol_version >= 757 && event.original.context.protocol_version <= 765) {
+    if (!world_name && event.original.context.protocol_version >= 735 && event.original.context.protocol_version <= 765) {
         world_name = find_field(packet.fields, "worldName");
     }
     dimension = read_profile_name(world_name, event.original.payload, 512).value_or("");
