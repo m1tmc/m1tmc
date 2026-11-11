@@ -101,6 +101,13 @@ public class GeometrySetup {
                 }
             }
             String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            if (Files.size(mappings) == 0) {
+                try (ZipFile runtime = new ZipFile(classpath.get(0))) {
+                    if (runtime.getEntry("net/minecraft/world/level/block/Block.class") == null) {
+                        throw new IllegalArgumentException("This release has no official runtime mappings. Its obfuscated runtime is not supported by the geometry extractor; approximate terrain remains available.");
+                    }
+                }
+            }
             String provenance = "{\"release\":\"" + release + "\",\"protocol\":" + protocol + ",\"server_sha1\":\"" + args[6] + "\",\"mappings_sha1\":\"" + args[7] +
                 "\",\"metadata_sha1\":\"" + args[8] + "\",\"runtime_sha256\":\"" + digest(Path.of(classpath.get(0)), "SHA-256") + "\"}";
             Path provenancePath = temporary.resolve("provenance.json");

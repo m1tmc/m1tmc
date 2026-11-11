@@ -4,7 +4,6 @@ import com.google.gson.Gson;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,7 +22,7 @@ public class ExtractGeometry {
     private static final Gson json = new Gson();
     private static boolean contextual;
 
-    private static final String STATE = "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase";
+    private static String stateOwner = "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase";
     private static final String POSITION = "net.minecraft.core.BlockPos";
     private static final String GETTER = "net.minecraft.world.level.BlockGetter";
     private static final String FLUID = "net.minecraft.world.level.material.FluidState";
@@ -80,9 +79,9 @@ public class ExtractGeometry {
 
     private static Method contextualMethod(String name) throws Exception {
         try {
-            return method(STATE, name);
+            return method(stateOwner, name);
         } catch (NoSuchMethodException error) {
-            return method(STATE, name, GETTER, POSITION);
+            return method(stateOwner, name, GETTER, POSITION);
         }
     }
 
@@ -92,9 +91,9 @@ public class ExtractGeometry {
 
     private static Object offset(Object state, Object view, Object position) throws Exception {
         try {
-            return method(STATE, "getOffset", POSITION).invoke(state, position);
+            return method(stateOwner, "getOffset", POSITION).invoke(state, position);
         } catch (NoSuchMethodException error) {
-            return method(STATE, "getOffset", GETTER, POSITION).invoke(state, view, position);
+            return method(stateOwner, "getOffset", GETTER, POSITION).invoke(state, view, position);
         }
     }
 
@@ -104,6 +103,27 @@ public class ExtractGeometry {
             return (Number) method(owner, name).invoke(dimensions);
         } catch (NoSuchMethodException error) {
             return field(owner, name).getFloat(dimensions);
+        }
+    }
+
+    private static void bootstrap() throws Exception {
+        try {
+            method("net.minecraft.SharedConstants", "tryDetectVersion").invoke(null);
+        } catch (NoSuchMethodException error) {
+            method("net.minecraft.SharedConstants", "getCurrentVersion").invoke(null);
+        }
+        method("net.minecraft.server.Bootstrap", "bootStrap").invoke(null);
+    }
+
+    private static boolean hasOffset(Object state) throws Exception {
+        try {
+            return (boolean) method(stateOwner, "hasOffsetFunction").invoke(state);
+        } catch (NoSuchMethodException error) {
+            Object block = method(stateOwner, "getBlock").invoke(state);
+            String owner = classes.containsKey("net.minecraft.world.level.block.state.BlockBehaviour")
+                ? "net.minecraft.world.level.block.state.BlockBehaviour" : "net.minecraft.world.level.block.Block";
+            Object offsetType = method(owner, "getOffsetType").invoke(block);
+            return offsetType != field(owner + "$OffsetType", "NONE").get(null);
         }
     }
 
@@ -131,6 +151,9 @@ public class ExtractGeometry {
         String release = args[0];
         int protocol = Integer.parseInt(args[1]);
         mappings(Path.of(args[2]));
+        if (!classes.isEmpty() && !classes.containsKey(stateOwner)) {
+            stateOwner = "net.minecraft.world.level.block.state.BlockState";
+        }
         Map<?, ?> provenance = json.fromJson(Files.readString(Path.of(args[3])), Map.class);
         try (var input = ExtractGeometry.class.getClassLoader().getResourceAsStream("version.json")) {
             if (input == null) {
@@ -141,22 +164,21 @@ public class ExtractGeometry {
                 throw new IllegalArgumentException("Runtime release or protocol mismatch");
             }
         }
-        method("net.minecraft.SharedConstants", "tryDetectVersion").invoke(null);
-        method("net.minecraft.server.Bootstrap", "bootStrap").invoke(null);
-        Class<?> stateType = type(STATE);
+        bootstrap();
+        Class<?> stateType = type(stateOwner);
         Class<?> positionType = type(POSITION);
         Class<?> getterType = type(GETTER);
         Iterable<?> states = (Iterable<?>) field("net.minecraft.world.level.block.Block", "BLOCK_STATE_REGISTRY").get(null);
         Object air = states.iterator().next();
         Object zero = positionType.getConstructor(int.class, int.class, int.class).newInstance(0, 0, 0);
         Object view = Proxy.newProxyInstance(getterType.getClassLoader(), new Class<?>[]{getterType}, (object, method, values) -> {
-            if (method.getReturnType() == stateType) {
+            if (stateType.isAssignableFrom(method.getReturnType())) {
                 contextual = true;
                 return air;
             }
             if (method.getReturnType() == type(FLUID)) {
                 contextual = true;
-                return method(STATE, "getFluidState").invoke(air);
+                return method(stateOwner, "getFluidState").invoke(air);
             }
             if (method.getReturnType() == int.class) {
                 contextual = true;
@@ -168,17 +190,17 @@ public class ExtractGeometry {
             contextual = true;
             return null;
         });
-        Method outline = method(STATE, "getShape", GETTER, POSITION);
-        Method collision = method(STATE, "getCollisionShape", GETTER, POSITION);
+        Method outline = method(stateOwner, "getShape", GETTER, POSITION);
+        Method collision = method(stateOwner, "getCollisionShape", GETTER, POSITION);
         Class<?> waterType = null;
         Class<?> lavaType = null;
         for (Object state : states) {
             if (state.toString().startsWith("Block{minecraft:water}")) {
-                Object fluid = method(STATE, "getFluidState").invoke(state);
+                Object fluid = method(stateOwner, "getFluidState").invoke(state);
                 waterType = method(FLUID, "getType").invoke(fluid).getClass().getSuperclass();
             }
             if (state.toString().startsWith("Block{minecraft:lava}")) {
-                Object fluid = method(STATE, "getFluidState").invoke(state);
+                Object fluid = method(stateOwner, "getFluidState").invoke(state);
                 lavaType = method(FLUID, "getType").invoke(fluid).getClass().getSuperclass();
             }
         }
@@ -223,8 +245,8 @@ public class ExtractGeometry {
             }
             int occlusion = shape(invokeContext(contextualMethod("getOcclusionShape"), state, view, zero), new double[3]);
             boolean opaque = (boolean) invokeContext(contextualMethod("isSolidRender"), state, view, zero);
-            boolean hasOffset = (boolean) method(STATE, "hasOffsetFunction").invoke(state);
-            Object fluid = method(STATE, "getFluidState").invoke(state);
+            boolean hasOffset = hasOffset(state);
+            Object fluid = method(stateOwner, "getFluidState").invoke(state);
             boolean emptyFluid = (boolean) method(FLUID, "isEmpty").invoke(fluid);
             Object fluidType = method(FLUID, "getType").invoke(fluid);
             int fluidKind = emptyFluid ? 0 : lavaType.isInstance(fluidType) ? 2 : waterType.isInstance(fluidType) ? 1 : 0;
@@ -233,13 +255,18 @@ public class ExtractGeometry {
             identities.add(state.toString());
         }
         Map<String, Object> entities = new LinkedHashMap<>();
-        Class<?> entityType = type("net.minecraft.world.entity.EntityType");
-        for (Field field : entityType.getFields()) {
-            if (field.getType() != entityType || !Modifier.isStatic(field.getModifiers())) {
-                continue;
+        Iterable<?> entityTypes;
+        try {
+            entityTypes = (Iterable<?>) field("net.minecraft.core.registries.BuiltInRegistries", "ENTITY_TYPE").get(null);
+        } catch (ClassNotFoundException | NoSuchFieldException error) {
+            entityTypes = (Iterable<?>) field("net.minecraft.core.Registry", "ENTITY_TYPE").get(null);
+        }
+        for (Object type : entityTypes) {
+            String name = method("net.minecraft.core.Registry", "getKey", "java.lang.Object").invoke(entityTypes, type).toString();
+            if (!name.startsWith("minecraft:")) {
+                throw new IllegalArgumentException("Unexpected non-vanilla entity identity");
             }
-            Object type = field.get(null);
-            String name = (String) method("net.minecraft.world.entity.EntityType", "toShortString").invoke(type);
+            name = name.substring("minecraft:".length());
             Object dimensions = method("net.minecraft.world.entity.EntityType", "getDimensions").invoke(type);
             entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
         }
