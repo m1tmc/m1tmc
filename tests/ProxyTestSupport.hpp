@@ -305,6 +305,9 @@ struct Fixture {
         if (layout.strict_error_handling) {
             payload.push_back(byte{0});
         }
+        if (layout.success_session_id) {
+            payload.resize(payload.size() + 16);
+        }
         return payload;
     }
 

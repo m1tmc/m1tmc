@@ -76,8 +76,8 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 void test_registered_version() {
     const auto versions = supported_protocols();
 
-    require(versions.size() == 47 && versions.front().version == 5 && versions.back().version == 775,
-        "M20.2 must retain the pinned stable protocol catalog and its boundaries.");
+    require(versions.size() == 52 && versions.front().version == 4 && versions.back().version == 777,
+        "The stable protocol catalog must include the verified release boundaries.");
     require(m1tmc::default_protocol_version() ==
             std::max_element(versions.begin(), versions.end(), [](const auto& first, const auto& second) { return first.version < second.version; })->version,
         "Offline authoring must choose its default from registered versions rather than a fixed historical release.");
@@ -92,6 +92,76 @@ void test_registered_version() {
         "Schema selection must preserve the bundled document and stable immutable storage.");
     require(audit_play_schema(selected->version).size() == selected->clientbound_play_names.size() + selected->serverbound_play_names.size(),
         "Coverage must audit the selected protocol's complete packet tables.");
+}
+
+void test_added_stable_releases() {
+    struct ReleaseFixture {
+        int32_t protocol;
+        string_view release;
+        int32_t held_slot;
+    };
+    for (const auto& fixture : {ReleaseFixture{4, "1.7.2", 0x09}, {108, "1.9.1", 0x17}, {485, "1.14.2", 0x23},
+             {776, "26.2", 0x35}, {777, "26.3", 0x36}}) {
+        const auto* definition = get_protocol_definition(fixture.protocol);
+        require(definition && std::ranges::find(definition->minecraft_releases, fixture.release) != definition->minecraft_releases.end(),
+            "Release identification must retain the exact stable release.");
+        const PacketContext context{fixture.protocol, ProtocolState::Play, PacketDirection::ClientToServer};
+        require(is_play_packet(fixture.held_slot, "held_item_slot", context), "Stable releases must retain their verified serverbound slot IDs.");
+        const MinecraftPacket unknown{0x7FFF, {byte{0xFF}, byte{0}, byte{0x80}}};
+        PlayPacketEventSource events;
+        const auto event = events.make_event(unknown, context);
+        require(event.original.payload == unknown.payload && event.original.identifier == unknown.identifier &&
+                decode_packet_structure(unknown, context).status == StructuredDecodeStatus::Unknown,
+            "Unknown identities must preserve their payload without a borrowed schema.");
+        require(!m1tmc::edit_packet_field(unknown, context, "slotId=2"), "Unknown packets cannot borrow a typed editor.");
+    }
+    require(m1tmc::default_protocol_version() == 777, "Offline authoring must follow the newest registered schema.");
+    require(get_protocol_definition(4)->minecraft_releases.back() == "1.7.5", "Protocol 4 ends at 1.7.5.");
+    const PacketContext legacy{4, ProtocolState::Play, PacketDirection::ServerToClient};
+    auto spawn = vector<byte>{byte{1}};
+    const auto uuid = m1tmc::test::encode_minecraft_string("000102030405060708090a0b0c0d0e0f");
+    spawn.insert(spawn.end(), uuid.begin(), uuid.end());
+    const auto name = m1tmc::test::encode_minecraft_string("Player");
+    spawn.insert(spawn.end(), name.begin(), name.end());
+    spawn.resize(spawn.size() + 16);
+    spawn.push_back(byte{127});
+    require(decode_packet_structure({0x0C, spawn}, legacy).status == StructuredDecodeStatus::Complete,
+        "Protocol 4 player spawn has no profile-property array.");
+    require(decode_packet_structure({0x0C, spawn}, {5, legacy.state, legacy.direction}).status != StructuredDecodeStatus::Complete,
+        "Protocol 5 player spawn must not accept the protocol 4 layout.");
+
+    vector<byte> join(9, byte{0});
+    join.push_back(byte{1});
+    join.push_back(byte{20});
+    const auto level = m1tmc::test::encode_minecraft_string("default");
+    join.insert(join.end(), level.begin(), level.end());
+    join.push_back(byte{0});
+    require(decode_packet_structure({0x23, join}, {108, legacy.state, legacy.direction}).status == StructuredDecodeStatus::Complete,
+        "Protocol 108 Join Game uses a signed 32-bit dimension.");
+    require(decode_packet_structure({0x23, join}, {107, legacy.state, legacy.direction}).status != StructuredDecodeStatus::Complete,
+        "Protocol 107 must reject the wider protocol 108 Join Game layout.");
+
+    for (int32_t version : {776, 777}) {
+        const PacketContext context{version, ProtocolState::Play, PacketDirection::ClientToServer};
+        auto teleport = vector<byte>{byte{1}};
+        require(decode_packet_structure({0, teleport}, context).status ==
+                (version == 776 ? StructuredDecodeStatus::Complete : StructuredDecodeStatus::Malformed),
+            "Protocol 777 teleport confirmation requires position and rotation.");
+        teleport.resize(33);
+        require(decode_packet_structure({0, teleport}, context).status ==
+                (version == 777 ? StructuredDecodeStatus::Complete : StructuredDecodeStatus::Malformed),
+            "Protocol 776 must reject the protocol 777 teleport layout.");
+        require(is_play_packet(version == 776 ? 0x69 : 0x6B, "held_item_slot",
+                    {version, ProtocolState::Play, PacketDirection::ServerToClient}) &&
+                is_play_packet(version == 776 ? 0x3E : 0x3F, "spectator_action", context),
+            "Modern clientbound slot updates and serverbound spectator actions retain independent IDs.");
+        require(m1tmc::is_play_state_transition_packet(version == 776 ? 0x76 : 0x78,
+                    {version, ProtocolState::Play, PacketDirection::ServerToClient}) &&
+                m1tmc::is_play_state_transition_packet(0x10, context),
+            "Configuration transitions must use the release-specific directional IDs.");
+        require(decode_finish_configuration_packet(MinecraftPacket{3, {}}, {version, ProtocolState::Configuration, PacketDirection::ServerToClient}).has_value(),
+            "Configuration completion remains an empty packet at ID 3.");
+    }
 }
 
 void test_all_packet_names() {
@@ -126,7 +196,7 @@ void test_all_packet_names() {
 
 void test_unsupported_versions() {
     const MinecraftPacket packet{m1tmc::test::v772::SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}};
-    for (int32_t version : {-1, 0, 4, 108, m1tmc::test::UNREGISTERED_PROTOCOL, numeric_limits<int32_t>::max()}) {
+    for (int32_t version : {-1, 0, 3, 106, m1tmc::test::UNREGISTERED_PROTOCOL, numeric_limits<int32_t>::max()}) {
         auto context = SERVERBOUND;
         context.protocol_version = version;
 
@@ -291,12 +361,12 @@ void test_named_nbt_and_channels() {
         require(decode_packet_structure({identifier, payload}, context).status == StructuredDecodeStatus::Malformed,
             "A truncated named NBT root must not appear complete.");
     }
-    for (int32_t version : {5, 47, 340, 393, 772, 775}) {
+    for (int32_t version : {4, 5, 47, 108, 485, 340, 393, 772, 775, 776, 777}) {
         const PacketContext context{version, ProtocolState::Play, PacketDirection::ServerToClient};
         const auto definition = get_protocol_definition(version);
         auto payload = m1tmc::test::encode_minecraft_string(definition->brand_channel);
         const auto brand = m1tmc::test::encode_minecraft_string("vanilla");
-        if (version == 5) {
+        if (version <= 5) {
             m1tmc::test::append_big_endian(payload, brand.size(), 2);
         }
         payload.insert(payload.end(), brand.begin(), brand.end());
@@ -313,7 +383,7 @@ void test_named_nbt_and_channels() {
 
         require(snapshot.entries.size() == 2, "Passive evidence must read legacy brand channels through the same selected protocol.");
 
-        if (version == 5) {
+        if (version <= 5) {
             auto malformed = payload;
             malformed[m1tmc::test::encode_minecraft_string(definition->brand_channel).size() + 1] = byte{0};
 
@@ -345,6 +415,7 @@ void test_observation_capabilities() {
 }
 
 int main() {
+    test_added_stable_releases();
     test_observation_capabilities();
     test_bulk_catalog_and_workbench();
     test_named_nbt_and_channels();

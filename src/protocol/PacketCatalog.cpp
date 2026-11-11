@@ -254,7 +254,8 @@ vector<PacketCatalogEntry> packet_catalog(int32_t protocol) {
     add(ProtocolState::Login, s2c, definition->login.success, "login_success",
         {definition->login_layout.success_uuid_binary ? "player_uuid: UUID" : "player_uuid: String", "username: String",
             definition->login_layout.success_properties ? "properties: Counted profile property list" : "No profile property list",
-            definition->login_layout.strict_error_handling ? "strict_error_handling: Boolean" : "No strict-error flag"});
+            definition->login_layout.strict_error_handling ? "strict_error_handling: Boolean" : "No strict-error flag",
+            definition->login_layout.success_session_id ? "session_id: UUID" : "No session UUID"});
     if (definition->login.acknowledged) {
         add(ProtocolState::Login, c2s, *definition->login.acknowledged, "login_acknowledged", {"Empty payload"});
     }

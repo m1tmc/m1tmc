@@ -294,6 +294,9 @@ expected<LoginSuccessPacket, LoginPacketDecodeError> decode_login_success_packet
     if (definition->login_layout.strict_error_handling && !reader.read_boolean()) {
         return unexpected(LoginPacketDecodeError::InvalidPacketData);
     }
+    if (definition->login_layout.success_session_id && !read_uuid(reader, true)) {
+        return unexpected(LoginPacketDecodeError::InvalidPacketData);
+    }
     if (reader.has_remaining_data()) {
         return unexpected(LoginPacketDecodeError::TrailingPacketData);
     }

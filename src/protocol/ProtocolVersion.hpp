@@ -36,6 +36,7 @@ struct LoginPacketLayout {
     bool success_uuid_binary;
     bool success_properties;
     bool strict_error_handling;
+    bool success_session_id = false;
 };
 
 struct ChunkPacketLayout {

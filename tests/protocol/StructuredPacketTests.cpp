@@ -369,7 +369,7 @@ void test_versioned_entity_metadata() {
         const PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
         const auto identifier = m1tmc::test::play_packet_identifier(protocol, context.direction, "entity_metadata");
         vector<byte> payload{byte{42}};
-        if (protocol == 5) {
+        if (protocol <= 5) {
             payload.insert(payload.begin(), 3, byte{0});
         }
         payload.push_back(byte{2});
