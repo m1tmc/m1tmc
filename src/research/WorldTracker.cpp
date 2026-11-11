@@ -488,6 +488,7 @@ void WorldTracker::reset(State& state, const string& message, bool registry) {
     if (registry) {
         state.view.release.clear();
         state.dimensions.clear();
+        state.biome_count.reset();
         state.offered_core.clear();
         state.known_core = false;
     }
@@ -575,6 +576,19 @@ void WorldTracker::configure(State& state, const PlayPacketEvent& event, const P
             state.known_core = accepted;
         }
     } else if (from_server && packet.identifier == protocol.chunks->registry_data) {
+        const auto biomes = decode_world_biome_count(packet.payload);
+        if (!biomes) {
+            reset(state, "Biome registry unavailable: " + biomes.error(), true);
+            ++state.view.rejected;
+            return;
+        }
+        if (*biomes) {
+            if (state.view.dimension.available) {
+                reset(state, "Biome registry changed; waiting for fresh world data", false);
+            }
+            state.biome_count = **biomes;
+            return;
+        }
         const auto decoded = decode_world_dimensions(packet.payload);
         if (!decoded) {
             reset(state, "Dimension registry unavailable: " + decoded.error(), true);
@@ -985,7 +999,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         }
     } else if (state.view.dimension.available) {
         if (*name == "map_chunk") {
-            auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout);
+            auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout, state.biome_count);
             if (decoded) {
                 ++state.view.decoded_chunks;
                 decoded->sequence = event.sequence;

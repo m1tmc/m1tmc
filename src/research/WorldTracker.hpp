@@ -170,6 +170,7 @@ private:
         WorldSnapshot view;
         bool chunks_changed = true;
         std::vector<WorldDimension> dimensions;
+        std::optional<std::uint32_t> biome_count;
         std::map<Coordinate, std::shared_ptr<const WorldChunk>> chunks;
         std::map<Coordinate, std::uint64_t> dirty;
         std::map<Coordinate, std::size_t> deferred;

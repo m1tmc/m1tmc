@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -60,8 +61,9 @@ struct WorldBlockUpdate {
 
 bool world_air(std::uint16_t state, const ChunkPacketLayout& layout);
 std::expected<std::vector<WorldDimension>, std::string> decode_world_dimensions(std::span<const std::byte> payload);
+std::expected<std::optional<std::uint32_t>, std::string> decode_world_biome_count(std::span<const std::byte> payload);
 std::expected<WorldChunk, std::string> decode_chunk_packet(
-    std::span<const std::byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout);
+    std::span<const std::byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout, std::optional<std::uint32_t> biome_count = {});
 std::expected<std::vector<WorldBlockUpdate>, std::string> decode_world_block_updates(
     std::span<const std::byte> payload, bool section, const ChunkPacketLayout& layout);
 

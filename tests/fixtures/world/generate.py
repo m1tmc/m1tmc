@@ -12,6 +12,8 @@ class ProtocolLayout:
     word_counts: bool
     void_air: int
     cave_air: int
+    fluid_count: bool = False
+    direct_bits: int = 15
 
 
 FORMATS = {
@@ -19,8 +21,21 @@ FORMATS = {
     770: ProtocolLayout(False, 13981, 13982),
     771: ProtocolLayout(False, 14013, 14014),
     772: ProtocolLayout(False, 14013, 14014),
+    773: ProtocolLayout(False, 15090, 15091),
+    774: ProtocolLayout(False, 15090, 15091),
+    775: ProtocolLayout(False, 15292, 15293, True),
+    776: ProtocolLayout(False, 15292, 15293, True),
+    777: ProtocolLayout(False, 18649, 18650, True, 16),
 }
 LIGHT_SECTION_COUNT = 26
+BLOCK_REPORT = json.loads(gzip.decompress((Path(__file__).parents[3] / "src/protocol/data/BlockStates.json.gz").read_bytes()))
+
+
+def fluid_state(protocol, state):
+    report = next(item for item in BLOCK_REPORT["releases"] if item["protocol"] == protocol)
+    name, properties = BLOCK_REPORT["tables"][report["table"]][state]
+    return name in {"minecraft:water", "minecraft:lava", "minecraft:bubble_column", "minecraft:kelp", "minecraft:kelp_plant", "minecraft:seagrass", "minecraft:tall_seagrass"} or properties.get("waterlogged") == "true"
+
 
 
 def varint(value):
@@ -115,7 +130,7 @@ def sample(protocol, x, y, z):
     if y < 0:
         return (x + z * 9 + y * 13) % 129
     if y < 16:
-        return [0, cave_air, 12001 + (x * 71 + z * 29 + y * 17) % 6000][(x + z + y) % 3]
+        return [0, cave_air, (35000 if protocol == 777 else 12001) + (x * 71 + z * 29 + y * 17) % (700 if protocol == 777 else 6000)][(x + z + y) % 3]
     surface = 60 + (x // 4 + z // 3) % 8
     if y > surface:
         return 0
@@ -134,10 +149,12 @@ def chunk_packet(protocol):
         count = sum(value not in air_states for value in values)
         non_air += count
         sections += struct.pack(">h", count)
+        if layout.fluid_count:
+            sections += struct.pack(">h", sum(fluid_state(protocol, value) for value in values))
         palette = sorted(set(values))
         bits = 0 if len(palette) == 1 else max(4, (len(palette) - 1).bit_length())
         if base == 0:
-            bits = 15
+            bits = layout.direct_bits
             palette = None
         sections += container(values, bits, palette, layout.word_counts)
         if base > 64:
@@ -181,13 +198,13 @@ def registry_packet():
     return registry
 
 
-def login_packet():
+def login_packet(protocol):
     worlds = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
     spawn = varint(0) + text("minecraft:overworld") + struct.pack(">q", 123456789) + b"\x00\xff\x00\x00\x00" + varint(0) + varint(63)
     login = struct.pack(">i", 42) + b"\x00" + varint(len(worlds))
     login += b"".join(text(name) for name in worlds)
     login += varint(20) + varint(10) + varint(10) + b"\x00\x01\x00" + spawn + b"\x00"
-    return login
+    return login + (b"\x00" if protocol >= 776 else b"")
 
 
 def make_fixture(protocol):
@@ -199,8 +216,11 @@ def make_fixture(protocol):
     fixture = {
         "protocol": protocol,
         "provenance": "Independent full-column protocol fixture; generated, not live-captured",
+        "layout_evidence": "https://github.com/MCCTeam/UMPK/blob/a1e743b48d526f5a7645b47ec48c10b65237edf9/src/Umpk.Protocol.Java/Wire/ChunkSectionLayout.cs",
+        "packet_evidence": "Bundled release-specific PlayPacketSchema.json: map_chunk, login, SpawnInfo; 776+ adds onlineMode in Join Game; 777 changes known-pack offer to 0x0f",
         "registry": registry_packet().hex(),
-        "login": login_packet().hex(),
+        "biomes": (text("minecraft:worldgen/biome") + varint(64) + b"".join(text(f"minecraft:fixture_biome_{index}") + b"\x00" for index in range(64))).hex(),
+        "login": login_packet(protocol).hex(),
         "chunk": chunk.hex(),
         "non_air": non_air,
         "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions],
@@ -212,7 +232,8 @@ def make_fixture(protocol):
 
 
 def main():
-    for protocol in FORMATS:
+    import sys
+    for protocol in (map(int, sys.argv[1:]) if len(sys.argv) > 1 else FORMATS):
         make_fixture(protocol)
 
 

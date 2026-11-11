@@ -23,7 +23,7 @@ inline nlohmann::json synthetic_block_reports() {
     nlohmann::json tables = nlohmann::json::array();
     nlohmann::json releases = nlohmann::json::array();
     for (const auto& definition : supported_protocols()) {
-        if (!definition.chunks) {
+        if (!definition.chunks || definition.version > 772) {
             continue;
         }
         nlohmann::json states = nlohmann::json::array();

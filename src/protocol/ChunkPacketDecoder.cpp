@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <set>
 #include <stdexcept>
 
 namespace m1tmc {
@@ -186,15 +187,25 @@ bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
 
 std::expected<vector<WorldDimension>, string> decode_world_dimensions(span<const byte> payload) {
     try {
+        if (payload.size() > 2 * 1024 * 1024) {
+            throw std::runtime_error("Dimension registry exceeds the world packet limit");
+        }
         PacketReader input(payload);
         if (text(input) != "minecraft:dimension_type") {
             return vector<WorldDimension>{};
         }
         const auto count = integer(input, 64);
+        if (count == 0) {
+            throw std::runtime_error("Empty dimension registry");
+        }
         vector<WorldDimension> result;
+        std::set<string> names;
         for (int32_t index = 0; index < count; ++index) {
             WorldDimension dimension;
             dimension.name = text(input);
+            if (!names.insert(dimension.name).second) {
+                throw std::runtime_error("Duplicate dimension registry identity");
+            }
             const auto available = input.read_boolean();
             if (!available) {
                 throw std::runtime_error("Invalid dimension registry presence flag");
@@ -218,11 +229,50 @@ std::expected<vector<WorldDimension>, string> decode_world_dimensions(span<const
     }
 }
 
-std::expected<WorldChunk, string> decode_chunk_packet(span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout) {
+std::expected<std::optional<uint32_t>, string> decode_world_biome_count(span<const byte> payload) {
+    try {
+        if (payload.size() > 2 * 1024 * 1024) {
+            throw std::runtime_error("Biome registry exceeds the world packet limit");
+        }
+        PacketReader input(payload);
+        if (text(input) != "minecraft:worldgen/biome") {
+            return std::optional<uint32_t>{};
+        }
+        const auto count = integer(input, 65536);
+        if (count == 0) {
+            throw std::runtime_error("Empty biome registry");
+        }
+        std::set<string> names;
+        for (int32_t index = 0; index < count; ++index) {
+            if (!names.insert(text(input)).second) {
+                throw std::runtime_error("Duplicate biome registry identity");
+            }
+            const auto available = input.read_boolean();
+            if (!available) {
+                throw std::runtime_error("Invalid biome registry presence flag");
+            }
+            if (*available && nbt(input).fields.front().integer != NBT_TAG_COMPOUND) {
+                throw std::runtime_error("Invalid biome registry NBT root");
+            }
+        }
+        if (input.has_remaining_data()) {
+            throw std::runtime_error("Trailing biome registry data");
+        }
+        return std::optional<uint32_t>{static_cast<uint32_t>(count)};
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(error.what());
+    }
+}
+
+std::expected<WorldChunk, string> decode_chunk_packet(
+    span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout, std::optional<uint32_t> biome_count) {
     try {
         if (!dimension.available || dimension.height <= 0 || dimension.height > 512 || dimension.height % 16 || dimension.min_y < -2032 ||
             dimension.min_y > 2032 || dimension.min_y % 16 || dimension.min_y + dimension.height > 2032 || payload.size() > 2 * 1024 * 1024) {
             throw std::runtime_error("Chunk requires observed dimension bounds within the 512-block height limit");
+        }
+        if (biome_count && (*biome_count == 0 || *biome_count > 65536)) {
+            throw std::runtime_error("Invalid observed biome registry size");
         }
         PacketReader input(payload);
         WorldChunk chunk;
@@ -239,9 +289,22 @@ std::expected<WorldChunk, string> decode_chunk_packet(span<const byte> payload, 
             }
         } else {
             const auto count = integer(input, 6);
+            std::set<int32_t> kinds;
+            const auto bits = std::bit_width(static_cast<unsigned int>(dimension.height));
+            const size_t per_long = 64 / bits;
+            const size_t expected = (256 + per_long - 1) / per_long;
             for (int32_t index = 0; index < count; ++index) {
-                integer(input, 5);
-                take(input, static_cast<size_t>(integer(input, 256)) * 8);
+                if (!kinds.insert(integer(input, 5)).second || integer(input, 256) != static_cast<int32_t>(expected)) {
+                    throw std::runtime_error("Invalid heightmap type or packed length");
+                }
+                for (size_t word = 0; word < expected; ++word) {
+                    const auto packed = fixed(input, 8);
+                    for (size_t slot = 0; slot < per_long && word * per_long + slot < 256; ++slot) {
+                        if (((packed >> (slot * bits)) & ((uint64_t{1} << bits) - 1)) > static_cast<uint64_t>(dimension.height)) {
+                            throw std::runtime_error("Heightmap value exceeds dimension bounds");
+                        }
+                    }
+                }
             }
         }
         const auto size = integer(input, 2 * 1024 * 1024);
@@ -252,13 +315,16 @@ std::expected<WorldChunk, string> decode_chunk_packet(span<const byte> payload, 
             if (non_air > 4096) {
                 throw std::runtime_error("Invalid section block count");
             }
+            if (layout.fluid_count && fixed(sections, 2) > non_air) {
+                throw std::runtime_error("Invalid section fluid count");
+            }
             auto blocks = palette(sections, 4096, 8, layout.packed_length, layout.maximum_state);
             const auto counted = std::count_if(blocks.begin(), blocks.end(), [&](uint16_t state) { return !world_air(state, layout); });
             if (non_air != static_cast<uint64_t>(counted)) {
                 throw std::runtime_error("Section block count disagrees with its palette");
             }
             chunk.blocks.insert(chunk.blocks.end(), blocks.begin(), blocks.end());
-            palette(sections, 64, 3, layout.packed_length, 65535);
+            palette(sections, 64, 3, layout.packed_length, biome_count ? static_cast<uint16_t>(*biome_count - 1) : 65535);
         }
         if (sections.has_remaining_data()) {
             throw std::runtime_error("Trailing chunk section bytes");
