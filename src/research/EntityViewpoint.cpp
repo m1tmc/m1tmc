@@ -141,6 +141,12 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         return;
     }
     if (correction) {
+        const auto* dismount = field(packet.fields, "dismountVehicle");
+        if (event.original.context.protocol_version >= 757 && event.original.context.protocol_version <= 761 && dismount && dismount->integer == 1) {
+            orientation.vehicle.reset();
+            orientation.riding = false;
+            orientation.riding_unknown = false;
+        }
         orientation.correction_sequence = event.sequence;
         const auto* teleport = field(packet.fields, "teleportId");
         orientation.pending_teleport =
@@ -200,7 +206,8 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
     }
     const bool head = name == "entity_head_rotation";
     const bool body =
-        name == "spawn_entity" || name == "entity_look" || name == "entity_move_look" || name == "entity_teleport" || name == "sync_entity_position";
+        name == "spawn_entity" || name == "spawn_entity_living" || name == "named_entity_spawn" || name == "entity_look" ||
+        name == "entity_move_look" || name == "entity_teleport" || name == "sync_entity_position";
     if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id) {
         if (head || body || name == "rel_entity_move") {
             entity.rotation.pitch.reset();
@@ -226,16 +233,18 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
         auto yaw = read_angle("yaw");
         auto pitch = read_angle("pitch");
         if (name == "entity_teleport") {
-            const auto* flags = field(packet.fields, "flags");
-            if (!flags || !flags->integer) {
-                yaw.reset();
-                pitch.reset();
-            } else {
-                if (*flags->integer & 8) {
-                    yaw = yaw && rotation.body_yaw ? std::optional<double>(*yaw + *rotation.body_yaw) : std::nullopt;
-                }
-                if (*flags->integer & 16) {
-                    pitch = pitch && rotation.pitch ? std::optional<double>(*pitch + *rotation.pitch) : std::nullopt;
+            if (entity.protocol >= 768) {
+                const auto* flags = field(packet.fields, "flags");
+                if (!flags || !flags->integer) {
+                    yaw.reset();
+                    pitch.reset();
+                } else {
+                    if (*flags->integer & 8) {
+                        yaw = yaw && rotation.body_yaw ? std::optional<double>(*yaw + *rotation.body_yaw) : std::nullopt;
+                    }
+                    if (*flags->integer & 16) {
+                        pitch = pitch && rotation.pitch ? std::optional<double>(*pitch + *rotation.pitch) : std::nullopt;
+                    }
                 }
             }
             rotation.teleport_sequence = event.sequence;

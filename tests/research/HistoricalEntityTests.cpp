@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "WorldPovTestSupport.hpp"
+
+#include <algorithm>
+#include <cstdio>
+
+namespace {
+
+using namespace m1tmc;
+using test::require;
+using test::world::fixed;
+using test::world::integer;
+using test::world::text;
+using Bytes = std::vector<std::byte>;
+
+struct Release {
+    int protocol;
+    int player;
+    int zombie;
+    int sword;
+    int health_serializer;
+    int scale;
+};
+
+EntityRecord current(const EntityTracker& tracker, int id = 43) {
+    const auto snapshot = tracker.snapshot("id:" + std::to_string(id));
+    require(snapshot.entries.size() == 1, "The synthetic historical fixture must retain exactly one current lifetime.");
+    return snapshot.entries.front();
+}
+
+void observe(EntityTracker& tracker, PlayPacketEvent event, std::uint64_t sequence) {
+    event.sequence = sequence;
+    event.received_at = std::chrono::steady_clock::now();
+    tracker.record(event);
+}
+
+PlayPacketEvent packet(int protocol, const std::string& name, Bytes bytes) {
+    return test::world::event(protocol, name, 0, std::move(bytes));
+}
+
+PlayPacketEvent profile(int protocol, const std::string& name, bool remove = false) {
+    Bytes bytes;
+    if (!remove || protocol < 761) {
+        integer(bytes, remove ? 4 : protocol < 761 ? 0 : 1);
+    }
+    integer(bytes, 1);
+    bytes.insert(bytes.end(), 16, std::byte{1});
+    if (!remove) {
+        text(bytes, name);
+        integer(bytes, 0);
+        if (protocol < 761) {
+            integer(bytes, 0);
+            integer(bytes, 12);
+            bytes.push_back(std::byte{0});
+            if (protocol >= 759) {
+                bytes.push_back(std::byte{0});
+            }
+        }
+    }
+    return packet(protocol, remove && protocol >= 761 ? "player_remove" : "player_info", std::move(bytes));
+}
+
+PlayPacketEvent health(const Release& release, float value = 17.5f) {
+    Bytes bytes{std::byte{43}, std::byte{9}, static_cast<std::byte>(release.health_serializer)};
+    fixed(bytes, std::bit_cast<std::uint32_t>(value), 4);
+    bytes.push_back(std::byte{255});
+    return packet(release.protocol, "entity_metadata", std::move(bytes));
+}
+
+void check_identity_and_metadata(const Release& release) {
+    const auto protocol = release.protocol;
+    require(get_entity_type_name(protocol, release.player) == "player" && get_entity_type_name(protocol, release.zombie) == "zombie" &&
+            get_entity_item_name(protocol, release.sword) == "diamond_sword",
+        "Historical registry IDs must retain their exact release identities.");
+    EntityTracker tracker;
+    observe(tracker, profile(protocol, "Alice"), 1);
+    observe(tracker, test::pov::spawn(protocol, 43), 2);
+    auto player = current(tracker);
+    const auto lifetime = player.generation;
+    require(player.type_name == "player" && player.name == "Alice" && player.uuid == "01010101-0101-0101-0101-010101010101" &&
+            player.position && player.position_issue.empty(),
+        "Separate and unified player spawns must resolve observed UUID profiles and exact positions.");
+    observe(tracker, health(release), 3);
+    player = current(tracker);
+    require(player.observations.at("Health").value == "17.5" && player.observations.at("Health").serializer_id == release.health_serializer,
+        "Health must use the release's serializer and inherited field index with provenance.");
+    observe(tracker, test::target::pose(protocol, 43, 5), 4);
+    require(current(tracker).pose && current(tracker).pose->value == 5 && !current(tracker).pose->stale,
+        "Historical pose serializer changes must update the existing pose model.");
+    observe(tracker, packet(protocol, "entity_metadata", {std::byte{43}, std::byte{250}, std::byte{1}, std::byte{4}, std::byte{255}}), 5);
+    require(!current(tracker).observations.at("Metadata #250").meaning,
+        "Unknown metadata indices must retain raw evidence without a guessed semantic name.");
+    if (protocol >= 759) {
+        const int serializer = protocol <= 760 ? 21 : protocol == 761 ? 22 : protocol <= 765 ? 23 : 25;
+        Bytes global{std::byte{43}, std::byte{249}, static_cast<std::byte>(serializer), std::byte{1}};
+        text(global, "minecraft:overworld");
+        fixed(global, 0, 8);
+        global.push_back(std::byte{255});
+        observe(tracker, packet(protocol, "entity_metadata", global), 6);
+        const auto observation = current(tracker).observations.at("Metadata #249");
+        require(observation.serializer == "optional_global_pos" && observation.value.find("dimensionName=") != std::string::npos &&
+                observation.value.find("x=") != std::string::npos &&
+                current(tracker).observations.at("Health").sequence == 3,
+            "GlobalPos metadata must retain dimension/position and prior health: " + observation.serializer + " | " + observation.value +
+                " | health sequence " + std::to_string(current(tracker).observations.at("Health").sequence));
+    }
+    auto broken = health(release, 1);
+    broken.original.payload.pop_back();
+    observe(tracker, broken, 7);
+    require(current(tracker).observations.at("Health").stale && current(tracker).observations.at("Health").value == "17.5",
+        "Malformed metadata must retain stale prior values without applying a decoded prefix.");
+    observe(tracker, profile(protocol, "Bob"), 8);
+    require(current(tracker).name == "Bob" && player.name == "Alice",
+        "Updated profiles must refresh the matching current UUID while retained snapshots remain immutable.");
+    observe(tracker, profile(protocol, {}, true), 9);
+    require(current(tracker).state == EntityState::Spawned, "Profile removal must not invent an entity despawn.");
+    observe(tracker, packet(protocol, "entity_destroy", {std::byte{1}, std::byte{43}}), 10);
+    observe(tracker, test::pov::spawn(protocol, 43, "zombie"), 11);
+    const auto replacement = current(tracker);
+    require(replacement.generation != lifetime && replacement.type_id == release.zombie && !replacement.observations.contains("Health") && !replacement.pose &&
+            tracker.history(43, lifetime).lifetimes.front().state == EntityState::Removed,
+        "Reused IDs must establish independent historical entity lifetimes and discard prior metadata and pose.");
+    observe(tracker, test::pov::move(protocol, 43, -4096, 32, 16), 12);
+    require(current(tracker).position->x == -48.5 && current(tracker).rotation.body_yaw == 45 && current(tracker).rotation.pitch == 22.5 &&
+            current(tracker).observations.at("On ground").value == "true",
+        "Signed relative movement, byte rotations and ground state must update the same lifetime.");
+    auto malformed_move = test::pov::move(protocol, 43);
+    malformed_move.original.payload.pop_back();
+    observe(tracker, malformed_move, 13);
+    require(!current(tracker).position_issue.empty() && current(tracker).observations.at("On ground").stale,
+        "A lost movement tail must invalidate position and ground freshness together.");
+    observe(tracker, test::pov::teleport(protocol, 43, {12.25, 65, -10.125}, 90, 45), 14);
+    require(current(tracker).position_issue.empty() && current(tracker).position->x == 12.25 && current(tracker).rotation.body_yaw == 90 &&
+            current(tracker).rotation.pitch == 45,
+        "Byte-angle absolute teleports and 768 flag-bearing teleports must recover position without borrowing relative rotation semantics.");
+    auto next = test::pov::spawn(protocol, 43, "zombie");
+    next.session_id = "reconnected-session";
+    next.protocol_generation = 6;
+    observe(tracker, next, 15);
+    require(current(tracker).generation != replacement.generation &&
+            tracker.history(43, replacement.generation).lifetimes.front().state == EntityState::EvidenceGap,
+        "Reconnect and generation changes must close old lifetime ownership.");
+}
+
+void check_properties(const Release& release) {
+    const auto protocol = release.protocol;
+    EntityTracker tracker;
+    observe(tracker, test::pov::spawn(protocol, 43, "zombie"), 1);
+    Bytes velocity{std::byte{43}};
+    fixed(velocity, 32000, 2);
+    fixed(velocity, static_cast<std::uint16_t>(-8000), 2);
+    fixed(velocity, 0, 2);
+    observe(tracker, packet(protocol, "entity_velocity", velocity), 2);
+    require(current(tracker).observations.at("Velocity").value == "4 / -1 / 0", "Historical velocity shorts use 1/8000 blocks per tick.");
+    Bytes equipment{std::byte{43}, std::byte{0}, std::byte{1}};
+    integer(equipment, release.sword);
+    if (protocol < 766) {
+        equipment.push_back(std::byte{1});
+        equipment.push_back(std::byte{0});
+    } else {
+        equipment.insert(equipment.end(), 2, std::byte{0});
+    }
+    observe(tracker, packet(protocol, "entity_equipment", equipment), 3);
+    require(current(tracker).observations.at("Equipment: main hand").meaning->value == "Diamond Sword x1",
+        "Historical NBT item stacks and component stacks must use their exact item registry.");
+    Bytes attributes{std::byte{43}, static_cast<std::byte>(release.scale < 0 ? 1 : 2)};
+    if (protocol < 766) {
+        text(attributes, "minecraft:generic.max_health");
+    } else {
+        integer(attributes, protocol == 766 ? 16 : 18);
+    }
+    fixed(attributes, std::bit_cast<std::uint64_t>(40.0), 8);
+    integer(attributes, 0);
+    if (release.scale >= 0) {
+        integer(attributes, release.scale);
+        fixed(attributes, std::bit_cast<std::uint64_t>(2.0), 8);
+        integer(attributes, 0);
+    }
+    observe(tracker, packet(protocol, "entity_update_attributes", attributes), 4);
+    const auto record = current(tracker);
+    require(std::ranges::any_of(record.observations, [](const auto& entry) { return entry.first.starts_with("Attribute:") && entry.second.value.find("40") != std::string::npos; }),
+        "String and numeric attribute identities must retain bounded raw values and modifiers.");
+    require(record.observations.contains("Scale") == (release.scale >= 0), "Scale must require a verified release-specific attribute layout.");
+    if (release.scale >= 0) {
+        require(record.observations.at("Scale").value == "2", "Scale IDs must follow the 766 and 767–768 attribute registries.");
+        EntityTracker bounded;
+        observe(bounded, test::pov::spawn(protocol, 43, "zombie"), 1);
+        Bytes many{std::byte{43}};
+        integer(many, MAXIMUM_ENTITY_OBSERVATIONS + 3);
+        for (std::size_t index = 0; index < MAXIMUM_ENTITY_OBSERVATIONS + 2; ++index) {
+            integer(many, 9000 + static_cast<int>(index));
+            fixed(many, std::bit_cast<std::uint64_t>(1.0), 8);
+            integer(many, 0);
+        }
+        integer(many, release.scale);
+        fixed(many, std::bit_cast<std::uint64_t>(2.0), 8);
+        integer(many, 0);
+        observe(bounded, packet(protocol, "entity_update_attributes", many), 2);
+        require(current(bounded).observations.at("Scale").value == "2" && current(bounded).omitted_observations > 0 &&
+                current(bounded).observations.size() == MAXIMUM_ENTITY_OBSERVATIONS,
+            "Bounded raw attribute summaries must not crowd out the verified effective scale observation.");
+    }
+    Bytes effect{std::byte{43}, static_cast<std::byte>(protocol < 764 ? 1 : 0), std::byte{1}, std::byte{40}, std::byte{3}};
+    if (protocol >= 759 && protocol <= 765) {
+        effect.push_back(std::byte{0});
+    }
+    observe(tracker, packet(protocol, "entity_effect", effect), 5);
+    require(std::ranges::any_of(current(tracker).observations, [](const auto& entry) { return entry.first.starts_with("Effect: Speed") && entry.second.meaning; }),
+        "Effect identity shifts and optional factor data must not prevent named effect evidence.");
+    observe(tracker, packet(protocol, "set_passengers", {std::byte{43}, std::byte{1}, std::byte{44}}), 6);
+    require(current(tracker).observations.at("Passengers").meaning->group == EntityObservationGroup::Relationships &&
+            !current(tracker, 44).observations.contains("Passengers"),
+        "Passenger evidence must belong to the observed vehicle without being copied to a referenced entity.");
+}
+
+void check_768_sync() {
+    EntityTracker tracker;
+    observe(tracker, test::pov::spawn(768, 43, "zombie"), 1);
+    Bytes sync{std::byte{43}};
+    for (const double value : {123.125, 70.0, -456.25, 8000.0, -3000.0, 999.0}) {
+        fixed(sync, std::bit_cast<std::uint64_t>(value), 8);
+    }
+    fixed(sync, std::bit_cast<std::uint32_t>(60.0f), 4);
+    fixed(sync, std::bit_cast<std::uint32_t>(-10.0f), 4);
+    sync.push_back(std::byte{1});
+    observe(tracker, packet(768, "sync_entity_position", sync), 2);
+    require(current(tracker).position->x == 123.125 && current(tracker).position->z == -456.25 && current(tracker).rotation.body_yaw == 60,
+        "768 synchronization is an absolute position/rotation observation; velocity fields are not position deltas.");
+    observe(tracker, test::pov::teleport(768, 43, {1, 80, 2}, 15, 5, 9), 3);
+    require(current(tracker).position->x == 124.125 && current(tracker).position->y == 80 && current(tracker).position->z == 2 &&
+            current(tracker).rotation.body_yaw == 75 && current(tracker).rotation.pitch == 5,
+        "768 teleports apply relative position and angle flags independently, unlike absolute synchronization.");
+}
+
+void check_reconfiguration(int protocol) {
+    EntityTracker tracker;
+    const auto source = test::world::fixture(protocol);
+    observe(tracker, packet(protocol, "login", test::world::payload(source, "login")), 1);
+    const auto before = tracker.snapshot().local_player;
+    require(before.has_value() && tracker.snapshot().dimension == "minecraft:overworld", "Historical login must retain local identity and world name.");
+    observe(tracker, test::pov::spawn(protocol, 43, "zombie"), 2);
+    observe(tracker, packet(protocol, "start_configuration", {}), 3);
+    require(!tracker.snapshot().local_player && tracker.snapshot().entries.empty() &&
+            tracker.history(before->id, before->generation).lifetimes.front().state == EntityState::EvidenceGap,
+        "Configuration restart must close all old world and entity ownership before new Play evidence.");
+    auto login = packet(protocol, "login", test::world::payload(source, "login"));
+    login.protocol_generation = 7;
+    observe(tracker, login, 4);
+    const auto after = tracker.snapshot().local_player;
+    require(after && after->generation != before->generation && !after->position && !after->pose && after->observations.empty(),
+        "Returning from configuration must establish a new local lifetime without old position, pose or metadata.");
+}
+
+void check_pose_families() {
+    for (const int protocol : {757, 758, 759, 760, 761}) {
+        EntityTracker tracker;
+        observe(tracker, test::pov::spawn(protocol, 43), 1);
+        observe(tracker, test::target::pose(protocol, 43, 10), 2);
+        const auto pose = current(tracker).observations.at("Metadata: pose");
+        const auto expected = protocol <= 758 ? "Unknown pose 10" : protocol <= 760 ? "Roaring" : "Sitting";
+        require(pose.meaning && pose.meaning->value == expected, "Historical pose IDs must not borrow a later release's Sitting entry.");
+    }
+    EntityTracker fox;
+    observe(fox, test::pov::spawn(757, 43, "fox"), 1);
+    observe(fox, health({757, 111, 107, 719, 2, -1}), 2);
+    require(!current(fox).observations.contains("Health") && current(fox).observations.contains("Metadata #9"),
+        "Verified shared fields must not promote unverified entity-specific inheritance into health semantics.");
+}
+
+}
+
+int main() {
+    try {
+        for (const auto release : {Release{757, 111, 107, 719, 2, -1}, Release{760, 116, 112, 755, 2, -1}, Release{761, 117, 113, 772, 3, -1},
+                 Release{764, 122, 118, 797, 3, -1}, Release{766, 128, 124, 837, 3, 19}, Release{768, 148, 144, 860, 3, 24}}) {
+            check_identity_and_metadata(release);
+            check_properties(release);
+        }
+        check_768_sync();
+        check_reconfiguration(764);
+        check_reconfiguration(768);
+        check_pose_families();
+        std::puts("PASS: synthetic historical entity formats, profiles, metadata, movement, attributes and 768 synchronization");
+        return 0;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+}

@@ -17,24 +17,39 @@ inline PlayPacketEvent spawn(
         }
     }
     require(type_id >= 0, "POV fixture type must exist in the bundled protocol registry.");
+    const bool separate_player = type == "player" && protocol < 764;
+    const bool living = protocol < 759 && (type == "zombie" || type == "fox");
+    const auto packet = separate_player ? "named_entity_spawn" : living ? "spawn_entity_living" : "spawn_entity";
     std::vector<std::byte> data;
     world::integer(data, id);
     data.insert(data.end(), 16, std::byte{1});
-    world::integer(data, type_id);
+    if (!separate_player) {
+        world::integer(data, type_id);
+    }
     for (const auto value : position) {
         world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
     }
     if (protocol >= 773) {
         data.push_back(std::byte{0});
     }
-    data.push_back(static_cast<std::byte>(pitch));
-    data.push_back(static_cast<std::byte>(yaw));
-    data.push_back(std::byte{37});
-    world::integer(data, 0);
-    if (protocol < 773) {
-        data.insert(data.end(), 6, std::byte{0});
+    data.push_back(static_cast<std::byte>(separate_player || living ? yaw : pitch));
+    data.push_back(static_cast<std::byte>(separate_player || living ? pitch : yaw));
+    if (!separate_player) {
+        if (living || protocol >= 759) {
+            data.push_back(std::byte{37});
+        }
+        if (!living) {
+            if (protocol < 759) {
+                world::fixed(data, 0, 4);
+            } else {
+                world::integer(data, 0);
+            }
+        }
+        if (protocol < 773) {
+            data.insert(data.end(), 6, std::byte{0});
+        }
     }
-    return world::event(protocol, "spawn_entity", 0, std::move(data));
+    return world::event(protocol, packet, 0, std::move(data));
 }
 
 inline PlayPacketEvent rotate(int protocol, int id, int yaw, int pitch = 0, bool head = false) {
@@ -70,6 +85,12 @@ inline PlayPacketEvent teleport(int protocol, int id, std::array<double, 3> posi
     world::integer(data, id);
     for (const auto value : position) {
         world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+    }
+    if (protocol < 768) {
+        data.push_back(static_cast<std::byte>(static_cast<int>(yaw * 256 / 360)));
+        data.push_back(static_cast<std::byte>(static_cast<int>(pitch * 256 / 360)));
+        data.push_back(std::byte{1});
+        return world::event(protocol, "entity_teleport", 0, std::move(data));
     }
     data.insert(data.end(), 24, std::byte{0});
     world::fixed(data, std::bit_cast<std::uint32_t>(yaw), 4);

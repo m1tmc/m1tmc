@@ -251,7 +251,7 @@ void summarize(const PacketField& value, string& output, size_t depth = 0) {
     if (output.size() >= MAXIMUM_OBSERVATION_VALUE || depth > 8) {
         return;
     }
-    if (value.children.empty()) {
+    if (value.children.empty() || (value.encoding && value.encoding->kind == "string")) {
         if (!output.empty()) {
             output += ", ";
         }
@@ -297,6 +297,10 @@ string group_for(string_view packet_name) {
     if (packet_name == "entity_velocity") {
         return "velocity";
     }
+    if (packet_name == "rel_entity_move" || packet_name == "entity_move_look" || packet_name == "entity_look" ||
+        packet_name == "entity_teleport" || packet_name == "sync_entity_position") {
+        return "ground";
+    }
     if (packet_name == "set_passengers" || packet_name == "attach_entity") {
         return "relationships";
     }
@@ -310,6 +314,7 @@ bool belongs_to(string_view key, string_view group) {
     return group.empty() || (group == "metadata" && (key == "Health" || key.starts_with("Metadata"))) ||
         (group == "attributes" && (key == "Scale" || key.starts_with("Attribute:"))) ||
         (group == "velocity" && key == "Velocity") || (group == "relationships" && (key == "Passengers" || key == "Leash holder")) ||
+        (group == "ground" && key == "On ground") ||
         (group == "status" && key == "Entity status") || (group == "equipment" && key.starts_with("Equipment:")) || (group == "effects" && key.starts_with("Effect:")) ||
         (group == "vitals" && (key == "Health" || key == "Food" || key == "Food saturation"));
 }
@@ -355,12 +360,33 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Food", to_string(*food->integer), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food", to_string(*food->integer)});
         save("Food saturation", decimal(*saturation), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food saturation", decimal(*saturation)});
     }
-    if (entity.protocol >= 773 && entity.protocol <= 777) {
-        if (packet_name == "entity_velocity" || packet_name == "spawn_entity") {
+    if (entity.protocol >= 757 && entity.protocol <= 777) {
+        if (packet_name == "entity_velocity" || packet_name == "spawn_entity" || packet_name == "spawn_entity_living") {
             if (const auto* velocity = field(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
                 save("Velocity", velocity->value,
                     EntityObservationMeaning{EntityObservationGroup::State, "Velocity", velocity->value + " blocks/tick (at receipt)"});
+            } else if (velocity && velocity->type == "vec3i16 / container") {
+                string coordinates;
+                bool valid = true;
+                for (const auto axis : {"x", "y", "z"}) {
+                    const auto* component = field(velocity->children, axis);
+                    if (!component || !component->integer || !component->encoding || component->encoding->kind != "i16") {
+                        valid = false;
+                        break;
+                    }
+                    ostringstream value;
+                    value.precision(numeric_limits<double>::max_digits10);
+                    value << static_cast<double>(*component->integer) / 8000;
+                    coordinates += (coordinates.empty() ? "" : " / ") + value.str();
+                }
+                if (valid) {
+                    save("Velocity", coordinates,
+                        EntityObservationMeaning{EntityObservationGroup::State, "Velocity", coordinates + " blocks/tick (at receipt)"});
+                }
             }
+        }
+        if (const auto* ground = field(packet.fields, "onGround"); ground && ground->encoding && ground->encoding->kind == "bool" && ground->integer) {
+            save("On ground", ground->value, EntityObservationMeaning{EntityObservationGroup::State, "On ground", *ground->integer ? "yes" : "no (observed)"});
         }
         const auto primary = integer(field(packet.fields, "entityId"));
         if (primary == entity.id && packet_name == "entity_status") {
@@ -386,17 +412,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                     *holder->integer == -1 ? "Detached (observed)" : "Entity #" + to_string(*holder->integer) + " (ID at receipt)"});
             }
         }
-        if (packet_name == "entity_update_attributes") {
-            if (const auto* properties = field(packet.fields, "properties")) {
-                for (const auto& property : properties->children) {
-                    if (const auto* key = field(property.children, "key"); key && key->integer) {
-                        string raw;
-                        summarize(property, raw);
-                        save("Attribute: " + key->value, raw);
-                    }
-                }
-            }
-        }
+
     }
     if (packet_name == "entity_update_attributes" && dimension_layout) {
         const auto properties = field(packet.fields, "properties");
@@ -439,6 +455,21 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 }
                 const auto observed_scale = decimal(std::clamp(scale, 0.0625, 16.0));
                 save("Scale", observed_scale, EntityObservationMeaning{EntityObservationGroup::State, "Scale", observed_scale});
+            }
+        }
+    }
+    if (entity.protocol >= 757 && entity.protocol <= 777 && packet_name == "entity_update_attributes") {
+        if (const auto* properties = field(packet.fields, "properties")) {
+            for (const auto& property : properties->children) {
+                const auto* key = field(property.children, "key");
+                if (!key) {
+                    key = field(property.children, "name");
+                }
+                if (key) {
+                    string raw;
+                    summarize(property, raw);
+                    save("Attribute: " + key->value, raw);
+                }
             }
         }
     }

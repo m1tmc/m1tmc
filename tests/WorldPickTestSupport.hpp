@@ -58,8 +58,10 @@ public:
         session->enable_history();
         ProxySessionTestAccess::context(*session, protocol, ProtocolState::Configuration, 4);
         const auto source = world::fixture(protocol);
-        auto registry = world::registry(protocol, world::payload(source, "registry"));
-        send(registry);
+        if (protocol >= 764) {
+            auto registry = world::registry(protocol, world::payload(source, "registry"));
+            send(registry);
+        }
         if (observe_release) {
             const auto* definition = get_protocol_definition(protocol);
             require(definition->chunks->known_pack_offer && definition->chunks->known_pack_reply,
@@ -138,6 +140,12 @@ public:
 
     void change_dimension(const std::string& name) {
         const auto source = world::fixture(protocol);
+        if (protocol < 769) {
+            require(name == "minecraft:the_nether" || name == "minecraft:overworld", "Historical dimension fixture must name a published fixture world.");
+            send(world::event(protocol, "respawn", 0, world::payload(source, name == "minecraft:the_nether" ? "respawn_nether" : "respawn_overworld")));
+            wait_world(session->snapshot(2).observation_sequence);
+            return;
+        }
         const auto login = world::payload(source, "login");
         const auto input = world::event(protocol, "login", 0, login);
         const auto fields = decode_packet_structure({input.original.identifier, login}, input.original.context);

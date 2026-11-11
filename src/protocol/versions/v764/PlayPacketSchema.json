@@ -535,7 +535,19 @@
           "frog_variant": "varint",
           "optional_global_pos": [
             "option",
-            "string"
+            [
+              "container",
+              [
+                {
+                  "name": "dimensionName",
+                  "type": "string"
+                },
+                {
+                  "name": "location",
+                  "type": "position"
+                }
+              ]
+            ]
           ],
           "painting_variant": "varint",
           "sniffer_state": "varint",
@@ -5996,5 +6008,15 @@
         ]
       }
     }
+  },
+  "entity_metadata_validation": {
+    "source": "https://piston-data.mojang.com/v1/objects/6f67d19b4467240639cb2c368ffd4b94ba889705/client.jar",
+    "source_sha256": "25190c556bc56d11070638ccab3b3c6efd76bb9684c92a2680a4de01c3c7138b",
+    "mappings_source": "https://piston-data.mojang.com/v1/objects/42c2292dfc21de314dee5205760332c807cad411/client.txt",
+    "mappings_sha1": "42c2292dfc21de314dee5205760332c807cad411",
+    "method": "GlobalPos wire layout checked against static official FriendlyByteBuf readers from 1.19, 1.19.2, 1.19.3 and 1.21.3; other source fields and serializer IDs retained",
+    "corrections": [
+      "Optional GlobalPos includes both dimension resource key and packed block position"
+    ]
   }
 }

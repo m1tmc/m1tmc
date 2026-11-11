@@ -69,6 +69,11 @@ states MIT, with this caveat, also retained in the data:
 
 > Some of the data was extracted manually or automatically from wiki.vg and minecraft.gamepedia.com. If required by one of the sources the license might change to something more appropriate.
 
+`EntityTypes.json` and the corrected historical metadata schemas record official
+Minecraft release JAR and mapping hashes for static verification of shared
+metadata indices, player/zombie inheritance, serializers, poses and flags.
+No release JARs, bytecode or official mapping files are redistributed.
+
 `BlockStates.json.gz` also records Minecraft server-report hashes. Some
 upstream URLs use a moving branch; content hashes are recorded in the data.
 

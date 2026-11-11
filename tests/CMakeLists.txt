@@ -63,6 +63,8 @@ m1tmc_add_test(entity_tracker_tests research/EntityTrackerTests.cpp m1tmc_resear
 m1tmc_add_test(entity_alias_tests control/EntityAliasTests.cpp m1tmc_workbench)
 m1tmc_add_test(entity_observation_tests research/EntityObservationTests.cpp m1tmc_research)
 m1tmc_add_test(entity_metadata_tests research/EntityMetadataTests.cpp m1tmc_research)
+m1tmc_add_test(historical_entity_tests research/HistoricalEntityTests.cpp m1tmc_connection)
+target_link_libraries(m1tmc_historical_entity_tests PRIVATE ZLIB::ZLIB)
 m1tmc_add_test(codec_tests core/CodecTests.cpp m1tmc_core)
 m1tmc_add_test(handshake_tests protocol/HandshakePacketDecoderTests.cpp m1tmc_core)
 m1tmc_add_test(status_tests protocol/StatusPacketDecoderTests.cpp m1tmc_core)

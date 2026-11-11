@@ -34,7 +34,15 @@ inline PlayPacketEvent pose(int protocol, int id, int value) {
     std::vector<std::byte> data;
     world::integer(data, id);
     data.push_back(std::byte{6});
-    world::integer(data, protocol >= 773 ? 20 : 21);
+    int serializer = 21;
+    if (protocol <= 760) {
+        serializer = 18;
+    } else if (protocol == 761) {
+        serializer = 19;
+    } else if (protocol <= 765 || protocol >= 773) {
+        serializer = 20;
+    }
+    world::integer(data, serializer);
     world::integer(data, value);
     data.push_back(std::byte{255});
     return world::event(protocol, "entity_metadata", 0, std::move(data));
@@ -42,13 +50,26 @@ inline PlayPacketEvent pose(int protocol, int id, int value) {
 
 inline PlayPacketEvent correction(int protocol, int flags = 0, float yaw = 30, float pitch = 15) {
     std::vector<std::byte> data;
-    world::integer(data, 7);
-    for (const double value : {-47.5, 72.0, 80.5, 0.0, 0.0, 0.0}) {
-        world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+    if (protocol < 768) {
+        for (const double value : {-47.5, 72.0, 80.5}) {
+            world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        }
+        world::fixed(data, std::bit_cast<std::uint32_t>(yaw), 4);
+        world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
+        data.push_back(static_cast<std::byte>(flags));
+        world::integer(data, 7);
+        if (protocol <= 761) {
+            data.push_back(std::byte{0});
+        }
+    } else {
+        world::integer(data, 7);
+        for (const double value : {-47.5, 72.0, 80.5, 0.0, 0.0, 0.0}) {
+            world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        }
+        world::fixed(data, std::bit_cast<std::uint32_t>(yaw), 4);
+        world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
+        world::fixed(data, flags, 4);
     }
-    world::fixed(data, std::bit_cast<std::uint32_t>(yaw), 4);
-    world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
-    world::fixed(data, flags, 4);
     return world::event(protocol, "position", 0, std::move(data));
 }
 

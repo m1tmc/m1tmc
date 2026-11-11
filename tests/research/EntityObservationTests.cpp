@@ -155,7 +155,8 @@ void test_metadata_and_history() {
     tracker.record(packet(6, "entity_destroy", {byte{1}, byte{42}}));
     tracker.record(spawn(7));
 
-    require(current(tracker).observations.empty(), "A new entity lifetime must not inherit the former occupant's state.");
+    require(current(tracker).observations.size() == 1 && current(tracker).observations.contains("Velocity"),
+        "A new entity lifetime must retain only its own spawn velocity and discard the former occupant's state.");
 }
 
 void test_equipment_decoder_and_observations() {
@@ -261,7 +262,7 @@ void test_effects_bounds_and_source_policy() {
     metadata.push_back(byte{255});
     bounded.record(packet(2, "entity_metadata", metadata));
 
-    require(current(bounded).observations.size() == m1tmc::MAXIMUM_ENTITY_OBSERVATIONS && current(bounded).omitted_observations == 6,
+    require(current(bounded).observations.size() == m1tmc::MAXIMUM_ENTITY_OBSERVATIONS && current(bounded).omitted_observations == 7,
         "Entity observation storage must remain bounded and disclose omitted fields.");
 
     for (const auto& definition : m1tmc::supported_protocols()) {
@@ -362,7 +363,8 @@ void test_effect_interpretation() {
     require(closed.state == m1tmc::EntityState::Removed && closed.observations.contains("Effect: #127"),
         "Closing a lifetime must retain effect evidence within that closed lifetime.");
     tracker.record(spawn(7));
-    require(current(tracker).observations.empty(), "ID reuse must not inherit effects or interpreted metadata.");
+    require(current(tracker).observations.size() == 1 && current(tracker).observations.contains("Velocity"),
+        "ID reuse must retain only the new spawn velocity without inheriting effects or interpreted metadata.");
 
     EntityTracker older;
     older.record(spawn(1, 122, 764));

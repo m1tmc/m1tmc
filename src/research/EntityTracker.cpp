@@ -137,7 +137,7 @@ optional<EntitySkin> read_skin(const vector<PacketField>& fields, const vector<b
     return result;
 }
 
-string summarize_packet(const StructuredPacket& packet) {
+string summarize_packet(const StructuredPacket& packet, string_view observations = {}) {
     string result;
     for (const PacketField& field : packet.fields) {
         if (!field.children.empty() || field.value == "no bytes") {
@@ -151,6 +151,13 @@ string summarize_packet(const StructuredPacket& packet) {
             result.resize(MAXIMUM_ENTITY_SUMMARY_CHARACTERS);
             result += "...";
             break;
+        }
+    }
+    if (!observations.empty() && result.size() < MAXIMUM_ENTITY_SUMMARY_CHARACTERS) {
+        result += (result.empty() ? "" : "; ") + string(observations);
+        if (result.size() > MAXIMUM_ENTITY_SUMMARY_CHARACTERS) {
+            result.resize(MAXIMUM_ENTITY_SUMMARY_CHARACTERS);
+            result += "...";
         }
     }
     return result;
@@ -705,7 +712,11 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     reset_world(event, packet_name);
     world_sequence = event.sequence;
     const auto* world_state = find_field(packet.fields, "worldState");
-    dimension = world_state ? read_profile_name(find_field(world_state->children, "name"), event.original.payload, 512).value_or("") : "";
+    const auto* world_name = world_state ? find_field(world_state->children, "name") : nullptr;
+    if (!world_name && event.original.context.protocol_version >= 757 && event.original.context.protocol_version <= 765) {
+        world_name = find_field(packet.fields, "worldName");
+    }
+    dimension = read_profile_name(world_name, event.original.payload, 512).value_or("");
     if (!id) {
         return;
     }
@@ -777,7 +788,7 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     record_position(*entity, event, packet_name, packet);
     record_rotation(*entity, event, packet_name, packet);
     const auto observations = record_observations(*entity, event, packet_name, packet);
-    append(*entity, event, packet_name, "spawn", observations.empty() ? summarize_packet(packet) : observations);
+    append(*entity, event, packet_name, "spawn", summarize_packet(packet, observations));
 }
 
 void EntityTracker::record_references(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
@@ -807,7 +818,12 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
         }
         record_rotation(*entity, event, packet_name, packet);
         const auto observations = record_observations(*entity, event, packet_name, packet);
-        append(*entity, event, packet_name, string(action), observations.empty() ? detail : observations);
+        const bool transform = is_position_packet(packet_name) || packet_name == "entity_look";
+        auto summary = observations.empty() ? detail : observations;
+        if (transform) {
+            summary = summarize_packet(packet, observations);
+        }
+        append(*entity, event, packet_name, string(action), move(summary));
     }
 }
 

@@ -330,7 +330,8 @@ void test_registry_identity_and_lifecycle() {
         "Unrecognized structured identifiers must retain their exact numbers.");
     villager.record(packet(4, 772, "entity_destroy", {byte{1}, byte{42}}));
     villager.record(spawn(5, 772, "villager"));
-    require(villager.snapshot().entries.front().observations.empty(), "ID reuse must create an independent lifetime without interpreted metadata.");
+    require(villager.snapshot().entries.front().observations.size() == 1 && villager.snapshot().entries.front().observations.contains("Velocity"),
+        "ID reuse must create an independent lifetime with only its newly observed spawn velocity.");
 }
 
 void test_optional_and_configuration_errors() {

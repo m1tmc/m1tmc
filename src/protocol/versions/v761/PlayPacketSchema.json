@@ -401,19 +401,19 @@
       {
         "compareTo": "$compareTo",
         "fields": {
-          "0": "i8",
-          "1": "varint",
-          "2": "varlong",
-          "3": "f32",
-          "4": "string",
-          "5": "string",
-          "6": [
+          "byte": "i8",
+          "int": "varint",
+          "long": "varlong",
+          "float": "f32",
+          "string": "string",
+          "component": "string",
+          "optional_component": [
             "option",
             "string"
           ],
-          "7": "slot",
-          "8": "bool",
-          "9": [
+          "item_stack": "slot",
+          "boolean": "bool",
+          "rotations": [
             "container",
             [
               {
@@ -430,20 +430,20 @@
               }
             ]
           ],
-          "10": "position",
-          "11": [
+          "block_pos": "position",
+          "optional_block_pos": [
             "option",
             "position"
           ],
-          "12": "varint",
-          "13": [
+          "direction": "varint",
+          "optional_uuid": [
             "option",
             "UUID"
           ],
-          "14": "varint",
-          "15": "nbt",
-          "16": "particle",
-          "17": [
+          "block_state": "varint",
+          "compound_tag": "nbt",
+          "particle": "particle",
+          "villager_data": [
             "container",
             [
               {
@@ -460,15 +460,27 @@
               }
             ]
           ],
-          "18": "optvarint",
-          "19": "varint",
-          "20": "varint",
-          "21": "varint",
-          "22": [
+          "optional_unsigned_int": "optvarint",
+          "pose": "varint",
+          "cat_variant": "varint",
+          "frog_variant": "varint",
+          "optional_global_pos": [
             "option",
-            "string"
+            [
+              "container",
+              [
+                {
+                  "name": "dimensionName",
+                  "type": "string"
+                },
+                {
+                  "name": "location",
+                  "type": "position"
+                }
+              ]
+            ]
           ],
-          "23": "varint"
+          "painting_variant": "varint"
         }
       }
     ],
@@ -490,7 +502,38 @@
                   },
                   {
                     "name": "type",
-                    "type": "varint"
+                    "type": [
+                      "mapper",
+                      {
+                        "type": "varint",
+                        "mappings": {
+                          "0": "byte",
+                          "1": "int",
+                          "2": "long",
+                          "3": "float",
+                          "4": "string",
+                          "5": "component",
+                          "6": "optional_component",
+                          "7": "item_stack",
+                          "8": "boolean",
+                          "9": "rotations",
+                          "10": "block_pos",
+                          "11": "optional_block_pos",
+                          "12": "direction",
+                          "13": "optional_uuid",
+                          "14": "block_state",
+                          "15": "compound_tag",
+                          "16": "particle",
+                          "17": "villager_data",
+                          "18": "optional_unsigned_int",
+                          "19": "pose",
+                          "20": "cat_variant",
+                          "21": "frog_variant",
+                          "22": "optional_global_pos",
+                          "23": "painting_variant"
+                        }
+                      }
+                    ]
                   }
                 ]
               ]
@@ -5802,5 +5845,17 @@
         ]
       }
     }
+  },
+  "entity_metadata_validation": {
+    "observation_source_protocol": 761,
+    "source": "https://piston-data.mojang.com/v1/objects/977727ec9ab8b4631e5c12839f064092f17663f8/client.jar",
+    "source_sha256": "b7228c23dbc8988129561af3918dd469577de842d2eb3c7dabe00316bf9a44d6",
+    "mappings_source": "https://piston-data.mojang.com/v1/objects/42366909cc612e76208d34bf1356f05a88e08a1d/client.txt",
+    "mappings_sha1": "42366909cc612e76208d34bf1356f05a88e08a1d",
+    "method": "Static javap -p -c -constants inspection using official mappings; SHA-1 checked against official release metadata; no runtime execution or redistributed bytecode",
+    "corrections": [
+      "Serializer labels follow actual wire registration order",
+      "Complete registry-valued serializers and optional GlobalPos dimension/position layout"
+    ]
   }
 }
