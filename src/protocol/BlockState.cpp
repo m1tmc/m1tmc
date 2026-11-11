@@ -44,7 +44,7 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
         std::vector<std::shared_ptr<const BlockStateMapping::States>> tables;
         std::size_t total_states = 0;
         for (const auto& states : document.at("tables")) {
-            if (!states.is_array() || states.empty() || states.size() > 65536 || states.size() > 262144 - total_states) {
+            if (!states.is_array() || states.empty() || states.size() > 65536 || states.size() > 524288 - total_states) {
                 return std::unexpected("Block-state tables exceed the catalog limits.");
             }
             total_states += states.size();

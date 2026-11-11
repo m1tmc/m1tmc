@@ -62,6 +62,8 @@ public:
         send(registry);
         if (observe_release) {
             const auto* definition = get_protocol_definition(protocol);
+            require(definition->chunks->known_pack_offer && definition->chunks->known_pack_reply,
+                "Release-offer fixtures require a protocol with known-pack negotiation.");
             std::vector<std::byte> packs;
             world::integer(packs, 1);
             for (const auto* value : {"minecraft", "core", "1.21.8"}) {
@@ -69,11 +71,11 @@ public:
             }
             PlayPacketEvent offered;
             offered.original.context = {protocol, ProtocolState::Configuration, PacketDirection::ServerToClient};
-            offered.original.identifier = definition->chunks->known_pack_offer;
+            offered.original.identifier = *definition->chunks->known_pack_offer;
             offered.original.payload = packs;
             send(offered);
             offered.original.context.direction = PacketDirection::ClientToServer;
-            offered.original.identifier = definition->chunks->known_pack_reply;
+            offered.original.identifier = *definition->chunks->known_pack_reply;
             send(offered);
         }
         ProxySessionTestAccess::context(*session, protocol, ProtocolState::Play, 5);

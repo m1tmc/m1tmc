@@ -66,23 +66,84 @@ StructuredPacket nbt(PacketReader& input) {
     return decoded;
 }
 
-int32_t dimension_integer(const PacketField& root, const string& name) {
-    const PacketField* result = nullptr;
-    if (root.integer != NBT_TAG_COMPOUND || root.children.size() != 2) {
-        throw std::runtime_error("Dimension data must be an NBT compound");
+const PacketField& nbt_member(const PacketField& compound, std::string_view name, unsigned int kind) {
+    if (compound.type != "NBT Compound") {
+        throw std::runtime_error("Expected a world registry NBT compound");
     }
-    for (const auto& tag : root.children[1].children) {
-        if (tag.children.size() == 3 && tag.children[1].value == "\"" + name + "\"") {
-            if (result || tag.integer != NBT_TAG_INT || !tag.children[2].integer) {
-                throw std::runtime_error("Invalid or duplicate dimension " + name);
+    const PacketField* result = nullptr;
+    const auto quoted_name = "\"" + string(name) + "\"";
+    for (const auto& tag : compound.children) {
+        if (tag.children.size() == 3 && tag.children[1].value == quoted_name) {
+            if (result || tag.integer != kind) {
+                throw std::runtime_error("Invalid or duplicate world registry field " + string(name));
             }
-            result = &tag.children[2];
+            result = &tag.children.back();
         }
     }
     if (!result) {
-        throw std::runtime_error("Dimension " + name + " was not transmitted");
+        throw std::runtime_error("World registry field was not transmitted: " + string(name));
     }
-    return static_cast<int32_t>(*result->integer);
+    return *result;
+}
+
+string registry_name(const PacketField& compound, const string& key, span<const byte> payload) {
+    const auto& field = nbt_member(compound, key, NBT_TAG_STRING);
+    if (field.offset > payload.size() || field.length > payload.size() - field.offset) {
+        throw std::runtime_error("World registry name exceeds its packet");
+    }
+    PacketReader input(payload.subspan(field.offset, field.length));
+    const auto size = input.read_unsigned_short();
+    if (!size || *size == 0 || *size > 256) {
+        throw std::runtime_error("Invalid world registry name length");
+    }
+    const auto bytes = take(input, *size);
+    const string value(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto separator = value.find(':');
+    if (input.has_remaining_data() || separator == string::npos || separator == 0 || separator + 1 == value.size() ||
+        separator != value.rfind(':') || value.substr(0, separator).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.-") != string::npos ||
+        value.substr(separator + 1).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_./-") != string::npos) {
+        throw std::runtime_error("Invalid world registry identifier");
+    }
+    return value;
+}
+
+int32_t dimension_integer(const PacketField& compound, const string& name) {
+    const auto& result = nbt_member(compound, name, NBT_TAG_INT);
+    if (!result.integer) {
+        throw std::runtime_error("Invalid dimension " + name);
+    }
+    return static_cast<int32_t>(*result.integer);
+}
+
+bool supported_bounds(const WorldDimension& dimension) {
+    return dimension.min_y >= -2032 && dimension.min_y <= 2032 && dimension.height > 0 && dimension.height <= 512 &&
+        dimension.min_y % 16 == 0 && dimension.height % 16 == 0 && dimension.min_y + dimension.height <= 2032;
+}
+
+vector<const PacketField*> registry_entries(const PacketField& codec, const string& name, size_t maximum, span<const byte> payload) {
+    const auto& registry = nbt_member(codec, name, NBT_TAG_COMPOUND);
+    if (registry_name(registry, "type", payload) != name) {
+        throw std::runtime_error("World registry type disagrees with its key");
+    }
+    const auto& list = nbt_member(registry, "value", NBT_TAG_LIST);
+    if (list.children.size() < 2 || list.children[0].integer != NBT_TAG_COMPOUND || !list.children[1].integer ||
+        *list.children[1].integer <= 0 || static_cast<uint64_t>(*list.children[1].integer) > maximum ||
+        list.children.size() != static_cast<size_t>(*list.children[1].integer) + 2) {
+        throw std::runtime_error("Invalid world registry entry list");
+    }
+    vector<const PacketField*> entries(list.children.size() - 2, nullptr);
+    std::set<string> names;
+    for (size_t index = 2; index < list.children.size(); ++index) {
+        const auto& entry = list.children[index];
+        const auto id = nbt_member(entry, "id", NBT_TAG_INT).integer;
+        if (!id || *id < 0 || static_cast<uint64_t>(*id) >= entries.size() || entries[*id] ||
+            !names.insert(registry_name(entry, "name", payload)).second) {
+            throw std::runtime_error("Invalid, duplicate or sparse world registry identity");
+        }
+        static_cast<void>(nbt_member(entry, "element", NBT_TAG_COMPOUND));
+        entries[*id] = &entry;
+    }
+    return entries;
 }
 
 vector<uint16_t> palette(PacketReader& input, size_t count, unsigned int indirect_maximum, bool length, uint16_t maximum) {
@@ -185,6 +246,32 @@ bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
     return state == 0 || state == layout.void_air || state == layout.cave_air;
 }
 
+std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const byte> payload) {
+    try {
+        const auto decoded = decode_nbt_structure(payload, {131072, 32, 65536, 2 * 1024 * 1024});
+        if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != payload.size() ||
+            decoded.fields.empty() || decoded.fields.front().integer != NBT_TAG_COMPOUND) {
+            throw std::runtime_error("Malformed or oversized world registry codec");
+        }
+        const auto& codec = decoded.fields.front().children.back();
+        WorldRegistryData result;
+        for (const auto* entry : registry_entries(codec, "minecraft:dimension_type", 64, payload)) {
+            WorldDimension dimension;
+            dimension.name = registry_name(*entry, "name", payload);
+            const auto& element = nbt_member(*entry, "element", NBT_TAG_COMPOUND);
+            dimension.min_y = dimension_integer(element, "min_y");
+            dimension.height = dimension_integer(element, "height");
+            dimension.transmitted = true;
+            dimension.available = supported_bounds(dimension);
+            result.dimensions.push_back(std::move(dimension));
+        }
+        result.biome_count = static_cast<uint32_t>(registry_entries(codec, "minecraft:worldgen/biome", 65536, payload).size());
+        return result;
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(error.what());
+    }
+}
+
 std::expected<vector<WorldDimension>, string> decode_world_dimensions(span<const byte> payload) {
     try {
         if (payload.size() > 2 * 1024 * 1024) {
@@ -213,10 +300,9 @@ std::expected<vector<WorldDimension>, string> decode_world_dimensions(span<const
             if (*available) {
                 dimension.transmitted = true;
                 const auto fields = nbt(input);
-                dimension.min_y = dimension_integer(fields.fields.front(), "min_y");
-                dimension.height = dimension_integer(fields.fields.front(), "height");
-                dimension.available = dimension.min_y >= -2032 && dimension.min_y <= 2032 && dimension.height > 0 && dimension.height <= 512 &&
-                    dimension.min_y % 16 == 0 && dimension.height % 16 == 0 && dimension.min_y + dimension.height <= 2032;
+                dimension.min_y = dimension_integer(fields.fields.front().children.back(), "min_y");
+                dimension.height = dimension_integer(fields.fields.front().children.back(), "height");
+                dimension.available = supported_bounds(dimension);
             }
             result.push_back(std::move(dimension));
         }

@@ -46,9 +46,10 @@ struct ChunkPacketLayout {
     std::uint16_t maximum_state;
     std::uint16_t void_air;
     std::uint16_t cave_air;
-    std::int32_t known_pack_offer;
-    std::int32_t known_pack_reply;
+    std::optional<std::int32_t> known_pack_offer;
+    std::optional<std::int32_t> known_pack_reply;
     bool fluid_count = false;
+    bool registry_codec = false;
 };
 
 struct EntityDimensionObservationLayout {

@@ -14,9 +14,16 @@ class ProtocolLayout:
     cave_air: int
     fluid_count: bool = False
     direct_bits: int = 15
+    registry_codec: bool = False
+    sea_level: bool = True
 
 
 FORMATS = {
+    764: ProtocolLayout(True, 12958, 12959, registry_codec=True, sea_level=False),
+    765: ProtocolLayout(True, 12958, 12959, registry_codec=True, sea_level=False),
+    766: ProtocolLayout(True, 12958, 12959, sea_level=False),
+    767: ProtocolLayout(True, 12958, 12959, sea_level=False),
+    768: ProtocolLayout(True, 13427, 13428),
     769: ProtocolLayout(True, 13971, 13972),
     770: ProtocolLayout(False, 13981, 13982),
     771: ProtocolLayout(False, 14013, 14014),
@@ -186,24 +193,53 @@ def chunk_packet(protocol):
     return chunk, non_air
 
 
-def registry_packet():
+def codec_registry(name, entries):
+    values = []
+    for index, (key, data) in enumerate(entries):
+        values.append(compound([
+            named(8, "name", nbt_string(key)),
+            named(3, "id", struct.pack(">i", index)),
+            named(10, "element", data[1:]),
+        ])[1:])
+    return named(10, name, compound([
+        named(8, "type", nbt_string(name)),
+        named(9, "value", b"\x0a" + struct.pack(">i", len(values)) + b"".join(values)),
+    ])[1:])
+
+
+def registry_packet(protocol):
     registry = text("minecraft:dimension_type") + varint(3)
     dimensions = [
         ("minecraft:overworld", dimension(-64, 384)),
         ("minecraft:the_nether", dimension(0, 256, True)),
         ("minecraft:the_end", dimension(0, 256)),
     ]
+    if FORMATS[protocol].registry_codec:
+        biomes = [(f"minecraft:fixture_biome_{index}", compound([])) for index in range(64)]
+        return compound([codec_registry("minecraft:dimension_type", dimensions), codec_registry("minecraft:worldgen/biome", biomes)])
     for name, data in dimensions:
         registry += text(name) + b"\x01" + data
     return registry
 
 
+def spawn_info(protocol, index, name):
+    layout = FORMATS[protocol]
+    spawn = (text(name) if layout.registry_codec else varint(index)) + text(name)
+    spawn += struct.pack(">q", 123456789) + b"\x00\xff\x00\x00\x00" + varint(0)
+    if layout.sea_level:
+        spawn += varint(63)
+    return spawn
+
+
 def login_packet(protocol):
     worlds = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
-    spawn = varint(0) + text("minecraft:overworld") + struct.pack(">q", 123456789) + b"\x00\xff\x00\x00\x00" + varint(0) + varint(63)
+    layout = FORMATS[protocol]
+    spawn = spawn_info(protocol, 0, worlds[0])
     login = struct.pack(">i", 42) + b"\x00" + varint(len(worlds))
     login += b"".join(text(name) for name in worlds)
-    login += varint(20) + varint(10) + varint(10) + b"\x00\x01\x00" + spawn + b"\x00"
+    login += varint(20) + varint(10) + varint(10) + b"\x00\x01\x00" + spawn
+    if not layout.registry_codec:
+        login += b"\x00"
     return login + (b"\x00" if protocol >= 776 else b"")
 
 
@@ -217,14 +253,18 @@ def make_fixture(protocol):
         "protocol": protocol,
         "provenance": "Independent full-column protocol fixture; generated, not live-captured",
         "layout_evidence": "https://github.com/MCCTeam/UMPK/blob/a1e743b48d526f5a7645b47ec48c10b65237edf9/src/Umpk.Protocol.Java/Wire/ChunkSectionLayout.cs",
-        "packet_evidence": "Bundled release-specific PlayPacketSchema.json: map_chunk, login, SpawnInfo; 776+ adds onlineMode in Join Game; 777 changes known-pack offer to 0x0f",
-        "registry": registry_packet().hex(),
+        "packet_evidence": "Bundled release-specific PlayPacketSchema.json: map_chunk and login/respawn. 764/765 use registry codec NBT and named dimensions; 766/767 omit seaLevel; 768+ include it.",
+        "registry": registry_packet(protocol).hex(),
         "biomes": (text("minecraft:worldgen/biome") + varint(64) + b"".join(text(f"minecraft:fixture_biome_{index}") + b"\x00" for index in range(64))).hex(),
         "login": login_packet(protocol).hex(),
         "chunk": chunk.hex(),
         "non_air": non_air,
         "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions],
     }
+    if FORMATS[protocol].registry_codec:
+        del fixture["biomes"]
+    fixture["respawn_nether"] = (spawn_info(protocol, 1, "minecraft:the_nether") + b"\x00").hex()
+    fixture["respawn_overworld"] = (spawn_info(protocol, 0, "minecraft:overworld") + b"\x00").hex()
     encoded = json.dumps(fixture, separators=(",", ":")).encode()
     output = Path(__file__).parent / f"{protocol}.json.gz"
     output.write_bytes(gzip.compress(encoded, mtime=0))

@@ -22,6 +22,11 @@ struct WorldDimension {
     bool transmitted = false;
 };
 
+struct WorldRegistryData {
+    std::vector<WorldDimension> dimensions;
+    std::uint32_t biome_count = 0;
+};
+
 enum class WorldChunkStatus { Decoded, Unavailable, Unloaded, ResourceLimited };
 
 struct WorldFace {
@@ -59,6 +64,7 @@ struct WorldBlockUpdate {
     std::uint16_t state;
 };
 
+std::expected<WorldRegistryData, std::string> decode_world_registry_codec(std::span<const std::byte> payload);
 bool world_air(std::uint16_t state, const ChunkPacketLayout& layout);
 std::expected<std::vector<WorldDimension>, std::string> decode_world_dimensions(std::span<const std::byte> payload);
 std::expected<std::optional<std::uint32_t>, std::string> decode_world_biome_count(std::span<const std::byte> payload);

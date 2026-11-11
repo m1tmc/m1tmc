@@ -576,6 +576,20 @@ void WorldTracker::configure(State& state, const PlayPacketEvent& event, const P
             state.known_core = accepted;
         }
     } else if (from_server && packet.identifier == protocol.chunks->registry_data) {
+        if (protocol.chunks->registry_codec) {
+            const auto decoded = decode_world_registry_codec(packet.payload);
+            reset(state, decoded ? "Waiting for the observed Play dimension" : "Registry codec unavailable: " + decoded.error(), true);
+            if (!decoded) {
+                ++state.view.rejected;
+                return;
+            }
+            state.dimensions = decoded->dimensions;
+            state.biome_count = decoded->biome_count;
+            if (protocol.minecraft_releases.size() == 1) {
+                state.view.release = protocol.minecraft_releases.front();
+            }
+            return;
+        }
         const auto biomes = decode_world_biome_count(packet.payload);
         if (!biomes) {
             reset(state, "Biome registry unavailable: " + biomes.error(), true);
@@ -614,16 +628,36 @@ void WorldTracker::configure(State& state, const PlayPacketEvent& event, const P
 
 void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool login) {
     const auto decoded = decode_packet_structure({event.original.identifier, event.original.payload}, event.original.context, {4096, 32, 1024, 65536});
+    const auto* definition = get_protocol_definition(event.original.context.protocol_version);
+    const bool named = definition->chunks->registry_codec;
     const auto* spawn = field(decoded.fields, "worldState");
-    const auto* type = spawn ? field(spawn->children, "dimension") : nullptr;
-    const auto name = spawn ? field_text(field(spawn->children, "name"), event.original.payload) : std::nullopt;
-    if (decoded.status != StructuredDecodeStatus::Complete || !type || !type->integer || !name || *type->integer < 0 ||
-        static_cast<size_t>(*type->integer) >= state.dimensions.size()) {
+    const PacketField* type = nullptr;
+    std::optional<string> name;
+    if (named) {
+        type = field(decoded.fields, login ? "worldType" : "dimension");
+        name = field_text(field(decoded.fields, "worldName"), event.original.payload);
+    } else if (spawn) {
+        type = field(spawn->children, "dimension");
+        name = field_text(field(spawn->children, "name"), event.original.payload);
+    }
+    std::optional<WorldDimension> selected;
+    if (decoded.status == StructuredDecodeStatus::Complete && type && name) {
+        if (named) {
+            const auto identity = field_text(type, event.original.payload);
+            const auto found = std::find_if(state.dimensions.begin(), state.dimensions.end(), [&](const auto& value) { return identity && value.name == *identity; });
+            if (found != state.dimensions.end()) {
+                selected = *found;
+            }
+        } else if (type->integer && *type->integer >= 0 && static_cast<size_t>(*type->integer) < state.dimensions.size()) {
+            selected = state.dimensions[*type->integer];
+        }
+    }
+    if (!selected) {
         reset(state, "Dimension identity or bounds unavailable; connect before Configuration registry data arrives", false);
         ++state.view.rejected;
         return;
     }
-    const auto dimension = state.dimensions[*type->integer];
+    const auto dimension = *selected;
     const bool changed = login || state.view.world_name != *name || state.view.dimension.name != dimension.name ||
         state.view.dimension.min_y != dimension.min_y || state.view.dimension.height != dimension.height;
     if (changed) {

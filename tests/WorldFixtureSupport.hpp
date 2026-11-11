@@ -23,7 +23,7 @@ inline nlohmann::json synthetic_block_reports() {
     nlohmann::json tables = nlohmann::json::array();
     nlohmann::json releases = nlohmann::json::array();
     for (const auto& definition : supported_protocols()) {
-        if (!definition.chunks || definition.version > 772) {
+        if (!definition.chunks || definition.version < 769 || definition.version > 772) {
             continue;
         }
         nlohmann::json states = nlohmann::json::array();
@@ -43,8 +43,8 @@ inline nlohmann::json synthetic_block_reports() {
     return {{"format", 2}, {"tables", std::move(tables)}, {"releases", std::move(releases)}};
 }
 
-inline nlohmann::json fixture(int protocol) {
-    const auto path = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "world" / (std::to_string(protocol) + ".json.gz");
+inline nlohmann::json fixture(int protocol, const std::string& suffix = {}) {
+    const auto path = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "world" / (std::to_string(protocol) + suffix + ".json.gz");
     auto* file = gzopen(path.string().c_str(), "rb");
     require(file, "World fixture must open.");
     std::string text(512 * 1024, '\0');

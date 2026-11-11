@@ -145,8 +145,8 @@ void check_controls(bool region, bool entity = false) {
     for (const auto* value : {"minecraft", "core", "1.21.8"}) {
         m1tmc::test::world::text(packs, value);
     }
-    send(peer, protocol->chunks->known_pack_offer, packs);
-    send(client, protocol->chunks->known_pack_reply, packs);
+    send(peer, *protocol->chunks->known_pack_offer, packs);
+    send(client, *protocol->chunks->known_pack_reply, packs);
     const auto fixture = m1tmc::test::world::fixture(772);
     send(peer, protocol->chunks->registry_data, m1tmc::test::world::payload(fixture, "registry"));
     send(peer, *protocol->finish_configuration, {});

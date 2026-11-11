@@ -6689,6 +6689,8 @@ inline constexpr std::array<std::string_view, 141> CLIENTBOUND_775{
     "show_dialog",
 };
 
+inline constexpr std::string_view RELEASES_764[] = {"1.20.2"};
+inline constexpr std::string_view RELEASES_765[] = {"1.20.3", "1.20.4"};
 inline constexpr std::string_view RELEASES_766[] = {"1.20.5", "1.20.6"};
 inline constexpr std::string_view RELEASES_767[] = {"1.21", "1.21.1"};
 inline constexpr std::string_view RELEASES_768[] = {"1.21.2", "1.21.3"};
@@ -8401,6 +8403,8 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{true, true, 5, 24275, 12958, 12959, std::nullopt, std::nullopt, false, true},
+        .minecraft_releases = RELEASES_764,
         .entity_metadata = {.poses = std::span{ENTITY_POSES}.first(15), .standard_flags = true, .infinite_effect_duration = true},
     },
     ProtocolDefinition{
@@ -8433,6 +8437,8 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{true, true, 5, 26643, 12958, 12959, std::nullopt, std::nullopt, false, true},
+        .minecraft_releases = RELEASES_765,
         .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true},
     },
     ProtocolDefinition{
@@ -8465,6 +8471,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{true, true, 7, 26683, 12958, 12959, 14, 7},
         .minecraft_releases = RELEASES_766,
         .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
@@ -8498,6 +8505,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{true, true, 7, 26683, 12958, 12959, 14, 7},
         .minecraft_releases = RELEASES_767,
         .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
@@ -8531,6 +8539,7 @@ inline constexpr std::array DEFINITIONS{
         .brand_channel = "minecraft:brand",
         .registration_channel = "minecraft:register",
         .short_custom_payload = false,
+        .chunks = ChunkPacketLayout{true, true, 7, 27317, 13427, 13428, 14, 7},
         .minecraft_releases = RELEASES_768,
         .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
