@@ -9498,6 +9498,8 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 29670, 15090, 15091, 14, 7, false},
         .minecraft_releases = RELEASES_773,
+        .observed_viewpoints = true,
+        .entity_dimensions = EntityDimensionObservationLayout{25},
         .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
@@ -9532,6 +9534,8 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 29670, 15090, 15091, 14, 7, false},
         .minecraft_releases = RELEASES_774,
+        .observed_viewpoints = true,
+        .entity_dimensions = EntityDimensionObservationLayout{25},
         .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
@@ -9566,7 +9570,9 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 29872, 15292, 15293, 14, 7, true},
         .minecraft_releases = RELEASES_775,
-        .entity_metadata = {.configuration_registry_data = 7},
+        .observed_viewpoints = true,
+        .entity_dimensions = EntityDimensionObservationLayout{25},
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 776,
@@ -9601,6 +9607,9 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 32365, 15292, 15293, 14, 7, true},
         .minecraft_releases = RELEASES_776,
+        .observed_viewpoints = true,
+        .entity_dimensions = EntityDimensionObservationLayout{22},
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
     ProtocolDefinition{
         .version = 777,
@@ -9635,6 +9644,9 @@ inline constexpr std::array DEFINITIONS{
         .short_custom_payload = false,
         .chunks = ChunkPacketLayout{false, false, 7, 35722, 18649, 18650, 15, 7, true},
         .minecraft_releases = RELEASES_777,
+        .observed_viewpoints = true,
+        .entity_dimensions = EntityDimensionObservationLayout{22},
+        .entity_metadata = {.poses = ENTITY_POSES, .standard_flags = true, .infinite_effect_duration = true, .effect_keep_fading = true, .configuration_registry_data = 7},
     },
 };
 

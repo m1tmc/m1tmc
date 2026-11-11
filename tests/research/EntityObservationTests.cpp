@@ -44,6 +44,13 @@ void floating(vector<byte>& output, float value) {
     }
 }
 
+void floating64(vector<byte>& payload, double value) {
+    const auto bits = std::bit_cast<std::uint64_t>(value);
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        payload.push_back(static_cast<byte>((bits >> shift) & 255));
+    }
+}
+
 PlayPacketEvent packet(uint64_t sequence, string_view name, vector<byte> payload, int32_t protocol = 772) {
     PlayPacketEvent result;
     result.sequence = sequence;
@@ -258,7 +265,9 @@ void test_effects_bounds_and_source_policy() {
         "Entity observation storage must remain bounded and disclose omitted fields.");
 
     for (const auto& definition : m1tmc::supported_protocols()) {
-        require(m1tmc::get_entity_item_name(definition.version, 1).has_value(), "Every supported protocol must have an item catalog.");
+        const bool catalog_available = definition.version != 4 && definition.version != 108 && definition.version != 485;
+        require(m1tmc::get_entity_item_name(definition.version, 1).has_value() == catalog_available,
+            "Item identities require their own pinned catalog; unsupported releases must not borrow another release's names.");
     }
 
     require(!m1tmc::get_entity_metadata_name(47, "Zombie", 9) && m1tmc::get_entity_metadata_name(772, "zombie", 9) == "health",
@@ -299,17 +308,13 @@ void test_metadata_interpretation() {
             std::ranges::none_of(current(tracker).observations, [](const auto& entry) { return entry.first.starts_with("Effect:"); }),
         "Particle metadata, including an empty particle list, must not fabricate status effects.");
 
-    for (const auto& [protocol, player_type] : vector<std::pair<int32_t, int32_t>>{{764, 122}, {765, 124}, {772, 149}, {773, 151}, {774, 155}, {775, 155}}) {
+    for (const auto& [protocol, player_type] : vector<std::pair<int32_t, int32_t>>{{764, 122}, {765, 124}, {772, 149}, {773, 151}, {774, 155}, {775, 155}, {776, 156}, {777, 159}}) {
         EntityTracker versioned;
         versioned.record(spawn(1, player_type, protocol));
         require(current(versioned).type_name == "player", "Player fixtures must use their own protocol registry.");
         const auto pose_serializer = protocol <= 765 || protocol >= 773 ? 20 : 21;
         versioned.record(metadata(2, protocol, 6, pose_serializer, {byte{15}}));
         const auto pose = current(versioned).observations.at("Metadata: pose");
-        if (protocol == 775) {
-            require(!pose.meaning && !pose.value.empty(), "Unverified protocol semantics must preserve raw metadata without borrowing enum meanings.");
-            continue;
-        }
         require(pose.meaning && pose.meaning->value == (protocol < 765 ? "Unknown pose 15" : "Sliding"),
             "Pose semantics must match protocol " + std::to_string(protocol) + "; observed " + (pose.meaning ? pose.meaning->value : pose.value));
         const unsigned char absorption_index = protocol >= 773 ? 17 : 15;
@@ -448,7 +453,7 @@ void test_dropped_item_versions() {
         EntityTracker tracker;
         tracker.record(dropped_spawn(1, fixture));
         auto entity = current(tracker);
-        require(entity.type_name && m1tmc::is_dropped_item_type(fixture.protocol, *entity.type_name) && entity.observations.empty(),
+        require(entity.type_name && m1tmc::is_dropped_item_type(fixture.protocol, *entity.type_name) && !entity.observations.contains("Metadata: item"),
             "Dropped-item identity must not invent contents before metadata" + context);
         require(m1tmc::get_entity_metadata_name(fixture.protocol, *entity.type_name, fixture.metadata_index) == "item",
             "Dropped-item metadata must resolve the actual version's index" + context);
@@ -469,7 +474,7 @@ void test_dropped_item_versions() {
         require(current(tracker).observations.at("Metadata: item").meaning->value == "Empty (observed)",
             "An observed empty stack must clear earlier contents" + context);
         tracker.record(dropped_spawn(5, fixture));
-        require(current(tracker).observations.empty(), "Entity ID reuse must not inherit item contents" + context);
+        require(!current(tracker).observations.contains("Metadata: item"), "Entity ID reuse must not inherit item contents" + context);
         if (fixture.metadata_index != 8) {
             auto newer_index = fixture;
             newer_index.metadata_index = 8;
@@ -542,12 +547,6 @@ void test_additional_named_metadata() {
 void test_scale_observations() {
     EntityTracker tracker;
     tracker.record(spawn(1));
-    const auto floating64 = [](vector<byte>& payload, double value) {
-        const auto bits = std::bit_cast<std::uint64_t>(value);
-        for (int shift = 56; shift >= 0; shift -= 8) {
-            payload.push_back(static_cast<byte>((bits >> shift) & 255));
-        }
-    };
     vector<byte> payload;
     varint(payload, 42);
     varint(payload, 1);
@@ -574,6 +573,99 @@ void test_scale_observations() {
         "Malformed attribute updates must mark retained scale stale rather than supplying fresh dimensions.");
 }
 
+void test_modern_observations() {
+    struct Release {
+        int protocol;
+        int zombie;
+        int sword;
+        int scale;
+    };
+    for (const auto release : {Release{773, 147, 936, 25}, Release{774, 150, 936, 25}, Release{775, 150, 937, 25},
+             Release{776, 151, 964, 22}, Release{777, 154, 1050, 22}}) {
+        const auto protocol = release.protocol;
+        EntityTracker tracker;
+        tracker.record(spawn(1, release.zombie, protocol));
+        auto entity = current(tracker);
+        require(entity.type_name == "zombie" && entity.observations.at("Velocity").value == "0 / 0 / 0",
+            "Synthetic modern spawns must retain the release's type identity and packed zero velocity.");
+
+        vector<byte> attributes{byte{42}, byte{2}, static_cast<byte>(release.scale)};
+        floating64(attributes, 2);
+        attributes.push_back(byte{0});
+        attributes.push_back(byte{19});
+        floating64(attributes, 40);
+        attributes.push_back(byte{0});
+        tracker.record(packet(2, "entity_update_attributes", attributes, protocol));
+        entity = current(tracker);
+        require(entity.observations.at("Scale").value == "2" && entity.observations.contains("Attribute: generic.max_health (19)"),
+            "Modern scale IDs and independent attributes must retain their own observed evidence.");
+
+        vector<byte> equipment_bytes{byte{42}, byte{0}, byte{1}};
+        varint(equipment_bytes, release.sword);
+        equipment_bytes.insert(equipment_bytes.end(), {byte{0}, byte{0}});
+        tracker.record(packet(3, "entity_equipment", equipment_bytes, protocol));
+        require(current(tracker).observations.at("Equipment: main hand").meaning->value == "Diamond Sword x1",
+            "Equipment must resolve through each release's pinned item registry.");
+
+        tracker.record(packet(4, "entity_velocity", {byte{42}, byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}}, protocol));
+        entity = current(tracker);
+        require(entity.observations.at("Velocity").value == "1 / 0 / -1" && entity.observations.at("Velocity").sequence == 4,
+            "Nonzero packed velocity must retain decoded units and original packet provenance.");
+        tracker.record(packet(5, "entity_velocity", {byte{42}, byte{241}}, protocol));
+        require(current(tracker).observations.at("Velocity").stale && current(tracker).observations.at("Velocity").sequence == 4,
+            "Truncated velocity must invalidate freshness without erasing the previous value.");
+
+        tracker.record(packet(6, "set_passengers", {byte{42}, byte{1}, byte{43}}, protocol));
+        require(current(tracker).observations.at("Passengers").meaning->group == m1tmc::EntityObservationGroup::Relationships &&
+                !current(tracker, 43).observations.contains("Passengers"),
+            "Passenger IDs belong to the observed vehicle and must not be attached to the referenced passenger.");
+        tracker.record(packet(7, "set_passengers", {byte{42}, byte{0}}, protocol));
+        require(current(tracker).observations.at("Passengers").value == "none (observed)",
+            "An empty passenger list must explicitly replace the previous relationship evidence.");
+        tracker.record(packet(8, "set_passengers", {byte{42}, byte{1}}, protocol));
+        require(current(tracker).observations.at("Passengers").stale, "Malformed relationships must mark prior evidence stale.");
+
+        vector<byte> effect{byte{42}, byte{0}, byte{1}};
+        varint(effect, -1);
+        effect.push_back(byte{15});
+        tracker.record(packet(9, "entity_effect", effect, protocol));
+        require(current(tracker).observations.at("Effect: Speed (#0)").meaning->value.find("infinite") != string::npos,
+            "Verified modern effects must preserve named identity and infinite duration evidence.");
+        tracker.record(packet(10, "remove_entity_effect", {byte{42}, byte{0}}, protocol));
+        require(current(tracker).observations.at("Effect: Speed (#0)").value == "removed (observed)",
+            "Explicit effect removal must replace the matching release-specific effect observation.");
+        tracker.record(packet(11, "entity_status", {byte{0}, byte{0}, byte{0}, byte{42}, byte{3}}, protocol));
+        require(current(tracker).observations.at("Entity status").value == "3",
+            "Entity status must retain raw evidence without inventing a type-independent status meaning.");
+        tracker.record(packet(12, "attach_entity", {byte{0}, byte{0}, byte{0}, byte{42}, byte{255}, byte{255}, byte{255}, byte{255}}, protocol));
+        require(current(tracker).observations.at("Leash holder").meaning->value == "Detached (observed)",
+            "The modern attachment sentinel must be interpreted as a leash detachment rather than a passenger vehicle.");
+        attributes.pop_back();
+        tracker.record(packet(13, "entity_update_attributes", attributes, protocol));
+        require(current(tracker).observations.at("Scale").stale && current(tracker).observations.at("Attribute: generic.max_health (19)").stale,
+            "An incomplete attribute list must leave both semantic scale and raw attribute summaries stale.");
+        tracker.record(packet(14, "entity_destroy", {byte{1}, byte{42}}, protocol));
+        tracker.record(spawn(15, 9999, protocol));
+        entity = current(tracker);
+        require(!entity.type_name && entity.type_id == 9999 && entity.observations.size() == 1 && entity.observations.contains("Velocity"),
+            "ID reuse with an unknown type must preserve raw identity without inheriting attributes, equipment or relationships.");
+        auto connected = spawn(16, release.zombie, protocol);
+        connected.origin = m1tmc::PlayPacketOrigin::Received;
+        connected.session_id = "first-session";
+        connected.protocol_generation = 5;
+        tracker.record(connected);
+        const auto previous = current(tracker).generation;
+        auto reconnected = spawn(17, release.zombie, protocol);
+        reconnected.origin = m1tmc::PlayPacketOrigin::Received;
+        reconnected.session_id = "next-session";
+        reconnected.protocol_generation = 6;
+        tracker.record(reconnected);
+        require(current(tracker).generation != previous && tracker.history(42, previous).lifetimes.front().state == m1tmc::EntityState::EvidenceGap &&
+                current(tracker).observations.size() == 1,
+            "A new session and protocol generation must close previous lifetimes and discard their semantic state.");
+    }
+}
+
 }
 
 int main() {
@@ -583,6 +675,7 @@ int main() {
         test_metadata_interpretation();
         test_effect_interpretation();
         test_scale_observations();
+        test_modern_observations();
         test_metadata_and_history();
         test_equipment_decoder_and_observations();
         test_effects_bounds_and_source_policy();

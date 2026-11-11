@@ -294,12 +294,23 @@ string group_for(string_view packet_name) {
     if (packet_name == "update_health") {
         return "vitals";
     }
+    if (packet_name == "entity_velocity") {
+        return "velocity";
+    }
+    if (packet_name == "set_passengers" || packet_name == "attach_entity") {
+        return "relationships";
+    }
+    if (packet_name == "entity_status") {
+        return "status";
+    }
     return {};
 }
 
 bool belongs_to(string_view key, string_view group) {
     return group.empty() || (group == "metadata" && (key == "Health" || key.starts_with("Metadata"))) ||
-        (group == "attributes" && key == "Scale") || (group == "equipment" && key.starts_with("Equipment:")) || (group == "effects" && key.starts_with("Effect:")) ||
+        (group == "attributes" && (key == "Scale" || key.starts_with("Attribute:"))) ||
+        (group == "velocity" && key == "Velocity") || (group == "relationships" && (key == "Passengers" || key == "Leash holder")) ||
+        (group == "status" && key == "Entity status") || (group == "equipment" && key.starts_with("Equipment:")) || (group == "effects" && key.starts_with("Effect:")) ||
         (group == "vitals" && (key == "Health" || key == "Food" || key == "Food saturation"));
 }
 
@@ -343,6 +354,49 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Health", decimal(*health), EntityObservationMeaning{EntityObservationGroup::Vitals, "Health", decimal(*health) + " health points"});
         save("Food", to_string(*food->integer), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food", to_string(*food->integer)});
         save("Food saturation", decimal(*saturation), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food saturation", decimal(*saturation)});
+    }
+    if (entity.protocol >= 773 && entity.protocol <= 777) {
+        if (packet_name == "entity_velocity" || packet_name == "spawn_entity") {
+            if (const auto* velocity = field(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
+                save("Velocity", velocity->value,
+                    EntityObservationMeaning{EntityObservationGroup::State, "Velocity", velocity->value + " blocks/tick (at receipt)"});
+            }
+        }
+        const auto primary = integer(field(packet.fields, "entityId"));
+        if (primary == entity.id && packet_name == "entity_status") {
+            if (const auto* status = field(packet.fields, "entityStatus"); status && status->integer) {
+                save("Entity status", to_string(*status->integer));
+            }
+        }
+        if (primary == entity.id && packet_name == "set_passengers") {
+            if (const auto* passengers = field(packet.fields, "passengers")) {
+                string ids;
+                for (const auto& passenger : passengers->children) {
+                    if (passenger.name.starts_with('[')) {
+                        summarize(passenger, ids);
+                    }
+                }
+                save("Passengers", ids.empty() ? "none (observed)" : ids,
+                    EntityObservationMeaning{EntityObservationGroup::Relationships, "Passengers", ids.empty() ? "None (observed)" : ids + " (IDs at receipt)"});
+            }
+        }
+        if (primary == entity.id && packet_name == "attach_entity") {
+            if (const auto* holder = field(packet.fields, "vehicleId"); holder && holder->integer) {
+                save("Leash holder", to_string(*holder->integer), EntityObservationMeaning{EntityObservationGroup::Relationships, "Leash holder",
+                    *holder->integer == -1 ? "Detached (observed)" : "Entity #" + to_string(*holder->integer) + " (ID at receipt)"});
+            }
+        }
+        if (packet_name == "entity_update_attributes") {
+            if (const auto* properties = field(packet.fields, "properties")) {
+                for (const auto& property : properties->children) {
+                    if (const auto* key = field(property.children, "key"); key && key->integer) {
+                        string raw;
+                        summarize(property, raw);
+                        save("Attribute: " + key->value, raw);
+                    }
+                }
+            }
+        }
     }
     if (packet_name == "entity_update_attributes" && dimension_layout) {
         const auto properties = field(packet.fields, "properties");

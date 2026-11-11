@@ -891,31 +891,58 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     }
     EntityPosition position;
     const auto* location = packet_name == "spawn_entity_painting" ? find_field(packet.fields, "location") : nullptr;
-    const auto& position_fields = location ? location->children : packet.fields;
+    vector<const vector<PacketField>*> updates{location ? &location->children : &packet.fields};
+    const PacketField* steps = nullptr;
+    if (entity.protocol == 777 && delta) {
+        const auto* movement = find_field(packet.fields, "move");
+        const auto* linear = movement ? find_field(movement->children, "linear") : nullptr;
+        steps = movement ? find_field(movement->children, "steps") : nullptr;
+        updates.clear();
+        if (linear) {
+            updates.push_back(&linear->children);
+        }
+    } else if (entity.protocol == 777 && packet_name == "sync_entity_position") {
+        steps = find_field(packet.fields, "steps");
+    }
+    if (steps) {
+        updates.clear();
+        for (const auto& step : steps->children) {
+            if (step.name.starts_with('[')) {
+                updates.push_back(&step.children);
+            }
+        }
+    }
+    if (updates.empty()) {
+        entity.position_issue = "Position path has no observed endpoint";
+        return;
+    }
     const string_view fields[]{delta ? "dX" : "x", delta ? "dY" : "y", delta ? "dZ" : "z"};
     double* coordinates[]{&position.x, &position.y, &position.z};
-    const double previous[]{entity.position ? entity.position->x : 0, entity.position ? entity.position->y : 0, entity.position ? entity.position->z : 0};
-    for (size_t index = 0; index < 3; ++index) {
-        const auto field = find_field(position_fields, fields[index]);
-        if (delta) {
-            if (!field || !field->integer || !field->encoding || (field->encoding->kind != "i8" && field->encoding->kind != "i16")) {
-                entity.position_issue = "Unsupported relative position encoding";
+    double previous[]{entity.position ? entity.position->x : 0, entity.position ? entity.position->y : 0, entity.position ? entity.position->z : 0};
+    for (const auto* update : updates) {
+        for (size_t index = 0; index < 3; ++index) {
+            const auto field = find_field(*update, fields[index]);
+            if (delta) {
+                if (!field || !field->integer || !field->encoding || (field->encoding->kind != "i8" && field->encoding->kind != "i16")) {
+                    entity.position_issue = "Unsupported relative position encoding";
+                    return;
+                }
+                const double scale = field->encoding->kind == "i8" ? 32 : 4096;
+                *coordinates[index] =
+                    *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
+            } else {
+                const auto value = coordinate(field, event.original.payload, location != nullptr);
+                if (!value) {
+                    entity.position_issue = "Position fields unavailable or non-finite";
+                    return;
+                }
+                *coordinates[index] = *value + ((flags & (1U << index)) ? previous[index] : 0);
+            }
+            if (!std::isfinite(*coordinates[index])) {
+                entity.position_issue = "Position calculation is non-finite";
                 return;
             }
-            const double scale = field->encoding->kind == "i8" ? 32 : 4096;
-            *coordinates[index] =
-                *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
-        } else {
-            const auto value = coordinate(field, event.original.payload, location != nullptr);
-            if (!value) {
-                entity.position_issue = "Position fields unavailable or non-finite";
-                return;
-            }
-            *coordinates[index] = *value + ((flags & (1U << index)) ? previous[index] : 0);
-        }
-        if (!std::isfinite(*coordinates[index])) {
-            entity.position_issue = "Position calculation is non-finite";
-            return;
+            previous[index] = *coordinates[index];
         }
     }
     position.observed_at = std::chrono::steady_clock::now();

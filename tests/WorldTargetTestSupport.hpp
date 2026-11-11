@@ -34,7 +34,7 @@ inline PlayPacketEvent pose(int protocol, int id, int value) {
     std::vector<std::byte> data;
     world::integer(data, id);
     data.push_back(std::byte{6});
-    world::integer(data, 21);
+    world::integer(data, protocol >= 773 ? 20 : 21);
     world::integer(data, value);
     data.push_back(std::byte{255});
     return world::event(protocol, "entity_metadata", 0, std::move(data));
@@ -50,6 +50,18 @@ inline PlayPacketEvent correction(int protocol, int flags = 0, float yaw = 30, f
     world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
     world::fixed(data, flags, 4);
     return world::event(protocol, "position", 0, std::move(data));
+}
+
+inline PlayPacketEvent teleport_confirmation(int protocol, int id = 7) {
+    std::vector<std::byte> data;
+    world::integer(data, id);
+    if (protocol == 777) {
+        for (const double value : {-47.5, 72.0, 80.5}) {
+            world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        }
+        data.insert(data.end(), 8, std::byte{0});
+    }
+    return client(protocol, "teleport_confirm", std::move(data));
 }
 
 inline WorldTargetInput input(const pick::Service& service) {

@@ -130,7 +130,7 @@ public:
             return;
         }
 
-        static const set<string> primitive_types{"varint", "varlong", "bool", "UUID", "void", "lpVec3", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",
+        static const set<string> primitive_types{"varint", "varlong", "bool", "UUID", "void", "lpVec3", "entityDelta", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",
             "f32", "f64", "anonymousNbt", "anonOptionalNbt", "nbt", "optionalNbt"};
         if (!primitive_types.contains(kind)) {
             gaps.insert("unsupported type: " + kind);

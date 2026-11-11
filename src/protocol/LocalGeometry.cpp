@@ -102,9 +102,11 @@ path release_directory(std::string_view release) {
 }
 
 bool compatible_release(std::int32_t protocol, std::string_view release) {
+    if (release.empty() || release.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-") != std::string_view::npos) {
+        return false;
+    }
     const auto mapping = builtin_block_states();
-    return !release.empty() && release.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-") == std::string_view::npos &&
-        mapping && mapping->states(protocol, release);
+    return mapping && mapping->states(protocol, release);
 }
 
 std::expected<void, std::string> load(GeometryEntry& value, std::int32_t protocol, std::string_view release) {

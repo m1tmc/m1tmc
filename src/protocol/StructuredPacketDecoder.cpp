@@ -237,6 +237,8 @@ public:
             read_uuid(field);
         } else if (kind == "lpVec3") {
             read_packed_vector(field, symbols, depth);
+        } else if (kind == "entityDelta") {
+            read_entity_delta(field, symbols, depth);
         } else if (kind == "restBuffer") {
             field.value = to_string(bytes.size() - position) + " opaque bytes: " + byte_text(bytes.subspan(position), false);
             position = bytes.size();
@@ -682,6 +684,29 @@ private:
                 break;
             }
         }
+    }
+
+    void read_entity_delta(PacketField& field, Symbols& symbols, size_t depth) {
+        auto properties = read("varint", "properties", symbols, depth + 1);
+        if (stopped || !properties.integer) {
+            return;
+        }
+        const auto steps = static_cast<uint32_t>(*properties.integer) >> 1;
+        field.children.push_back(move(properties));
+        const json coordinates = json::array({
+            {{"name", "dX"}, {"type", "i16"}}, {{"name", "dY"}, {"type", "i16"}}, {{"name", "dZ"}, {"type", "i16"}}});
+        if (steps == 0) {
+            auto linear = read(json::array({"container", coordinates}), "linear", symbols, depth + 1);
+            field.children.push_back(move(linear));
+        } else {
+            auto entries = coordinates;
+            const json ticks{{"name", "ticks"}, {"type", "varint"}};
+            entries.insert(entries.begin(), ticks);
+            const json path_type = json::array({"array", {{"count", steps}, {"type", json::array({"container", entries})}}});
+            auto path = read(path_type, "steps", symbols, depth + 1);
+            field.children.push_back(move(path));
+        }
+        field.value = steps == 0 ? "Linear delta" : to_string(steps) + " delta steps";
     }
 
     void read_packed_vector(PacketField& field, Symbols& symbols, size_t depth) {

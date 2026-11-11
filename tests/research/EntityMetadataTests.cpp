@@ -418,6 +418,41 @@ void test_registry_retention_and_generation_boundaries() {
         "A skipped generation boundary must not promote registry names into an unrelated Play context.");
 }
 
+void test_modern_metadata_layouts() {
+    for (const int protocol : {773, 774, 775, 776, 777}) {
+        EntityTracker tracker;
+        tracker.record(spawn(1, protocol, "zombie"));
+        tracker.record(metadata(2, protocol, "zombie", "shared_flags", "byte", {byte{96}}));
+        require(meaning(tracker, "shared_flags").find("invisible") != string::npos &&
+                meaning(tracker, "shared_flags").find("glowing") != string::npos,
+            "Verified modern shared flags must retain their meanings after serializer and registry changes.");
+        tracker.record(metadata(3, protocol, "zombie", "pose", "pose", {byte{5}}));
+        require(meaning(tracker, "pose") == "Crouching" && tracker.snapshot().entries.front().pose->value == 5 &&
+                observation(tracker, "pose").serializer_id == 20,
+            "Modern pose serializer 20 must update the existing entity pose with source evidence.");
+        vector<byte> health{byte{65}, byte{160}, byte{0}, byte{0}};
+        tracker.record(metadata(4, protocol, "zombie", "health", "float", health));
+        require(tracker.snapshot().entries.front().observations.at("Health").value == "20",
+            "Inherited health fields must resolve through each release's metadata layout.");
+        tracker.record(metadata(5, protocol, "zombie", "baby", "boolean", {byte{1}}));
+        require(meaning(tracker, "baby") == "yes", "Entity-specific age evidence must survive inherited metadata shifts.");
+        auto broken = metadata(6, protocol, "zombie", "pose", "pose", {byte{0}});
+        broken.original.payload.pop_back();
+        tracker.record(broken);
+        require(tracker.snapshot().entries.front().pose->stale && tracker.snapshot().entries.front().observations.at("Health").stale,
+            "An unterminated metadata packet must invalidate prior semantic observations without applying its prefix.");
+        tracker.record(metadata(7, protocol, "zombie", "pose", "int", {byte{0}}));
+        require(tracker.snapshot().entries.front().pose->stale && !observation(tracker, "pose").meaning,
+            "A matching field with the wrong serializer must retain raw evidence and leave the viewpoint pose stale.");
+    }
+    EntityTracker modern;
+    modern.record(spawn(1, 777, "wolf"));
+    modern.record(metadata(2, 777, "wolf", "collar_color", "dye_color", {byte{14}}));
+    const auto dye = observation(modern, "collar_color");
+    require(dye.serializer_id == 43 && dye.serializer == "dye_color" && !dye.meaning,
+        "New dye-color metadata must preserve its exact serializer and raw value when semantic rules are unavailable.");
+}
+
 }
 
 int main() {
@@ -428,6 +463,7 @@ int main() {
         test_registry_identity_and_lifecycle();
         test_optional_and_configuration_errors();
         test_registry_retention_and_generation_boundaries();
+        test_modern_metadata_layouts();
         std::cout << "Entity metadata tests passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

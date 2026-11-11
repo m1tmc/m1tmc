@@ -86,10 +86,10 @@ void test_registry_coverage() {
 
     require(saw_held_item_slot && saw_opaque_payload && saw_nbt && saw_runtime_condition,
         "Audit must cover primitives, opaque payloads, NBT layouts and runtime conditions.");
-    for (const auto protocol : {773, 774, 775}) {
+    for (const auto protocol : {773, 774, 775, 776, 777}) {
         for (const auto& row : audit_play_schema(protocol)) {
-            if (row.direction == PacketDirection::ServerToClient && (row.name == "spawn_entity" || row.name == "entity_velocity")) {
-                require(row.status == SchemaCoverage::Supported, "Packed velocity envelopes must no longer prevent complete spawn and velocity inspection.");
+            if (row.direction == PacketDirection::ServerToClient && (row.name == "spawn_entity" || row.name == "entity_velocity" || row.name == "rel_entity_move" || row.name == "entity_move_look")) {
+                require(row.status == SchemaCoverage::Supported, "Verified packed velocity and delta envelopes must permit complete entity packet inspection.");
             }
         }
     }

@@ -60,7 +60,7 @@ void check_local(int protocol) {
             const auto frame = observed_player_viewpoint(protocol, input.observed.player, input.observed.orientation);
             const auto ray = m1tmc::target_observed_world(input);
             require(frame.available && frame.origin == ray.origin && frame.direction == ray.direction && frame.eye_height == ray.eye_height,
-                "POV and Look target must share exact native position/angle conventions and eye-origin estimation in every quadrant, including vertical directions.");
+                "POV and Look target must share position/angles for protocol " + std::to_string(protocol) + ": viewpoint=" + frame.issue + "; target=" + ray.message);
         }
     }
     auto source = m1tmc::test::target::input(service);
@@ -86,12 +86,43 @@ void check_local(int protocol) {
     source = m1tmc::test::target::input(service);
     require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
         "Unconfirmed server corrections must invalidate the old POV orientation.");
-    service.send(m1tmc::test::target::client(protocol, "teleport_confirm", {std::byte{7}}));
+    if (protocol >= 773) {
+        service.send(m1tmc::test::target::teleport_confirmation(protocol, 8));
+        source = m1tmc::test::target::input(service);
+        require(source.observed.orientation.pending_teleport == 7,
+            "A confirmation for another teleport must not release a pending correction.");
+        if (protocol == 777) {
+            service.send(m1tmc::test::target::client(protocol, "teleport_confirm", {std::byte{7}}));
+            source = m1tmc::test::target::input(service);
+            require(source.observed.orientation.pending_teleport == 7 && !source.observed.orientation.issue.empty(),
+                "A 777 acknowledgement truncated before position/rotation must not confirm the correction.");
+        }
+    }
+    service.send(m1tmc::test::target::teleport_confirmation(protocol));
     service.send(m1tmc::test::target::movement(protocol, "position_look", {29999900.25, 80, -29999900.25}, 0, 0));
     source = m1tmc::test::target::input(service);
     const auto corrected = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation);
     require(corrected.available && corrected.origin[0] == 29999900.25 && corrected.origin[2] == -29999900.25 && corrected.discontinuity,
         "Fresh confirmed corrections must retain double precision and a presentation discontinuity marker.");
+    if (protocol >= 773) {
+        service.send(m1tmc::test::world::event(protocol, "camera", 0, {std::byte{43}}));
+        source = m1tmc::test::target::input(service);
+        require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
+            "An alternate camera must not inherit local-player orientation as an observed camera viewpoint.");
+        std::vector<std::byte> camera;
+        m1tmc::test::world::integer(camera, id);
+        service.send(m1tmc::test::world::event(protocol, "camera", 0, camera));
+        std::vector<std::byte> passengers{std::byte{99}, std::byte{1}};
+        m1tmc::test::world::integer(passengers, id);
+        service.send(m1tmc::test::world::event(protocol, "set_passengers", 0, passengers));
+        source = m1tmc::test::target::input(service);
+        require(source.observed.orientation.vehicle == 99 && !observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
+            "A known local passenger must retain its vehicle relationship while withholding an unverified mounted eye origin.");
+        service.send(m1tmc::test::world::event(protocol, "set_passengers", 0, {std::byte{99}, std::byte{0}}));
+        source = m1tmc::test::target::input(service);
+        require(!source.observed.orientation.vehicle && observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
+            "An explicit dismount from the observed vehicle may restore the local-player viewpoint.");
+    }
     service.change_dimension("minecraft:the_nether");
     source = m1tmc::test::target::input(service);
     require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
@@ -117,6 +148,41 @@ void check_remote(int protocol) {
     frame = observed_entity_viewpoint(entity(service));
     require(frame.available && frame.origin[0] == -46.5 && frame.yaw == -90 && frame.pitch == 22.5 && frame.body_yaw == 45,
         "Movement/look packets must update position, body yaw and pitch without silently replacing independently observed head yaw.");
+    if (protocol == 777) {
+        std::vector<std::byte> path{std::byte{43}, std::byte{1}, std::byte{2}};
+        for (const double x : {-45.5, -44.5}) {
+            for (const double value : {x, 64.0, 80.5}) {
+                m1tmc::test::world::fixed(path, std::bit_cast<std::uint64_t>(value), 8);
+            }
+            m1tmc::test::world::integer(path, 1);
+        }
+        path.insert(path.end(), 9, std::byte{0});
+        service.send(m1tmc::test::world::event(protocol, "sync_entity_position", 0, path));
+        record = entity(service);
+        require(record.position_issue.empty() && record.position->x == -44.5 && record.rotation.head_stale,
+            "A 777 absolute stepped path must retain the last transmitted endpoint and invalidate pre-sync head evidence.");
+
+        std::vector<std::byte> deltas{std::byte{43}, std::byte{5}};
+        for (const int dx : {4096, -2048}) {
+            m1tmc::test::world::integer(deltas, 1);
+            m1tmc::test::world::fixed(deltas, static_cast<std::uint16_t>(dx), 2);
+            deltas.insert(deltas.end(), 4, std::byte{0});
+        }
+        const auto update = m1tmc::test::world::event(protocol, "rel_entity_move", 0, deltas);
+        service.send(update);
+        record = entity(service);
+        require(record.position_issue.empty() && record.position->x == -44 && record.position->y == 64 && record.position->z == 80.5 &&
+                record.position->relative,
+            "Stepped 777 deltas must accumulate sequentially in signed 1/4096 units while zero deltas retain exact axes.");
+        const auto bounded = m1tmc::decode_packet_structure({update.original.identifier, deltas}, update.original.context, {.entries = 1});
+        require(bounded.status == m1tmc::StructuredDecodeStatus::Partial, "Stepped movement must obey the existing inspection entry budget.");
+        deltas.pop_back();
+        service.send(m1tmc::test::world::event(protocol, "rel_entity_move", 0, deltas));
+        require(!entity(service).position_issue.empty(), "Truncated 777 delta paths must invalidate the entire position observation.");
+        service.send(m1tmc::test::world::event(protocol, "sync_entity_position", 0, path));
+        require(entity(service).position_issue.empty(), "An absolute 777 path must recover position continuity after a lost delta.");
+        service.send(m1tmc::test::pov::rotate(protocol, 43, 32, 16));
+    }
     service.send(m1tmc::test::target::pose(protocol, 43, 5));
     require(observed_entity_viewpoint(entity(service)).eye_height == 1.27, "Remote player pose must adjust the estimated eye origin.");
     service.send(m1tmc::test::pov::teleport(protocol, 43, {1000.25, 80, -1000.25}, 10, 5, 24));
@@ -156,7 +222,7 @@ void check_remote(int protocol) {
 
 int main() {
     try {
-        for (const auto protocol : {-1, 768, 773, 999999}) {
+        for (const auto protocol : {-1, 768, 778, 999999}) {
             require(!observed_player_viewpoint(protocol, {}, {}).available,
                 "Unsupported protocols must not produce a local-player viewpoint.");
             m1tmc::EntityRecord remote;
@@ -164,7 +230,7 @@ int main() {
             require(!observed_entity_viewpoint(remote).available,
                 "Unsupported protocols must not produce a remote entity viewpoint.");
         }
-        for (const int protocol : {769, 770, 771, 772}) {
+        for (const int protocol : {769, 770, 771, 772, 773, 774, 775, 776, 777}) {
             check_narrow_viewpoint(protocol);
             check_local(protocol);
             check_remote(protocol);

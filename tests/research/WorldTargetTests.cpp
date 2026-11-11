@@ -237,7 +237,7 @@ void check_native(int protocol) {
         "Server correction must apply relative angle flags and require fresh confirmed client evidence.");
     service.send(movement(protocol, "position_look"));
     require(!target_observed_world(input(service)).selectable, "A pre-confirmation client packet must not clear the correction barrier.");
-    service.send(m1tmc::test::target::client(protocol, "teleport_confirm", {std::byte{7}}));
+    service.send(m1tmc::test::target::teleport_confirmation(protocol));
     m1tmc::test::target::look_down(service);
     require(target_observed_world(input(service)).selectable, "Confirmed teleport followed by fresh position/look must restore targeting.");
     auto malformed = movement(protocol, "look");

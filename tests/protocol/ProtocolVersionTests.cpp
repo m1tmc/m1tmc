@@ -397,15 +397,15 @@ void test_named_nbt_and_channels() {
 
 void test_observation_capabilities() {
     for (const auto& definition : supported_protocols()) {
-        const bool observed = definition.version == 769 || definition.version == 770 || definition.version == 771 || definition.version == 772;
+        const bool observed = definition.version >= 769 && definition.version <= 777;
         require(m1tmc::supports_observed_world(definition.version),
             "World observation must remain limited to protocols with an implemented chunk layout.");
         require(m1tmc::supports_observed_viewpoints(definition.version) == observed,
             "Supported interception alone must not enable unimplemented viewpoint decoding.");
-        require(definition.entity_dimensions.has_value() == (definition.version == 772),
+        require(definition.entity_dimensions.has_value() == (definition.version >= 772 && definition.version <= 777),
             "Dimension observations require their own verified packet layout.");
         if (definition.entity_dimensions) {
-            require(definition.entity_dimensions->scale_attribute == 25, "The supported scale attribute must retain its registry identity.");
+            require(definition.entity_dimensions->scale_attribute == (definition.version < 776 ? 25 : 22), "The supported scale attribute must retain its registry identity.");
         }
     }
     for (const auto protocol : {-1, 0, 3, 999999}) {

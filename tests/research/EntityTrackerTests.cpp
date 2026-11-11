@@ -141,6 +141,9 @@ EntityRecord current(const EntityTracker& tracker, int32_t id) {
 PlayPacketEvent teleport(uint64_t sequence, int32_t id, double x, double y, double z, unsigned int flags = 0, bool sync = false, int32_t protocol = 772) {
     vector<byte> payload;
     varint(payload, id);
+    if (sync && protocol == 777) {
+        varint(payload, 0);
+    }
     for (const double coordinate : {x, y, z}) {
         if (protocol <= 47) {
             fixed(payload, static_cast<uint64_t>(static_cast<std::int64_t>(coordinate * 32)), 4);
@@ -149,7 +152,7 @@ PlayPacketEvent teleport(uint64_t sequence, int32_t id, double x, double y, doub
         }
     }
     if (protocol >= 768) {
-        payload.insert(payload.end(), 24 + 8, byte{0});
+        payload.insert(payload.end(), sync && protocol == 777 ? 8 : 32, byte{0});
         if (!sync) {
             fixed(payload, flags, 4);
         }
@@ -205,7 +208,11 @@ void test_types_and_positions() {
             names += m1tmc::get_entity_type_name(definition.version, id).has_value();
         }
 
-        require(names >= 29, "Every bundled protocol must have its own entity registry.");
+        if (definition.version == 4 || definition.version == 108 || definition.version == 485) {
+            require(names == 0, "Protocols without a pinned entity registry must not borrow another release's names.");
+        } else {
+            require(names >= 29, "Every protocol with a pinned entity registry must resolve its own names.");
+        }
     }
     EntityTracker tracker;
     tracker.record(spawn(1, 42, 1, 145));
@@ -326,10 +333,18 @@ void test_position_validation_and_recovery() {
 }
 
 void test_modern_spawn_identification() {
-    for (const int32_t protocol : {773, 774, 775}) {
+    struct Registry {
+        int32_t protocol;
+        array<int32_t, 3> types;
+    };
+    for (const auto& registry : {Registry{773, {147, 53, 151}}, Registry{774, {150, 54, 155}}, Registry{775, {150, 54, 155}},
+             Registry{776, {151, 54, 156}}, Registry{777, {154, 55, 159}}}) {
+        const auto protocol = registry.protocol;
+        const auto& types = registry.types;
         EntityTracker tracker;
-        const int32_t types[]{protocol == 773 ? 147 : 150, protocol == 773 ? 53 : 54, protocol == 773 ? 151 : 155};
         const string names[]{"zombie", "fox", "player"};
+        tracker.record(profiles(0, {{1, "Alice"}, {2, "Bob"}, {3, "Carol"}}, protocol));
+        const string profile_names[]{"Alice", "Bob", "Carol"};
         const vector<byte> velocities[]{
             {byte{0}}, {byte{241}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}}, {byte{245}, byte{255}, byte{0}, byte{0}, byte{255}, byte{255}, byte{1}}};
         for (unsigned index = 0; index < 3; ++index) {
@@ -345,11 +360,12 @@ void test_modern_spawn_identification() {
             auto observed = packet(index * 2 + 1, "spawn_entity", payload, PacketDirection::ServerToClient, protocol);
             tracker.record(observed);
             const auto entity = current(tracker, 42);
-            require(entity.type_name == names[index] && entity.type_id == types[index] && entity.state == EntityState::Spawned && entity.uuid &&
+            require(entity.type_name == names[index] && entity.type_id == types[index] && entity.name == profile_names[index] &&
+                    entity.name_source == "player_info" && entity.state == EntityState::Spawned && entity.uuid &&
                     entity.uuid->ends_with(std::to_string(index + 1)) && entity.position && entity.position->x == 12.5 && entity.position->y == 64 &&
                     entity.position->z == -10.25,
                 "Complete packed-velocity spawns must establish version-correct identity, UUID and absolute position.");
-            require(entity.generation == index + 1 && entity.observations.empty(),
+            require(entity.generation == index + 1 && entity.observations.size() == 1 && entity.observations.contains("Velocity"),
                 "Reusing a numeric ID must start an independent lifetime without stale observations.");
             ++observed.sequence;
             observed.original.payload.pop_back();
@@ -700,6 +716,9 @@ PlayPacketEvent named_spawn(uint64_t sequence, int32_t protocol, unsigned int va
 void test_versioned_profiles_and_spawns() {
     for (const auto& definition : m1tmc::supported_protocols()) {
         const int32_t protocol = definition.version;
+        if (protocol == 4 || protocol == 108 || protocol == 485) {
+            continue;
+        }
         if (protocol == 5) {
             EntityTracker tracker;
             tracker.record(named_spawn(1, protocol, 1));
