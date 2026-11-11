@@ -86,7 +86,7 @@ const PacketField& nbt_member(const PacketField& compound, std::string_view name
     return *result;
 }
 
-string registry_name(const PacketField& compound, const string& key, span<const byte> payload) {
+string registry_name(const PacketField& compound, const string& key, span<const byte> payload, bool namespaced = true) {
     const auto& field = nbt_member(compound, key, NBT_TAG_STRING);
     if (field.offset > payload.size() || field.length > payload.size() - field.offset) {
         throw std::runtime_error("World registry name exceeds its packet");
@@ -98,6 +98,12 @@ string registry_name(const PacketField& compound, const string& key, span<const 
     }
     const auto bytes = take(input, *size);
     const string value(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (!namespaced) {
+        if (input.has_remaining_data() || value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:./-") != string::npos) {
+            throw std::runtime_error("Invalid historical block entity identifier");
+        }
+        return value;
+    }
     const auto separator = value.find(':');
     if (input.has_remaining_data() || separator == string::npos || separator == 0 || separator + 1 == value.size() ||
         separator != value.rfind(':') || value.substr(0, separator).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.-") != string::npos ||
@@ -209,7 +215,8 @@ vector<const PacketField*> registry_entries(const PacketField& codec, const stri
     return entries;
 }
 
-vector<uint16_t> palette(PacketReader& input, size_t count, unsigned int indirect_maximum, bool length, uint16_t maximum, bool single = true, bool spanning = false) {
+vector<uint16_t> palette(PacketReader& input, size_t count, unsigned int indirect_maximum, bool length, uint16_t maximum, bool single = true,
+    bool spanning = false, bool legacy = false) {
     const auto bits = fixed(input, 1);
     if (!single && bits == 0) {
         throw std::runtime_error("Single-valued containers are unavailable in masked chunk sections");
@@ -230,6 +237,9 @@ vector<uint16_t> palette(PacketReader& input, size_t count, unsigned int indirec
         }
     } else if (bits > 16 || (count == 4096 && bits != static_cast<uint64_t>(std::bit_width(maximum)))) {
         throw std::runtime_error("Unsupported direct palette width for this protocol");
+    }
+    if (legacy && bits > indirect_maximum && integer(input, 256) != 0) {
+        throw std::runtime_error("Legacy direct palette must carry an empty palette table");
     }
     const size_t per_long = bits == 0 ? 0 : 64 / bits;
     const size_t longs = bits == 0 ? 0 : spanning ? (count * bits + 63) / 64 : (count + per_long - 1) / per_long;
@@ -292,12 +302,12 @@ void lights(PacketReader& input, uint64_t population) {
     }
 }
 
-void biomes(PacketReader& input, int32_t count, bool variable, span<const uint16_t> identities) {
+void biomes(PacketReader& input, int32_t count, bool variable, span<const uint16_t> identities, size_t width = 4) {
     if (identities.empty()) {
         throw std::runtime_error("Chunk biomes require a verified registry");
     }
     for (int32_t index = 0; index < count; ++index) {
-        const auto value = variable ? static_cast<uint64_t>(integer(input, 65535)) : fixed(input, 4);
+        const auto value = variable ? static_cast<uint64_t>(integer(input, 65535)) : fixed(input, width);
         if (value > 65535 || !std::binary_search(identities.begin(), identities.end(), static_cast<uint16_t>(value))) {
             throw std::runtime_error("Chunk biome ID is absent from the verified registry");
         }
@@ -336,6 +346,9 @@ size_t WorldChunk::bytes() const {
 }
 
 bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
+    if (layout.sections == ChunkSectionLayout::LegacyEmbeddedLight) {
+        return (state >> 4) == 0;
+    }
     return state == 0 || state == layout.void_air || state == layout.cave_air;
 }
 
@@ -521,7 +534,8 @@ std::expected<WorldChunk, string> decode_chunk_packet(
         chunk.min_y = dimension.min_y;
         chunk.height = dimension.height;
         const bool masked = layout.sections != ChunkSectionLayout::Continuous;
-        const bool embedded_light = layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight;
+        const bool legacy = layout.sections == ChunkSectionLayout::LegacyEmbeddedLight;
+        const bool embedded_light = layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || legacy;
         const bool biomes_2d = embedded_light || layout.sections == ChunkSectionLayout::Flattened2DBiomes;
         if (embedded_light && !dimension.skylight.has_value()) {
             throw std::runtime_error("Embedded chunk lighting requires an observed dimension with known skylight semantics");
@@ -594,7 +608,7 @@ std::expected<WorldChunk, string> decode_chunk_packet(
             if (layout.fluid_count && fixed(sections, 2) > non_air) {
                 throw std::runtime_error("Invalid section fluid count");
             }
-            auto blocks = palette(sections, 4096, 8, layout.packed_length, layout.maximum_state, !masked, layout.spanning);
+            auto blocks = palette(sections, 4096, 8, layout.packed_length, layout.maximum_state, !masked, layout.spanning, legacy);
             const auto counted = std::count_if(blocks.begin(), blocks.end(), [&](uint16_t state) { return !world_air(state, layout); });
             if (!embedded_light && non_air != static_cast<uint64_t>(counted)) {
                 throw std::runtime_error("Section block count disagrees with its palette");
@@ -610,12 +624,12 @@ std::expected<WorldChunk, string> decode_chunk_packet(
             }
         }
         if (full && biomes_2d) {
-            biomes(sections, 256, false, biome_ids);
+            biomes(sections, 256, false, biome_ids, legacy ? 1 : 4);
         }
         if (sections.has_remaining_data()) {
             throw std::runtime_error("Trailing chunk section bytes");
         }
-        const auto entities = integer(input, 1024);
+        const auto entities = layout.block_entity_array ? integer(input, 1024) : 0;
         for (int32_t index = 0; index < entities; ++index) {
             if (masked) {
                 const auto entity_payload = input.remaining();
@@ -627,7 +641,7 @@ std::expected<WorldChunk, string> decode_chunk_packet(
                 const auto x = dimension_integer(compound, "x");
                 const auto y = dimension_integer(compound, "y");
                 const auto z = dimension_integer(compound, "z");
-                registry_name(compound, "id", entity_payload);
+                registry_name(compound, "id", entity_payload, !legacy);
                 if (x < chunk.x * 16 || x >= chunk.x * 16 + 16 || z < chunk.z * 16 || z >= chunk.z * 16 + 16 ||
                     y < dimension.min_y || y >= dimension.min_y + dimension.height) {
                     throw std::runtime_error("Block entity outside chunk bounds");
@@ -666,7 +680,8 @@ std::expected<WorldChunk, string> decode_chunk_packet(
 std::expected<void, string> validate_world_light_packet(span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout) {
     try {
         if (!dimension.available || !supported_bounds(dimension) || layout.sections == ChunkSectionLayout::Continuous ||
-            layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || payload.size() > 256 * 1024) {
+            layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || layout.sections == ChunkSectionLayout::LegacyEmbeddedLight ||
+            payload.size() > 256 * 1024) {
             throw std::runtime_error("Separate lighting requires a supported masked chunk layout and dimension");
         }
         PacketReader input(payload);
@@ -735,7 +750,7 @@ std::expected<vector<WorldBlockUpdate>, string> decode_world_block_updates(span<
             return result;
         }
         const auto packed = fixed(input, 8);
-        if (!section && layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight) {
+        if (!section && (layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || layout.sections == ChunkSectionLayout::LegacyEmbeddedLight)) {
             const auto x = signed_bits(packed >> 38, 26);
             const auto y = signed_bits(packed >> 26, 12);
             const auto z = signed_bits(packed, 26);

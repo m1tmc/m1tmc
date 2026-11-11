@@ -511,13 +511,14 @@ void check_historical_registry_capture() {
     }
 }
 
-void check_flattened_chunk_families() {
+void check_pre_registry_chunk_families() {
     const auto mapping = m1tmc::builtin_block_states();
     require(mapping != nullptr, "The expanded flattened state catalog must fit its existing bounded loader.");
-    for (int protocol : {393, 477, 573}) {
+    for (int protocol : {107, 110, 340, 393, 477, 573}) {
         const auto source = fixture(protocol);
         const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
-        const bool embedded = layout.sections == m1tmc::ChunkSectionLayout::FlattenedEmbeddedLight;
+        const bool legacy = layout.sections == m1tmc::ChunkSectionLayout::LegacyEmbeddedLight;
+        const bool embedded = layout.sections == m1tmc::ChunkSectionLayout::FlattenedEmbeddedLight || legacy;
         const m1tmc::WorldDimension overworld{"", 0, 256, true, true, true};
         const m1tmc::WorldDimension nether{"", 0, 256, true, true, false};
         const auto raw = payload(source, "chunk");
@@ -530,7 +531,7 @@ void check_flattened_chunk_families() {
             "A complete masked column must identify omitted sections as air.");
         for (const auto& row : source.at("samples")) {
             const auto offset = row[1].get<int>() * 256 + row[2].get<int>() * 16 + row[0].get<int>();
-            require(column->blocks[offset] == row[3].get<int>(), "Direct 14-bit and indirect 5/7-bit values must survive long-boundary crossings.");
+            require(column->blocks[offset] == row[3].get<int>(), "Direct 13/14-bit and indirect 5/7-bit values must survive long-boundary crossings.");
         }
         const auto count = std::ranges::count_if(column->blocks, [&](auto state) { return !m1tmc::world_air(state, layout); });
         require(count == source.at("non_air").get<std::int64_t>(), "Flattened air identities and section ordering must preserve non-air totals.");
@@ -549,22 +550,36 @@ void check_flattened_chunk_families() {
         require(!decode(malformed), "Primary section masks must fit the fixed vertical format.");
         malformed = raw;
         const auto biome = source.at("offsets").at("biomes").get<std::size_t>();
-        malformed.at(biome + 3) = byte{70};
+        malformed.at(biome + (legacy ? 0 : 3)) = byte{70};
         require(!decode(malformed), "2D and 3D biome IDs must belong to the verified historical registry.");
         const auto first = source.at("offsets").at("sections").at(0).get<std::size_t>() + (embedded ? 0 : 2);
         malformed = raw;
         malformed.at(first) = byte{0};
         require(!decode(malformed), "Flattened sections cannot use modern single-valued containers.");
         malformed = raw;
-        malformed.at(first + 1) |= byte{1};
+        malformed.at(first + (legacy ? 2 : 1)) |= byte{1};
         require(!decode(malformed), "Packed lengths must equal the historical spanning-long count.");
         malformed = raw;
-        malformed.at(first + 9) |= byte{63};
-        malformed.at(first + 10) = byte{255};
-        require(!decode(malformed), "Direct states must stay within the exact release registry.");
+        if (legacy) {
+            malformed.at(first) = byte{14};
+            require(!decode(malformed), "Legacy direct palettes must use their verified 13-bit representation.");
+            malformed = raw;
+            malformed.at(first + 1) = byte{1};
+            require(!decode(malformed), "Legacy direct palettes must include an empty palette table.");
+            wrong = layout;
+            wrong.block_entity_array = !wrong.block_entity_array;
+            require(!m1tmc::decode_chunk_packet(raw, overworld, wrong, layout.fixed_biome_ids.size(), nullptr, layout.fixed_biome_ids),
+                "Block-entity arrays must not be assumed before 1.9.3 or omitted afterward.");
+            require(column->blocks[4] == 8191 && !mapping->find(protocol, 8191),
+                "Unmapped wire values must remain exact numeric observations without fabricated named identities.");
+        } else {
+            malformed.at(first + 9) |= byte{63};
+            malformed.at(first + 10) = byte{255};
+            require(!decode(malformed), "Direct states must stay within the exact release registry.");
+        }
         const auto second = source.at("offsets").at("sections").at(1).get<std::size_t>() + (embedded ? 0 : 2);
         malformed = raw;
-        malformed.at(second + 28) |= byte{31};
+        malformed.at(second + (legacy ? 43 : 28)) |= byte{31};
         require(!decode(malformed), "Indirect palettes must reject indices outside the transmitted palette.");
         if (!embedded) {
             malformed = raw;
@@ -597,7 +612,8 @@ void check_flattened_chunk_families() {
         const auto partial = payload(source, "partial");
         require(!decode(partial), "Partial flattened sections require a complete observed baseline.");
         const auto merged = decode(partial, &*column);
-        require(merged && merged->blocks[16 * 256] == 9 && merged->blocks[0] == column->blocks[0] && merged->blocks[40 * 256] == column->blocks[40 * 256],
+        const auto partial_state = legacy ? 17 : 9;
+        require(merged && merged->blocks[16 * 256] == partial_state && merged->blocks[0] == column->blocks[0] && merged->blocks[40 * 256] == column->blocks[40 * 256],
             "Partial chunks must merge only the included sections.");
         WorldTracker tracker;
         tracker.record(registry(protocol, {}));
@@ -605,11 +621,23 @@ void check_flattened_chunk_families() {
         seed(tracker, source);
         tracker.record(event(protocol, "map_chunk", 3, raw));
         const auto original = tracker.snapshot("world-connection");
+        const auto releases = m1tmc::get_protocol_definition(protocol)->minecraft_releases;
         require(original->retained_chunks == 1 && original->world_name == "Dimension 0" && original->dimension.name.empty() &&
-                original->dimension.min_y == 0 && original->dimension.height == 256 && original->release == m1tmc::get_protocol_definition(protocol)->minecraft_releases.front(),
+                original->dimension.min_y == 0 && original->dimension.height == 256 && original->release == (releases.size() == 1 ? releases.front() : ""),
             "Historical Join Game must preserve numeric identity without inventing registry type keys or world names.");
+        if (legacy) {
+            auto login = payload(source, "login");
+            const auto dimension_width = protocol == 107 ? 1 : 4;
+            std::fill(login.begin() + 5, login.begin() + 5 + dimension_width, byte{255});
+            WorldTracker initial_nether;
+            initial_nether.record(event(protocol, "login", 2, login));
+            initial_nether.record(event(protocol, "map_chunk", 3, payload(source, "chunk_nether")));
+            const auto observed = initial_nether.snapshot("world-connection");
+            require(observed->world_name == "Dimension -1" && observed->dimension.skylight == false && observed->retained_chunks == 1,
+                "Initial Nether joins must decode signed byte and i32 dimensions without assuming Overworld skylight.");
+        }
         tracker.record(event(protocol, "map_chunk", 4, partial));
-        require(tracker.snapshot("world-connection")->block(-48, 16, 80) == 9 && original->block(-48, 16, 80) != 9 &&
+        require(tracker.snapshot("world-connection")->block(-48, 16, 80) == partial_state && original->block(-48, 16, 80) != partial_state &&
                 tracker.snapshot("world-connection")->chunk(-3, 5)->loaded_sequence == 3,
             "Partial updates must preserve published snapshots and column load ownership.");
         const auto* states = mapping->states(protocol);
@@ -621,6 +649,9 @@ void check_flattened_chunk_families() {
         m1tmc::WorldBlockQuery query;
         query.position = {{-44, 90, 88}};
         query.name = "diamond_ore";
+        if (legacy) {
+            query.properties["metadata"] = "0";
+        }
         const auto matches = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query);
         require(matches.chunks.size() == 1 && matches.chunks.front()->count == 1, "Observed flattened states must be searchable by name.");
         const auto region = m1tmc::summarize_world_region(tracker.snapshot("world-connection"), {{-44, 90, 88}, {-44, 90, 88}});
@@ -631,9 +662,9 @@ void check_flattened_chunk_families() {
         integer(updates, 1);
         updates.push_back(byte{0x48});
         updates.push_back(byte{90});
-        integer(updates, 1);
+        integer(updates, legacy ? 16 : 1);
         tracker.record(event(protocol, "multi_block_change", 6, updates));
-        require(tracker.snapshot("world-connection")->block(-44, 90, 88) == 1, "Historical multi-block records must use column-relative coordinates.");
+        require(tracker.snapshot("world-connection")->block(-44, 90, 88) == (legacy ? 16 : 1), "Historical multi-block records must use column-relative coordinates.");
         tracker.record(event(protocol, "map_chunk", 7, raw));
         require(tracker.snapshot("world-connection")->block(-44, 90, 88) == 0, "Full chunk replacements must clear omitted sections.");
         tracker.record(event(protocol, "respawn", 8, payload(source, "respawn_overworld")));
@@ -666,9 +697,9 @@ void check_flattened_chunk_families() {
         tracker.record_loss();
         require(tracker.snapshot("world-connection")->chunks.empty() && original->retained_chunks == 1,
             "Observation loss must invalidate current data without mutating retained snapshots.");
-        std::cout << "PASS flattened family " << protocol << ": spanning palettes, biomes, lighting, dimensions and lifecycle\n";
+        std::cout << "PASS pre-registry family " << protocol << ": spanning palettes, biomes, lighting, dimensions and lifecycle\n";
     }
-    for (int protocol : {401, 404, 480, 485, 490, 498, 575, 578}) {
+    for (int protocol : {108, 109, 210, 315, 316, 335, 338, 401, 404, 480, 485, 490, 498, 575, 578}) {
         const auto source = fixture(protocol);
         WorldTracker tracker;
         seed(tracker, source);
@@ -680,6 +711,75 @@ void check_flattened_chunk_families() {
             mapping->find(393, 1126)->properties.empty() && mapping->find(401, 1127)->properties.at("unstable") == "false" &&
             mapping->find(401, 8460)->name == "minecraft:dead_tube_coral" && mapping->find(393, 8460)->name != "minecraft:dead_tube_coral",
         "1.13.1 must preserve the added TNT/coral states rather than borrow the incorrect upstream 1.13 alias.");
+}
+
+void check_legacy_numeric_identities() {
+    const auto mapping = m1tmc::builtin_block_states();
+    for (int protocol : {107, 108, 109, 110, 210, 315, 316, 335, 338, 340}) {
+        const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
+        require(mapping->states(protocol) && mapping->states(protocol)->size() == 4096 && layout.maximum_state == 8191,
+            "Legacy named prefixes and the full 13-bit wire range must remain distinct.");
+        const auto* granite = mapping->find(protocol, 17);
+        const auto* diorite = mapping->find(protocol, 19);
+        require(granite && diorite && granite->name == "minecraft:stone" && diorite->name == "minecraft:stone" &&
+                granite->properties.at("block_id") == "1" && granite->properties.at("metadata") == "1" &&
+                diorite->properties.at("metadata") == "3" && *granite != *diorite && !granite->properties.contains("variant"),
+            "Metadata must distinguish raw legacy stone variants without inventing flattened names or unavailable properties.");
+        require(mapping->find(protocol, 56 << 4)->name == "minecraft:diamond_ore" && !mapping->find(protocol, 8191) &&
+                m1tmc::world_air(0, layout) && m1tmc::world_air(15, layout) && !m1tmc::world_air(16, layout),
+            "Legacy ore, unknown raw IDs and air must retain their numeric representation.");
+        require(!mapping->find(protocol, (253 << 4) | 3) && !mapping->find(protocol, 17, "1.13"),
+            "Unknown registry slots and incompatible release requests must not borrow names.");
+    }
+    require(!mapping->find(107, 213 << 4) && mapping->find(210, 213 << 4)->name == "minecraft:magma" &&
+            !mapping->find(210, 218 << 4) && mapping->find(315, 218 << 4)->name == "minecraft:observer" &&
+            !mapping->find(315, 251 << 4) && mapping->find(340, (251 << 4) | 14)->name == "minecraft:concrete",
+        "Each legacy registry must preserve the actual release additions.");
+    require(mapping->states(107) == mapping->states(108) && mapping->states(107) == mapping->states(110) &&
+            mapping->states(315) == mapping->states(316) && mapping->states(335) == mapping->states(338) && mapping->states(338) == mapping->states(340),
+        "Verified equivalent legacy release identities must share their mapping storage.");
+    const auto source = fixture(340);
+    WorldTracker tracker;
+    seed(tracker, source);
+    tracker.record(event(340, "map_chunk", 3, payload(source, "chunk")));
+    const auto snapshot = tracker.snapshot("world-connection");
+    require(snapshot->block(-44, 0, 80) == 8191 && snapshot->block(-47, 0, 80) == 17 && snapshot->block(-46, 0, 80) == 18,
+        "Published legacy observations must preserve raw unknown values and distinct metadata cells.");
+    m1tmc::WorldBlockQuery query;
+    query.position = {{-44, 0, 80}};
+    query.state = 8191;
+    auto matches = m1tmc::search_world_blocks(snapshot, mapping, query);
+    require(matches.chunks.size() == 1 && matches.chunks.front()->count == 1,
+        "Unknown legacy states must remain searchable by exact wire value.");
+    query.name = "stone";
+    matches = m1tmc::search_world_blocks(snapshot, mapping, query);
+    require(matches.chunks.front()->count == 0, "Unknown legacy states must not acquire neighboring names.");
+    query.state.reset();
+    query.position = {{-47, 0, 80}};
+    query.properties["metadata"] = "1";
+    matches = m1tmc::search_world_blocks(snapshot, mapping, query);
+    require(matches.chunks.front()->count == 1, "Named legacy searches must honor metadata filters.");
+    query.properties["metadata"] = "2";
+    matches = m1tmc::search_world_blocks(snapshot, mapping, query);
+    require(matches.chunks.front()->count == 0, "Distinct metadata must not collapse into one named match.");
+    const auto region = m1tmc::summarize_world_region(snapshot, {{-47, 0, 80}, {-44, 0, 80}});
+    require(region.known == 4 && region.states.at(17) == 1 && region.states.at(18) == 1 && region.states.at(8191) == 1,
+        "Region counts must preserve individual metadata and unknown legacy values.");
+
+    nlohmann::json table = nlohmann::json::array();
+    for (int state = 0; state < 32; ++state) {
+        table.push_back({state < 16 ? "minecraft:air" : "minecraft:stone", {{"block_id", std::to_string(state >> 4)}, {"metadata", std::to_string(state & 15)}}});
+    }
+    table[18] = nullptr;
+    nlohmann::json report{{"format", 2}, {"tables", {table}}, {"releases", {{{"protocol", 107}, {"release", "1.9"}, {"table", 0}}}}};
+    auto decoded = m1tmc::decode_block_state_reports(report.dump());
+    require(decoded && decoded->find(107, 17) && !decoded->find(107, 18) && !decoded->find(107, 8191),
+        "An incomplete legacy name mapping must preserve explicit unknown slots.");
+    report["tables"][0][17][1]["metadata"] = "2";
+    require(!m1tmc::decode_block_state_reports(report.dump()), "Legacy mapping imports must reject altered numeric source identity.");
+    auto modern = m1tmc::test::world::synthetic_block_reports();
+    modern["tables"][0][1] = nullptr;
+    require(!m1tmc::decode_block_state_reports(modern.dump()), "Sparse legacy mappings must not weaken flattened-table validation.");
 }
 
 void check_masked_chunk_families() {
@@ -1386,7 +1486,7 @@ void check_unavailable_world_coverage() {
     require(unavailable->chunks.empty() && unavailable->bytes == 0 && unavailable->metadata_discards == 1 && unavailable->not_retained == 1,
         "Even a budget unable to retain metadata must terminate safely and explicitly report incomplete coverage counts.");
     WorldTracker unsupported;
-    unsupported.record(event(340, "map_chunk", 1, {}));
+    unsupported.record(event(47, "map_chunk", 1, {}));
     require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos,
         "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
 }
@@ -1568,7 +1668,7 @@ void check_builtin_block_catalog() {
     require(bundled->find(769, 4688)->name == "minecraft:oak_door" && bundled->find(769, 4688)->properties.at("open") == "false" &&
             bundled->find(772, 4697)->properties.at("open") == "false",
         "Actual door states must preserve named properties.");
-    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(340, 4338) && !bundled->find(772, 65535),
+    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(47, 4338) && !bundled->find(772, 65535),
         "Unsupported protocols and state IDs must never borrow another release's mapping.");
     struct MappingFixture {
         int protocol;
@@ -1639,7 +1739,7 @@ void check_block_catalog_import_validation() {
             mapping->find(772, 9)->properties.at("open") == "false",
         "Equal numeric IDs must retain their exact protocol-specific names and properties.");
     require(!mapping->find(773, 9) && !mapping->find(769, 65535), "Missing protocols and invalid state IDs must have no fallback.");
-    require(reports["releases"].size() > 3 && bundled->releases.size() == 51, "The catalog must load additional releases without a fixed report count.");
+    require(reports["releases"].size() > 3 && bundled->releases.size() == 65, "The catalog must load additional releases without a fixed report count.");
     const auto shared = reports["releases"].back()["table"].get<std::size_t>();
     auto different = reports["tables"][shared];
     different[9][0] = "minecraft:different";
@@ -1865,7 +1965,8 @@ int main(int argc, char** argv) {
             check_live_block_search(protocol);
             check_block_observations(protocol);
         }
-        check_flattened_chunk_families();
+        check_pre_registry_chunk_families();
+        check_legacy_numeric_identities();
         check_masked_chunk_families();
         check_preconfiguration_world_family();
         for (int protocol : {764, 766, 768}) {

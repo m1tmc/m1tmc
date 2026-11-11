@@ -24,7 +24,7 @@ const BlockStateMapping::States* BlockStateMapping::states(std::int32_t protocol
 
 const BlockStateIdentity* BlockStateMapping::find(std::int32_t protocol, std::uint16_t state, std::string_view release) const {
     const auto* values = states(protocol, release);
-    return values && state < values->size() ? &(*values)[state] : nullptr;
+    return values && state < values->size() && !(*values)[state].name.empty() ? &(*values)[state] : nullptr;
 }
 
 std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::string_view text) {
@@ -51,6 +51,10 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
             auto target = std::make_shared<BlockStateMapping::States>();
             target->reserve(states.size());
             for (const auto& state : states) {
+                if (state.is_null()) {
+                    target->emplace_back();
+                    continue;
+                }
                 if (!state.is_array() || state.size() != 2 || !state[1].is_object() || state[1].size() > 32) {
                     return std::unexpected("A block state has invalid properties.");
                 }
@@ -70,7 +74,7 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
                 }
                 target->push_back(std::move(identity));
             }
-            if (target->front().name != "minecraft:air" || !target->front().properties.empty()) {
+            if (target->front().name != "minecraft:air") {
                 return std::unexpected("The block-state table must identify air at state zero.");
             }
             tables.push_back(std::move(target));
@@ -93,8 +97,25 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
                 !result.releases.emplace(std::pair{protocol, release}, tables[table]).second) {
                 return std::unexpected("The metadata contains an unsupported or duplicate Minecraft release.");
             }
-            if (definition->chunks && tables[table]->size() != static_cast<std::size_t>(definition->chunks->maximum_state) + 1) {
+            const bool legacy = definition->chunks && definition->chunks->sections == ChunkSectionLayout::LegacyEmbeddedLight;
+            if (definition->chunks && (tables[table]->size() > static_cast<std::size_t>(definition->chunks->maximum_state) + 1 ||
+                    (!legacy && tables[table]->size() != static_cast<std::size_t>(definition->chunks->maximum_state) + 1))) {
                 return std::unexpected("The block-state count does not match the verified terrain layout.");
+            }
+            if (legacy) {
+                if (tables[table]->size() % 16) {
+                    return std::unexpected("Legacy metadata tables must contain complete numeric block slots.");
+                }
+                for (std::size_t state = 0; state < tables[table]->size(); ++state) {
+                    const auto& identity = (*tables[table])[state];
+                    if (!identity.name.empty() && (identity.properties.size() != 2 || !identity.properties.contains("block_id") ||
+                            !identity.properties.contains("metadata") || identity.properties.at("block_id") != std::to_string(state >> 4) ||
+                            identity.properties.at("metadata") != std::to_string(state & 15))) {
+                        return std::unexpected("A legacy state must preserve its exact numeric block ID and metadata.");
+                    }
+                }
+            } else if (!tables[table]->front().properties.empty() || std::ranges::any_of(*tables[table], [](const auto& state) { return state.name.empty(); })) {
+                return std::unexpected("Flattened block-state tables must contain complete named identities.");
             }
         }
         for (const auto& protocol : supported_protocols()) {
