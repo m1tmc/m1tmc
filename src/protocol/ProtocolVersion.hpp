@@ -39,6 +39,8 @@ struct LoginPacketLayout {
     bool success_session_id = false;
 };
 
+enum class ChunkSectionLayout { Continuous, MaskedFixedBiomes, Masked, MaskedBitSet };
+
 struct ChunkPacketLayout {
     bool packed_length;
     bool nbt_heightmaps;
@@ -56,6 +58,9 @@ struct ChunkPacketLayout {
     bool light_trust_edges = false;
     bool section_trust_edges = false;
     bool unload_z_first = true;
+    ChunkSectionLayout sections = ChunkSectionLayout::Continuous;
+    bool fixed_dimension_height = false;
+    std::span<const std::uint16_t> fixed_biome_ids = {};
 };
 
 struct EntityDimensionObservationLayout {

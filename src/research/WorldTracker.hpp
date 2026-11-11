@@ -172,6 +172,7 @@ private:
         std::vector<WorldDimension> dimensions;
         std::vector<std::byte> inline_dimension;
         std::optional<std::uint32_t> biome_count;
+        std::vector<std::uint16_t> biome_ids;
         std::map<Coordinate, std::shared_ptr<const WorldChunk>> chunks;
         std::map<Coordinate, std::uint64_t> dirty;
         std::map<Coordinate, std::size_t> deferred;

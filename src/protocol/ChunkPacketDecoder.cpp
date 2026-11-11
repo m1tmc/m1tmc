@@ -120,7 +120,43 @@ bool supported_bounds(const WorldDimension& dimension) {
         dimension.min_y % 16 == 0 && dimension.height % 16 == 0 && dimension.min_y + dimension.height <= 2032;
 }
 
-vector<const PacketField*> registry_entries(const PacketField& codec, const string& name, size_t maximum, span<const byte> payload) {
+void heightmaps(PacketReader& input, const WorldDimension& dimension, bool named, bool validate) {
+    const auto payload = input.remaining();
+    const auto decoded = nbt(input, named);
+    if (decoded.fields.front().integer != NBT_TAG_COMPOUND) {
+        throw std::runtime_error("Invalid heightmap NBT root");
+    }
+    if (!validate) {
+        return;
+    }
+    const auto bits = std::bit_width(static_cast<unsigned int>(dimension.height));
+    const auto per_long = 64u / bits;
+    const auto expected = (256 + per_long - 1) / per_long;
+    std::set<string> names;
+    for (const auto& tag : decoded.fields.front().children.back().children) {
+        if (tag.integer == NBT_TAG_END) {
+            continue;
+        }
+        if (tag.integer != NBT_TAG_LONG_ARRAY || tag.children.size() != 3 || !names.insert(tag.children[1].value).second) {
+            throw std::runtime_error("Invalid or duplicate heightmap array");
+        }
+        const auto& value = tag.children.back();
+        PacketReader words(payload.subspan(value.offset, value.length));
+        if (fixed(words, 4) != expected) {
+            throw std::runtime_error("Heightmap length disagrees with dimension height");
+        }
+        for (unsigned int word = 0; word < expected; ++word) {
+            const auto packed = fixed(words, 8);
+            for (unsigned int slot = 0; slot < per_long && word * per_long + slot < 256; ++slot) {
+                if (((packed >> (slot * bits)) & ((uint64_t{1} << bits) - 1)) > static_cast<uint64_t>(dimension.height)) {
+                    throw std::runtime_error("Heightmap value exceeds dimension bounds");
+                }
+            }
+        }
+    }
+}
+
+vector<const PacketField*> registry_entries(const PacketField& codec, const string& name, size_t maximum, span<const byte> payload, bool sparse = false) {
     const auto& registry = nbt_member(codec, name, NBT_TAG_COMPOUND);
     if (registry_name(registry, "type", payload) != name) {
         throw std::runtime_error("World registry type disagrees with its key");
@@ -131,7 +167,7 @@ vector<const PacketField*> registry_entries(const PacketField& codec, const stri
         list.children.size() != static_cast<size_t>(*list.children[1].integer) + 2) {
         throw std::runtime_error("Invalid world registry entry list");
     }
-    vector<const PacketField*> entries(list.children.size() - 2, nullptr);
+    vector<const PacketField*> entries(sparse ? maximum : list.children.size() - 2, nullptr);
     std::set<string> names;
     for (size_t index = 2; index < list.children.size(); ++index) {
         const auto& entry = list.children[index];
@@ -143,11 +179,17 @@ vector<const PacketField*> registry_entries(const PacketField& codec, const stri
         static_cast<void>(nbt_member(entry, "element", NBT_TAG_COMPOUND));
         entries[*id] = &entry;
     }
+    if (sparse) {
+        std::erase(entries, nullptr);
+    }
     return entries;
 }
 
-vector<uint16_t> palette(PacketReader& input, size_t count, unsigned int indirect_maximum, bool length, uint16_t maximum) {
+vector<uint16_t> palette(PacketReader& input, size_t count, unsigned int indirect_maximum, bool length, uint16_t maximum, bool single = true) {
     const auto bits = fixed(input, 1);
+    if (!single && bits == 0) {
+        throw std::runtime_error("Single-valued containers are unavailable in masked chunk sections");
+    }
     vector<uint16_t> entries;
     if (bits == 0) {
         entries.push_back(static_cast<uint16_t>(integer(input, maximum)));
@@ -246,7 +288,8 @@ bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
     return state == 0 || state == layout.void_air || state == layout.cave_air;
 }
 
-std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const byte> payload, bool named) {
+std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const byte> payload, bool named, bool fixed_height, bool sparse_biomes,
+    span<const uint16_t> fixed_biome_ids) {
     try {
         const auto decoded = decode_nbt_structure(payload, {131072, 32, 65536, 2 * 1024 * 1024}, named);
         if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != payload.size() ||
@@ -255,24 +298,55 @@ std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const 
         }
         const auto& codec = decoded.fields.front().children.back();
         WorldRegistryData result;
+        if (!fixed_biome_ids.empty()) {
+            const auto& list = nbt_member(codec, "dimension", NBT_TAG_LIST);
+            if (list.children.size() < 3 || list.children[0].integer != NBT_TAG_COMPOUND || !list.children[1].integer ||
+                *list.children[1].integer <= 0 || *list.children[1].integer > 64 ||
+                list.children.size() != static_cast<size_t>(*list.children[1].integer) + 2) {
+                throw std::runtime_error("Invalid historical dimension registry list");
+            }
+            std::set<string> names;
+            for (size_t index = 2; index < list.children.size(); ++index) {
+                const auto& element = list.children[index];
+                const auto name = registry_name(element, "name", payload);
+                const auto logical_height = dimension_integer(element, "logical_height");
+                if (!names.insert(name).second || logical_height <= 0 || logical_height > 256) {
+                    throw std::runtime_error("Invalid historical dimension identity or logical height");
+                }
+                result.dimensions.push_back({name, 0, 256, true, true});
+            }
+            result.biome_ids.assign(fixed_biome_ids.begin(), fixed_biome_ids.end());
+            result.biome_count = static_cast<uint32_t>(result.biome_ids.size());
+            return result;
+        }
         for (const auto* entry : registry_entries(codec, "minecraft:dimension_type", 64, payload)) {
             WorldDimension dimension;
             dimension.name = registry_name(*entry, "name", payload);
             const auto& element = nbt_member(*entry, "element", NBT_TAG_COMPOUND);
-            dimension.min_y = dimension_integer(element, "min_y");
-            dimension.height = dimension_integer(element, "height");
+            dimension.min_y = fixed_height ? 0 : dimension_integer(element, "min_y");
+            dimension.height = fixed_height ? 256 : dimension_integer(element, "height");
+            if (fixed_height) {
+                const auto logical_height = dimension_integer(element, "logical_height");
+                if (logical_height <= 0 || logical_height > 256) {
+                    throw std::runtime_error("Invalid historical dimension logical height");
+                }
+            }
             dimension.transmitted = true;
             dimension.available = supported_bounds(dimension);
             result.dimensions.push_back(std::move(dimension));
         }
-        result.biome_count = static_cast<uint32_t>(registry_entries(codec, "minecraft:worldgen/biome", 65536, payload).size());
+        for (const auto* entry : registry_entries(codec, "minecraft:worldgen/biome", 65536, payload, sparse_biomes)) {
+            const auto id = static_cast<uint16_t>(*nbt_member(*entry, "id", NBT_TAG_INT).integer);
+            result.biome_ids.push_back(id);
+        }
+        result.biome_count = static_cast<uint32_t>(result.biome_ids.size());
         return result;
     } catch (const std::runtime_error& error) {
         return std::unexpected(error.what());
     }
 }
 
-std::expected<WorldDimension, string> decode_world_inline_dimension(span<const byte> payload) {
+std::expected<WorldDimension, string> decode_world_inline_dimension(span<const byte> payload, bool fixed_height) {
     try {
         PacketReader input(payload);
         const auto decoded = nbt(input, true);
@@ -281,8 +355,14 @@ std::expected<WorldDimension, string> decode_world_inline_dimension(span<const b
         }
         WorldDimension result;
         const auto& compound = decoded.fields.front().children.back();
-        result.min_y = dimension_integer(compound, "min_y");
-        result.height = dimension_integer(compound, "height");
+        result.min_y = fixed_height ? 0 : dimension_integer(compound, "min_y");
+        result.height = fixed_height ? 256 : dimension_integer(compound, "height");
+        if (fixed_height) {
+            const auto logical_height = dimension_integer(compound, "logical_height");
+            if (logical_height <= 0 || logical_height > 256) {
+                throw std::runtime_error("Invalid historical dimension logical height");
+            }
+        }
         result.transmitted = true;
         result.available = supported_bounds(result);
         return result;
@@ -370,7 +450,8 @@ std::expected<std::optional<uint32_t>, string> decode_world_biome_count(span<con
 }
 
 std::expected<WorldChunk, string> decode_chunk_packet(
-    span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout, std::optional<uint32_t> biome_count) {
+    span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout, std::optional<uint32_t> biome_count,
+    const WorldChunk* previous, span<const uint16_t> biome_ids) {
     try {
         if (!dimension.available || dimension.height <= 0 || dimension.height > 512 || dimension.height % 16 || dimension.min_y < -2032 ||
             dimension.min_y > 2032 || dimension.min_y % 16 || dimension.min_y + dimension.height > 2032 || payload.size() > 2 * 1024 * 1024) {
@@ -388,10 +469,32 @@ std::expected<WorldChunk, string> decode_chunk_packet(
         }
         chunk.min_y = dimension.min_y;
         chunk.height = dimension.height;
-        if (layout.nbt_heightmaps) {
-            if (nbt(input, layout.named_nbt).fields.front().integer != NBT_TAG_COMPOUND) {
-                throw std::runtime_error("Invalid heightmap NBT root");
+        const bool masked = layout.sections != ChunkSectionLayout::Continuous;
+        bool full = true;
+        uint64_t section_mask = (uint64_t{1} << (dimension.height / 16)) - 1;
+        if (layout.sections == ChunkSectionLayout::Masked || layout.sections == ChunkSectionLayout::MaskedFixedBiomes) {
+            const auto flag = input.read_boolean();
+            if (!flag) {
+                throw std::runtime_error("Invalid full chunk flag");
             }
+            full = *flag;
+            if (layout.sections == ChunkSectionLayout::MaskedFixedBiomes && !input.read_boolean()) {
+                throw std::runtime_error("Invalid ignore-old-data flag");
+            }
+            section_mask = integer(input, 65535);
+        } else if (layout.sections == ChunkSectionLayout::MaskedBitSet) {
+            const auto words = integer(input, 1);
+            section_mask = words ? fixed(input, 8) : 0;
+        }
+        if (section_mask >> (dimension.height / 16)) {
+            throw std::runtime_error("Chunk section mask exceeds dimension bounds");
+        }
+        if (!full && (!previous || previous->status != WorldChunkStatus::Decoded || previous->x != chunk.x || previous->z != chunk.z ||
+                previous->min_y != chunk.min_y || previous->height != chunk.height || previous->blocks.size() != static_cast<size_t>(chunk.height) * 256)) {
+            throw std::runtime_error("Partial chunk requires a complete observed column");
+        }
+        if (layout.nbt_heightmaps) {
+            heightmaps(input, dimension, layout.named_nbt, masked);
         } else {
             const auto count = integer(input, 6);
             std::set<int32_t> kinds;
@@ -412,10 +515,30 @@ std::expected<WorldChunk, string> decode_chunk_packet(
                 }
             }
         }
+        if (masked && full) {
+            const auto expected = dimension.height * 4;
+            if ((layout.sections != ChunkSectionLayout::MaskedFixedBiomes && integer(input, 2048) != expected) || !biome_count || biome_ids.empty() ||
+                biome_ids.size() != *biome_count) {
+                throw std::runtime_error("Chunk biome array requires matching dimension and registry data");
+            }
+            for (int32_t index = 0; index < expected; ++index) {
+                const auto value = layout.sections == ChunkSectionLayout::MaskedFixedBiomes ? fixed(input, 4) : static_cast<uint64_t>(integer(input, 65535));
+                if (value > 65535) {
+                    throw std::runtime_error("Chunk biome ID exceeds the registry range");
+                }
+                const auto id = static_cast<uint16_t>(value);
+                if (!std::binary_search(biome_ids.begin(), biome_ids.end(), id)) {
+                    throw std::runtime_error("Chunk biome ID is absent from the observed registry");
+                }
+            }
+        }
         const auto size = integer(input, 2 * 1024 * 1024);
         PacketReader sections(take(input, size));
-        chunk.blocks.reserve(static_cast<size_t>(dimension.height) * 256);
+        chunk.blocks = full ? vector<uint16_t>(static_cast<size_t>(dimension.height) * 256, 0) : previous->blocks;
         for (int32_t section = 0; section < dimension.height / 16; ++section) {
+            if (!(section_mask & (uint64_t{1} << section))) {
+                continue;
+            }
             const auto non_air = fixed(sections, 2);
             if (non_air > 4096) {
                 throw std::runtime_error("Invalid section block count");
@@ -423,19 +546,38 @@ std::expected<WorldChunk, string> decode_chunk_packet(
             if (layout.fluid_count && fixed(sections, 2) > non_air) {
                 throw std::runtime_error("Invalid section fluid count");
             }
-            auto blocks = palette(sections, 4096, 8, layout.packed_length, layout.maximum_state);
+            auto blocks = palette(sections, 4096, 8, layout.packed_length, layout.maximum_state, !masked);
             const auto counted = std::count_if(blocks.begin(), blocks.end(), [&](uint16_t state) { return !world_air(state, layout); });
             if (non_air != static_cast<uint64_t>(counted)) {
                 throw std::runtime_error("Section block count disagrees with its palette");
             }
-            chunk.blocks.insert(chunk.blocks.end(), blocks.begin(), blocks.end());
-            palette(sections, 64, 3, layout.packed_length, biome_count ? static_cast<uint16_t>(*biome_count - 1) : 65535);
+            std::copy(blocks.begin(), blocks.end(), chunk.blocks.begin() + section * 4096);
+            if (!masked) {
+                palette(sections, 64, 3, layout.packed_length, biome_count ? static_cast<uint16_t>(*biome_count - 1) : 65535);
+            }
         }
         if (sections.has_remaining_data()) {
             throw std::runtime_error("Trailing chunk section bytes");
         }
         const auto entities = integer(input, 1024);
         for (int32_t index = 0; index < entities; ++index) {
+            if (masked) {
+                const auto entity_payload = input.remaining();
+                const auto entity = nbt(input, true);
+                if (entity.fields.front().integer != NBT_TAG_COMPOUND) {
+                    throw std::runtime_error("Invalid historical block entity root");
+                }
+                const auto& compound = entity.fields.front().children.back();
+                const auto x = dimension_integer(compound, "x");
+                const auto y = dimension_integer(compound, "y");
+                const auto z = dimension_integer(compound, "z");
+                registry_name(compound, "id", entity_payload);
+                if (x < chunk.x * 16 || x >= chunk.x * 16 + 16 || z < chunk.z * 16 || z >= chunk.z * 16 + 16 ||
+                    y < dimension.min_y || y >= dimension.min_y + dimension.height) {
+                    throw std::runtime_error("Block entity outside chunk bounds");
+                }
+                continue;
+            }
             fixed(input, 1);
             const auto y = signed_bits(fixed(input, 2), 16);
             if (y < dimension.min_y || y >= dimension.min_y + dimension.height) {
@@ -444,15 +586,17 @@ std::expected<WorldChunk, string> decode_chunk_packet(
             integer(input, 65535);
             nbt(input, layout.named_nbt);
         }
-        if (layout.light_trust_edges && !input.read_boolean()) {
-            throw std::runtime_error("Invalid chunk lighting trust flag");
+        if (!masked) {
+            if (layout.light_trust_edges && !input.read_boolean()) {
+                throw std::runtime_error("Invalid chunk lighting trust flag");
+            }
+            vector<uint64_t> masks;
+            for (int index = 0; index < 4; ++index) {
+                light_masks(input, dimension.height / 16, masks);
+            }
+            lights(input, masks[0]);
+            lights(input, masks[1]);
         }
-        vector<uint64_t> masks;
-        for (int index = 0; index < 4; ++index) {
-            light_masks(input, dimension.height / 16, masks);
-        }
-        lights(input, masks[0]);
-        lights(input, masks[1]);
         if (input.has_remaining_data()) {
             throw std::runtime_error("Trailing chunk packet bytes");
         }
@@ -463,9 +607,75 @@ std::expected<WorldChunk, string> decode_chunk_packet(
     }
 }
 
+std::expected<void, string> validate_world_light_packet(span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout) {
+    try {
+        if (!dimension.available || !supported_bounds(dimension) || layout.sections == ChunkSectionLayout::Continuous || payload.size() > 256 * 1024) {
+            throw std::runtime_error("Separate lighting requires a supported masked chunk layout and dimension");
+        }
+        PacketReader input(payload);
+        const auto x = input.read_varint();
+        const auto z = input.read_varint();
+        if (!x || !z || *x < -2097152 || *x > 2097151 || *z < -2097152 || *z > 2097151 || !input.read_boolean()) {
+            throw std::runtime_error("Invalid light packet coordinates or trust flag");
+        }
+        uint64_t masks[4]{};
+        for (auto& mask : masks) {
+            if (layout.sections == ChunkSectionLayout::MaskedBitSet) {
+                mask = integer(input, 1) ? fixed(input, 8) : 0;
+            } else {
+                mask = integer(input, (1 << 18) - 1);
+            }
+            if (mask >> (dimension.height / 16 + 2)) {
+                throw std::runtime_error("Light mask exceeds dimension bounds");
+            }
+        }
+        if ((masks[0] & masks[2]) || (masks[1] & masks[3])) {
+            throw std::runtime_error("Light data and empty masks overlap");
+        }
+        for (int kind = 0; kind < 2; ++kind) {
+            const auto count = static_cast<int32_t>(std::popcount(masks[kind]));
+            if (layout.sections == ChunkSectionLayout::MaskedBitSet && integer(input, 34) != count) {
+                throw std::runtime_error("Light array count disagrees with its mask");
+            }
+            for (int32_t index = 0; index < count; ++index) {
+                if (integer(input, 2048) != 2048) {
+                    throw std::runtime_error("Invalid separate light array length");
+                }
+                take(input, 2048);
+            }
+        }
+        if (input.has_remaining_data()) {
+            throw std::runtime_error("Trailing light packet bytes");
+        }
+        return {};
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(error.what());
+    }
+}
+
 std::expected<vector<WorldBlockUpdate>, string> decode_world_block_updates(span<const byte> payload, bool section, const ChunkPacketLayout& layout) {
     try {
         PacketReader input(payload);
+        if (section && layout.sections == ChunkSectionLayout::MaskedFixedBiomes) {
+            const auto x = signed_bits(fixed(input, 4), 32);
+            const auto z = signed_bits(fixed(input, 4), 32);
+            if (x < -2097152 || x > 2097151 || z < -2097152 || z > 2097151) {
+                throw std::runtime_error("Block update chunk coordinates exceed the supported range");
+            }
+            const auto count = integer(input, 65536);
+            vector<WorldBlockUpdate> result;
+            result.reserve(count);
+            for (int32_t index = 0; index < count; ++index) {
+                const auto horizontal = fixed(input, 1);
+                const auto y = static_cast<int32_t>(fixed(input, 1));
+                const auto state = static_cast<uint16_t>(integer(input, layout.maximum_state));
+                result.push_back({x * 16 + static_cast<int32_t>(horizontal >> 4), y, z * 16 + static_cast<int32_t>(horizontal & 15), state});
+            }
+            if (input.has_remaining_data()) {
+                throw std::runtime_error("Trailing column block update bytes");
+            }
+            return result;
+        }
         const auto packed = fixed(input, 8);
         const auto x = signed_bits(packed >> (section ? 42 : 38), section ? 22 : 26);
         const auto z = signed_bits(packed >> (section ? 20 : 12), section ? 22 : 26);

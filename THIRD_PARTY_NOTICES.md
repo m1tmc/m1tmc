@@ -26,8 +26,12 @@ keeps its existing terms.
   MPL-2.0 code for optional local generation from official Minecraft server runtimes and version mappings. Minecraft runtimes and extracted geometry
   are not included in source or binary distributions.
 - `tests/fixtures/world/*.json.gz`: synthetic protocol fixtures produced by
-  the original `generate.py`, not live captures. The adjacent `LICENSE`
-  applies MPL-2.0 to these files.
+  the original `generate.py`, except the re-encoded published registry and
+  Join Game fixtures (`*-registry.json.gz` and `*-join.json.gz`). These
+  published reference fixtures retain their embedded minecraft-data source
+  hashes, MIT attribution and provenance caveat. None are original wire
+  captures. The adjacent `LICENSE` applies MPL-2.0 to the synthetic fixtures;
+  minecraft-data MIT terms are in `third_party/minecraft-data/LICENSE`.
 - Original `*.hpp.in` integration templates carry MPL notices, except the
   mixed imported catalog covered by its adjacent notice. Embedded external
   data retains its terms.

@@ -490,6 +490,7 @@ void WorldTracker::reset(State& state, const string& message, bool registry) {
         state.view.release.clear();
         state.dimensions.clear();
         state.biome_count.reset();
+        state.biome_ids.clear();
         state.offered_core.clear();
         state.known_core = false;
     }
@@ -646,7 +647,8 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
             ++state.view.rejected;
             return;
         }
-        const auto registry = decode_world_registry_codec(*codec, layout.named_nbt);
+        const auto registry = decode_world_registry_codec(*codec, layout.named_nbt, layout.fixed_dimension_height,
+            layout.sections != ChunkSectionLayout::Continuous, layout.fixed_biome_ids);
         reset(state, registry ? "Waiting for observed chunks" : "Join Game registry unavailable: " + registry.error(), true);
         if (!registry) {
             ++state.view.rejected;
@@ -654,6 +656,7 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
         }
         state.dimensions = registry->dimensions;
         state.biome_count = registry->biome_count;
+        state.biome_ids = registry->biome_ids;
         if (definition->minecraft_releases.size() == 1) {
             state.view.release = definition->minecraft_releases.front();
         }
@@ -663,7 +666,7 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
     const PacketField* type = nullptr;
     std::optional<string> name;
     if (named) {
-        type = field(decoded.fields, login ? "worldType" : "dimension");
+        type = field(decoded.fields, login && layout.fixed_biome_ids.empty() ? "worldType" : "dimension");
         name = field_text(field(decoded.fields, "worldName"), event.original.payload);
     } else if (spawn) {
         type = field(spawn->children, "dimension");
@@ -674,7 +677,7 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
     bool inline_changed = false;
     if (layout.inline_dimension && decoded.status == StructuredDecodeStatus::Complete && inline_bytes && name &&
         !state.dimensions.empty() && state.biome_count) {
-        const auto dimension = decode_world_inline_dimension(*inline_bytes);
+        const auto dimension = decode_world_inline_dimension(*inline_bytes, layout.fixed_dimension_height);
         if (dimension) {
             selected = *dimension;
             inline_changed = !std::ranges::equal(state.inline_dimension, *inline_bytes);
@@ -1013,7 +1016,8 @@ void WorldTracker::record(const PlayPacketEvent& event) {
                                                                                : action_packet ||
             (packet.context.direction == PacketDirection::ServerToClient && name &&
                 (*name == "login" || *name == "respawn" || *name == "map_chunk" || *name == "unload_chunk" || *name == "block_change" ||
-                    *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration"));
+                    *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration" ||
+                    (*name == "update_light" && definition->chunks && definition->chunks->sections != ChunkSectionLayout::Continuous)));
     if (!relevant) {
         return;
     }
@@ -1076,7 +1080,10 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         }
     } else if (state.view.dimension.available) {
         if (*name == "map_chunk") {
-            auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout, state.biome_count);
+            const auto position = horizontal(packet.payload);
+            const auto previous = position ? state.chunks.find(*position) : state.chunks.end();
+            auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout, state.biome_count,
+                previous != state.chunks.end() ? previous->second.get() : nullptr, state.biome_ids);
             if (decoded) {
                 ++state.view.decoded_chunks;
                 decoded->sequence = event.sequence;
@@ -1094,6 +1101,12 @@ void WorldTracker::record(const PlayPacketEvent& event) {
                     unavailable.sequence = event.sequence;
                     replace(state, std::move(unavailable));
                 }
+            }
+        } else if (*name == "update_light") {
+            const auto decoded = validate_world_light_packet(packet.payload, state.view.dimension, layout);
+            if (!decoded) {
+                ++state.view.rejected;
+                state.view.message = "Lighting unavailable: " + decoded.error();
             }
         } else if (*name == "unload_chunk") {
             if (const auto position = horizontal(packet.payload); position && packet.payload.size() == 8) {
