@@ -195,9 +195,16 @@ optional<EntityObservationMeaning> metadata_meaning(int32_t protocol, string_vie
     }
     const auto mask = byte_mask(&value);
     if (name == "shared_flags" && mask && layout.standard_flags) {
+        if (protocol < 393) {
+            return EntityObservationMeaning{EntityObservationGroup::State, "Entity flags", flags(*mask,
+                {{1, "on fire"}, {2, "sneaking"}, {8, "sprinting"}, {32, "invisible"}, {64, "glowing"}, {128, "elytra flying"}})};
+        }
         return EntityObservationMeaning{EntityObservationGroup::State, "Entity flags", flags(*mask, {{1, "on fire"}, {2, "sneaking"}, {8, "sprinting"}, {16, "swimming"}, {32, "invisible"}, {64, "glowing"}, {128, "elytra flying"}})};
     }
     if (name == "living_entity_flags" && mask && layout.standard_flags) {
+        if (protocol < 393) {
+            return EntityObservationMeaning{EntityObservationGroup::State, "Living actions", flags(*mask, {{1, "using item"}, {2, "off hand selected"}})};
+        }
         return EntityObservationMeaning{EntityObservationGroup::State, "Living actions", flags(*mask, {{1, "using item"}, {2, "off hand selected"}, {4, "riptide spin attack"}})};
     }
     if (name == "player_mode_customisation" && mask && layout.standard_flags) {
@@ -360,7 +367,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Food", to_string(*food->integer), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food", to_string(*food->integer)});
         save("Food saturation", decimal(*saturation), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food saturation", decimal(*saturation)});
     }
-    if (entity.protocol >= 393 && entity.protocol <= 777) {
+    if (entity.protocol >= 107 && entity.protocol <= 777) {
         if (packet_name == "entity_velocity" || packet_name == "spawn_entity" || packet_name == "spawn_entity_living") {
             if (const auto* velocity = field(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
                 save("Velocity", velocity->value,
@@ -458,7 +465,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             }
         }
     }
-    if (entity.protocol >= 393 && entity.protocol <= 777 && packet_name == "entity_update_attributes") {
+    if (entity.protocol >= 107 && entity.protocol <= 777 && packet_name == "entity_update_attributes") {
         if (const auto* properties = field(packet.fields, "properties")) {
             for (const auto& property : properties->children) {
                 const auto* key = field(property.children, "key");

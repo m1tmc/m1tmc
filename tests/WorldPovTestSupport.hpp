@@ -12,21 +12,31 @@ inline PlayPacketEvent spawn(
     const bool separate_player = type == "player" && protocol < 764;
     const bool living = protocol < 759 &&
         (type == "zombie" || type == "fox" || type == "cow" || type == "sheep" || type == "pig" || type == "creeper" || type == "skeleton" ||
-            type == "villager" || type == "zombie_villager" || type == "pillager" || type == "vindicator" || type == "evoker" || type == "witch");
+            type == "horse" || type == "villager" || type == "zombie_villager" || type == "pillager" || type == "vindicator" || type == "evoker" || type == "witch");
+    const auto folded = [](std::string value) {
+        for (auto& character : value) {
+            if (character >= 'A' && character <= 'Z') {
+                character += 'a' - 'A';
+            }
+        }
+        return value;
+    };
     int type_id = -1;
     for (int candidate = 0; candidate < 512; ++candidate) {
-        if (get_entity_type_name(protocol, candidate, !separate_player && !living) == type) {
+        const auto name = get_entity_type_name(protocol, candidate, !separate_player && !living);
+        if (name && (folded(std::string(*name)) == folded(type) || (protocol < 315 && *name == "EntityHorse" && type == "horse") ||
+                (protocol < 315 && *name == "MinecartRideable" && type == "minecart"))) {
             type_id = candidate;
             break;
         }
     }
-    require(type_id >= 0, "POV fixture type must exist in the bundled protocol registry.");
+    require(separate_player || type_id >= 0, "POV fixture type must exist in the bundled protocol registry.");
     const auto packet = separate_player ? "named_entity_spawn" : living ? "spawn_entity_living" : "spawn_entity";
     std::vector<std::byte> data;
     world::integer(data, id);
     data.insert(data.end(), 16, std::byte{1});
     if (!separate_player) {
-        if (protocol <= 404 && !living) {
+        if ((protocol <= 404 && !living) || (living && protocol < 315)) {
             data.push_back(static_cast<std::byte>(type_id));
         } else {
             world::integer(data, type_id);

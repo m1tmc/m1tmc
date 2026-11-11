@@ -159,6 +159,9 @@ void verify(const std::filesystem::path& directory) {
 }
 
 void verify_multiple_releases(const std::filesystem::path& directory) {
+    require(!m1tmc::get_entity_type_name(110, 0) && m1tmc::get_entity_type_name(110, 50) == "Creeper" &&
+            !m1tmc::get_entity_type_dimensions(110, "player", "1.9.3") && !m1tmc::get_entity_type_dimensions(110, "player", "1.9.4"),
+        "Sparse legacy identities must not invent index zero or borrow another release's entity geometry.");
     std::shared_ptr<const m1tmc::LocalGeometry> previous;
     for (const auto& [protocol, release] : std::vector<std::pair<int, std::string>>{{393, "1.13"}, {485, "1.14.2"}, {754, "1.16.4"}, {754, "1.16.5"}, {772, "1.21.7"}, {769, "1.21.4"}, {776, "26.2"}, {777, "26.3"}, {757, "1.18"}, {766, "1.20.5"}, {768, "1.21.3"}}) {
         auto blocks = synthetic_blocks(protocol, release);

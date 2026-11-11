@@ -718,7 +718,7 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     }
     dimension = read_profile_name(world_name, event.original.payload, 512).value_or("");
     const auto* definition = get_protocol_definition(event.original.context.protocol_version);
-    if (event.original.context.protocol_version >= 393 && event.original.context.protocol_version <= 578 && definition && definition->chunks &&
+    if (event.original.context.protocol_version >= 107 && event.original.context.protocol_version <= 578 && definition && definition->chunks &&
         definition->chunks->numeric_dimension) {
         const auto* numeric = find_field(packet.fields, "dimension");
         if (numeric && numeric->integer && *numeric->integer >= -1 && *numeric->integer <= 1) {
@@ -954,8 +954,11 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
                     return;
                 }
                 const double scale = field->encoding->kind == "i8" ? 32 : 4096;
-                *coordinates[index] =
-                    *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
+                if (entity.protocol >= 107 && entity.protocol <= 340) {
+                    *coordinates[index] = (std::floor(previous[index] * scale) + static_cast<double>(*field->integer)) / scale;
+                } else {
+                    *coordinates[index] = *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
+                }
             } else {
                 const auto value = coordinate(field, event.original.payload, location != nullptr);
                 if (!value) {

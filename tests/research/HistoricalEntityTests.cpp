@@ -62,7 +62,7 @@ PlayPacketEvent profile(int protocol, const std::string& name, bool remove = fal
 }
 
 PlayPacketEvent health(const Release& release, float value = 17.5f) {
-    Bytes bytes{std::byte{43}, static_cast<std::byte>(release.protocol < 477 ? 7 : release.protocol < 755 ? 8 : 9), static_cast<std::byte>(release.health_serializer)};
+    Bytes bytes{std::byte{43}, static_cast<std::byte>(release.protocol < 210 ? 6 : release.protocol < 477 ? 7 : release.protocol < 755 ? 8 : 9), static_cast<std::byte>(release.health_serializer)};
     fixed(bytes, std::bit_cast<std::uint32_t>(value), 4);
     bytes.push_back(std::byte{255});
     return packet(release.protocol, "entity_metadata", std::move(bytes));
@@ -70,7 +70,8 @@ PlayPacketEvent health(const Release& release, float value = 17.5f) {
 
 void check_identity_and_metadata(const Release& release) {
     const auto protocol = release.protocol;
-    require(get_entity_type_name(protocol, release.player) == "player" && get_entity_type_name(protocol, release.zombie) == "zombie" &&
+    require((release.player < 0 ? !get_entity_type_name(protocol, release.player) : get_entity_type_name(protocol, release.player) == "player") &&
+            get_entity_type_name(protocol, release.zombie) == (protocol < 315 ? "Zombie" : "zombie") &&
             get_entity_item_name(protocol, release.sword) == "diamond_sword",
         "Historical registry IDs must retain their exact release identities.");
     EntityTracker tracker;
@@ -79,7 +80,7 @@ void check_identity_and_metadata(const Release& release) {
     auto player = current(tracker);
     const auto lifetime = player.generation;
     require(player.type_name == "player" && player.name == "Alice" && player.uuid == "01010101-0101-0101-0101-010101010101" &&
-            player.position && player.position_issue.empty(),
+            player.position && player.position_issue.empty() && (release.player >= 0 || !player.type_id),
         "Separate and unified player spawns must resolve observed UUID profiles and exact positions.");
     observe(tracker, health(release), 3);
     player = current(tracker);
@@ -164,12 +165,16 @@ void check_properties(const Release& release) {
     }
     if (protocol < 766) {
         equipment.push_back(std::byte{1});
+        if (protocol < 393) {
+            fixed(equipment, 7, 2);
+        }
         equipment.push_back(std::byte{0});
     } else {
         equipment.insert(equipment.end(), 2, std::byte{0});
     }
     observe(tracker, packet(protocol, "entity_equipment", equipment), 3);
-    require(current(tracker).observations.at("Equipment: main hand").meaning->value == "Diamond Sword x1",
+    const auto equipment_display = protocol < 393 ? "Diamond Sword x1 | damage/data 7" : "Diamond Sword x1";
+    require(current(tracker).observations.at("Equipment: main hand").meaning->value == equipment_display,
         "Historical NBT item stacks and component stacks must use their exact item registry.");
     Bytes attributes{std::byte{43}};
     const int count = release.scale < 0 ? 1 : 2;
@@ -184,7 +189,12 @@ void check_properties(const Release& release) {
         integer(attributes, protocol == 766 ? 16 : 18);
     }
     fixed(attributes, std::bit_cast<std::uint64_t>(40.0), 8);
-    integer(attributes, 0);
+    integer(attributes, protocol < 393 ? 1 : 0);
+    if (protocol < 393) {
+        attributes.insert(attributes.end(), 16, std::byte{1});
+        fixed(attributes, std::bit_cast<std::uint64_t>(2.5), 8);
+        attributes.push_back(std::byte{1});
+    }
     if (release.scale >= 0) {
         integer(attributes, release.scale);
         fixed(attributes, std::bit_cast<std::uint64_t>(2.0), 8);
@@ -192,6 +202,13 @@ void check_properties(const Release& release) {
     }
     observe(tracker, packet(protocol, "entity_update_attributes", attributes), 4);
     const auto record = current(tracker);
+    if (protocol < 393) {
+        require(record.observations.at("Equipment: main hand").value.find("damage/data 7") != std::string::npos &&
+                std::ranges::any_of(record.observations, [](const auto& entry) {
+                    return entry.first.starts_with("Attribute:") && entry.second.value.find("2.5") != std::string::npos;
+                }),
+            "Legacy item damage and UUID attribute modifiers must retain their exact observed values.");
+    }
     require(std::ranges::any_of(record.observations, [](const auto& entry) { return entry.first.starts_with("Attribute:") && entry.second.value.find("40") != std::string::npos; }),
         "String and numeric attribute identities must retain bounded raw values and modifiers.");
     require(record.observations.contains("Scale") == (release.scale >= 0), "Scale must require a verified release-specific attribute layout.");
@@ -421,6 +438,114 @@ void check_113_inline_metadata(int protocol) {
         "Unknown one-byte object IDs must remain observable independently of registry interpretation.");
 }
 
+void check_legacy_metadata(int protocol) {
+    const int base = protocol < 210 ? 5 : 6;
+    EntityTracker tracker;
+    std::uint64_t sequence = 0;
+    observe(tracker, test::pov::spawn(protocol, 43, "zombie", {1.0002, 64.0002, -0.0001}), ++sequence);
+    require(current(tracker).position->x == 1.0002 && current(tracker).position->y == 64.0002 && current(tracker).position->z == -0.0001,
+        "Legacy absolute spawns must retain exact doubles before relative-coordinate reconstruction.");
+    observe(tracker, test::pov::move(protocol, 43, 1), ++sequence);
+    require(current(tracker).position->x == 4097.0 / 4096 && current(tracker).position->y == 64 && current(tracker).position->z == -1.0 / 4096,
+        "Legacy movement floors its fixed-point baseline on every axis, including transmitted zero deltas.");
+    const auto metadata = [&](int index, int serializer, Bytes value) {
+        Bytes data{std::byte{43}, static_cast<std::byte>(index), static_cast<std::byte>(serializer)};
+        data.insert(data.end(), value.begin(), value.end());
+        data.push_back(std::byte{255});
+        observe(tracker, packet(protocol, "entity_metadata", data), ++sequence);
+    };
+    for (const auto* type : {"zombie", "skeleton", "creeper", "cow", "pig", "sheep", "horse", "villager"}) {
+        auto spawn = test::pov::spawn(protocol, 43, type);
+        spawn.original.payload.pop_back();
+        spawn.original.payload.push_back(static_cast<std::byte>(base + 1));
+        spawn.original.payload.push_back(std::byte{2});
+        fixed(spawn.original.payload, std::bit_cast<std::uint32_t>(14.5f), 4);
+        spawn.original.payload.push_back(std::byte{255});
+        observe(tracker, spawn, ++sequence);
+        require(current(tracker).observations.at("Health").value == "14.5" && current(tracker).observations.at("Health").serializer == "float" &&
+                current(tracker).rotation.head_yaw == 52.03125 && current(tracker).rotation.head_evidence.sequence == sequence,
+            "Legacy living spawns must consume inline metadata and the independent head byte in one new lifetime.");
+    }
+    observe(tracker, test::pov::spawn(protocol, 43, "pig"), ++sequence);
+    metadata(base + 7, 6, {std::byte{1}});
+    require(current(tracker).observations.at("Metadata: saddle").meaning->value == "yes", "Pig saddle metadata must use the legacy boolean serializer and actual inherited offset.");
+    if (protocol >= 316) {
+        metadata(base + 8, 1, {std::byte{40}});
+        require(!current(tracker).observations.at("Metadata #14").meaning,
+            "The extra 1.11.1 Pig VarInt must remain raw until its semantic identity is verified.");
+    }
+    observe(tracker, test::pov::spawn(protocol, 43, "creeper"), ++sequence);
+    metadata(base + 7, 6, {std::byte{1}});
+    metadata(base + 8, 6, {std::byte{1}});
+    require(current(tracker).observations.at("Metadata: is_powered").meaning->value == "yes" &&
+            current(tracker).observations.at("Metadata: is_ignited").meaning->value == "yes", "Creeper state must follow Mob inheritance without borrowing later indices.");
+    observe(tracker, test::pov::spawn(protocol, 43, "sheep"), ++sequence);
+    metadata(base + 7, 0, {std::byte{0x1e}});
+    require(current(tracker).observations.at("Metadata: wool").serializer == "byte" && !current(tracker).observations.at("Metadata: wool").meaning,
+        "Packed wool values must retain their exact byte without guessed color or shearing enums.");
+    observe(tracker, test::pov::spawn(protocol, 43, "villager"), ++sequence);
+    metadata(base + 7, 1, {std::byte{4}});
+    require(current(tracker).observations.at("Metadata: profession").value == "4" && !current(tracker).observations.at("Metadata: profession").meaning,
+        "Legacy villager professions must stay numeric rather than use the newer VillagerData serializer.");
+    observe(tracker, test::pov::spawn(protocol, 43, "horse"), ++sequence);
+    metadata(base + 9, 1, {std::byte{0x82}, std::byte{2}});
+    require(current(tracker).observations.at("Metadata: variant").value == "258" && !current(tracker).observations.at("Metadata: variant").meaning,
+        "Horse variants must preserve packed numeric evidence through the 1.11 class split.");
+    if (protocol < 315) {
+        metadata(base + 8, 1, {std::byte{2}});
+        require(current(tracker).observations.at("Metadata: horse_type").value == "2", "Pre-1.11 horse types belong to metadata, not fabricated entity registry IDs.");
+    } else {
+        metadata(base + 8, 11, {std::byte{0}});
+        require(current(tracker).observations.at("Metadata: owner").serializer == "optional_uuid", "The AbstractHorse owner field must replace the old horse-type interpretation.");
+    }
+    observe(tracker, test::pov::spawn(protocol, 43), ++sequence);
+    metadata(0, 0, {std::byte{0x12}});
+    require(current(tracker).observations.at("Metadata: shared_flags").meaning->value.find("swimming") == std::string::npos &&
+            current(tracker).observations.at("Metadata: shared_flags").meaning->value.find("unknown bits 0x10") != std::string::npos,
+        "Legacy shared flags must not borrow 1.13 swimming semantics.");
+    metadata(5, 6, {std::byte{1}});
+    require(current(tracker).observations.contains("Metadata: no_gravity") == (protocol >= 210), "No Gravity must begin at 1.10 without reinterpreting 1.9's living flags.");
+    metadata(base + 6, 1, {std::byte{9}});
+    require(current(tracker).observations.at("Metadata: score").value == "9", "Player score must follow the actual inherited LivingEntity fields.");
+    if (protocol >= 335) {
+        metadata(15, 13, {std::byte{10}, std::byte{0}, std::byte{0}, std::byte{0}});
+        require(current(tracker).observations.at("Metadata: shoulder_left").serializer == "compound_tag", "1.12 shoulder NBT must use serializer 13 and preserve its source index.");
+    } else {
+        metadata(240, 13, {std::byte{10}, std::byte{0}, std::byte{0}, std::byte{0}});
+        require(current(tracker).observations.at("Metadata: score").stale && current(tracker).observations.at("Metadata: score").value == "9",
+            "A serializer unavailable before 1.12 must not apply any metadata prefix.");
+    }
+    auto unknown = test::pov::spawn(protocol, 43, "zombie");
+    Bytes identity{std::byte{43}};
+    identity.insert(identity.end(), 16, std::byte{1});
+    if (protocol < 315) {
+        identity.push_back(std::byte{255});
+    } else {
+        integer(identity, 255);
+    }
+    identity.insert(identity.end(), unknown.original.payload.begin() + 18, unknown.original.payload.end());
+    unknown.original.payload = std::move(identity);
+    observe(tracker, unknown, ++sequence);
+    require(current(tracker).type_id == 255 && !current(tracker).type_name && current(tracker).position && current(tracker).observations.contains("Velocity"),
+        "Unknown mob types must retain identity and spatial evidence across unsigned-byte and VarInt spawn formats.");
+    const auto lifetime = current(tracker).generation;
+    metadata(250, 128, {});
+    require(current(tracker).generation == lifetime && current(tracker).type_id == 255 && current(tracker).position->x == -47.5,
+        "Invalid signed serializer IDs must retain lifetime ownership and valid spatial evidence.");
+    observe(tracker, test::pov::spawn(protocol, 43, "minecart", {1, 2, 3}, 0, 0, 1), ++sequence);
+    require(current(tracker).type_id == 10 && current(tracker).type_name == (protocol < 315 ? "MinecartChest" : "chest_minecart"),
+        "Minecart objectData must select the actual release's subtype independently of mob IDs.");
+    Bytes damage;
+    fixed(damage, std::bit_cast<std::uint32_t>(1.5f), 4);
+    metadata(base + 2, 2, damage);
+    require(current(tracker).observations.at("Metadata: damage_wobble_strength").value == "1.5" && !current(tracker).observations.contains("Health"),
+        "Minecart fields must use Entity inheritance and discard a prior living entity's observations.");
+    require(get_entity_type_name(protocol, 73, true) == (protocol < 315 ? "ThrownPotion" : "potion") &&
+            get_entity_type_name(protocol, 75, true) == (protocol < 315 ? "ThrownExpBottle" : "xp_bottle") &&
+            get_entity_type_name(protocol, 3, true) == (protocol < 315 ? "AreaEffectCloud" : "area_effect_cloud"),
+        "Historical potion, experience bottle and area-cloud objects must not inherit erroneous registry aliases.");
+}
+
 void check_768_sync() {
     EntityTracker tracker;
     observe(tracker, test::pov::spawn(768, 43, "zombie"), 1);
@@ -479,7 +604,9 @@ void check_pose_families() {
 
 int main() {
     try {
-        for (const auto release : {Release{393, 92, 87, 488, 2, -1}, Release{404, 92, 87, 493, 2, -1},
+        for (const auto release : {Release{107, -1, 54, 276, 2, -1}, Release{108, -1, 54, 276, 2, -1}, Release{110, -1, 54, 276, 2, -1},
+                 Release{210, -1, 54, 276, 2, -1}, Release{315, -1, 54, 276, 2, -1}, Release{316, -1, 54, 276, 2, -1},
+                 Release{340, -1, 54, 276, 2, -1}, Release{393, 92, 87, 488, 2, -1}, Release{404, 92, 87, 493, 2, -1},
                  Release{477, 100, 94, 541, 2, -1}, Release{480, 100, 94, 541, 2, -1}, Release{485, 100, 94, 541, 2, -1},
                  Release{498, 100, 94, 541, 2, -1}, Release{578, 101, 95, 541, 2, -1}, Release{735, 105, 101, 595, 2, -1}, Release{751, 106, 102, 603, 2, -1},
                  Release{755, 111, 107, 719, 2, -1}, Release{756, 111, 107, 719, 2, -1}, Release{757, 111, 107, 719, 2, -1},
@@ -494,6 +621,10 @@ int main() {
         }
         for (const int protocol : {477, 480, 485, 490, 498, 578}) {
             check_flattened_metadata(protocol);
+        }
+        for (const int protocol : {107, 110, 210, 315, 316, 340}) {
+            check_legacy_metadata(protocol);
+            check_historical_respawn(protocol);
         }
         check_113_inline_metadata(393);
         check_113_inline_metadata(404);

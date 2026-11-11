@@ -96,7 +96,7 @@ void check_local(int protocol) {
     source = m1tmc::test::target::input(service);
     require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
         "Unconfirmed server corrections must invalidate the old POV orientation.");
-    if (protocol >= 393) {
+    if (protocol >= 107) {
         service.send(m1tmc::test::target::teleport_confirmation(protocol, 8));
         source = m1tmc::test::target::input(service);
         require(source.observed.orientation.pending_teleport == 7,
@@ -114,7 +114,7 @@ void check_local(int protocol) {
     const auto corrected = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation);
     require(corrected.available && corrected.origin[0] == 29999900.25 && corrected.origin[2] == -29999900.25 && corrected.discontinuity,
         "Fresh confirmed corrections must retain double precision and a presentation discontinuity marker.");
-    if (protocol >= 393) {
+    if (protocol >= 107) {
         service.send(m1tmc::test::world::event(protocol, "camera", 0, {std::byte{43}}));
         source = m1tmc::test::target::input(service);
         require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
@@ -250,7 +250,7 @@ void check_remote(int protocol) {
 
 int main() {
     try {
-        for (const auto protocol : {-1, 340, 778, 999999}) {
+        for (const auto protocol : {-1, 4, 5, 47, 778, 999999}) {
             require(!observed_player_viewpoint(protocol, {}, {}).available,
                 "Unsupported protocols must not produce a local-player viewpoint.");
             m1tmc::EntityRecord remote;
@@ -258,7 +258,7 @@ int main() {
             require(!observed_entity_viewpoint(remote).available,
                 "Unsupported protocols must not produce a remote entity viewpoint.");
         }
-        for (const int protocol : {393, 404, 477, 480, 498, 578, 735, 751, 755, 756, 757, 759, 761, 764, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777}) {
+        for (const int protocol : {107, 108, 110, 210, 315, 340, 393, 404, 477, 480, 498, 578, 735, 751, 755, 756, 757, 759, 761, 764, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777}) {
             check_narrow_viewpoint(protocol);
             check_local(protocol);
             check_remote(protocol);

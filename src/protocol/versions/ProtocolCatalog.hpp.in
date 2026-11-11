@@ -7441,7 +7441,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = false,
         },
         .minecraft_releases = RELEASES_107,
-        .entity_metadata = {.legacy_item_index = 5},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 5, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 108,
@@ -7492,6 +7493,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = false,
         },
         .minecraft_releases = RELEASES_108,
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 5, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 109,
@@ -7542,7 +7545,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = false,
         },
         .minecraft_releases = RELEASES_109,
-        .entity_metadata = {.legacy_item_index = 5},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 5, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 110,
@@ -7593,7 +7597,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_110,
-        .entity_metadata = {.legacy_item_index = 5},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 5, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 210,
@@ -7644,7 +7649,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_210,
-        .entity_metadata = {.legacy_item_index = 6},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 6, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 315,
@@ -7695,7 +7701,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_315,
-        .entity_metadata = {.legacy_item_index = 6},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 6, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 316,
@@ -7746,7 +7753,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_316,
-        .entity_metadata = {.legacy_item_index = 6},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 6, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 335,
@@ -7797,7 +7805,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_335,
-        .entity_metadata = {.legacy_item_index = 6},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 6, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 338,
@@ -7848,7 +7857,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_338,
-        .entity_metadata = {.legacy_item_index = 6},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 6, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 340,
@@ -7899,7 +7909,8 @@ inline constexpr std::array DEFINITIONS{
             .block_entity_array = true,
         },
         .minecraft_releases = RELEASES_340,
-        .entity_metadata = {.legacy_item_index = 6},
+        .observed_viewpoints = true,
+        .entity_metadata = {.legacy_item_index = 6, .standard_flags = true},
     },
     ProtocolDefinition{
         .version = 393,

@@ -17,7 +17,7 @@ bool valid_position(const std::optional<EntityPosition>& value) {
 }
 
 void estimate_eye(int protocol, ObservedViewpoint& result, const std::optional<EntityPose>& pose, bool crouch_intent, bool intent_changed) {
-    const double crouching_height = protocol >= 393 && protocol <= 404 ? 1.54 : 1.27;
+    const double crouching_height = protocol >= 107 && protocol <= 404 ? 1.54 : 1.27;
     result.eye_height = crouch_intent ? crouching_height : 1.62;
     result.eye_evidence =
         crouch_intent ? "Approximate crouching eye height from client intent; pose unconfirmed" : "Approximate standing eye height; player pose is unobserved";

@@ -124,14 +124,14 @@
       {
         "compareTo": "$compareTo",
         "fields": {
-          "0": "i8",
-          "1": "varint",
-          "2": "f32",
-          "3": "string",
-          "4": "string",
-          "5": "slot",
-          "6": "bool",
-          "7": [
+          "byte": "i8",
+          "int": "varint",
+          "float": "f32",
+          "string": "string",
+          "component": "string",
+          "item_stack": "slot",
+          "boolean": "bool",
+          "rotations": [
             "container",
             [
               {
@@ -148,18 +148,18 @@
               }
             ]
           ],
-          "8": "position",
-          "9": [
+          "block_pos": "position",
+          "optional_block_pos": [
             "option",
             "position"
           ],
-          "10": "varint",
-          "11": [
+          "direction": "varint",
+          "optional_uuid": [
             "option",
             "UUID"
           ],
-          "12": "varint",
-          "13": "nbt"
+          "block_state": "varint",
+          "compound_tag": "nbt"
         }
       }
     ],
@@ -181,7 +181,28 @@
                   },
                   {
                     "name": "type",
-                    "type": "i8"
+                    "type": [
+                      "mapper",
+                      {
+                        "type": "i8",
+                        "mappings": {
+                          "0": "byte",
+                          "1": "int",
+                          "2": "float",
+                          "3": "string",
+                          "4": "component",
+                          "5": "item_stack",
+                          "6": "boolean",
+                          "7": "rotations",
+                          "8": "block_pos",
+                          "9": "optional_block_pos",
+                          "10": "direction",
+                          "11": "optional_uuid",
+                          "12": "block_state",
+                          "13": "compound_tag"
+                        }
+                      }
+                    ]
                   }
                 ]
               ]
@@ -967,7 +988,7 @@
             "type": "i8"
           },
           {
-            "name": "headPitch",
+            "name": "headYaw",
             "type": "i8"
           },
           {
@@ -3528,5 +3549,14 @@
         ]
       }
     }
+  },
+  "entity_observation_validation": {
+    "observation_source_protocol": 338,
+    "source": "https://piston-data.mojang.com/v1/objects/83385d346cf7f97d1e447b888750fb88e9928b93/client.jar",
+    "source_sha256": "19331fb29bf8b8d5ed764677c94cca9d66481e10104f660eb555894a4300cf22",
+    "corrections": [
+      "Serializer names follow actual byte-ID registration order; byte framing retained",
+      "Living-spawn third angle is independent head yaw"
+    ]
   }
 }
