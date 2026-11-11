@@ -634,6 +634,14 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
     const auto limits = layout.login_registry ? StructuredDecodeLimits{131072, 32, 65536, 2 * 1024 * 1024}
                                              : StructuredDecodeLimits{4096, 32, 1024, 65536};
     const auto decoded = decode_packet_structure({event.original.identifier, event.original.payload}, event.original.context, limits);
+    if (layout.numeric_dimension && login) {
+        reset(state, "Waiting for observed historical dimension data", true);
+        state.biome_ids.assign(layout.fixed_biome_ids.begin(), layout.fixed_biome_ids.end());
+        state.biome_count = static_cast<std::uint32_t>(state.biome_ids.size());
+        if (definition->minecraft_releases.size() == 1) {
+            state.view.release = definition->minecraft_releases.front();
+        }
+    }
     const auto bytes = [&](const PacketField* value) -> std::optional<std::span<const std::byte>> {
         if (!value || value->offset > event.original.payload.size() || value->length > event.original.payload.size() - value->offset) {
             return {};
@@ -673,6 +681,13 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
         name = field_text(field(spawn->children, "name"), event.original.payload);
     }
     std::optional<WorldDimension> selected;
+    if (layout.numeric_dimension && decoded.status == StructuredDecodeStatus::Complete) {
+        type = field(decoded.fields, "dimension");
+        if (type && type->integer && *type->integer >= -1 && *type->integer <= 1) {
+            selected = WorldDimension{"", 0, 256, true, true, *type->integer == 0};
+            name = "Dimension " + std::to_string(*type->integer);
+        }
+    }
     const auto inline_bytes = layout.inline_dimension ? bytes(field(decoded.fields, "dimension")) : std::nullopt;
     bool inline_changed = false;
     if (layout.inline_dimension && decoded.status == StructuredDecodeStatus::Complete && inline_bytes && name &&
@@ -683,7 +698,7 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
             inline_changed = !std::ranges::equal(state.inline_dimension, *inline_bytes);
         }
     }
-    if (!layout.inline_dimension && decoded.status == StructuredDecodeStatus::Complete && type && name) {
+    if (!layout.inline_dimension && !layout.numeric_dimension && decoded.status == StructuredDecodeStatus::Complete && type && name) {
         if (named) {
             const auto identity = field_text(type, event.original.payload);
             const auto found = std::find_if(state.dimensions.begin(), state.dimensions.end(), [&](const auto& value) { return identity && value.name == *identity; });
@@ -695,8 +710,9 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
         }
     }
     if (!selected) {
-        reset(state, layout.login_registry ? "Dimension identity or bounds unavailable; reconnect to receive Join Game registry data"
-                                           : "Dimension identity or bounds unavailable; connect before Configuration registry data arrives", false);
+        reset(state, layout.numeric_dimension ? "Historical dimension is malformed or unsupported; terrain unavailable"
+            : layout.login_registry ? "Dimension identity or bounds unavailable; reconnect to receive Join Game registry data"
+                                    : "Dimension identity or bounds unavailable; connect before Configuration registry data arrives", false);
         ++state.view.rejected;
         return;
     }
@@ -1009,6 +1025,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     const bool action_packet = observer && packet.context.state == ProtocolState::Play && packet.context.direction == PacketDirection::ClientToServer && name &&
         (*name == "block_place" || *name == "block_dig");
     const bool relevant = packet.context.state == ProtocolState::Configuration ? definition->chunks.has_value() && !definition->chunks->login_registry &&
+            !definition->chunks->numeric_dimension &&
             (packet.identifier ==
                     (packet.context.direction == PacketDirection::ServerToClient ? definition->chunks->known_pack_offer
                                                                                  : definition->chunks->known_pack_reply) ||

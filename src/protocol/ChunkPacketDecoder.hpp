@@ -20,6 +20,7 @@ struct WorldDimension {
     std::int32_t height = 0;
     bool available = false;
     bool transmitted = false;
+    std::optional<bool> skylight = {};
 };
 
 struct WorldRegistryData {
