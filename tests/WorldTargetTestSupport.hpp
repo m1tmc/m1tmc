@@ -18,8 +18,11 @@ inline PlayPacketEvent client(int protocol, const std::string& name, std::vector
 inline PlayPacketEvent movement(int protocol, const std::string& name, std::array<double, 3> position = {-47.5, 70, 80.5}, float yaw = 0, float pitch = 90) {
     std::vector<std::byte> data;
     if (name == "position" || name == "position_look") {
-        for (const double value : position) {
-            world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        for (std::size_t index = 0; index < position.size(); ++index) {
+            world::fixed(data, std::bit_cast<std::uint64_t>(position[index]), 8);
+            if (protocol <= 5 && index == 1) {
+                world::fixed(data, std::bit_cast<std::uint64_t>(position[index] + static_cast<double>(1.62f)), 8);
+            }
         }
     }
     if (name == "look" || name == "position_look") {
@@ -57,7 +60,9 @@ inline PlayPacketEvent correction(int protocol, int flags = 0, float yaw = 30, f
         world::fixed(data, std::bit_cast<std::uint32_t>(yaw), 4);
         world::fixed(data, std::bit_cast<std::uint32_t>(pitch), 4);
         data.push_back(static_cast<std::byte>(flags));
-        world::integer(data, 7);
+        if (protocol >= 107) {
+            world::integer(data, 7);
+        }
         if (protocol >= 755 && protocol <= 761) {
             data.push_back(std::byte{0});
         }

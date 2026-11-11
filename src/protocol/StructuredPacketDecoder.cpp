@@ -227,7 +227,11 @@ public:
                 } else if (length.integer && *length.integer < -1) {
                     fail(StructuredDecodeStatus::Malformed, "Invalid compressed NBT length");
                 } else {
-                    fail(StructuredDecodeStatus::Partial, "Compressed NBT contents are not supported by structured inspection");
+                    const auto count = static_cast<size_t>(*length.integer);
+                    if (available(count)) {
+                        field.value = to_string(count) + " compressed NBT bytes (uninterpreted): " + byte_text(bytes.subspan(position, count), false);
+                        position += count;
+                    }
                 }
             }
             field.children.push_back(move(length));
@@ -374,9 +378,19 @@ private:
             return;
         }
 
+        string selected = found->second;
+        if (parameters.contains("greaterThan")) {
+            int64_t number = 0;
+            const auto parsed = std::from_chars(selected.data(), selected.data() + selected.size(), number);
+            if (parsed.ec != std::errc{} || parsed.ptr != selected.data() + selected.size()) {
+                fail(StructuredDecodeStatus::Malformed, "Conditional field requires an integer: " + selector);
+                return;
+            }
+            selected = number > parameters.at("greaterThan").get<int64_t>() ? "true" : "false";
+        }
         const auto& cases = parameters.at("fields");
-        if (cases.contains(found->second)) {
-            field = read(cases.at(found->second), field.name, symbols, depth + 1);
+        if (cases.contains(selected)) {
+            field = read(cases.at(selected), field.name, symbols, depth + 1);
         } else if (parameters.contains("default")) {
             field = read(parameters.at("default"), field.name, symbols, depth + 1);
         } else {
@@ -655,6 +669,9 @@ private:
             child.integer = bit_cast<int64_t>(extended);
             child.value = signed_value ? to_string(*child.integer) : to_string(value);
             child.encoding = PacketFieldEncoding{signed_value ? "packed_i" : "packed_u", field.offset, total_bits / 8, bits, remaining_bits, {}};
+            if (part.contains("mappings")) {
+                child.encoding->choices = part.at("mappings").get<map<string, string>>();
+            }
             field.children.push_back(move(child));
         }
     }

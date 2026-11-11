@@ -176,23 +176,6 @@
                 "type": "i32"
               }
             ]
-          ],
-          "7": [
-            "container",
-            [
-              {
-                "name": "pitch",
-                "type": "f32"
-              },
-              {
-                "name": "yaw",
-                "type": "f32"
-              },
-              {
-                "name": "roll",
-                "type": "f32"
-              }
-            ]
           ]
         }
       }
@@ -212,7 +195,16 @@
                   {
                     "name": "type",
                     "size": 3,
-                    "signed": false
+                    "signed": false,
+                    "mappings": {
+                      "0": "byte",
+                      "1": "short",
+                      "2": "int",
+                      "3": "float",
+                      "4": "string",
+                      "5": "item_stack",
+                      "6": "block_pos"
+                    }
                   },
                   {
                     "name": "key",
@@ -325,11 +317,11 @@
             "type": "f64"
           },
           {
-            "name": "stance",
+            "name": "y",
             "type": "f64"
           },
           {
-            "name": "y",
+            "name": "stance",
             "type": "f64"
           },
           {
@@ -367,11 +359,11 @@
             "type": "f64"
           },
           {
-            "name": "stance",
+            "name": "y",
             "type": "f64"
           },
           {
-            "name": "y",
+            "name": "stance",
             "type": "f64"
           },
           {
@@ -1018,53 +1010,20 @@
           },
           {
             "name": "objectData",
+            "type": "i32"
+          },
+          {
+            "name": "velocity",
             "type": [
-              "container",
-              [
-                {
-                  "name": "intField",
-                  "type": "i32"
-                },
-                {
-                  "name": "velocityX",
-                  "type": [
-                    "switch",
-                    {
-                      "compareTo": "intField",
-                      "fields": {
-                        "0": "void"
-                      },
-                      "default": "i16"
-                    }
-                  ]
-                },
-                {
-                  "name": "velocityY",
-                  "type": [
-                    "switch",
-                    {
-                      "compareTo": "intField",
-                      "fields": {
-                        "0": "void"
-                      },
-                      "default": "i16"
-                    }
-                  ]
-                },
-                {
-                  "name": "velocityZ",
-                  "type": [
-                    "switch",
-                    {
-                      "compareTo": "intField",
-                      "fields": {
-                        "0": "void"
-                      },
-                      "default": "i16"
-                    }
-                  ]
+              "switch",
+              {
+                "compareTo": "objectData",
+                "greaterThan": 0,
+                "fields": {
+                  "true": "vec3i16",
+                  "false": "void"
                 }
-              ]
+              }
             ]
           }
         ]
@@ -1101,7 +1060,7 @@
             "type": "i8"
           },
           {
-            "name": "headPitch",
+            "name": "headYaw",
             "type": "i8"
           },
           {
@@ -2441,5 +2400,15 @@
       "description": "Correct upstream record ordering: x/z byte, y byte, then big-endian (block_id << 4) | metadata. dataLength remains checked by World observation. The count wrapper is represented by its actual i16 wire primitive.",
       "evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/protocol/v1_8to1_7_6_10/rewriter/WorldPacketRewriter1_8.java"
     }
+  },
+  "entity_observation_validation": {
+    "sources": "EntityTypes.json observation_sources.5",
+    "fixture_provenance": "Synthetic packets re-encoded from pinned published definitions and corroborated by static official client inspection; no wire captures",
+    "verified": [
+      "Packed serializer IDs and 127 termination; type 7 unavailable in 1.7",
+      "Mob spawn head byte is head yaw",
+      "Object velocity is present only when objectData > 0",
+      "1.7 client feet/stance ordering and correction-height offset"
+    ]
   }
 }

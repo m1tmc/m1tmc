@@ -62,15 +62,18 @@ TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false, 
 }
 
 void EntityTracker::invalidate_viewpoint(std::string_view name) {
+    if (name == "attach_entity" && viewpoint_protocol > 47) {
+        return;
+    }
     if (name == "camera") {
         orientation.camera_elsewhere = true;
     }
-    if (name == "set_passengers") {
+    if (name == "set_passengers" || name == "attach_entity") {
         orientation.riding = true;
         orientation.riding_unknown = true;
     }
     if (name == "position" || name == "position_look" || name == "look" || name == "flying" || name == "teleport_confirm" || name == "camera" ||
-        name == "set_passengers" || name == "player_input" || name == "entity_action") {
+        name == "set_passengers" || name == "attach_entity" || name == "player_input" || name == "entity_action") {
         orientation.issue = "Player viewpoint continuity lost after an unreadable observation";
         orientation.yaw.reset();
         orientation.pitch.reset();
@@ -90,6 +93,15 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
     }
     const bool client = event.original.context.direction == PacketDirection::ClientToServer;
     const auto* id = field(packet.fields, "entityId");
+    if (!client && name == "attach_entity" && event.original.context.protocol_version <= 47 && id && id->integer == local_id) {
+        const auto* leash = field(packet.fields, "leash");
+        const auto* vehicle = field(packet.fields, "vehicleId");
+        if (leash && leash->integer == 0 && vehicle && vehicle->integer && *vehicle->integer >= -1) {
+            orientation.vehicle = *vehicle->integer == -1 ? std::nullopt : std::optional<std::int32_t>(static_cast<std::int32_t>(*vehicle->integer));
+            orientation.riding_unknown = false;
+            orientation.riding = orientation.vehicle.has_value();
+        }
+    }
     if (!client && name == "camera") {
         const auto* camera = field(packet.fields, "cameraId");
         orientation.camera_elsewhere = !camera || camera->integer != local_id;
@@ -153,17 +165,18 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
             teleport && teleport->integer ? std::optional<std::int32_t>(static_cast<std::int32_t>(*teleport->integer)) : std::nullopt;
         orientation.needs_position = true;
         orientation.needs_angles = true;
-        orientation.issue = "Server position correction: waiting for teleport confirmation and fresh client position/look";
+        orientation.issue = orientation.pending_teleport ? "Server position correction: waiting for teleport confirmation and fresh client position/look"
+                                                       : "Server position correction: waiting for fresh client position/look";
     }
     if (name == "look" || name == "position_look" || correction) {
         auto yaw = angle(field(packet.fields, "yaw"), event.original.payload);
         auto pitch = angle(field(packet.fields, "pitch"), event.original.payload);
         if (correction) {
             const auto* flags = field(packet.fields, "flags");
-            if (!flags || !flags->integer) {
+            if ((!flags || !flags->integer) && event.original.context.protocol_version > 5) {
                 yaw.reset();
                 pitch.reset();
-            } else {
+            } else if (flags && flags->integer) {
                 if (*flags->integer & 8) {
                     yaw = yaw && orientation.yaw ? std::optional<double>(*yaw + *orientation.yaw) : std::nullopt;
                 }

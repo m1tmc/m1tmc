@@ -397,7 +397,7 @@ void test_named_nbt_and_channels() {
 
 void test_observation_capabilities() {
     for (const auto& definition : supported_protocols()) {
-        const bool observed = definition.version >= 107 && definition.version <= 777;
+        const bool observed = definition.version >= 4 && definition.version <= 777;
         require(m1tmc::supports_observed_world(definition.version),
             "World observation must remain limited to protocols with an implemented chunk layout.");
         require(m1tmc::supports_observed_viewpoints(definition.version) == observed,

@@ -34,7 +34,15 @@ inline PlayPacketEvent spawn(
     const auto packet = separate_player ? "named_entity_spawn" : living ? "spawn_entity_living" : "spawn_entity";
     std::vector<std::byte> data;
     world::integer(data, id);
-    data.insert(data.end(), 16, std::byte{1});
+    if (separate_player && protocol <= 5) {
+        world::text(data, protocol == 4 ? "01010101010101010101010101010101" : "01010101-0101-0101-0101-010101010101");
+        world::text(data, "Alice");
+        if (protocol == 5) {
+            world::integer(data, 0);
+        }
+    } else if (separate_player || protocol >= 107) {
+        data.insert(data.end(), 16, std::byte{1});
+    }
     if (!separate_player) {
         if ((protocol <= 404 && !living) || (living && protocol < 315)) {
             data.push_back(static_cast<std::byte>(type_id));
@@ -43,7 +51,11 @@ inline PlayPacketEvent spawn(
         }
     }
     for (const auto value : position) {
-        world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        if (protocol <= 47) {
+            world::fixed(data, static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(value * 32))), 4);
+        } else {
+            world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        }
     }
     if (protocol >= 773) {
         data.push_back(std::byte{0});
@@ -61,12 +73,15 @@ inline PlayPacketEvent spawn(
                 world::integer(data, object_data);
             }
         }
-        if (protocol < 773) {
+        if (protocol < 773 && (protocol >= 107 || living || object_data > 0)) {
             data.insert(data.end(), 6, std::byte{0});
         }
     }
+    if (separate_player && protocol <= 47) {
+        world::fixed(data, 0, 2);
+    }
     if (protocol < 573 && (separate_player || living)) {
-        data.push_back(std::byte{255});
+        data.push_back(protocol <= 47 ? std::byte{127} : std::byte{255});
     }
     return world::event(protocol, packet, 0, std::move(data));
 }
@@ -76,33 +91,48 @@ inline PlayPacketEvent remove(int protocol, int id) {
     if (protocol != 755) {
         world::integer(data, 1);
     }
-    world::integer(data, id);
+    if (protocol <= 5) {
+        world::fixed(data, id, 4);
+    } else {
+        world::integer(data, id);
+    }
     return world::event(protocol, protocol == 755 ? "destroy_entity" : "entity_destroy", 0, std::move(data));
 }
 
 inline PlayPacketEvent rotate(int protocol, int id, int yaw, int pitch = 0, bool head = false) {
     std::vector<std::byte> data;
-    world::integer(data, id);
+    if (protocol <= 5) {
+        world::fixed(data, id, 4);
+    } else {
+        world::integer(data, id);
+    }
     data.push_back(static_cast<std::byte>(yaw));
     if (!head) {
         data.push_back(static_cast<std::byte>(pitch));
-        data.push_back(std::byte{1});
+        if (protocol > 5) {
+            data.push_back(std::byte{1});
+        }
     }
     return world::event(protocol, head ? "entity_head_rotation" : "entity_look", 0, std::move(data));
 }
 
 inline PlayPacketEvent move(int protocol, int id, int delta_x = 4096, int yaw = 0, int pitch = 0) {
     std::vector<std::byte> data;
-    world::integer(data, id);
+    if (protocol <= 5) {
+        world::fixed(data, id, 4);
+    } else {
+        world::integer(data, id);
+    }
     if (protocol == 777) {
         world::integer(data, 1);
     }
-    world::fixed(data, static_cast<std::uint16_t>(delta_x), 2);
-    world::fixed(data, 0, 2);
-    world::fixed(data, 0, 2);
+    const int width = protocol <= 47 ? 1 : 2;
+    world::fixed(data, static_cast<std::uint16_t>(delta_x), width);
+    world::fixed(data, 0, width);
+    world::fixed(data, 0, width);
     data.push_back(static_cast<std::byte>(yaw));
     data.push_back(static_cast<std::byte>(pitch));
-    if (protocol != 777) {
+    if (protocol > 5 && protocol != 777) {
         data.push_back(std::byte{1});
     }
     return world::event(protocol, "entity_move_look", 0, std::move(data));
@@ -110,14 +140,24 @@ inline PlayPacketEvent move(int protocol, int id, int delta_x = 4096, int yaw = 
 
 inline PlayPacketEvent teleport(int protocol, int id, std::array<double, 3> position, float yaw, float pitch, int flags = 0) {
     std::vector<std::byte> data;
-    world::integer(data, id);
+    if (protocol <= 5) {
+        world::fixed(data, id, 4);
+    } else {
+        world::integer(data, id);
+    }
     for (const auto value : position) {
-        world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        if (protocol <= 47) {
+            world::fixed(data, static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(value * 32))), 4);
+        } else {
+            world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
+        }
     }
     if (protocol < 768) {
         data.push_back(static_cast<std::byte>(static_cast<int>(yaw * 256 / 360)));
         data.push_back(static_cast<std::byte>(static_cast<int>(pitch * 256 / 360)));
-        data.push_back(std::byte{1});
+        if (protocol > 5) {
+            data.push_back(std::byte{1});
+        }
         return world::event(protocol, "entity_teleport", 0, std::move(data));
     }
     data.insert(data.end(), 24, std::byte{0});

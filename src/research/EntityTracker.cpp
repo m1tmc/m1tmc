@@ -121,6 +121,9 @@ optional<string> read_profile_name(const PacketField* field, const vector<byte>&
 optional<EntitySkin> read_skin(const vector<PacketField>& fields, const vector<byte>& payload, uint64_t sequence) {
     const auto* properties = find_field(fields, "properties");
     if (!properties) {
+        properties = find_field(fields, "data");
+    }
+    if (!properties) {
         return {};
     }
     optional<EntitySkin> result;
@@ -223,7 +226,7 @@ bool is_relevant_packet(string_view name, PacketDirection direction) {
     static constexpr string_view names[]{"spawn_entity", "named_entity_spawn", "spawn_entity_living", "spawn_entity_painting", "spawn_entity_experience_orb",
         "player_info", "player_remove", "entity_destroy", "destroy_entity", "login", "respawn", "position", "update_health", "entity_status",
         "sync_entity_position", "rel_entity_move", "entity_move_look", "entity_look", "remove_entity_effect", "entity_head_rotation", "camera",
-        "entity_metadata", "attach_entity", "entity_velocity", "entity_equipment", "set_passengers", "entity_sound_effect", "collect", "entity_teleport",
+        "entity_metadata", "attach_entity", "entity_velocity", "entity_equipment", "set_passengers", "entity_sound_effect", "collect", "entity_teleport", "update_attributes",
         "entity_update_attributes", "entity_effect", "damage_event", "hurt_animation"};
     return std::ranges::find(names, name) != std::end(names);
 }
@@ -526,6 +529,11 @@ void EntityTracker::invalidate_skins() {
         if (is_open(entity.state) && entity.skin) {
             entity.skin->stale = true;
         }
+        if (is_open(entity.state)) {
+            if (const auto entry = entity.observations.find("Player list (name match)"); entry != entity.observations.end()) {
+                entry->second.stale = true;
+            }
+        }
     }
 }
 
@@ -562,6 +570,27 @@ void EntityTracker::record_partial_reference(const PlayPacketEvent& event, strin
 }
 
 void EntityTracker::record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet) {
+    if (event.original.context.protocol_version <= 5) {
+        const auto name = read_profile_name(find_field(packet.fields, "playerName"), event.original.payload);
+        const auto* online = find_field(packet.fields, "online");
+        const auto* ping = find_field(packet.fields, "ping");
+        if (!name || !online || !online->integer || !ping || !ping->integer) {
+            return;
+        }
+        for (const auto& [id, lifetime] : current) {
+            auto& entity = entities.at(lifetime);
+            if (entity.state != EntityState::Spawned || entity.type_name != "player" || entity.name != name) {
+                continue;
+            }
+            const string key = "Player list (name match)";
+            if (entity.observations.contains(key) || entity.observations.size() < MAXIMUM_ENTITY_OBSERVATIONS) {
+                entity.observations[key] = {string(*online->integer ? "online" : "offline") + "; ping " + to_string(*ping->integer) + " ms",
+                    "player_info", event.sequence, event.elapsed_us, false, {}};
+                append(entity, event, "player_info", "profile", "Name-only player-list evidence; no UUID association");
+            }
+        }
+        return;
+    }
     const PacketField* action = find_field(packet.fields, "action");
     if (!action) {
         return;
@@ -718,7 +747,7 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     }
     dimension = read_profile_name(world_name, event.original.payload, 512).value_or("");
     const auto* definition = get_protocol_definition(event.original.context.protocol_version);
-    if (event.original.context.protocol_version >= 107 && event.original.context.protocol_version <= 578 && definition && definition->chunks &&
+    if (event.original.context.protocol_version <= 578 && definition && definition->chunks &&
         definition->chunks->numeric_dimension) {
         const auto* numeric = find_field(packet.fields, "dimension");
         if (numeric && numeric->integer && *numeric->integer >= -1 && *numeric->integer <= 1) {
@@ -745,7 +774,12 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
 
 void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
     const auto id = entity_identifier(find_field(packet.fields, "entityId"));
-    const auto type = entity_identifier(find_field(packet.fields, "type"));
+    const auto* type_field = find_field(packet.fields, "type");
+    auto type = entity_identifier(type_field);
+    if (event.original.context.protocol_version <= 47 && packet_name == "spawn_entity" && type_field && type_field->integer &&
+        type_field->encoding && type_field->encoding->kind == "i8") {
+        type = static_cast<int32_t>(*type_field->integer);
+    }
     const PacketField* uuid = find_field(packet.fields, "objectUUID");
     if (!uuid) {
         uuid = find_field(packet.fields, "playerUUID");
@@ -754,10 +788,11 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
         uuid = find_field(packet.fields, "entityUUID");
     }
     const auto identity = entity_uuid(uuid, event.original.payload);
+    const bool legacy_identity = event.original.context.protocol_version <= 5 && uuid && read_profile_name(uuid, event.original.payload, 64).has_value();
     const auto name_field = find_field(packet.fields, "playerName");
     const auto name = read_profile_name(name_field, event.original.payload);
     const bool needs_type = packet_name == "spawn_entity" || packet_name == "spawn_entity_living";
-    if (!id || (needs_type && !type) || (uuid && !identity) || (name_field && !name)) {
+    if (!id || (needs_type && !type) || (uuid && !identity && !legacy_identity) || (name_field && !name)) {
         ++counters.skipped_packets;
         return;
     }
@@ -798,6 +833,14 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     record_position(*entity, event, packet_name, packet);
     record_rotation(*entity, event, packet_name, packet);
     const auto observations = record_observations(*entity, event, packet_name, packet);
+    if (legacy_identity) {
+        if (entity->observations.size() < MAXIMUM_ENTITY_OBSERVATIONS) {
+            entity->observations["Legacy player ID"] = {*read_profile_name(uuid, event.original.payload, 64), string(packet_name), event.sequence, event.elapsed_us, false, {}};
+        } else {
+            ++entity->omitted_observations;
+        }
+        entity->skin = read_skin(packet.fields, event.original.payload, event.sequence);
+    }
     append(*entity, event, packet_name, "spawn", summarize_packet(packet, observations));
 }
 
@@ -899,6 +942,21 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
 }
 
 void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    if (entity.protocol <= 47 && event.original.context.direction == PacketDirection::ClientToServer &&
+        (packet_name == "position" || packet_name == "position_look")) {
+        const auto y = coordinate(find_field(packet.fields, "y"), event.original.payload, false);
+        const auto stance = coordinate(find_field(packet.fields, "stance"), event.original.payload, false);
+        if (entity.protocol <= 5 && !stance) {
+            entity.position_issue = "Client stance is unavailable or non-finite";
+            return;
+        }
+        if (y == -999 && (entity.protocol == 47 || stance == -999)) {
+            orientation.riding = true;
+            orientation.riding_unknown = !orientation.vehicle;
+            entity.position_issue = "Mounted movement contains steering data, not a world position";
+            return;
+        }
+    }
     const bool delta = packet_name == "rel_entity_move" || packet_name == "entity_move_look";
     unsigned int flags = 0;
     if (!delta && event.original.context.direction == PacketDirection::ServerToClient && (packet_name == "position" || packet_name == "entity_teleport")) {
@@ -954,7 +1012,7 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
                     return;
                 }
                 const double scale = field->encoding->kind == "i8" ? 32 : 4096;
-                if (entity.protocol >= 107 && entity.protocol <= 340) {
+                if (entity.protocol <= 340) {
                     *coordinates[index] = (std::floor(previous[index] * scale) + static_cast<double>(*field->integer)) / scale;
                 } else {
                     *coordinates[index] = *field->integer == 0 ? previous[index] : (std::floor(previous[index] * scale + 0.5) + static_cast<double>(*field->integer)) / scale;
@@ -966,6 +1024,10 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
                     return;
                 }
                 *coordinates[index] = *value + ((flags & (1U << index)) ? previous[index] : 0);
+                if (index == 1 && entity.protocol <= 5 && packet_name == "position" &&
+                    event.original.context.direction == PacketDirection::ServerToClient) {
+                    *coordinates[index] -= static_cast<double>(1.62f);
+                }
             }
             if (!std::isfinite(*coordinates[index])) {
                 entity.position_issue = "Position calculation is non-finite";
@@ -986,6 +1048,13 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     position.relative = relative;
     entity.position = move(position);
     entity.position_issue.clear();
+    if (entity.protocol <= 5 && event.original.context.direction == PacketDirection::ClientToServer &&
+        (packet_name == "position" || packet_name == "position_look")) {
+        const auto stance = coordinate(find_field(packet.fields, "stance"), event.original.payload, false);
+        if (stance && (entity.observations.contains("Stance Y") || entity.observations.size() < MAXIMUM_ENTITY_OBSERVATIONS)) {
+            entity.observations["Stance Y"] = {find_field(packet.fields, "stance")->value, string(packet_name), event.sequence, event.elapsed_us, false, {}};
+        }
+    }
 }
 
 void EntityTracker::invalidate_position(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket* packet) {

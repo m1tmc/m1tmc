@@ -208,11 +208,7 @@ void test_types_and_positions() {
             names += m1tmc::get_entity_type_name(definition.version, id).has_value();
         }
 
-        if (definition.version == 4) {
-            require(names == 0, "Protocols without a pinned entity registry must not borrow another release's names.");
-        } else {
-            require(names >= 29, "Every protocol with a pinned entity registry must resolve its own names.");
-        }
+        require(names >= 29, "Every registered protocol must resolve its own pinned entity names.");
     }
     EntityTracker tracker;
     tracker.record(spawn(1, 42, 1, 145));
@@ -688,10 +684,12 @@ void test_source_policy_and_validation() {
 
 PlayPacketEvent named_spawn(uint64_t sequence, int32_t protocol, unsigned int value, string_view name = "Alice") {
     vector<byte> payload{byte{42}};
-    if (protocol == 5) {
+    if (protocol <= 5) {
         text(payload, string(28, '0') + "01AB");
         text(payload, name);
-        varint(payload, 0);
+        if (protocol == 5) {
+            varint(payload, 0);
+        }
     } else {
         const auto identifier = uuid(value);
         payload.insert(payload.end(), identifier.begin(), identifier.end());
@@ -716,10 +714,7 @@ PlayPacketEvent named_spawn(uint64_t sequence, int32_t protocol, unsigned int va
 void test_versioned_profiles_and_spawns() {
     for (const auto& definition : m1tmc::supported_protocols()) {
         const int32_t protocol = definition.version;
-        if (protocol == 4) {
-            continue;
-        }
-        if (protocol == 5) {
+        if (protocol <= 5) {
             EntityTracker tracker;
             tracker.record(named_spawn(1, protocol, 1));
             const auto entity = current(tracker, 42);

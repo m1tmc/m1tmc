@@ -182,7 +182,17 @@
                   {
                     "name": "type",
                     "size": 3,
-                    "signed": false
+                    "signed": false,
+                    "mappings": {
+                      "0": "byte",
+                      "1": "short",
+                      "2": "int",
+                      "3": "float",
+                      "4": "string",
+                      "5": "item_stack",
+                      "6": "block_pos",
+                      "7": "rotations"
+                    }
                   },
                   {
                     "name": "key",
@@ -972,10 +982,11 @@
               "switch",
               {
                 "compareTo": "objectData",
+                "greaterThan": 0,
                 "fields": {
-                  "0": "void"
-                },
-                "default": "vec3i16"
+                  "true": "vec3i16",
+                  "false": "void"
+                }
               }
             ]
           }
@@ -1013,7 +1024,7 @@
             "type": "i8"
           },
           {
-            "name": "headPitch",
+            "name": "headYaw",
             "type": "i8"
           },
           {
@@ -2944,5 +2955,15 @@
         ]
       }
     }
+  },
+  "entity_observation_validation": {
+    "sources": "EntityTypes.json observation_sources.47",
+    "fixture_provenance": "Synthetic packets re-encoded from pinned published definitions and corroborated by static official client inspection; no wire captures",
+    "verified": [
+      "Packed serializer IDs and 127 termination; type 7 unavailable in 1.7",
+      "Mob spawn head byte is head yaw",
+      "Object velocity is present only when objectData > 0",
+      "1.8 corrections carry relative flags without teleport IDs"
+    ]
   }
 }

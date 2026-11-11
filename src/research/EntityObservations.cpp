@@ -195,6 +195,10 @@ optional<EntityObservationMeaning> metadata_meaning(int32_t protocol, string_vie
     }
     const auto mask = byte_mask(&value);
     if (name == "shared_flags" && mask && layout.standard_flags) {
+        if (protocol <= 47) {
+            return EntityObservationMeaning{EntityObservationGroup::State, "Entity flags", flags(*mask,
+                {{1, "on fire"}, {2, "sneaking"}, {8, "sprinting"}, {32, "invisible"}})};
+        }
         if (protocol < 393) {
             return EntityObservationMeaning{EntityObservationGroup::State, "Entity flags", flags(*mask,
                 {{1, "on fire"}, {2, "sneaking"}, {8, "sprinting"}, {32, "invisible"}, {64, "glowing"}, {128, "elytra flying"}})};
@@ -295,7 +299,7 @@ string group_for(string_view packet_name) {
     if (packet_name == "entity_effect" || packet_name == "remove_entity_effect") {
         return "effects";
     }
-    if (packet_name == "entity_update_attributes") {
+    if (packet_name == "entity_update_attributes" || packet_name == "update_attributes") {
         return "attributes";
     }
     if (packet_name == "update_health") {
@@ -320,7 +324,7 @@ string group_for(string_view packet_name) {
 bool belongs_to(string_view key, string_view group) {
     return group.empty() || (group == "metadata" && (key == "Health" || key.starts_with("Metadata"))) ||
         (group == "attributes" && (key == "Scale" || key.starts_with("Attribute:"))) ||
-        (group == "velocity" && key == "Velocity") || (group == "relationships" && (key == "Passengers" || key == "Leash holder")) ||
+        (group == "velocity" && key == "Velocity") || (group == "relationships" && (key == "Passengers" || key == "Leash holder" || key == "Vehicle")) ||
         (group == "ground" && key == "On ground") ||
         (group == "status" && key == "Entity status") || (group == "equipment" && key.starts_with("Equipment:")) || (group == "effects" && key.starts_with("Effect:")) ||
         (group == "vitals" && (key == "Health" || key == "Food" || key == "Food saturation"));
@@ -367,7 +371,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Food", to_string(*food->integer), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food", to_string(*food->integer)});
         save("Food saturation", decimal(*saturation), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food saturation", decimal(*saturation)});
     }
-    if (entity.protocol >= 107 && entity.protocol <= 777) {
+    if (entity.protocol <= 777) {
         if (packet_name == "entity_velocity" || packet_name == "spawn_entity" || packet_name == "spawn_entity_living") {
             if (const auto* velocity = field(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
                 save("Velocity", velocity->value,
@@ -415,13 +419,15 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         }
         if (primary == entity.id && packet_name == "attach_entity") {
             if (const auto* holder = field(packet.fields, "vehicleId"); holder && holder->integer) {
-                save("Leash holder", to_string(*holder->integer), EntityObservationMeaning{EntityObservationGroup::Relationships, "Leash holder",
+                const auto* leash = field(packet.fields, "leash");
+                const string relationship = entity.protocol <= 47 && leash && leash->integer == 0 ? "Vehicle" : "Leash holder";
+                save(relationship, to_string(*holder->integer), EntityObservationMeaning{EntityObservationGroup::Relationships, relationship,
                     *holder->integer == -1 ? "Detached (observed)" : "Entity #" + to_string(*holder->integer) + " (ID at receipt)"});
             }
         }
 
     }
-    if (packet_name == "entity_update_attributes" && dimension_layout) {
+    if ((packet_name == "entity_update_attributes" || packet_name == "update_attributes") && dimension_layout) {
         const auto properties = field(packet.fields, "properties");
         if (properties) {
             for (const auto& property : properties->children) {
@@ -465,7 +471,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             }
         }
     }
-    if (entity.protocol >= 107 && entity.protocol <= 777 && packet_name == "entity_update_attributes") {
+    if (entity.protocol <= 777 && (packet_name == "entity_update_attributes" || packet_name == "update_attributes")) {
         if (const auto* properties = field(packet.fields, "properties")) {
             for (const auto& property : properties->children) {
                 const auto* key = field(property.children, "key");

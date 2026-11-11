@@ -546,6 +546,235 @@ void check_legacy_metadata(int protocol) {
         "Historical potion, experience bottle and area-cloud objects must not inherit erroneous registry aliases.");
 }
 
+void check_packed_legacy(int protocol) {
+    EntityTracker tracker;
+    std::uint64_t sequence = 0;
+    const auto id_bytes = [&] {
+        Bytes bytes;
+        if (protocol <= 5) {
+            fixed(bytes, 43, 4);
+        } else {
+            integer(bytes, 43);
+        }
+        return bytes;
+    };
+    const auto metadata = [&](int index, int serializer, const Bytes& value) {
+        auto bytes = id_bytes();
+        bytes.push_back(static_cast<std::byte>((serializer << 5) | index));
+        bytes.insert(bytes.end(), value.begin(), value.end());
+        bytes.push_back(std::byte{127});
+        observe(tracker, packet(protocol, "entity_metadata", bytes), ++sequence);
+    };
+    observe(tracker, test::pov::spawn(protocol, 43), ++sequence);
+    auto player = current(tracker);
+    require(player.type_name == "player" && !player.type_id && player.uuid == "01010101-0101-0101-0101-010101010101" &&
+            (protocol == 47 || (player.name == "Alice" && player.name_source == "named_entity_spawn" && player.observations.contains("Legacy player ID"))),
+        "Legacy player identity must preserve inline textual provenance independently of 1.8's binary UUID.");
+    if (protocol <= 5) {
+        Bytes list;
+        text(list, "Alice");
+        list.push_back(std::byte{0});
+        fixed(list, 50, 2);
+        observe(tracker, packet(protocol, "player_info", list), ++sequence);
+        require(current(tracker).state == EntityState::Spawned && tracker.snapshot().stats.profiles == 0 &&
+                current(tracker).observations.at("Player list (name match)").value == "offline; ping 50 ms",
+            "Name-only player-list removal must neither invent a UUID profile nor despawn its name-matched entity.");
+        list.pop_back();
+        observe(tracker, packet(protocol, "player_info", list), ++sequence);
+        require(current(tracker).observations.at("Player list (name match)").stale,
+            "An unreadable name-only profile update must stale the retained list evidence.");
+        Bytes identity;
+        integer(identity, 43);
+        text(identity, "legacy-non-uuid");
+        text(identity, "Other");
+        if (protocol == 5) {
+            integer(identity, 1);
+            text(identity, "textures");
+            text(identity, "synthetic-texture-property");
+            text(identity, "synthetic-signature");
+        }
+        identity.insert(identity.end(), 16, std::byte{0});
+        identity.push_back(std::byte{127});
+        observe(tracker, packet(protocol, "named_entity_spawn", identity), ++sequence);
+        require(!current(tracker).uuid && current(tracker).name == "Other" &&
+                current(tracker).observations.at("Legacy player ID").value == "legacy-non-uuid" &&
+                (protocol == 4 || (current(tracker).skin && current(tracker).skin->value == "synthetic-texture-property")),
+            "A legacy textual identity must remain observable without being promoted to a fabricated UUID; 1.7.6 properties belong to its spawn.");
+    } else {
+        observe(tracker, profile(protocol, "ProfileAlice"), ++sequence);
+        require(current(tracker).name == "ProfileAlice" && current(tracker).name_source == "player_info",
+            "1.8's UUID-bearing player list must update the matching player profile.");
+    }
+    for (const auto* type : {"zombie", "skeleton", "creeper", "cow", "pig", "sheep", "horse", "villager"}) {
+        auto spawn = test::pov::spawn(protocol, 43, type, {-0.03125, 64, -4.03125}, 64, -32);
+        spawn.original.payload.pop_back();
+        spawn.original.payload.push_back(std::byte{102});
+        fixed(spawn.original.payload, std::bit_cast<std::uint32_t>(14.5f), 4);
+        spawn.original.payload.push_back(std::byte{127});
+        observe(tracker, spawn, ++sequence);
+        const auto record = current(tracker);
+        require(record.observations.at("Health").value == "14.5" && record.observations.at("Health").serializer == "float" &&
+                record.observations.at("Health").serializer_id == 3 && !record.uuid && record.rotation.head_yaw == 52.03125 &&
+                record.position->x == -0.03125,
+            "Packed inline metadata and fixed-point spawns must retain inherited health and independent head yaw without a transmitted mob UUID.");
+    }
+    observe(tracker, test::pov::move(protocol, 43, -1, 32, 16), ++sequence);
+    require(current(tracker).position->x == -0.0625 && current(tracker).position->y == 64 && current(tracker).position->z == -4.03125 &&
+            current(tracker).rotation.body_yaw == 45 && current(tracker).rotation.head_yaw == 52.03125,
+        "Signed byte deltas must add to exact 1/32 baselines while zero axes and independent head evidence remain exact.");
+    for (int index = 0; index < 32; ++index) {
+        observe(tracker, test::pov::move(protocol, 43, 1), ++sequence);
+    }
+    require(current(tracker).position->x == 0.9375, "Repeated fixed-point deltas must accumulate without floating-point drift.");
+    auto truncated = test::pov::move(protocol, 43, 127);
+    truncated.original.payload.pop_back();
+    observe(tracker, truncated, ++sequence);
+    require(current(tracker).position->x == 0.9375 && !current(tracker).position_issue.empty(),
+        "A truncated movement packet must retain its previous position and invalidate continuity.");
+    observe(tracker, test::pov::teleport(protocol, 43, {-1000.03125, 80, 0.03125}, 90, 45), ++sequence);
+    require(current(tracker).position_issue.empty() && current(tracker).position->x == -1000.03125 && current(tracker).rotation.head_stale,
+        "Fixed-point teleports must restore the exact baseline and stale the pre-teleport head evidence.");
+    auto velocity = id_bytes();
+    for (const int component : {-8000, 0, 4000}) {
+        fixed(velocity, static_cast<std::uint16_t>(component), 2);
+    }
+    observe(tracker, packet(protocol, "entity_velocity", velocity), ++sequence);
+    require(current(tracker).observations.at("Velocity").value == "-1 / 0 / 0.5", "Legacy velocity shorts retain the independent 1/8000 scale.");
+    metadata(0, 0, {std::byte{0x42}});
+    require(current(tracker).observations.at("Metadata: shared_flags").meaning->value == "sneaking, unknown bits 0x40",
+        "Legacy shared flags must not borrow glowing or elytra meanings.");
+    metadata(12, protocol <= 5 ? 2 : 0, protocol <= 5 ? Bytes{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{254}} : Bytes{std::byte{255}});
+    require(!current(tracker).observations.at("Metadata: age").meaning, "Age representation changes must retain numeric evidence without guessed baby or age semantics.");
+    observe(tracker, test::pov::spawn(protocol, 43, "pig"), ++sequence);
+    metadata(16, 0, {std::byte{1}});
+    require(current(tracker).observations.at("Metadata: saddle").meaning->value == "yes", "Legacy saddle state uses a byte at its actual index.");
+    observe(tracker, test::pov::spawn(protocol, 43, "horse"), ++sequence);
+    metadata(20, 2, {std::byte{0}, std::byte{0}, std::byte{1}, std::byte{2}});
+    require(current(tracker).observations.at("Metadata: variant").value == "258" && !current(tracker).observations.at("Metadata: variant").meaning,
+        "Packed horse variants must preserve the integer without fabricated color enums.");
+    Bytes unknown_vector;
+    fixed(unknown_vector, 0xffffffff, 4);
+    fixed(unknown_vector, 64, 4);
+    fixed(unknown_vector, 2, 4);
+    metadata(30, 6, unknown_vector);
+    require(current(tracker).observations.at("Metadata #30").serializer == "block_pos", "Legacy integer triples must retain serializer identity without invented field semantics.");
+    Bytes rotations(12, std::byte{0});
+    metadata(29, 7, rotations);
+    require(current(tracker).observations.contains("Metadata #29") == (protocol == 47), "Rotations exist only in 1.8's packed serializer table.");
+    const auto lifetime = current(tracker).generation;
+    auto incomplete = id_bytes();
+    incomplete.insert(incomplete.end(), {std::byte{0}, std::byte{1}});
+    observe(tracker, packet(protocol, "entity_metadata", incomplete), ++sequence);
+    require(current(tracker).generation == lifetime && current(tracker).observations.at("Metadata: variant").stale &&
+            current(tracker).observations.at("Metadata: variant").value == "258",
+        "Missing metadata termination must not apply a decoded prefix or corrupt the retained lifetime.");
+    observe(tracker, test::pov::spawn(protocol, 43, "minecart", {1, 2, 3}, 0, 0, 1), ++sequence);
+    require(current(tracker).type_id == 10 && current(tracker).type_name == "MinecartChest" && !current(tracker).observations.contains("Health"),
+        "Object data selects minecart subtypes without borrowing mob registry IDs or previous health.");
+    auto equipment = id_bytes();
+    fixed(equipment, 4, 2);
+    fixed(equipment, 276, 2);
+    equipment.push_back(std::byte{1});
+    fixed(equipment, 7, 2);
+    if (protocol <= 5) {
+        const Bytes compressed{std::byte{31}, std::byte{139}, std::byte{8}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0},
+            std::byte{2}, std::byte{255}, std::byte{227}, std::byte{98}, std::byte{96}, std::byte{96}, std::byte{0}, std::byte{0},
+            std::byte{120}, std::byte{63}, std::byte{249}, std::byte{78}, std::byte{4}, std::byte{0}, std::byte{0}, std::byte{0}};
+        fixed(equipment, compressed.size(), 2);
+        equipment.insert(equipment.end(), compressed.begin(), compressed.end());
+    } else {
+        equipment.push_back(std::byte{0});
+    }
+    observe(tracker, packet(protocol, "entity_equipment", equipment), ++sequence);
+    require(current(tracker).observations.at("Equipment: helmet").meaning->value == "Diamond Sword x1 | damage/data 7",
+        "Legacy equipment slot four is helmet, with short item IDs, damage and correctly bounded optional NBT.");
+    auto attributes = id_bytes();
+    fixed(attributes, 1, 4);
+    text(attributes, "generic.maxHealth");
+    fixed(attributes, std::bit_cast<std::uint64_t>(40.0), 8);
+    if (protocol <= 5) {
+        fixed(attributes, 1, 2);
+    } else {
+        integer(attributes, 1);
+    }
+    attributes.insert(attributes.end(), 16, std::byte{1});
+    fixed(attributes, std::bit_cast<std::uint64_t>(2.5), 8);
+    attributes.push_back(std::byte{1});
+    observe(tracker, packet(protocol, "update_attributes", attributes), ++sequence);
+    require(current(tracker).observations.at("Attribute: \"generic.maxHealth\"").value.find("2.5") != std::string::npos,
+        "Legacy update_attributes must retain string identifiers and UUID modifiers with the correct modifier-count representation.");
+    auto effect = id_bytes();
+    effect.insert(effect.end(), {std::byte{1}, std::byte{2}});
+    if (protocol <= 5) {
+        fixed(effect, 1200, 2);
+    } else {
+        integer(effect, 1200);
+        effect.push_back(std::byte{0});
+    }
+    observe(tracker, packet(protocol, "entity_effect", effect), ++sequence);
+    require(current(tracker).observations.at("Effect: Speed (#1)").value.find("1200") != std::string::npos,
+        "Legacy effect IDs and short versus VarInt durations must retain their exact evidence.");
+    auto remove_effect = id_bytes();
+    remove_effect.push_back(std::byte{1});
+    observe(tracker, packet(protocol, "remove_entity_effect", remove_effect), ++sequence);
+    require(current(tracker).observations.at("Effect: Speed (#1)").value == "removed (observed)",
+        "Effect removal must update only its observed effect slot.");
+    Bytes status;
+    fixed(status, 43, 4);
+    status.push_back(std::byte{2});
+    observe(tracker, packet(protocol, "entity_status", status), ++sequence);
+    require(current(tracker).observations.at("Entity status").value == "2", "Legacy status bytes must remain raw rather than borrow modern status enums.");
+    auto attachment = Bytes{};
+    fixed(attachment, 43, 4);
+    fixed(attachment, 99, 4);
+    attachment.push_back(std::byte{0});
+    observe(tracker, packet(protocol, "attach_entity", attachment), ++sequence);
+    attachment.back() = std::byte{1};
+    observe(tracker, packet(protocol, "attach_entity", attachment), ++sequence);
+    require(current(tracker).observations.at("Vehicle").value == "99" && current(tracker).observations.at("Leash holder").value == "99",
+        "Legacy attachments must distinguish vehicle and leash evidence.");
+    observe(tracker, test::pov::remove(protocol, 43), ++sequence);
+    observe(tracker, test::pov::spawn(protocol, 43, "zombie"), ++sequence);
+    require(current(tracker).generation != lifetime && current(tracker).observations.size() == 1 && !current(tracker).observations.contains("Vehicle"),
+        "Removal and numeric ID reuse must isolate all metadata, equipment, attribute and relationship evidence.");
+    auto unknown = test::pov::spawn(protocol, 43, "minecart", {1, 2, 3}, 0, 0, -1);
+    unknown.original.payload[1] = std::byte{99};
+    observe(tracker, unknown, ++sequence);
+    require(current(tracker).type_id == 99 && !current(tracker).type_name && current(tracker).position && !current(tracker).observations.contains("Velocity"),
+        "Unknown objects with negative object data must remain observable without nonexistent conditional velocity bytes.");
+    unknown.original.payload[1] = std::byte{255};
+    observe(tracker, unknown, ++sequence);
+    require(current(tracker).type_id == -1 && !current(tracker).type_name && current(tracker).position,
+        "Unknown signed object-type bytes must remain raw identities without being mistaken for invalid entity IDs.");
+    Bytes orb;
+    integer(orb, 43);
+    fixed(orb, 0xffffffff, 4);
+    fixed(orb, 2048, 4);
+    fixed(orb, 32, 4);
+    fixed(orb, 5, 2);
+    observe(tracker, packet(protocol, "spawn_entity_experience_orb", orb), ++sequence);
+    require(current(tracker).type_name == "experience_orb" && current(tracker).position->x == -0.03125 && !current(tracker).uuid,
+        "Experience orbs must use their dedicated fixed-point spawn without fabricated UUIDs.");
+    Bytes painting;
+    integer(painting, 43);
+    text(painting, "Kebab");
+    if (protocol <= 5) {
+        fixed(painting, 0xffffffff, 4);
+        fixed(painting, 64, 4);
+        fixed(painting, 2, 4);
+        fixed(painting, 0, 4);
+    } else {
+        fixed(painting, (std::uint64_t{0x3ffffff} << 38) | (std::uint64_t{64} << 26) | 2, 8);
+        painting.push_back(std::byte{0});
+    }
+    observe(tracker, packet(protocol, "spawn_entity_painting", painting), ++sequence);
+    require(current(tracker).type_name == "painting" && current(tracker).position->x == -1 && current(tracker).position->y == 64,
+        "Painting block coordinates must remain distinct from entity fixed-point coordinates.");
+    require(get_entity_type_name(protocol, 62, true) == "ThrownEgg" && !get_entity_type_name(protocol, 11, true) &&
+            !get_entity_type_name(protocol, 74, true) && (protocol != 47 || !get_entity_type_name(protocol, 7)),
+        "Object dispatch corrections and ambiguous protocol-47 registry IDs must preserve verified boundaries.");
+}
+
 void check_768_sync() {
     EntityTracker tracker;
     observe(tracker, test::pov::spawn(768, 43, "zombie"), 1);
@@ -630,6 +859,10 @@ int main() {
         check_113_inline_metadata(404);
         check_historical_respawn(393);
         check_historical_respawn(404);
+        for (int protocol : {4, 5, 47}) {
+            check_packed_legacy(protocol);
+            check_historical_respawn(protocol);
+        }
         check_768_sync();
         check_reconfiguration(764);
         check_reconfiguration(768);

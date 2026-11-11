@@ -266,10 +266,10 @@ void test_effects_bounds_and_source_policy() {
         "Entity observation storage must remain bounded and disclose omitted fields.");
 
     for (const auto& definition : m1tmc::supported_protocols()) {
-        const bool catalog_available = definition.version != 4;
-        require(m1tmc::get_entity_item_name(definition.version, 1).has_value() == catalog_available,
-            "Item identities require their own pinned catalog; unsupported releases must not borrow another release's names.");
+        require(m1tmc::get_entity_item_name(definition.version, 1).has_value(),
+            "Every registered protocol must resolve items through its pinned catalog.");
     }
+    require(!m1tmc::get_entity_item_name(999999, 1), "Unsupported protocols must not borrow another release's item names.");
 
     require(!m1tmc::get_entity_metadata_name(47, "Zombie", 9) && m1tmc::get_entity_metadata_name(772, "zombie", 9) == "health",
         "Unavailable legacy metadata layouts must not borrow a modern health index.");
@@ -519,9 +519,10 @@ void test_dropped_item_versions() {
     compressed.back() = byte{1};
     compressed.push_back(byte{0});
     auto encoded = dropped_metadata(7, legacy, compressed);
-    const auto partial = m1tmc::decode_packet_structure({encoded.original.identifier, encoded.original.payload}, encoded.original.context);
-    require(partial.status == m1tmc::StructuredDecodeStatus::Partial && partial.message.find("Compressed NBT contents") != string::npos,
-        "Unsupported compressed NBT contents must remain explicitly partial rather than being mistaken for an empty tag.");
+    const auto framed = m1tmc::decode_packet_structure({encoded.original.identifier, encoded.original.payload}, encoded.original.context);
+    require(framed.status == m1tmc::StructuredDecodeStatus::Complete && framed.consumed == encoded.original.payload.size() &&
+            m1tmc::describe_packet_structure(framed, encoded.original.payload.size()).find("1 compressed NBT bytes (uninterpreted): 00") != string::npos,
+        "Compressed NBT must retain its exact framed bytes as uninterpreted content rather than being mistaken for an empty tag.");
     compressed.erase(compressed.end() - 1);
     compressed[compressed.size() - 2] = byte{255};
     compressed.back() = byte{254};
