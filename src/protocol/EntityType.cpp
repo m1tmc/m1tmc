@@ -85,7 +85,7 @@ optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, str
     return found == geometry->entities.end() ? optional<std::array<double, 2>>{} : found->second;
 }
 
-optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier, bool object_spawn) {
+optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier, bool object_spawn, optional<int32_t> object_data) {
     if (identifier < 0 || !get_protocol_definition(protocol)) {
         return {};
     }
@@ -95,6 +95,13 @@ optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier,
         return {};
     }
     const auto& registry = data.at("registries").at(version->get_ref<const string&>());
+    if (object_spawn && object_data && registry.contains("object_variants")) {
+        const auto variants = registry.at("object_variants").find(to_string(identifier));
+        if (variants != registry.at("object_variants").end()) {
+            const auto found = variants->find(to_string(*object_data));
+            return found == variants->end() ? optional<string_view>{} : found->get_ref<const string&>();
+        }
+    }
     const auto& names = registry.at(object_spawn && !registry.at("objects").empty() ? "objects" : "entities");
     const auto found = names.find(to_string(identifier));
     return found == names.end() ? optional<string_view>{} : found->get_ref<const string&>();
@@ -113,7 +120,10 @@ optional<string_view> get_entity_metadata_name(int32_t protocol, string_view typ
         return "item";
     }
     const auto* names = metadata_layout(protocol, type);
-    return names && static_cast<size_t>(index) < names->size() ? optional<string_view>{(*names)[index].get_ref<const string&>()} : optional<string_view>{};
+    if (!names || static_cast<size_t>(index) >= names->size() || !(*names)[index].is_string()) {
+        return {};
+    }
+    return (*names)[index].get_ref<const string&>();
 }
 
 optional<string_view> get_entity_item_name(int32_t protocol, int32_t identifier) {

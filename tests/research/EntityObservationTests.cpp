@@ -266,7 +266,7 @@ void test_effects_bounds_and_source_policy() {
         "Entity observation storage must remain bounded and disclose omitted fields.");
 
     for (const auto& definition : m1tmc::supported_protocols()) {
-        const bool catalog_available = definition.version != 4 && definition.version != 108 && definition.version != 485;
+        const bool catalog_available = definition.version != 4 && definition.version != 108;
         require(m1tmc::get_entity_item_name(definition.version, 1).has_value() == catalog_available,
             "Item identities require their own pinned catalog; unsupported releases must not borrow another release's names.");
     }

@@ -360,7 +360,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         save("Food", to_string(*food->integer), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food", to_string(*food->integer)});
         save("Food saturation", decimal(*saturation), EntityObservationMeaning{EntityObservationGroup::Vitals, "Food saturation", decimal(*saturation)});
     }
-    if (entity.protocol >= 735 && entity.protocol <= 777) {
+    if (entity.protocol >= 393 && entity.protocol <= 777) {
         if (packet_name == "entity_velocity" || packet_name == "spawn_entity" || packet_name == "spawn_entity_living") {
             if (const auto* velocity = field(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
                 save("Velocity", velocity->value,
@@ -458,7 +458,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             }
         }
     }
-    if (entity.protocol >= 735 && entity.protocol <= 777 && packet_name == "entity_update_attributes") {
+    if (entity.protocol >= 393 && entity.protocol <= 777 && packet_name == "entity_update_attributes") {
         if (const auto* properties = field(packet.fields, "properties")) {
             for (const auto& property : properties->children) {
                 const auto* key = field(property.children, "key");

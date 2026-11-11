@@ -208,7 +208,7 @@ void test_types_and_positions() {
             names += m1tmc::get_entity_type_name(definition.version, id).has_value();
         }
 
-        if (definition.version == 4 || definition.version == 108 || definition.version == 485) {
+        if (definition.version == 4 || definition.version == 108) {
             require(names == 0, "Protocols without a pinned entity registry must not borrow another release's names.");
         } else {
             require(names >= 29, "Every protocol with a pinned entity registry must resolve its own names.");
@@ -716,7 +716,7 @@ PlayPacketEvent named_spawn(uint64_t sequence, int32_t protocol, unsigned int va
 void test_versioned_profiles_and_spawns() {
     for (const auto& definition : m1tmc::supported_protocols()) {
         const int32_t protocol = definition.version;
-        if (protocol == 4 || protocol == 108 || protocol == 485) {
+        if (protocol == 4 || protocol == 108) {
             continue;
         }
         if (protocol == 5) {

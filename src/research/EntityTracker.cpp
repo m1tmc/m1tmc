@@ -717,6 +717,14 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
         world_name = find_field(packet.fields, "worldName");
     }
     dimension = read_profile_name(world_name, event.original.payload, 512).value_or("");
+    const auto* definition = get_protocol_definition(event.original.context.protocol_version);
+    if (event.original.context.protocol_version >= 393 && event.original.context.protocol_version <= 578 && definition && definition->chunks &&
+        definition->chunks->numeric_dimension) {
+        const auto* numeric = find_field(packet.fields, "dimension");
+        if (numeric && numeric->integer && *numeric->integer >= -1 && *numeric->integer <= 1) {
+            dimension = "Dimension " + to_string(*numeric->integer);
+        }
+    }
     if (!id) {
         return;
     }
@@ -766,7 +774,9 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     entity->uuid = identity;
     entity->type_id = type;
     if (type) {
-        const auto type_name = get_entity_type_name(entity->protocol, *type, packet_name == "spawn_entity");
+        const auto* data = find_field(packet.fields, "objectData");
+        const auto object_data = data && data->integer ? optional<int32_t>{static_cast<int32_t>(*data->integer)} : std::nullopt;
+        const auto type_name = get_entity_type_name(entity->protocol, *type, packet_name == "spawn_entity", object_data);
         if (type_name) {
             entity->type_name = *type_name;
         }

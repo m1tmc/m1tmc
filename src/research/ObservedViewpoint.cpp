@@ -16,8 +16,9 @@ bool valid_position(const std::optional<EntityPosition>& value) {
         std::abs(value->z) <= 30000000 && std::abs(value->y) <= 20000000;
 }
 
-void estimate_eye(ObservedViewpoint& result, const std::optional<EntityPose>& pose, bool crouch_intent, bool intent_changed) {
-    result.eye_height = crouch_intent ? 1.27 : 1.62;
+void estimate_eye(int protocol, ObservedViewpoint& result, const std::optional<EntityPose>& pose, bool crouch_intent, bool intent_changed) {
+    const double crouching_height = protocol >= 393 && protocol <= 404 ? 1.54 : 1.27;
+    result.eye_height = crouch_intent ? crouching_height : 1.62;
     result.eye_evidence =
         crouch_intent ? "Approximate crouching eye height from client intent; pose unconfirmed" : "Approximate standing eye height; player pose is unobserved";
     if (pose && !pose->stale && !intent_changed) {
@@ -27,8 +28,9 @@ void estimate_eye(ObservedViewpoint& result, const std::optional<EntityPose>& po
                 result.eye_evidence = "Observed standing pose; estimated eye height 1.62";
                 break;
             case 5:
-                result.eye_height = 1.27;
-                result.eye_evidence = "Observed crouching pose; estimated eye height 1.27";
+                result.eye_height = crouching_height;
+                result.eye_evidence = protocol <= 404 ? "Observed crouching pose; estimated eye height 1.54"
+                                                    : "Observed crouching pose; estimated eye height 1.27";
                 break;
             case 1:
             case 3:
@@ -78,7 +80,7 @@ ObservedViewpoint observed_player_viewpoint(
     if (!result.issue.empty()) {
         return result;
     }
-    estimate_eye(result, player->pose, orientation.crouch_intent, orientation.pose_intent_changed);
+    estimate_eye(protocol, result, player->pose, orientation.crouch_intent, orientation.pose_intent_changed);
     if (!result.issue.empty()) {
         return result;
     }
@@ -134,7 +136,7 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
         return result;
     }
     if (entity.type_name == "player") {
-        estimate_eye(result, entity.pose, false, false);
+        estimate_eye(entity.protocol, result, entity.pose, false, false);
         if (const auto scale = observed_entity_scale(entity)) {
             result.eye_height *= *scale;
             result.eye_evidence += " Observed scale attribute applied.";

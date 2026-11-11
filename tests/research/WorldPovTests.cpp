@@ -23,7 +23,7 @@ void check_narrow_viewpoint(int protocol) {
     auto view = service.session->viewpoint_snapshot(player->id, player->generation);
     require(view.sample.available && view.session == service.session->snapshot(2).identity && view.protocol == protocol && view.protocol_generation == 5,
         "A narrow viewpoint must retain the native connection and protocol identity without an entity listing.");
-    require(view.world_sequence && view.dimension == "minecraft:overworld" && view.sample.lifetime == player->generation && view.sample.origin[0] == -47.5 &&
+    require(view.world_sequence && view.dimension == (protocol <= 578 ? "Dimension 0" : "minecraft:overworld") && view.sample.lifetime == player->generation && view.sample.origin[0] == -47.5 &&
             std::abs(view.sample.origin[1] - 71.62) < 1e-8 && view.sample.origin[2] == 80.5 && view.sample.yaw == 90 && view.sample.pitch == -30,
         "The narrow view must use the same authoritative position, eye origin and angles as normal World inspection.");
     require(
@@ -65,8 +65,18 @@ void check_local(int protocol) {
     }
     auto source = m1tmc::test::target::input(service);
     const auto id = source.observed.player->id;
-    for (const auto [pose, height] : std::vector<std::pair<int, double>>{{0, 1.62}, {5, 1.27}, {3, 0.4}}) {
-        service.send(m1tmc::test::target::pose(protocol, id, pose));
+    const auto poses = protocol < 477 ? std::vector<std::pair<int, double>>{{0, 1.62}, {5, 1.54}}
+                                     : std::vector<std::pair<int, double>>{{0, 1.62}, {5, 1.27}, {3, 0.4}};
+    for (const auto& [pose, height] : poses) {
+        if (protocol < 477) {
+            std::vector<std::byte> action;
+            m1tmc::test::world::integer(action, id);
+            m1tmc::test::world::integer(action, pose == 5 ? 0 : 1);
+            m1tmc::test::world::integer(action, 0);
+            service.send(m1tmc::test::target::client(protocol, "entity_action", action));
+        } else {
+            service.send(m1tmc::test::target::pose(protocol, id, pose));
+        }
         source = m1tmc::test::target::input(service);
         const auto frame = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation);
         require(
@@ -86,7 +96,7 @@ void check_local(int protocol) {
     source = m1tmc::test::target::input(service);
     require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
         "Unconfirmed server corrections must invalidate the old POV orientation.");
-    if (protocol >= 735) {
+    if (protocol >= 393) {
         service.send(m1tmc::test::target::teleport_confirmation(protocol, 8));
         source = m1tmc::test::target::input(service);
         require(source.observed.orientation.pending_teleport == 7,
@@ -104,7 +114,7 @@ void check_local(int protocol) {
     const auto corrected = observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation);
     require(corrected.available && corrected.origin[0] == 29999900.25 && corrected.origin[2] == -29999900.25 && corrected.discontinuity,
         "Fresh confirmed corrections must retain double precision and a presentation discontinuity marker.");
-    if (protocol >= 735) {
+    if (protocol >= 393) {
         service.send(m1tmc::test::world::event(protocol, "camera", 0, {std::byte{43}}));
         source = m1tmc::test::target::input(service);
         require(!observed_player_viewpoint(protocol, source.observed.player, source.observed.orientation).available,
@@ -193,8 +203,10 @@ void check_remote(int protocol) {
         require(entity(service).position_issue.empty(), "An absolute 777 path must recover position continuity after a lost delta.");
         service.send(m1tmc::test::pov::rotate(protocol, 43, 32, 16));
     }
-    service.send(m1tmc::test::target::pose(protocol, 43, 5));
-    require(observed_entity_viewpoint(entity(service)).eye_height == 1.27, "Remote player pose must adjust the estimated eye origin.");
+    if (protocol >= 477) {
+        service.send(m1tmc::test::target::pose(protocol, 43, 5));
+        require(observed_entity_viewpoint(entity(service)).eye_height == 1.27, "Remote player pose must adjust the estimated eye origin.");
+    }
     service.send(m1tmc::test::pov::teleport(protocol, 43, {1000.25, 80, -1000.25}, protocol < 768 ? 90 : 10, protocol < 768 ? 45 : 5, 24));
     record = entity(service);
     frame = observed_entity_viewpoint(record);
@@ -238,7 +250,7 @@ void check_remote(int protocol) {
 
 int main() {
     try {
-        for (const auto protocol : {-1, 734, 778, 999999}) {
+        for (const auto protocol : {-1, 340, 778, 999999}) {
             require(!observed_player_viewpoint(protocol, {}, {}).available,
                 "Unsupported protocols must not produce a local-player viewpoint.");
             m1tmc::EntityRecord remote;
@@ -246,7 +258,7 @@ int main() {
             require(!observed_entity_viewpoint(remote).available,
                 "Unsupported protocols must not produce a remote entity viewpoint.");
         }
-        for (const int protocol : {735, 751, 755, 756, 757, 759, 761, 764, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777}) {
+        for (const int protocol : {393, 404, 477, 480, 498, 578, 735, 751, 755, 756, 757, 759, 761, 764, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777}) {
             check_narrow_viewpoint(protocol);
             check_local(protocol);
             check_remote(protocol);

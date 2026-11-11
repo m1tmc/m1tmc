@@ -8,24 +8,29 @@
 namespace m1tmc::test::pov {
 
 inline PlayPacketEvent spawn(
-    int protocol, int id, const std::string& type = "player", std::array<double, 3> position = {-47.5, 64, 80.5}, int yaw = 0, int pitch = 0) {
+    int protocol, int id, const std::string& type = "player", std::array<double, 3> position = {-47.5, 64, 80.5}, int yaw = 0, int pitch = 0, int object_data = 0) {
+    const bool separate_player = type == "player" && protocol < 764;
+    const bool living = protocol < 759 &&
+        (type == "zombie" || type == "fox" || type == "cow" || type == "sheep" || type == "pig" || type == "creeper" || type == "skeleton" ||
+            type == "villager" || type == "zombie_villager" || type == "pillager" || type == "vindicator" || type == "evoker" || type == "witch");
     int type_id = -1;
     for (int candidate = 0; candidate < 512; ++candidate) {
-        if (get_entity_type_name(protocol, candidate, true) == type) {
+        if (get_entity_type_name(protocol, candidate, !separate_player && !living) == type) {
             type_id = candidate;
             break;
         }
     }
     require(type_id >= 0, "POV fixture type must exist in the bundled protocol registry.");
-    const bool separate_player = type == "player" && protocol < 764;
-    const bool living = protocol < 759 &&
-        (type == "zombie" || type == "fox" || type == "cow" || type == "sheep" || type == "pig" || type == "creeper" || type == "skeleton");
     const auto packet = separate_player ? "named_entity_spawn" : living ? "spawn_entity_living" : "spawn_entity";
     std::vector<std::byte> data;
     world::integer(data, id);
     data.insert(data.end(), 16, std::byte{1});
     if (!separate_player) {
-        world::integer(data, type_id);
+        if (protocol <= 404 && !living) {
+            data.push_back(static_cast<std::byte>(type_id));
+        } else {
+            world::integer(data, type_id);
+        }
     }
     for (const auto value : position) {
         world::fixed(data, std::bit_cast<std::uint64_t>(value), 8);
@@ -41,14 +46,17 @@ inline PlayPacketEvent spawn(
         }
         if (!living) {
             if (protocol < 759) {
-                world::fixed(data, 0, 4);
+                world::fixed(data, object_data, 4);
             } else {
-                world::integer(data, 0);
+                world::integer(data, object_data);
             }
         }
         if (protocol < 773) {
             data.insert(data.end(), 6, std::byte{0});
         }
+    }
+    if (protocol < 573 && (separate_player || living)) {
+        data.push_back(std::byte{255});
     }
     return world::event(protocol, packet, 0, std::move(data));
 }
