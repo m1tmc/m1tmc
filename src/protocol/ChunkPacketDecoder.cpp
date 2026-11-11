@@ -3,6 +3,7 @@
 #include "protocol/ChunkPacketDecoder.hpp"
 
 #include "codec/PacketReader.hpp"
+#include "codec/MinecraftCompression.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 
 #include <algorithm>
@@ -335,6 +336,143 @@ uint64_t variable_long(PacketReader& input) {
     throw std::runtime_error("Invalid block update VarLong");
 }
 
+constexpr size_t maximum_bulk_chunks = 64;
+constexpr size_t maximum_array_bytes = 16 * 1024 * 1024;
+
+struct ArrayChunkHeader {
+    int32_t x;
+    int32_t z;
+    uint16_t mask;
+    uint16_t additional;
+    bool full;
+};
+
+ArrayChunkHeader array_header(PacketReader& input, bool old, bool bulk) {
+    const auto x = signed_bits(fixed(input, 4), 32);
+    const auto z = signed_bits(fixed(input, 4), 32);
+    bool full = true;
+    if (!bulk) {
+        const auto flag = input.read_boolean();
+        if (!flag) {
+            throw std::runtime_error("Invalid array chunk completeness flag");
+        }
+        full = *flag;
+    }
+    const auto mask = static_cast<uint16_t>(fixed(input, 2));
+    const auto additional = old ? static_cast<uint16_t>(fixed(input, 2)) : uint16_t{0};
+    if (x < -2097152 || x > 2097151 || z < -2097152 || z > 2097151 || (additional & ~mask)) {
+        throw std::runtime_error("Invalid array chunk coordinates or additional section mask");
+    }
+    return {x, z, mask, additional, full};
+}
+
+size_t array_size(const ArrayChunkHeader& header, bool old, bool sky) {
+    const auto sections = static_cast<size_t>(std::popcount(header.mask));
+    return sections * ((old ? 8192 : 10240) + (sky ? 2048 : 0)) +
+        static_cast<size_t>(std::popcount(header.additional)) * 2048 + (header.full ? 256 : 0);
+}
+
+WorldChunk array_chunk(span<const byte> payload, const ArrayChunkHeader& header, const WorldDimension& dimension,
+    bool old, bool sky, bool unload, const WorldChunk* previous) {
+    if (!dimension.available || dimension.min_y != 0 || dimension.height != 256) {
+        throw std::runtime_error("Array chunks require observed protocol-defined dimension bounds");
+    }
+    WorldChunk chunk;
+    chunk.x = header.x;
+    chunk.z = header.z;
+    chunk.min_y = 0;
+    chunk.height = 256;
+    PacketReader input(payload);
+    if (unload) {
+        if (!payload.empty() && payload.size() != 256) {
+            throw std::runtime_error("Invalid empty-column unload payload");
+        }
+        chunk.status = WorldChunkStatus::Unloaded;
+        return chunk;
+    }
+    if (payload.size() != array_size(header, old, sky)) {
+        throw std::runtime_error("Array chunk length disagrees with its masks and lighting flag");
+    }
+    if (!header.full && (!previous || previous->status != WorldChunkStatus::Decoded || previous->x != header.x || previous->z != header.z ||
+            previous->min_y != 0 || previous->height != 256 || previous->blocks.size() != 65536)) {
+        throw std::runtime_error("Partial array chunk requires a complete observed column");
+    }
+    chunk.blocks = header.full ? vector<uint16_t>(65536, 0) : previous->blocks;
+    for (size_t section = 0; section < 16; ++section) {
+        if (!(header.mask & (1u << section))) {
+            continue;
+        }
+        for (size_t block = 0; block < 4096; ++block) {
+            const auto low = fixed(input, 1);
+            chunk.blocks[section * 4096 + block] = old ? static_cast<uint16_t>(low << 4)
+                : static_cast<uint16_t>(low | (fixed(input, 1) << 8));
+        }
+    }
+    if (old) {
+        for (size_t section = 0; section < 16; ++section) {
+            if (!(header.mask & (1u << section))) {
+                continue;
+            }
+            for (size_t pair = 0; pair < 2048; ++pair) {
+                const auto metadata = fixed(input, 1);
+                chunk.blocks[section * 4096 + pair * 2] |= metadata & 15;
+                chunk.blocks[section * 4096 + pair * 2 + 1] |= metadata >> 4;
+            }
+        }
+    }
+    take(input, static_cast<size_t>(std::popcount(header.mask)) * 2048 * (sky ? 2 : 1));
+    if (old) {
+        for (size_t section = 0; section < 16; ++section) {
+            if (!(header.additional & (1u << section))) {
+                continue;
+            }
+            for (size_t pair = 0; pair < 2048; ++pair) {
+                const auto high = fixed(input, 1);
+                chunk.blocks[section * 4096 + pair * 2] |= (high & 15) << 12;
+                chunk.blocks[section * 4096 + pair * 2 + 1] |= (high >> 4) << 12;
+            }
+        }
+    }
+    if (header.full) {
+        take(input, 256);
+    }
+    if (input.has_remaining_data()) {
+        throw std::runtime_error("Trailing array chunk bytes");
+    }
+    chunk.status = WorldChunkStatus::Decoded;
+    return chunk;
+}
+
+WorldChunk single_array_chunk(span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout,
+    const WorldChunk* previous) {
+    if (!dimension.skylight.has_value()) {
+        throw std::runtime_error("Array chunk requires an observed lighting environment");
+    }
+    PacketReader input(payload);
+    const bool old = layout.sections == ChunkSectionLayout::LegacyArrays17;
+    const auto header = array_header(input, old, false);
+    const bool unload = header.full && header.mask == 0;
+    const auto size = old ? fixed(input, 4) : static_cast<uint64_t>(integer(input, 2 * 1024 * 1024));
+    if (size > 2 * 1024 * 1024) {
+        throw std::runtime_error("Array chunk payload exceeds the observation limit");
+    }
+    auto data = take(input, static_cast<size_t>(size));
+    if (input.has_remaining_data()) {
+        throw std::runtime_error("Trailing single array chunk packet bytes");
+    }
+    vector<byte> inflated;
+    if (old) {
+        const auto expected = array_size(header, true, *dimension.skylight);
+        auto decoded = decompress_zlib_payload(data, unload ? std::nullopt : std::optional<size_t>{expected}, unload ? 256 : maximum_array_bytes);
+        if (!decoded) {
+            throw std::runtime_error("Invalid, truncated or oversized chunk zlib stream");
+        }
+        inflated = std::move(*decoded);
+        data = inflated;
+    }
+    return array_chunk(data, header, dimension, old, *dimension.skylight, unload, previous);
+}
+
 }
 
 size_t WorldMesh::bytes() const {
@@ -346,7 +484,7 @@ size_t WorldChunk::bytes() const {
 }
 
 bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
-    if (layout.sections == ChunkSectionLayout::LegacyEmbeddedLight) {
+    if (layout.legacy_numeric_states()) {
         return (state >> 4) == 0;
     }
     return state == 0 || state == layout.void_air || state == layout.cave_air;
@@ -524,6 +662,9 @@ std::expected<WorldChunk, string> decode_chunk_packet(
         if (biome_count && (*biome_count == 0 || *biome_count > 65536)) {
             throw std::runtime_error("Invalid observed biome registry size");
         }
+        if (layout.sections == ChunkSectionLayout::LegacyArrays17 || layout.sections == ChunkSectionLayout::LegacyArrays18) {
+            return single_array_chunk(payload, dimension, layout, previous);
+        }
         PacketReader input(payload);
         WorldChunk chunk;
         chunk.x = std::bit_cast<int32_t>(static_cast<uint32_t>(fixed(input, 4)));
@@ -677,10 +818,85 @@ std::expected<WorldChunk, string> decode_chunk_packet(
     }
 }
 
+std::expected<vector<WorldChunk>, string> decode_bulk_chunk_packet(
+    span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout) {
+    try {
+        const bool old = layout.sections == ChunkSectionLayout::LegacyArrays17;
+        if ((!old && layout.sections != ChunkSectionLayout::LegacyArrays18) || payload.size() > 2 * 1024 * 1024 ||
+            !dimension.available || dimension.min_y != 0 || dimension.height != 256) {
+            throw std::runtime_error("Unsupported or oversized bulk chunk packet");
+        }
+        PacketReader input(payload);
+        size_t count = 0;
+        span<const byte> compressed;
+        std::optional<bool> sky;
+        if (old) {
+            count = fixed(input, 2);
+            const auto size = fixed(input, 4);
+            const auto flag = input.read_boolean();
+            if (!flag) {
+                throw std::runtime_error("Invalid compressed bulk lighting flag");
+            }
+            sky = *flag;
+            if (size > 2 * 1024 * 1024) {
+                throw std::runtime_error("Bulk zlib payload exceeds the observation limit");
+            }
+            compressed = take(input, static_cast<size_t>(size));
+        } else {
+            const auto flag = input.read_boolean();
+            if (!flag) {
+                throw std::runtime_error("Invalid bulk lighting flag");
+            }
+            sky = *flag;
+            count = integer(input, maximum_bulk_chunks);
+        }
+        if (count > maximum_bulk_chunks) {
+            throw std::runtime_error("Bulk chunk count exceeds the 64-column limit");
+        }
+        vector<ArrayChunkHeader> headers;
+        headers.reserve(count);
+        size_t expected = 0;
+        for (size_t index = 0; index < count; ++index) {
+            const auto header = array_header(input, old, true);
+            const auto size = array_size(header, old, *sky);
+            if (size > maximum_array_bytes - expected) {
+                throw std::runtime_error("Bulk inflated data exceeds the observation limit");
+            }
+            expected += size;
+            headers.push_back(header);
+        }
+        vector<byte> inflated;
+        auto data = input.remaining();
+        if (old) {
+            if (input.has_remaining_data()) {
+                throw std::runtime_error("Trailing compressed bulk metadata");
+            }
+            auto decoded = decompress_zlib_payload(compressed, expected, maximum_array_bytes);
+            if (!decoded) {
+                throw std::runtime_error("Invalid, truncated or oversized bulk zlib stream");
+            }
+            inflated = std::move(*decoded);
+            data = inflated;
+        }
+        if (data.size() != expected) {
+            throw std::runtime_error("Bulk data length disagrees with its chunk metadata");
+        }
+        PacketReader chunks(data);
+        vector<WorldChunk> result;
+        result.reserve(count);
+        for (const auto& header : headers) {
+            result.push_back(array_chunk(take(chunks, array_size(header, old, *sky)), header, dimension, old, *sky, false, nullptr));
+        }
+        return result;
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(error.what());
+    }
+}
+
 std::expected<void, string> validate_world_light_packet(span<const byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout) {
     try {
         if (!dimension.available || !supported_bounds(dimension) || layout.sections == ChunkSectionLayout::Continuous ||
-            layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || layout.sections == ChunkSectionLayout::LegacyEmbeddedLight ||
+            layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || layout.legacy_numeric_states() ||
             payload.size() > 256 * 1024) {
             throw std::runtime_error("Separate lighting requires a supported masked chunk layout and dimension");
         }
@@ -729,6 +945,37 @@ std::expected<void, string> validate_world_light_packet(span<const byte> payload
 std::expected<vector<WorldBlockUpdate>, string> decode_world_block_updates(span<const byte> payload, bool section, const ChunkPacketLayout& layout) {
     try {
         PacketReader input(payload);
+        if (layout.sections == ChunkSectionLayout::LegacyArrays17) {
+            if (!section) {
+                const auto x = signed_bits(fixed(input, 4), 32);
+                const auto y = static_cast<int32_t>(fixed(input, 1));
+                const auto z = signed_bits(fixed(input, 4), 32);
+                const auto block = integer(input, 4095);
+                const auto metadata = fixed(input, 1);
+                if (x < -33554432 || x > 33554431 || z < -33554432 || z > 33554431 || metadata > 15 || input.has_remaining_data()) {
+                    throw std::runtime_error("Invalid split legacy block update");
+                }
+                return vector<WorldBlockUpdate>{{x, y, z, static_cast<uint16_t>((block << 4) | metadata)}};
+            }
+            const auto x = signed_bits(fixed(input, 4), 32);
+            const auto z = signed_bits(fixed(input, 4), 32);
+            const auto count = fixed(input, 2);
+            if (x < -2097152 || x > 2097151 || z < -2097152 || z > 2097151 || count > 32767 || fixed(input, 4) != count * 4) {
+                throw std::runtime_error("Invalid legacy multi-block coordinates, count or length");
+            }
+            vector<WorldBlockUpdate> result;
+            result.reserve(count);
+            for (uint64_t index = 0; index < count; ++index) {
+                const auto position = fixed(input, 2);
+                const auto state = static_cast<uint16_t>(fixed(input, 2));
+                result.push_back({x * 16 + static_cast<int32_t>(position >> 12), static_cast<int32_t>(position & 255),
+                    z * 16 + static_cast<int32_t>((position >> 8) & 15), state});
+            }
+            if (input.has_remaining_data()) {
+                throw std::runtime_error("Trailing legacy multi-block bytes");
+            }
+            return result;
+        }
         if (section && (layout.sections == ChunkSectionLayout::MaskedFixedBiomes || layout.numeric_dimension)) {
             const auto x = signed_bits(fixed(input, 4), 32);
             const auto z = signed_bits(fixed(input, 4), 32);
@@ -750,7 +997,7 @@ std::expected<vector<WorldBlockUpdate>, string> decode_world_block_updates(span<
             return result;
         }
         const auto packed = fixed(input, 8);
-        if (!section && (layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || layout.sections == ChunkSectionLayout::LegacyEmbeddedLight)) {
+        if (!section && (layout.sections == ChunkSectionLayout::FlattenedEmbeddedLight || layout.legacy_numeric_states())) {
             const auto x = signed_bits(packed >> 38, 26);
             const auto y = signed_bits(packed >> 26, 12);
             const auto z = signed_bits(packed, 26);

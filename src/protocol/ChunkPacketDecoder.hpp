@@ -75,6 +75,8 @@ std::expected<std::optional<std::uint32_t>, std::string> decode_world_biome_coun
 std::expected<WorldChunk, std::string> decode_chunk_packet(
     std::span<const std::byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout, std::optional<std::uint32_t> biome_count = {},
     const WorldChunk* previous = nullptr, std::span<const std::uint16_t> biome_ids = {});
+std::expected<std::vector<WorldChunk>, std::string> decode_bulk_chunk_packet(
+    std::span<const std::byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout);
 std::expected<void, std::string> validate_world_light_packet(
     std::span<const std::byte> payload, const WorldDimension& dimension, const ChunkPacketLayout& layout);
 std::expected<std::vector<WorldBlockUpdate>, std::string> decode_world_block_updates(

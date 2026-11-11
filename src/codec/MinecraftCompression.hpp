@@ -7,10 +7,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace m1tmc {
+
+std::expected<std::vector<std::byte>, MinecraftCompressionError> decompress_zlib_payload(
+    std::span<const std::byte> compressed_data, std::optional<std::size_t> expected_size, std::size_t maximum_output_bytes);
 
 std::expected<std::vector<std::byte>, MinecraftCompressionError> decode_compressed_packet(
     std::span<const std::byte> compressed_packet_data, std::int32_t compression_threshold);

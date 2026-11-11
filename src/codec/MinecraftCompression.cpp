@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -43,14 +44,22 @@ expected<vector<byte>, MinecraftCompressionError> compress_packet(span<const byt
     return compressed_data;
 }
 
-expected<vector<byte>, MinecraftCompressionError> decompress_packet(span<const byte> compressed_data, size_t expected_uncompressed_size) {
-    vector<byte> uncompressed_data(expected_uncompressed_size);
+}
+
+expected<vector<byte>, MinecraftCompressionError> decompress_zlib_payload(
+    span<const byte> compressed_data, std::optional<size_t> expected_size, size_t maximum_output_bytes) {
+    if (compressed_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES || maximum_output_bytes > std::numeric_limits<uInt>::max() ||
+        (expected_size && *expected_size > maximum_output_bytes)) {
+        return unexpected(MinecraftCompressionError::DecompressionFailed);
+    }
+    vector<byte> uncompressed_data(expected_size.value_or(maximum_output_bytes));
+    byte empty_output{};
 
     z_stream stream{};
     stream.next_in = reinterpret_cast<Bytef*>(const_cast<byte*>(compressed_data.data()));
     stream.avail_in = static_cast<uInt>(compressed_data.size());
-    stream.next_out = reinterpret_cast<Bytef*>(uncompressed_data.data());
-    stream.avail_out = static_cast<uInt>(uncompressed_data.size());
+    stream.next_out = reinterpret_cast<Bytef*>(uncompressed_data.empty() ? &empty_output : uncompressed_data.data());
+    stream.avail_out = uncompressed_data.empty() ? 1 : static_cast<uInt>(uncompressed_data.size());
 
     if (inflateInit(&stream) != Z_OK) {
         return unexpected(MinecraftCompressionError::DecompressionFailed);
@@ -58,7 +67,9 @@ expected<vector<byte>, MinecraftCompressionError> decompress_packet(span<const b
 
     const int inflate_result = inflate(&stream, Z_FINISH);
 
-    const bool valid_result = inflate_result == Z_STREAM_END && stream.total_out == expected_uncompressed_size && stream.avail_in == 0;
+    const bool valid_result = inflate_result == Z_STREAM_END && stream.total_out <= maximum_output_bytes &&
+        (!expected_size || stream.total_out == *expected_size) && stream.avail_in == 0;
+    const auto output_size = stream.total_out;
 
     inflateEnd(&stream);
 
@@ -66,9 +77,8 @@ expected<vector<byte>, MinecraftCompressionError> decompress_packet(span<const b
         return unexpected(MinecraftCompressionError::DecompressionFailed);
     }
 
+    uncompressed_data.resize(output_size);
     return uncompressed_data;
-}
-
 }
 
 expected<vector<byte>, MinecraftCompressionError> decode_compressed_packet(span<const byte> compressed_packet_data, int32_t compression_threshold) {
@@ -122,7 +132,7 @@ expected<vector<byte>, MinecraftCompressionError> decode_compressed_packet(span<
         return unexpected(MinecraftCompressionError::DecompressionFailed);
     }
 
-    return decompress_packet(data, uncompressed_size);
+    return decompress_zlib_payload(data, uncompressed_size, MAXIMUM_MINECRAFT_PACKET_BYTES);
 }
 
 expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<const byte> packet_data, int32_t compression_threshold) {

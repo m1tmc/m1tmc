@@ -40,7 +40,8 @@ struct LoginPacketLayout {
 };
 
 enum class ChunkSectionLayout {
-    Continuous, MaskedFixedBiomes, Masked, MaskedBitSet, FlattenedEmbeddedLight, Flattened2DBiomes, Flattened3DBiomes, LegacyEmbeddedLight
+    Continuous, MaskedFixedBiomes, Masked, MaskedBitSet, FlattenedEmbeddedLight, Flattened2DBiomes, Flattened3DBiomes, LegacyEmbeddedLight,
+    LegacyArrays17, LegacyArrays18
 };
 
 struct ChunkPacketLayout {
@@ -66,6 +67,10 @@ struct ChunkPacketLayout {
     bool numeric_dimension = false;
     bool spanning = false;
     bool block_entity_array = true;
+    bool legacy_numeric_states() const {
+        return sections == ChunkSectionLayout::LegacyEmbeddedLight || sections == ChunkSectionLayout::LegacyArrays17 ||
+            sections == ChunkSectionLayout::LegacyArrays18;
+    }
 };
 
 struct EntityDimensionObservationLayout {

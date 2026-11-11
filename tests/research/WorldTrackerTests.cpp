@@ -17,6 +17,7 @@
 #include <iostream>
 #include <limits>
 #include <thread>
+#include <zlib.h>
 
 namespace {
 
@@ -509,6 +510,254 @@ void check_historical_registry_capture() {
         require(dimensions && m1tmc::decode_chunk_packet(payload(sample, "chunk"), dimensions->front(), *m1tmc::get_protocol_definition(protocol)->chunks),
             "The other releases sharing these layouts must retain their own palette bounds.");
     }
+}
+
+vector<byte> zlib_fixture(const vector<byte>& raw) {
+    uLongf size = compressBound(raw.size());
+    vector<byte> result(size);
+    require(compress2(reinterpret_cast<Bytef*>(result.data()), &size, reinterpret_cast<const Bytef*>(raw.data()), raw.size(), Z_DEFAULT_COMPRESSION) == Z_OK,
+        "Synthetic legacy chunk data must compress into a complete zlib stream.");
+    result.resize(size);
+    return result;
+}
+
+vector<byte> array_boundary_packet(int protocol) {
+    const bool old = protocol != 47;
+    vector<byte> data((old ? 4096 : 8192) * 16, byte{255});
+    if (old) {
+        data.insert(data.end(), 2048 * 16, byte{255});
+    }
+    data.insert(data.end(), 2048 * 16, byte{0x23});
+    data.insert(data.end(), 2048 * 16, byte{0xef});
+    if (old) {
+        data.insert(data.end(), 2048 * 16, byte{255});
+    }
+    data.insert(data.end(), 256, byte{1});
+    vector<byte> result;
+    fixed(result, static_cast<uint64_t>(-2097152), 4);
+    fixed(result, 2097151, 4);
+    result.push_back(byte{1});
+    fixed(result, 65535, 2);
+    if (old) {
+        fixed(result, 65535, 2);
+        const auto compressed = zlib_fixture(data);
+        fixed(result, compressed.size(), 4);
+        result.insert(result.end(), compressed.begin(), compressed.end());
+    } else {
+        integer(result, data.size());
+        result.insert(result.end(), data.begin(), data.end());
+    }
+    return result;
+}
+
+vector<byte> array_block_update(int protocol, int state) {
+    if (protocol == 47) {
+        return update(-44, 90, 88, state, true);
+    }
+    vector<byte> result;
+    fixed(result, static_cast<uint64_t>(-44), 4);
+    result.push_back(byte{90});
+    fixed(result, 88, 4);
+    integer(result, state >> 4);
+    result.push_back(static_cast<byte>(state & 15));
+    return result;
+}
+
+void check_array_chunk_families() {
+    const auto mapping = m1tmc::builtin_block_states();
+    const m1tmc::WorldDimension overworld{"", 0, 256, true, true, true};
+    const m1tmc::WorldDimension nether{"", 0, 256, true, true, false};
+    for (int protocol : {4, 47}) {
+        const auto source = fixture(protocol);
+        const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
+        const bool old = protocol == 4;
+        const auto raw = payload(source, "chunk");
+        const auto decode = [&](const vector<byte>& bytes, const m1tmc::WorldChunk* previous = nullptr) {
+            return m1tmc::decode_chunk_packet(bytes, overworld, layout, layout.fixed_biome_ids.size(), previous, layout.fixed_biome_ids);
+        };
+        const auto chunk = decode(raw);
+        require(chunk.has_value(), "Array chunk must decode: " + (chunk ? std::string{} : chunk.error()));
+        auto incompatible = layout;
+        incompatible.sections = old ? m1tmc::ChunkSectionLayout::LegacyArrays18 : m1tmc::ChunkSectionLayout::LegacyArrays17;
+        require(!m1tmc::decode_chunk_packet(raw, overworld, incompatible), "1.7 and 1.8 single-chunk layouts must not be interchangeable.");
+        require(chunk->blocks.size() == 65536 && chunk->blocks[4] == 65535 && chunk->blocks[5] == 0xabc5 && !mapping->find(protocol, 65535),
+            "Array chunks must retain 12-bit block IDs and four-bit metadata without truncation or fabricated names.");
+        for (const auto& row : source.at("samples")) {
+            require(chunk->blocks[row[1].get<int>() * 256 + row[2].get<int>() * 16 + row[0].get<int>()] == row[3].get<int>(),
+                "Section planes, metadata nibbles and grouped lighting must preserve exact block ordering.");
+        }
+        const auto data_offset = source.at("offsets").at("data").get<std::size_t>();
+        if (!old) {
+            const vector<byte> words{byte{0}, byte{0}, byte{0x11}, byte{0}, byte{0x12}, byte{0}, byte{0x53}, byte{3}, byte{255}, byte{255}, byte{0xc5}, byte{0xab}};
+            require(std::equal(words.begin(), words.end(), raw.begin() + data_offset),
+                "Independently specified 1.8 state words must encode 1:1 as 11 00, 53:3 as 53 03 and 2748:5 as c5 ab.");
+        } else {
+            const auto inflated = m1tmc::decompress_zlib_payload(std::span(raw).subspan(data_offset), source.at("inflated_size").get<std::size_t>(), 196864);
+            require(inflated && (*inflated)[0] == byte{0} && (*inflated)[1] == byte{1} && (*inflated)[4] == byte{255} &&
+                    (*inflated)[8192] == byte{0x10} && (*inflated)[8193] == byte{0x32} && (*inflated)[8194] == byte{0x5f},
+                "1.7 block bytes and low-first metadata nibbles must match the specified source values.");
+        }
+        const auto maximum = decode(array_boundary_packet(protocol));
+        require(maximum && maximum->x == -2097152 && maximum->z == 2097151 &&
+                std::ranges::all_of(maximum->blocks, [](auto state) { return state == 65535; }),
+            "Maximum section/add masks and coordinate bounds must preserve the entire unsigned state range.");
+        const auto partial = payload(source, "partial");
+        require(!decode(partial), "Partial array packets must not fabricate a baseline.");
+        const auto merged = decode(partial, &*chunk);
+        require(merged && merged->blocks[16 * 256] == 17 && merged->blocks[4] == 65535 && chunk->blocks[16 * 256] == 0,
+            "Partial section updates must retain omitted sections and immutable prior storage.");
+        const auto low = decode(payload(source, "partial_low"), &*chunk);
+        require(low && low->blocks[4] == 16 && low->blocks[5] == 16, "Replacing a section without add arrays must clear its previous high block bits.");
+        for (const auto length : {std::size_t{8}, raw.size() / 2, raw.size() - 1}) {
+            require(!decode(vector<byte>(raw.begin(), raw.begin() + length)), "Truncated chunk headers, zlib streams and raw arrays must be rejected.");
+        }
+        auto malformed = raw;
+        malformed.push_back(byte{0});
+        require(!decode(malformed), "Single chunks must consume exactly their packet payload.");
+        malformed = raw;
+        malformed[old ? 13 : 11] = byte{255};
+        require(!decode(malformed), "Invalid or oversized declared data lengths must not allocate unbounded buffers.");
+        vector<byte> oversized_single(raw.begin(), raw.begin() + (old ? 13 : 11));
+        if (old) {
+            fixed(oversized_single, 2 * 1024 * 1024 + 1, 4);
+        } else {
+            integer(oversized_single, 2 * 1024 * 1024 + 1);
+        }
+        require(!decode(oversized_single), "Oversized array declarations must be rejected before reading or allocating their data.");
+        if (old) {
+            malformed = raw;
+            malformed[12] = byte{2};
+            require(!decode(malformed), "Add masks must be a subset of the primary section mask.");
+            malformed = raw;
+            malformed[data_offset] = byte{0};
+            require(!decode(malformed), "Invalid zlib headers must not produce terrain.");
+            auto short_data = zlib_fixture(vector<byte>(1, byte{0}));
+            vector<byte> wrong(raw.begin(), raw.begin() + 13);
+            fixed(wrong, short_data.size(), 4);
+            wrong.insert(wrong.end(), short_data.begin(), short_data.end());
+            require(!decode(wrong), "A complete zlib stream with the wrong inflated length must be rejected.");
+        }
+        const auto dark = payload(source, "chunk_nether");
+        require(m1tmc::decode_chunk_packet(dark, nether, layout).has_value() && !decode(dark),
+            "Single chunk skylight must follow the observed dimension rather than guessed payload lengths.");
+        for (const auto key : {"unload", "unload_biomes"}) {
+            const auto unloaded = decode(payload(source, key));
+            require(unloaded && unloaded->status == WorldChunkStatus::Unloaded && unloaded->blocks.empty(),
+                "Both verified empty-column unload forms must remain distinct from known air.");
+        }
+        const auto bulk_bytes = payload(source, "bulk");
+        const auto bulk = m1tmc::decode_bulk_chunk_packet(bulk_bytes, overworld, layout);
+        require(!m1tmc::decode_bulk_chunk_packet(bulk_bytes, overworld, incompatible), "Bulk metadata order and compression must remain format-specific.");
+        require(bulk && bulk->size() == 3 && (*bulk)[0].x == -3 && (*bulk)[0].z == 5 && (*bulk)[1].x == 7 && (*bulk)[1].z == -9 &&
+                (*bulk)[2].x == -1 && (*bulk)[2].z == -1 && (*bulk)[0].blocks[4] == 65535 &&
+                (*bulk)[1].blocks[240 * 256] == 574 && (*bulk)[1].blocks[0] == 0 && (*bulk)[2].status == WorldChunkStatus::Decoded &&
+                std::ranges::all_of((*bulk)[2].blocks, [](auto state) { return state == 0; }),
+            "Bulk metadata must retain different coordinates, section counts and boundaries; empty bulk columns are known air.");
+        require(m1tmc::decode_bulk_chunk_packet(payload(source, "bulk_nether"), nether, layout).has_value(),
+            "Bulk lighting flags must select the transmitted array composition.");
+        auto wrong_bulk = bulk_bytes;
+        const auto metadata = source.at("offsets").at("bulk_meta").get<std::size_t>();
+        if (old) {
+            wrong_bulk[metadata + 12 + 11] = byte{1};
+        } else {
+            wrong_bulk[metadata + 10 + 9] = byte{1};
+        }
+        require(!m1tmc::decode_bulk_chunk_packet(wrong_bulk, overworld, layout), "A malformed later entry must not shift subsequent bulk boundaries.");
+        auto oversized = bulk_bytes;
+        oversized[1] = byte{65};
+        require(!m1tmc::decode_bulk_chunk_packet(oversized, overworld, layout), "Bulk packet counts must remain bounded.");
+        auto trailing = bulk_bytes;
+        trailing.push_back(byte{0});
+        require(!m1tmc::decode_bulk_chunk_packet(trailing, overworld, layout) &&
+                !m1tmc::decode_bulk_chunk_packet(vector<byte>(bulk_bytes.begin(), bulk_bytes.end() - 1), overworld, layout),
+            "Bulk packets must reject trailing bytes and truncated metadata/data.");
+        WorldTracker tracker;
+        seed(tracker, source);
+        tracker.record(event(protocol, "map_chunk_bulk", 3, bulk_bytes));
+        const auto original = tracker.snapshot("world-connection");
+        require(original->retained_chunks == 3 && original->release.empty() && original->world_name == "Dimension 0",
+            "Bulk observations must use numeric dimension ownership without guessing shared-protocol releases.");
+        tracker.record(event(protocol, "map_chunk", 4, partial));
+        require(tracker.snapshot("world-connection")->block(-48, 16, 80) == 17 && original->block(-48, 16, 80) == 0,
+            "Partial array observations must not mutate retained snapshots.");
+        tracker.record(event(protocol, "block_change", 5, array_block_update(protocol, 896)));
+        require(tracker.snapshot("world-connection")->block(-44, 90, 88) == 896, "Historical single updates must preserve coordinates, IDs and metadata.");
+        vector<byte> updates;
+        fixed(updates, static_cast<uint64_t>(-3), 4);
+        fixed(updates, 5, 4);
+        if (old) {
+            fixed(updates, 1, 2);
+            fixed(updates, 4, 4);
+            fixed(updates, 0x485a, 2);
+            fixed(updates, 65535, 2);
+        } else {
+            integer(updates, 1);
+            updates.push_back(byte{0x48});
+            updates.push_back(byte{90});
+            integer(updates, 65535);
+        }
+        tracker.record(event(protocol, "multi_block_change", 6, updates));
+        require(tracker.snapshot("world-connection")->block(-44, 90, 88) == 65535, "Multi-block updates must use each release's coordinate and record encoding.");
+        if (old) {
+            const auto fields = m1tmc::decode_packet_structure({event(protocol, "multi_block_change", 6, updates).original.identifier, updates},
+                {protocol, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ServerToClient});
+            require(fields.status == m1tmc::StructuredDecodeStatus::Complete, "Corrected 1.7 inspection schemas must consume the verified multi-block record: " + fields.message);
+        }
+        m1tmc::WorldBlockQuery query;
+        query.position = {{-47, 0, 80}};
+        query.name = "stone";
+        query.properties["metadata"] = "1";
+        const auto matches = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query);
+        require(matches.chunks.front()->count == 1, "Array observations must support exact legacy name and metadata searches.");
+        query.name.clear();
+        query.properties.clear();
+        query.state = 65535;
+        query.position = {{-44, 0, 80}};
+        const auto numeric = m1tmc::search_world_blocks(tracker.snapshot("world-connection"), mapping, query);
+        require(numeric.chunks.front()->count == 1, "Unknown extended states must remain searchable by their full unsigned wire value.");
+        const auto region = m1tmc::summarize_world_region(tracker.snapshot("world-connection"), {{-47, 0, 80}, {-43, 0, 80}});
+        require(region.known == 5 && region.states.at(17) == 1 && region.states.at(18) == 1 && region.states.at(65535) == 1 && region.states.at(0xabc5) == 1,
+            "Region counts must preserve high block IDs and distinct metadata values.");
+        tracker.record(event(protocol, "map_chunk", 7, raw));
+        require(tracker.snapshot("world-connection")->block(-44, 90, 88) == 0, "Full array replacements must clear omitted sections.");
+        tracker.record(event(protocol, "respawn", 8, payload(source, "respawn_overworld")));
+        require(tracker.snapshot("world-connection")->retained_chunks == 3, "Same-dimension respawns must preserve compatible ownership.");
+        tracker.record(event(protocol, "map_chunk", 9, payload(source, "unload")));
+        require(tracker.snapshot("world-connection")->server_unloads == 1 && !tracker.snapshot("world-connection")->block(-47, 0, 80),
+            "Empty single chunks must unload the coordinate without becoming known air.");
+        for (const auto key : {"respawn_nether", "respawn_end"}) {
+            tracker.record(event(protocol, "respawn", 10, payload(source, key)));
+            require(tracker.snapshot("world-connection")->chunks.empty() && tracker.snapshot("world-connection")->dimension.skylight == false,
+                "Historical dimension travel must invalidate old chunks and select the correct skylight environment.");
+            tracker.record(event(protocol, "map_chunk_bulk", 11, payload(source, "bulk_nether")));
+            require(tracker.snapshot("world-connection")->retained_chunks == 3, "Nether and End bulk terrain must decode without Overworld arrays.");
+        }
+        const auto before_error = tracker.snapshot("world-connection");
+        tracker.record(event(protocol, "map_chunk_bulk", 12, wrong_bulk));
+        require(tracker.snapshot("world-connection")->chunks.empty() && tracker.snapshot("world-connection")->rejected == 1 && before_error->retained_chunks == 3,
+            "Malformed bulk data must invalidate live evidence atomically without publishing its valid prefix or mutating retained snapshots.");
+        seed(tracker, source, "array-reconnect");
+        tracker.record(event(protocol, "map_chunk", 3, raw, "array-reconnect"));
+        auto generation = event(protocol, "map_chunk_bulk", 4, bulk_bytes, "array-reconnect");
+        ++*generation.protocol_generation;
+        tracker.record(generation);
+        require(tracker.snapshot("array-reconnect")->chunks.empty(), "New protocol generations cannot inherit historical dimension ownership.");
+        tracker.record_loss();
+        require(tracker.snapshot("world-connection")->chunks.empty() && original->retained_chunks == 3, "Observation loss must invalidate current array terrain.");
+        std::cout << "PASS array family " << protocol << ": single/bulk arrays, high IDs, compression and lifecycle\n";
+    }
+    const auto source = fixture(5);
+    WorldTracker protocol5;
+    seed(protocol5, source);
+    protocol5.record(event(5, "map_chunk_bulk", 3, payload(source, "bulk")));
+    require(protocol5.snapshot("world-connection")->retained_chunks == 3 && mapping->states(4) == mapping->states(5),
+        "Verified protocol 4/5 array and registry equivalence must share the implementation and mapping storage.");
+    require(mapping->states(4)->size() == 2816 && mapping->states(47)->size() == 3168 &&
+            !mapping->find(4, 197 << 4) && mapping->find(47, 197 << 4)->name == "minecraft:dark_oak_door",
+        "1.7 and 1.8 names must retain their exact release registry bounds.");
+    require(!mapping->find(4, 165 << 4) && mapping->find(47, 165 << 4)->name == "minecraft:slime" &&
+            !mapping->find(4, 5 << 4) && !mapping->find(4, 175 << 4),
+        "1.7-only mapping gaps must not acquire newer names or unverified source aliases.");
 }
 
 void check_pre_registry_chunk_families() {
@@ -1486,9 +1735,10 @@ void check_unavailable_world_coverage() {
     require(unavailable->chunks.empty() && unavailable->bytes == 0 && unavailable->metadata_discards == 1 && unavailable->not_retained == 1,
         "Even a budget unable to retain metadata must terminate safely and explicitly report incomplete coverage counts.");
     WorldTracker unsupported;
-    unsupported.record(event(47, "map_chunk", 1, {}));
-    require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos,
-        "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
+    auto unknown = event(47, "map_chunk", 1, {});
+    unknown.original.context.protocol_version = 3;
+    unsupported.record(unknown);
+    require(!unsupported.snapshot("world-connection"), "Unregistered protocols must not acquire terrain observations.");
 }
 
 std::shared_ptr<m1tmc::WorldSnapshot> region_snapshot() {
@@ -1668,7 +1918,7 @@ void check_builtin_block_catalog() {
     require(bundled->find(769, 4688)->name == "minecraft:oak_door" && bundled->find(769, 4688)->properties.at("open") == "false" &&
             bundled->find(772, 4697)->properties.at("open") == "false",
         "Actual door states must preserve named properties.");
-    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(47, 4338) && !bundled->find(772, 65535),
+    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(3, 4338) && !bundled->find(772, 65535),
         "Unsupported protocols and state IDs must never borrow another release's mapping.");
     struct MappingFixture {
         int protocol;
@@ -1739,7 +1989,7 @@ void check_block_catalog_import_validation() {
             mapping->find(772, 9)->properties.at("open") == "false",
         "Equal numeric IDs must retain their exact protocol-specific names and properties.");
     require(!mapping->find(773, 9) && !mapping->find(769, 65535), "Missing protocols and invalid state IDs must have no fallback.");
-    require(reports["releases"].size() > 3 && bundled->releases.size() == 65, "The catalog must load additional releases without a fixed report count.");
+    require(reports["releases"].size() > 3 && bundled->releases.size() == 84, "The catalog must load additional releases without a fixed report count.");
     const auto shared = reports["releases"].back()["table"].get<std::size_t>();
     auto different = reports["tables"][shared];
     different[9][0] = "minecraft:different";
@@ -1965,6 +2215,7 @@ int main(int argc, char** argv) {
             check_live_block_search(protocol);
             check_block_observations(protocol);
         }
+        check_array_chunk_families();
         check_pre_registry_chunk_families();
         check_legacy_numeric_identities();
         check_masked_chunk_families();

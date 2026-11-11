@@ -148,6 +148,28 @@ void test_reject_inexact_zlib_streams() {
         "A truncated zlib stream must fail even when it produces all expected payload bytes.");
 }
 
+void test_bounded_payload_decompression() {
+    const vector<byte> raw(512, byte{0x43});
+    const auto encoded = encode_compressed_packet(raw, 1);
+    require(encoded.has_value(), "The bounded payload fixture must compress.");
+    const auto data = std::span(*encoded).subspan(encode_varint(raw.size()).size());
+    require(m1tmc::decompress_zlib_payload(data, raw.size(), raw.size()) == raw &&
+            m1tmc::decompress_zlib_payload(data, std::nullopt, raw.size()) == raw,
+        "Payload decoding must support exact sizes and bounded unknown-size streams.");
+    require(!m1tmc::decompress_zlib_payload(data, std::nullopt, raw.size() - 1) &&
+            !m1tmc::decompress_zlib_payload(data, raw.size() - 1, raw.size()) &&
+            !m1tmc::decompress_zlib_payload(data, raw.size(), raw.size() - 1),
+        "Declared and actual output sizes must respect the supplied decompression limit.");
+    auto suffix = vector<byte>(data.begin(), data.end());
+    suffix.push_back(byte{0});
+    require(!m1tmc::decompress_zlib_payload(suffix, std::nullopt, raw.size()) &&
+            !m1tmc::decompress_zlib_payload(data.first(data.size() - 1), std::nullopt, raw.size()),
+        "Unknown-size payloads must still reject suffix bytes and truncated zlib streams.");
+    const vector<byte> empty_zlib{byte{0x78}, byte{0x9c}, byte{3}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}};
+    const auto empty = m1tmc::decompress_zlib_payload(empty_zlib, 0, 0);
+    require(empty && empty->empty(), "A complete empty zlib stream must validate without an output allocation.");
+}
+
 void test_compression_resource_limits() {
     const int32_t high_threshold = numeric_limits<int32_t>::max();
     const vector<byte> oversized(MAXIMUM_MINECRAFT_PACKET_BYTES + 1, byte{0});
@@ -214,6 +236,7 @@ int main() {
     test_reject_invalid_compressed_data();
     test_reject_negative_threshold();
     test_reject_inexact_zlib_streams();
+    test_bounded_payload_decompression();
     test_compression_resource_limits();
     return 0;
 }

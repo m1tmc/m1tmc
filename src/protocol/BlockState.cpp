@@ -43,8 +43,9 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
         }
         std::vector<std::shared_ptr<const BlockStateMapping::States>> tables;
         std::size_t total_states = 0;
+        constexpr std::size_t maximum_catalog_states = 9 * 65536;
         for (const auto& states : document.at("tables")) {
-            if (!states.is_array() || states.empty() || states.size() > 65536 || states.size() > 524288 - total_states) {
+            if (!states.is_array() || states.empty() || states.size() > 65536 || states.size() > maximum_catalog_states - total_states) {
                 return std::unexpected("Block-state tables exceed the catalog limits.");
             }
             total_states += states.size();
@@ -97,7 +98,7 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
                 !result.releases.emplace(std::pair{protocol, release}, tables[table]).second) {
                 return std::unexpected("The metadata contains an unsupported or duplicate Minecraft release.");
             }
-            const bool legacy = definition->chunks && definition->chunks->sections == ChunkSectionLayout::LegacyEmbeddedLight;
+            const bool legacy = definition->chunks && definition->chunks->legacy_numeric_states();
             if (definition->chunks && (tables[table]->size() > static_cast<std::size_t>(definition->chunks->maximum_state) + 1 ||
                     (!legacy && tables[table]->size() != static_cast<std::size_t>(definition->chunks->maximum_state) + 1))) {
                 return std::unexpected("The block-state count does not match the verified terrain layout.");

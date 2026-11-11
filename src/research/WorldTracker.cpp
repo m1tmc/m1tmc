@@ -1032,7 +1032,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
                 (packet.context.direction == PacketDirection::ServerToClient && packet.identifier == definition->chunks->registry_data))
                                                                                : action_packet ||
             (packet.context.direction == PacketDirection::ServerToClient && name &&
-                (*name == "login" || *name == "respawn" || *name == "map_chunk" || *name == "unload_chunk" || *name == "block_change" ||
+                (*name == "login" || *name == "respawn" || *name == "map_chunk" || *name == "map_chunk_bulk" || *name == "unload_chunk" || *name == "block_change" ||
                     *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration" ||
                     (*name == "update_light" && definition->chunks && definition->chunks->sections != ChunkSectionLayout::Continuous)));
     if (!relevant) {
@@ -1102,10 +1102,15 @@ void WorldTracker::record(const PlayPacketEvent& event) {
             auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout, state.biome_count,
                 previous != state.chunks.end() ? previous->second.get() : nullptr, state.biome_ids);
             if (decoded) {
-                ++state.view.decoded_chunks;
+                const bool unloaded = decoded->status == WorldChunkStatus::Unloaded;
+                if (unloaded) {
+                    ++state.view.server_unloads;
+                } else {
+                    ++state.view.decoded_chunks;
+                }
                 decoded->sequence = event.sequence;
                 replace(state, std::move(*decoded));
-                state.view.message = "Observed terrain · colors identify block-state IDs; shapes are unit cubes";
+                state.view.message = unloaded ? "Chunk unloaded by server" : "Observed terrain · colors identify block-state IDs; shapes are unit cubes";
             } else {
                 ++state.view.rejected;
                 state.view.message = "Chunk unavailable: " + decoded.error();
@@ -1118,6 +1123,19 @@ void WorldTracker::record(const PlayPacketEvent& event) {
                     unavailable.sequence = event.sequence;
                     replace(state, std::move(unavailable));
                 }
+            }
+        } else if (*name == "map_chunk_bulk") {
+            auto decoded = decode_bulk_chunk_packet(packet.payload, state.view.dimension, layout);
+            if (!decoded) {
+                reset(state, "Invalid bulk chunk packet; terrain invalidated: " + decoded.error(), false);
+                ++state.view.rejected;
+            } else {
+                for (auto& chunk : *decoded) {
+                    chunk.sequence = event.sequence;
+                    replace(state, std::move(chunk));
+                    ++state.view.decoded_chunks;
+                }
+                state.view.message = "Observed bulk chunk data · colors identify block-state IDs; shapes are unit cubes";
             }
         } else if (*name == "update_light") {
             const auto decoded = validate_world_light_packet(packet.payload, state.view.dimension, layout);

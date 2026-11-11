@@ -5,6 +5,7 @@ import gzip
 import json
 from pathlib import Path
 import struct
+import zlib
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,14 @@ class ProtocolLayout:
     legacy: bool = False
     block_entity_array: bool = True
     dimension_byte: bool = False
+    arrays: str = ""
+    reduced_debug: bool = True
 
 
 FORMATS = {
+    4: ProtocolLayout(False, 0, 0, masked="embedded", numeric_dimension=True, legacy=True, block_entity_array=False, dimension_byte=True, arrays="17", reduced_debug=False),
+    5: ProtocolLayout(False, 0, 0, masked="embedded", numeric_dimension=True, legacy=True, block_entity_array=False, dimension_byte=True, arrays="17", reduced_debug=False),
+    47: ProtocolLayout(False, 0, 0, masked="embedded", numeric_dimension=True, legacy=True, block_entity_array=False, dimension_byte=True, arrays="18"),
     107: ProtocolLayout(True, 0, 0, direct_bits=13, masked="embedded", numeric_dimension=True, legacy=True, block_entity_array=False, dimension_byte=True),
     108: ProtocolLayout(True, 0, 0, direct_bits=13, masked="embedded", numeric_dimension=True, legacy=True, block_entity_array=False),
     109: ProtocolLayout(True, 0, 0, direct_bits=13, masked="embedded", numeric_dimension=True, legacy=True, block_entity_array=False),
@@ -185,6 +191,8 @@ def container(values, bits, palette, word_counts, spanning=False, legacy=False):
 
 
 def sample(protocol, x, y, z):
+    if FORMATS[protocol].arrays and y < 16:
+        return [0, 17, 18, (53 << 4) | 3, 65535, (0xabc << 4) | 5][(x + z * 3 + y) % 6]
     if FORMATS[protocol].legacy:
         if y < 16:
             return [0, 17, 18, (53 << 4) | ((x + y + z) % 8), 8191][(x + z * 3 + y) % 5]
@@ -419,7 +427,7 @@ def login_packet(protocol, minimum_y=-64, height=384):
         result += b"\x14" + text("default")
         if layout.masked != "embedded":
             result += varint(10)
-        return result + b"\x00" + (b"\x01" if layout.masked == "3d" else b"")
+        return result + (b"\x00" if layout.reduced_debug else b"") + (b"\x01" if layout.masked == "3d" else b"")
     if layout.login_registry:
         result = struct.pack(">i", 42) + (b"\x00\xff" if layout.masked == "fixed" else b"\x00\x00\xff") + varint(len(worlds))
         result += b"".join(text(name) for name in worlds)
@@ -442,7 +450,98 @@ def login_packet(protocol, minimum_y=-64, height=384):
     return login + (b"\x00" if protocol >= 776 else b"")
 
 
+def array_data(protocol, mask, full=True, skylight=True, fill=None):
+    sections = []
+    for section in range(16):
+        if mask & (1 << section):
+            values = [sample(protocol, x, y, z) if fill is None else fill for y in range(section * 16, section * 16 + 16) for z in range(16) for x in range(16)]
+            sections.append((section, values))
+    additional = 0
+    if FORMATS[protocol].arrays == "17":
+        output = b"".join(bytes((value >> 4) & 255 for value in values) for _, values in sections)
+        output += b"".join(bytes((values[index] & 15) | ((values[index + 1] & 15) << 4) for index in range(0, 4096, 2)) for _, values in sections)
+    else:
+        output = b"".join(struct.pack("<4096H", *values) for _, values in sections)
+    output += bytes([0x23]) * (len(sections) * 2048)
+    if skylight:
+        output += bytes([0xef]) * (len(sections) * 2048)
+    if FORMATS[protocol].arrays == "17":
+        for section, values in sections:
+            if any(value >> 12 for value in values):
+                additional |= 1 << section
+                output += bytes((values[index] >> 12) | ((values[index + 1] >> 12) << 4) for index in range(0, 4096, 2))
+    if full:
+        output += bytes([1, 132]) * 128
+    return output, additional
+
+
+def array_packet(protocol, mask=5, full=True, skylight=True, fill=None, x=-3, z=5, unload_bytes=None):
+    raw, additional = array_data(protocol, mask, full, skylight, fill)
+    if unload_bytes is not None:
+        raw = unload_bytes
+    header = struct.pack(">iiBH", x, z, full, mask)
+    if FORMATS[protocol].arrays == "17":
+        header += struct.pack(">H", additional)
+        data = zlib.compress(raw)
+        header += struct.pack(">i", len(data))
+    else:
+        data = raw
+        header += varint(len(data))
+    return header + data, len(header), raw
+
+
+def array_bulk(protocol, skylight=True):
+    entries = [(-3, 5, 5, None), (7, -9, 0x8000, (35 << 4) | 14), (-1, -1, 0, 0)]
+    data = bytearray()
+    metadata = bytearray()
+    for x, z, mask, fill in entries:
+        raw, additional = array_data(protocol, mask, skylight=skylight, fill=fill)
+        data += raw
+        metadata += struct.pack(">iiH", x, z, mask)
+        if FORMATS[protocol].arrays == "17":
+            metadata += struct.pack(">H", additional)
+    if FORMATS[protocol].arrays == "17":
+        compressed = zlib.compress(data)
+        header = struct.pack(">HiB", len(entries), len(compressed), skylight)
+        return header + compressed + metadata, len(header) + len(compressed), len(header)
+    header = bytes([skylight]) + varint(len(entries))
+    return header + metadata + data, len(header), len(header) + len(metadata)
+
+
+def make_array_fixture(protocol):
+    chunk, offset, raw = array_packet(protocol)
+    bulk, metadata_offset, data_offset = array_bulk(protocol)
+    fixture = {
+        "protocol": protocol,
+        "provenance": "Synthetic array-format packets; not original captures or re-encoded published traffic.",
+        "layout_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/ChunkType1_7_6.java" if FORMATS[protocol].arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_8.java",
+        "bulk_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/BulkChunkType1_7_6.java" if FORMATS[protocol].arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/BulkChunkType1_8.java",
+        "login": login_packet(protocol).hex(),
+        "chunk": chunk.hex(),
+        "chunk_nether": array_packet(protocol, skylight=False)[0].hex(),
+        "partial": array_packet(protocol, mask=2, full=False, fill=17)[0].hex(),
+        "partial_low": array_packet(protocol, mask=1, full=False, fill=16)[0].hex(),
+        "unload": array_packet(protocol, mask=0, unload_bytes=b"")[0].hex(),
+        "unload_biomes": array_packet(protocol, mask=0, unload_bytes=bytes([255]) * 256)[0].hex(),
+        "bulk": bulk.hex(),
+        "bulk_nether": array_bulk(protocol, False)[0].hex(),
+        "respawn_overworld": respawn_packet(protocol, 0, "minecraft:overworld").hex(),
+        "respawn_nether": respawn_packet(protocol, 1, "minecraft:the_nether").hex(),
+        "respawn_end": respawn_packet(protocol, 2, "minecraft:the_end").hex(),
+        "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in [(1, 0, 0), (3, 0, 0), (4, 0, 0), (5, 0, 0), (15, 15, 15), (0, 32, 0), (13, 38, 7)]],
+        "offsets": {"data": offset, "bulk_meta": metadata_offset, "bulk_data": data_offset},
+        "inflated_size": len(raw),
+    }
+    encoded = json.dumps(fixture, separators=(",", ":")).encode()
+    output = Path(__file__).parent / f"{protocol}.json.gz"
+    output.write_bytes(gzip.compress(encoded, mtime=0))
+    print(protocol, len(chunk), len(encoded), output.stat().st_size)
+
+
 def make_fixture(protocol):
+    if FORMATS[protocol].arrays:
+        make_array_fixture(protocol)
+        return
     offsets = {}
     chunk, non_air = chunk_packet(protocol, offsets=offsets)
     positions = [
