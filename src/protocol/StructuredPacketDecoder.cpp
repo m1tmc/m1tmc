@@ -1041,14 +1041,14 @@ string_view decode_status_description(StructuredDecodeStatus status) {
 
 }
 
-StructuredPacket decode_nbt_structure(span<const byte> bytes, StructuredDecodeLimits limits) {
+StructuredPacket decode_nbt_structure(span<const byte> bytes, StructuredDecodeLimits limits, bool named) {
     if (bytes.size() > limits.packet_bytes) {
         return {StructuredDecodeStatus::Partial, {}, 0, "NBT input exceeds the inspection limit"};
     }
     static const json empty = json::object();
     PacketStructureDecoder decoder(bytes, empty, empty, limits);
     Symbols symbols;
-    auto root = decoder.read("anonymousNbt", "nbt", symbols);
+    auto root = decoder.read(named ? "nbt" : "anonymousNbt", "nbt", symbols);
     return {decoder.status, {move(root)}, decoder.position, move(decoder.message)};
 }
 

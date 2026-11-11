@@ -35,8 +35,8 @@ using std::int32_t;
 using std::uint64_t;
 using std::vector;
 
-std::expected<std::vector<m1tmc::WorldDimension>, std::string> historical_dimensions(const vector<byte>& bytes) {
-    const auto decoded = m1tmc::decode_world_registry_codec(bytes);
+std::expected<std::vector<m1tmc::WorldDimension>, std::string> historical_dimensions(const vector<byte>& bytes, bool named = false) {
+    const auto decoded = m1tmc::decode_world_registry_codec(bytes, named);
     if (!decoded) {
         return std::unexpected(decoded.error());
     }
@@ -45,13 +45,17 @@ std::expected<std::vector<m1tmc::WorldDimension>, std::string> historical_dimens
 
 std::expected<std::vector<m1tmc::WorldDimension>, std::string> dimensions_from_fixture(const nlohmann::json& source) {
     if (m1tmc::get_protocol_definition(source.at("protocol"))->chunks->registry_codec) {
-        return historical_dimensions(payload(source, "registry"));
+        return historical_dimensions(payload(source, "registry"), m1tmc::get_protocol_definition(source.at("protocol"))->chunks->named_nbt);
     }
     return m1tmc::decode_world_dimensions(payload(source, "registry"));
 }
 
 void seed(WorldTracker& tracker, const nlohmann::json& source, const std::string& session = "world-connection") {
     const int protocol = source.at("protocol");
+    if (m1tmc::get_protocol_definition(protocol)->chunks->login_registry) {
+        tracker.record(event(protocol, "login", 2, payload(source, "login"), session));
+        return;
+    }
     if (source.contains("biomes")) {
         tracker.record(registry(protocol, payload(source, "biomes"), session));
     }
@@ -83,8 +87,9 @@ void center(WorldTracker& tracker, int protocol, int x, int z) {
 
 void unload(WorldTracker& tracker, int protocol, int x, int z) {
     vector<byte> result;
-    fixed(result, static_cast<uint64_t>(z), 4);
-    fixed(result, static_cast<uint64_t>(x), 4);
+    const auto z_first = m1tmc::get_protocol_definition(protocol)->chunks->unload_z_first;
+    fixed(result, static_cast<uint64_t>(z_first ? z : x), 4);
+    fixed(result, static_cast<uint64_t>(z_first ? x : z), 4);
     tracker.record(event(protocol, "unload_chunk", 10000, result));
 }
 
@@ -234,6 +239,9 @@ void check_block_observations(int protocol) {
     }
     vector<byte> section;
     fixed(section, (static_cast<uint64_t>(-3) & 0x3fffff) << 42 | uint64_t{5} << 20 | 4, 8);
+    if (m1tmc::get_protocol_definition(protocol)->chunks->section_trust_edges) {
+        section.push_back(byte{0});
+    }
     integer(section, 3);
     for (int state : {1, 2, 0}) {
         auto value = (static_cast<uint64_t>(state) << 12);
@@ -306,7 +314,7 @@ void check_full_column_decode_validation(int protocol) {
     m1tmc::PacketReader section_reader(raw);
     require(section_reader.read_span(8).has_value(), "Chunk coordinates must be present.");
     if (layout.nbt_heightmaps) {
-        const auto heightmaps = m1tmc::decode_nbt_structure(section_reader.remaining(), {16384, 32, 4096, 2 * 1024 * 1024});
+        const auto heightmaps = m1tmc::decode_nbt_structure(section_reader.remaining(), {16384, 32, 4096, 2 * 1024 * 1024}, layout.named_nbt);
         require(heightmaps.status == m1tmc::StructuredDecodeStatus::Complete && section_reader.read_span(heightmaps.consumed).has_value(),
             "Fixture heightmap prefix must decode.");
     } else {
@@ -342,7 +350,7 @@ void check_full_column_decode_validation(int protocol) {
     min_y[min_y_name.size() + 1] = byte{255};
     min_y[min_y_name.size() + 2] = byte{255};
     min_y[min_y_name.size() + 3] = byte{240};
-    const auto overflow_bounds = (layout.registry_codec ? historical_dimensions(overflow_registry) : m1tmc::decode_world_dimensions(overflow_registry));
+    const auto overflow_bounds = (layout.registry_codec ? historical_dimensions(overflow_registry, layout.named_nbt) : m1tmc::decode_world_dimensions(overflow_registry));
     require(overflow_bounds && !overflow_bounds->front().available, "Extreme aligned dimension bounds must not overflow into an accepted world.");
     auto excessive_height = dimensions->front();
     excessive_height.height = 528;
@@ -365,7 +373,7 @@ void check_full_column_decode_validation(int protocol) {
     }
     auto truncated_registry = payload(source, "registry");
     truncated_registry.pop_back();
-    require(!(layout.registry_codec ? historical_dimensions(truncated_registry) : m1tmc::decode_world_dimensions(truncated_registry)), "Malformed registry NBT must not establish dimension bounds.");
+    require(!(layout.registry_codec ? historical_dimensions(truncated_registry, layout.named_nbt) : m1tmc::decode_world_dimensions(truncated_registry)), "Malformed registry NBT must not establish dimension bounds.");
 }
 
 void check_framed_column_observations_and_lifecycle(int protocol) {
@@ -378,7 +386,9 @@ void check_framed_column_observations_and_lifecycle(int protocol) {
     require(decoded.has_value(), "The authoritative column must decode before testing asynchronous publication and lifecycle.");
     WorldTracker tracker;
     m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto& observation) { tracker.record(observation); });
-    require(dispatcher.publish(registry(protocol, payload(source, "registry"))), "Configuration evidence must queue.");
+    if (!layout.login_registry) {
+        require(dispatcher.publish(registry(protocol, payload(source, "registry"))), "Configuration evidence must queue.");
+    }
     require(dispatcher.publish(event(protocol, "login", 2, payload(source, "login"))), "Play dimension identity must queue after its registry.");
     auto observed = event(protocol, "map_chunk", 3, raw);
     const auto encoded = m1tmc::encode_minecraft_packet({observed.original.identifier, raw});
@@ -422,6 +432,9 @@ void check_framed_column_observations_and_lifecycle(int protocol) {
         "A block update must preserve the old immutable mesh until its replacement is ready.");
     vector<byte> section;
     fixed(section, (static_cast<uint64_t>(-3) & 0x3fffff) << 42 | uint64_t{5} << 20 | (static_cast<uint64_t>(-3) & 0xfffff), 8);
+    if (layout.section_trust_edges) {
+        section.push_back(byte{0});
+    }
     integer(section, 1);
     integer(section, (9 << 12) | (4 << 8) | (8 << 4) | 4);
     tracker.record(event(protocol, "multi_block_change", 5, section));
@@ -429,8 +442,8 @@ void check_framed_column_observations_and_lifecycle(int protocol) {
     tracker.record(event(protocol, "respawn", 6, respawn(source, 0, "minecraft:overworld")));
     require(tracker.snapshot("world-connection")->block(-44, -44, 88) == 9, "Same-world respawns must retain still-observed chunks.");
     vector<byte> unload;
-    fixed(unload, 5, 4);
-    fixed(unload, static_cast<uint64_t>(-3), 4);
+    fixed(unload, layout.unload_z_first ? 5 : static_cast<uint64_t>(-3), 4);
+    fixed(unload, layout.unload_z_first ? static_cast<uint64_t>(-3) : 5, 4);
     tracker.record(event(protocol, "unload_chunk", 7, unload));
     snapshot = tracker.snapshot("world-connection");
     require(snapshot->chunk(-3, 5)->status == WorldChunkStatus::Unloaded && !snapshot->block(-44, -44, 88),
@@ -492,6 +505,82 @@ void check_historical_registry_capture() {
         const auto dimensions = dimensions_from_fixture(sample);
         require(dimensions && m1tmc::decode_chunk_packet(payload(sample, "chunk"), dimensions->front(), *m1tmc::get_protocol_definition(protocol)->chunks),
             "The other releases sharing these layouts must retain their own palette bounds.");
+    }
+}
+
+void check_preconfiguration_world_family() {
+    for (int protocol : {757, 759, 763}) {
+        const auto source = fixture(protocol);
+        const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
+        WorldTracker tracker;
+        tracker.record(registry(protocol, payload(source, "registry")));
+        require(!tracker.snapshot("world-connection"), "Pre-Configuration protocols must ignore fabricated Configuration registry events.");
+        seed(tracker, source);
+        tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+        const auto original = tracker.snapshot("world-connection");
+        require(original->retained_chunks == 1 && original->dimension.min_y == -64 && original->dimension.height == 384,
+            "Join Game must establish the dimension and negative-Y terrain without a Configuration phase.");
+        require(!layout.inline_dimension || original->dimension.name.empty(), "Inline dimension NBT must not invent a registry type name.");
+        const auto& variable = source.at("variable_world");
+        tracker.record(event(protocol, "login", 10, payload(variable, "login")));
+        const auto changed = tracker.snapshot("world-connection");
+        const int minimum = variable.at("minimum_y");
+        const int height = variable.at("height");
+        require(changed->chunks.empty() && changed->world > original->world && original->retained_chunks == 1 &&
+                changed->dimension.min_y == minimum && changed->dimension.height == height,
+            "A new Join Game registry must replace old bounds atomically and preserve immutable retained snapshots.");
+        tracker.record(event(protocol, "map_chunk", 11, payload(variable, "chunk")));
+        const auto terrain = tracker.snapshot("world-connection");
+        require(terrain->retained_chunks == 1 && terrain->block(-48, minimum, 80).has_value() &&
+                !terrain->block(-48, minimum - 1, 80) && !terrain->block(-48, minimum + height, 80),
+            "Section counts and vertical indexing must follow observed variable-height bounds.");
+        if (layout.inline_dimension) {
+            seed(tracker, source);
+            tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+            auto dimension = respawn(source, 0, "minecraft:overworld");
+            const vector<byte> key{byte{1}, byte{0}, byte{12}, byte{'h'}, byte{'a'}, byte{'s'}, byte{'_'}, byte{'s'}, byte{'k'}, byte{'y'}, byte{'l'}, byte{'i'}, byte{'g'}, byte{'h'}, byte{'t'}};
+            const auto flag = std::search(dimension.begin(), dimension.end(), key.begin(), key.end());
+            require(flag != dimension.end(), "Inline dimension fixture must transmit its skylight identity.");
+            flag[key.size()] = byte{0};
+            tracker.record(event(protocol, "respawn", 12, dimension));
+            require(tracker.snapshot("world-connection")->chunks.empty(),
+                "Changed inline dimension definitions must invalidate terrain even when names and bounds do not change.");
+        }
+        tracker.record_loss();
+        tracker.record(event(protocol, "respawn", 13, respawn(source, 0, "minecraft:overworld")));
+        require(!tracker.snapshot("world-connection")->dimension.available,
+            "Respawn alone must not restore registry ownership after observation loss.");
+        seed(tracker, source, "reconnected-world");
+        tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk"), "reconnected-world"));
+        require(tracker.snapshot("reconnected-world")->retained_chunks == 1, "A reconnect must establish fresh registry and terrain ownership.");
+        auto malformed = payload(source, "login");
+        malformed.pop_back();
+        tracker.record(event(protocol, "login", 20, malformed, "reconnected-world"));
+        require(!tracker.snapshot("reconnected-world")->dimension.available && tracker.snapshot("reconnected-world")->chunks.empty(),
+            "An incomplete Join Game must invalidate the old world without installing partial registry data.");
+        auto wrong = layout;
+        wrong.named_nbt = false;
+        require(!m1tmc::decode_chunk_packet(payload(source, "chunk"), original->dimension, wrong),
+            "Named NBT chunk data must reject an incompatible anonymous-root layout.");
+        wrong = layout;
+        wrong.light_trust_edges = !wrong.light_trust_edges;
+        require(!m1tmc::decode_chunk_packet(payload(source, "chunk"), original->dimension, wrong),
+            "Chunk lighting flags cannot be borrowed across historical layout families.");
+        const auto capture = fixture(protocol, "-join");
+        WorldTracker captured;
+        captured.record(event(protocol, "login", 2, payload(capture, "login")));
+        const auto observed = captured.snapshot("world-connection");
+        require(observed && observed->dimension.available && observed->dimension.min_y == -64 && observed->dimension.height == 384 &&
+                observed->world_name == "minecraft:overworld", "Re-encoded published Join Game data must establish its actual observed world bounds.");
+        captured.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+        require(captured.snapshot("world-connection")->retained_chunks == 1, "Published registries must accept valid compatible chunk palettes.");
+    }
+    for (int protocol : {758, 760, 761, 762}) {
+        const auto source = fixture(protocol);
+        WorldTracker tracker;
+        seed(tracker, source);
+        tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+        require(tracker.snapshot("world-connection")->retained_chunks == 1, "Other verified releases must retain their exact registry and palette ranges.");
     }
 }
 
@@ -950,7 +1039,7 @@ void check_unavailable_world_coverage() {
     require(unavailable->chunks.empty() && unavailable->bytes == 0 && unavailable->metadata_discards == 1 && unavailable->not_retained == 1,
         "Even a budget unable to retain metadata must terminate safely and explicitly report incomplete coverage counts.");
     WorldTracker unsupported;
-    unsupported.record(event(763, "map_chunk", 1, {}));
+    unsupported.record(event(756, "map_chunk", 1, {}));
     require(unsupported.snapshot("world-connection")->message.find("not implemented") != std::string::npos,
         "Unsupported registered protocols must report their boundary without guessing a chunk layout.");
 }
@@ -1132,7 +1221,7 @@ void check_builtin_block_catalog() {
     require(bundled->find(769, 4688)->name == "minecraft:oak_door" && bundled->find(769, 4688)->properties.at("open") == "false" &&
             bundled->find(772, 4697)->properties.at("open") == "false",
         "Actual door states must preserve named properties.");
-    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(763, 4338) && !bundled->find(772, 65535),
+    require(bundled->find(769, 4338)->name != "minecraft:diamond_ore" && !bundled->find(756, 4338) && !bundled->find(772, 65535),
         "Unsupported protocols and state IDs must never borrow another release's mapping.");
     struct MappingFixture {
         int protocol;
@@ -1155,7 +1244,11 @@ void check_builtin_block_catalog() {
         int snow;
         std::string_view last;
     };
-    for (const auto& item : {HistoricalMapping{764, 24275, 4274, 5772, "minecraft:decorated_pot"},
+    for (const auto& item : {HistoricalMapping{757, 20341, 3410, 3990, "minecraft:potted_flowering_azalea_bush"},
+             {758, 20341, 3410, 3990, "minecraft:potted_flowering_azalea_bush"},
+             {759, 21447, 3608, 4230, "minecraft:reinforced_deepslate"}, {760, 21447, 3608, 4230, "minecraft:reinforced_deepslate"},
+             {761, 23231, 4222, 5606, "minecraft:reinforced_deepslate"}, {762, 23724, 4270, 5768, "minecraft:decorated_pot"},
+             {763, 24134, 4274, 5772, "minecraft:decorated_pot"}, {764, 24275, 4274, 5772, "minecraft:decorated_pot"},
              {765, 26643, 4274, 5772, "minecraft:trial_spawner"}, {766, 26683, 4274, 5772, "minecraft:heavy_core"},
              {767, 26683, 4274, 5772, "minecraft:heavy_core"}, {768, 27317, 4326, 5938, "minecraft:pale_hanging_moss"}}) {
         require(bundled->states(item.protocol)->size() == static_cast<std::size_t>(item.maximum + 1) &&
@@ -1189,7 +1282,7 @@ void check_block_catalog_import_validation() {
             mapping->find(772, 9)->properties.at("open") == "false",
         "Equal numeric IDs must retain their exact protocol-specific names and properties.");
     require(!mapping->find(773, 9) && !mapping->find(769, 65535), "Missing protocols and invalid state IDs must have no fallback.");
-    require(reports["releases"].size() > 3 && bundled->releases.size() == 22, "The catalog must load additional releases without a fixed report count.");
+    require(reports["releases"].size() > 3 && bundled->releases.size() == 32, "The catalog must load additional releases without a fixed report count.");
     const auto shared = reports["releases"].back()["table"].get<std::size_t>();
     auto different = reports["tables"][shared];
     different[9][0] = "minecraft:different";
@@ -1219,7 +1312,7 @@ void check_block_catalog_import_validation() {
     auto malformed = reports;
     malformed["tables"][0][9][1]["open"] = 1;
     require(!m1tmc::decode_block_state_reports(malformed.dump()), "Non-text state properties must fail without partial publication.");
-    require(!m1tmc::decode_block_state_reports(std::string(32 * 1024 * 1024 + 1, ' ')), "Catalog input must obey its byte bound.");
+    require(!m1tmc::decode_block_state_reports(std::string(64 * 1024 * 1024 + 1, ' ')), "Catalog input must obey its byte bound.");
     reports["tables"][0].erase(3);
     require(
         !m1tmc::decode_block_state_reports(reports.dump()) && !m1tmc::decode_block_state_reports("{}"), "Incomplete or malformed tables must fail atomically.");
@@ -1409,6 +1502,13 @@ int main(int argc, char** argv) {
             check_large_view_coverage();
             return 0;
         }
+        for (int protocol : {757, 759, 763}) {
+            check_full_column_decode_validation(protocol);
+            check_framed_column_observations_and_lifecycle(protocol);
+            check_live_block_search(protocol);
+            check_block_observations(protocol);
+        }
+        check_preconfiguration_world_family();
         for (int protocol : {764, 766, 768}) {
             check_full_column_decode_validation(protocol);
             check_framed_column_observations_and_lifecycle(protocol);

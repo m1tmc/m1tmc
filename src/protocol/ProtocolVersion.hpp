@@ -50,6 +50,12 @@ struct ChunkPacketLayout {
     std::optional<std::int32_t> known_pack_reply;
     bool fluid_count = false;
     bool registry_codec = false;
+    bool login_registry = false;
+    bool inline_dimension = false;
+    bool named_nbt = false;
+    bool light_trust_edges = false;
+    bool section_trust_edges = false;
+    bool unload_z_first = true;
 };
 
 struct EntityDimensionObservationLayout {

@@ -398,7 +398,7 @@ void test_named_nbt_and_channels() {
 void test_observation_capabilities() {
     for (const auto& definition : supported_protocols()) {
         const bool observed = definition.version == 769 || definition.version == 770 || definition.version == 771 || definition.version == 772;
-        require(m1tmc::supports_observed_world(definition.version) == (definition.version >= 764 && definition.version <= 777),
+        require(m1tmc::supports_observed_world(definition.version) == (definition.version >= 757 && definition.version <= 777),
             "World observation must remain limited to protocols with an implemented chunk layout.");
         require(m1tmc::supports_observed_viewpoints(definition.version) == observed,
             "Supported interception alone must not enable unimplemented viewpoint decoding.");
@@ -408,7 +408,7 @@ void test_observation_capabilities() {
             require(definition.entity_dimensions->scale_attribute == 25, "The supported scale attribute must retain its registry identity.");
         }
     }
-    for (const auto protocol : {-1, 0, 763, 999999}) {
+    for (const auto protocol : {-1, 0, 756, 999999}) {
         require(!m1tmc::supports_observed_world(protocol) && !m1tmc::supports_observed_viewpoints(protocol),
             "Unknown and neighboring unsupported protocols must not acquire observation capabilities.");
     }

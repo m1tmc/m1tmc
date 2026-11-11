@@ -57,8 +57,8 @@ string text(PacketReader& input) {
     return *value;
 }
 
-StructuredPacket nbt(PacketReader& input) {
-    const auto decoded = decode_nbt_structure(input.remaining(), {16384, 32, 4096, 2 * 1024 * 1024});
+StructuredPacket nbt(PacketReader& input, bool named = false) {
+    const auto decoded = decode_nbt_structure(input.remaining(), {16384, 32, 4096, 2 * 1024 * 1024}, named);
     if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed == 0) {
         throw std::runtime_error("Invalid or oversized world NBT: " + decoded.message);
     }
@@ -246,9 +246,9 @@ bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
     return state == 0 || state == layout.void_air || state == layout.cave_air;
 }
 
-std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const byte> payload) {
+std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const byte> payload, bool named) {
     try {
-        const auto decoded = decode_nbt_structure(payload, {131072, 32, 65536, 2 * 1024 * 1024});
+        const auto decoded = decode_nbt_structure(payload, {131072, 32, 65536, 2 * 1024 * 1024}, named);
         if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != payload.size() ||
             decoded.fields.empty() || decoded.fields.front().integer != NBT_TAG_COMPOUND) {
             throw std::runtime_error("Malformed or oversized world registry codec");
@@ -266,6 +266,25 @@ std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const 
             result.dimensions.push_back(std::move(dimension));
         }
         result.biome_count = static_cast<uint32_t>(registry_entries(codec, "minecraft:worldgen/biome", 65536, payload).size());
+        return result;
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(error.what());
+    }
+}
+
+std::expected<WorldDimension, string> decode_world_inline_dimension(span<const byte> payload) {
+    try {
+        PacketReader input(payload);
+        const auto decoded = nbt(input, true);
+        if (input.has_remaining_data() || decoded.fields.front().integer != NBT_TAG_COMPOUND) {
+            throw std::runtime_error("Invalid inline dimension compound");
+        }
+        WorldDimension result;
+        const auto& compound = decoded.fields.front().children.back();
+        result.min_y = dimension_integer(compound, "min_y");
+        result.height = dimension_integer(compound, "height");
+        result.transmitted = true;
+        result.available = supported_bounds(result);
         return result;
     } catch (const std::runtime_error& error) {
         return std::unexpected(error.what());
@@ -370,7 +389,7 @@ std::expected<WorldChunk, string> decode_chunk_packet(
         chunk.min_y = dimension.min_y;
         chunk.height = dimension.height;
         if (layout.nbt_heightmaps) {
-            if (nbt(input).fields.front().integer != NBT_TAG_COMPOUND) {
+            if (nbt(input, layout.named_nbt).fields.front().integer != NBT_TAG_COMPOUND) {
                 throw std::runtime_error("Invalid heightmap NBT root");
             }
         } else {
@@ -423,7 +442,10 @@ std::expected<WorldChunk, string> decode_chunk_packet(
                 throw std::runtime_error("Block entity outside dimension bounds");
             }
             integer(input, 65535);
-            nbt(input);
+            nbt(input, layout.named_nbt);
+        }
+        if (layout.light_trust_edges && !input.read_boolean()) {
+            throw std::runtime_error("Invalid chunk lighting trust flag");
         }
         vector<uint64_t> masks;
         for (int index = 0; index < 4; ++index) {
@@ -448,6 +470,9 @@ std::expected<vector<WorldBlockUpdate>, string> decode_world_block_updates(span<
         const auto x = signed_bits(packed >> (section ? 42 : 38), section ? 22 : 26);
         const auto z = signed_bits(packed >> (section ? 20 : 12), section ? 22 : 26);
         const auto y = signed_bits(packed, section ? 20 : 12);
+        if (section && layout.section_trust_edges && !input.read_boolean()) {
+            throw std::runtime_error("Invalid section update lighting flag");
+        }
         const auto count = section ? integer(input, 4096) : 1;
         vector<WorldBlockUpdate> result;
         for (int index = 0; index < count; ++index) {

@@ -64,7 +64,7 @@ struct StructuredDecodeLimits {
     std::size_t packet_bytes = 65536;
 };
 
-StructuredPacket decode_nbt_structure(std::span<const std::byte> bytes, StructuredDecodeLimits limits = {});
+StructuredPacket decode_nbt_structure(std::span<const std::byte> bytes, StructuredDecodeLimits limits = {}, bool named = false);
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits = {});
 std::string describe_packet_structure(const StructuredPacket& decoded, std::size_t payload_size);
 std::string packet_field_path(std::string_view prefix, std::string_view name);

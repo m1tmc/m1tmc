@@ -28,8 +28,8 @@ const BlockStateIdentity* BlockStateMapping::find(std::int32_t protocol, std::ui
 }
 
 std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::string_view text) {
-    if (text.size() > 32 * 1024 * 1024) {
-        return std::unexpected("Block metadata exceeds the 32 MiB limit.");
+    if (text.size() > 64 * 1024 * 1024) {
+        return std::unexpected("Block metadata exceeds the 64 MiB limit.");
     }
     try {
         const auto document = nlohmann::json::parse(text, [](int depth, auto, auto&) {
@@ -135,7 +135,7 @@ std::shared_ptr<const BlockStateMapping> builtin_block_states() {
         for (int index = 0; index < 4; ++index) {
             length |= static_cast<std::uint32_t>(data[size - 4 + index]) << (index * 8);
         }
-        if (!length || length > 32 * 1024 * 1024) {
+        if (!length || length > 64 * 1024 * 1024) {
             return {};
         }
         std::string text(length, '\0');
