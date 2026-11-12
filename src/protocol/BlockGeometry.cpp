@@ -51,12 +51,18 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
         result->version = {document.at("protocol").get<std::int32_t>(), document.at("release").get<std::string>()};
         const auto mapping = builtin_block_states();
         const auto* identities = mapping ? mapping->states(result->version.protocol, result->version.release) : nullptr;
+        const auto* definition = get_protocol_definition(result->version.protocol);
+        const bool legacy = document.at("format") == 4;
         if (!identities || !document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
-            (document.at("format") != 2 && document.at("format") != 3) || document.at("protocol") != result->version.protocol ||
+            (document.at("format") != 2 && document.at("format") != 3 && !legacy) || document.at("protocol") != result->version.protocol ||
             !document.at("states").is_array() || !document.at("shapes").is_array() || !document.at("identities").is_array() ||
             !result->version.matches(result->version.protocol) ||
             document.at("states").size() != identities->size() || document.at("shapes").size() > 8192 ||
             document.at("identities").size() != identities->size()) {
+            return {};
+        }
+        if (legacy && (!definition || !definition->chunks || !definition->chunks->legacy_numeric_states() || result->version.protocol < 47 ||
+                !document.at("models").is_array() || document.at("models").size() != identities->size())) {
             return {};
         }
         result->runtime_sha256 = document.at("runtime_sha256").get<std::string>();
@@ -66,7 +72,7 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             }
         } else {
             const auto& provenance = document.at("provenance");
-            if (!provenance.is_object() || provenance.size() != 6 || provenance.at("release") != result->version.release ||
+            if (!provenance.is_object() || provenance.size() != (legacy ? 7 : 6) || provenance.at("release") != result->version.release ||
                 provenance.at("protocol") != result->version.protocol) {
                 return {};
             }
@@ -81,6 +87,12 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
                 return {};
             }
             result->provenance = provenance.dump();
+            if (legacy) {
+                result->client_sha1 = provenance.at("client_sha1").get<std::string>();
+                if (result->client_sha1.size() != 40 || result->client_sha1.find_first_not_of("0123456789abcdef") != std::string::npos) {
+                    return {};
+                }
+            }
         }
         std::size_t total_boxes = 0;
         for (const auto& shape : document.at("shapes")) {
@@ -114,6 +126,21 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             }
             if (document.at("identities")[index] != expected) {
                 return {};
+            }
+            if (legacy) {
+                const auto& location = document.at("models")[index];
+                std::string resource;
+                if (!location.is_null()) {
+                    resource = location.get<std::string>();
+                    const auto separator = resource.find('#');
+                    if (identity.name.empty() || !resource.starts_with("minecraft:") || separator == std::string::npos || separator <= 10 ||
+                        separator + 1 == resource.size() || resource.size() > 512 ||
+                        resource.substr(10, separator - 10).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
+                        resource.substr(separator + 1).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_=,|") != std::string::npos) {
+                        return {};
+                    }
+                }
+                result->model_locations.push_back(std::move(resource));
             }
             const auto& value = document.at("states")[index];
             if (!value.is_array() || value.size() != 9 || !value[4].is_boolean() || !value[5].is_array() ||

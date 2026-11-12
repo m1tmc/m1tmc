@@ -38,6 +38,12 @@ keeps its existing terms.
 
 ## Binary bundle dependencies
 
+`data-generation/LegacyGeometryMappings.json` contains a small reflection adapter
+derived from Legacy Fabric Yarn and intermediary mappings (CC0-1.0). It retains
+the exact source URLs, revisions, checksums and attribution for each release.
+The generator checks these pins against the mapping archives; no Minecraft
+bytecode or game assets are distributed with the adapter.
+
 The existing Windows and Linux bundle jobs preserve dependency notices under
 `share/licenses/m1tmc/`:
 

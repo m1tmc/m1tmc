@@ -1,5 +1,9 @@
 #include "protocol/LocalGeometry.hpp"
 #include "platform/Files.hpp"
+#include "protocol/BlockState.hpp"
+#include "protocol/EntityType.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <iostream>
 #include <vector>
@@ -23,6 +27,25 @@ int main(int argc, char** argv) {
             std::cout << '\n';
             return 0;
         }
+        if (argc == 4 && arguments[1] == "describe") {
+            const auto protocol = std::stoi(arguments[2].string());
+            const auto release = arguments[3].string();
+            const auto mapping = m1tmc::builtin_block_states();
+            const auto* states = mapping ? mapping->states(protocol, release) : nullptr;
+            if (!states) {
+                throw std::runtime_error("An exact supported release is required.");
+            }
+            nlohmann::json result{{"protocol", protocol}, {"release", release}, {"blocks", nlohmann::json::array()},
+                {"entities", nlohmann::json::object()}};
+            for (const auto& [id, name] : m1tmc::get_entity_type_registry(protocol)) {
+                result["entities"][std::to_string(id)] = name;
+            }
+            for (const auto& state : *states) {
+                result["blocks"].push_back(state.name);
+            }
+            std::cout << result.dump() << '\n';
+            return 0;
+        }
         if (argc == 3 && arguments[1] == "import") {
             const auto result = m1tmc::import_local_geometry(arguments[2]);
             if (!result) {
@@ -41,7 +64,7 @@ int main(int argc, char** argv) {
             std::cout << "Validated Minecraft " << geometry->blocks->version.release << " geometry (protocol " << protocol << ").\n";
             return 0;
         } else if (argc != 2 || arguments[1] != "status") {
-            std::cerr << "Usage: m1tmc-geometry status [protocol release] | directory | import <generated-directory>\n"
+            std::cerr << "Usage: m1tmc-geometry status [protocol release] | describe <protocol> <release> | directory | import <generated-directory>\n"
                          "Generate geometry with GeometrySetup.java, official release artifacts and their metadata checksums.\n";
             return 1;
         }

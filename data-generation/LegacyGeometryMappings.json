@@ -1,0 +1,713 @@
+{
+  "format": 1,
+  "license": "CC0-1.0",
+  "attribution": "Legacy Fabric Yarn and intermediary contributors",
+  "releases": {
+    "1.8.9": {
+      "protocol": 47,
+      "client_sha1": "3870888a6c3d349d3771a3e9d16c9bf5e076b908",
+      "client_sha256": "14f0d96d1a56fb4f5c3b2233d00699525893fe5ce3dcf181e7de59120595d298",
+      "server_sha1": "b58b2ceb36e01bcd8dbf49c8fb66c55a9f0676cd",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.9+build.604/yarn-1.8.9+build.604-v2.jar",
+          "source_revision": "1.8.9+build.604",
+          "source_sha256": "56f17bb4b912c7789281a61d09f1f03b6f6dca6cdc7acb195130a37d28f9d38d",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.9/intermediary-1.8.9-v2.jar",
+          "source_revision": "1.8.9",
+          "source_sha256": "cebb55a60d94cb0a8831e1e4a944214036208f9b39557381f76f1e4c9636a2b6",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "classes": {
+        "block": "afh",
+        "state": "alz",
+        "model_shapes": "bgc",
+        "entity": "pk",
+        "world": "adm",
+        "view": "adq",
+        "position": "cj",
+        "box": "aug"
+      },
+      "methods": {
+        "bootstrap": [
+          "kb",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afh",
+          "a",
+          "(I)Lalz;"
+        ],
+        "encode_state": [
+          "afh",
+          "f",
+          "(Lalz;)I"
+        ],
+        "actual_state": [
+          "afh",
+          "a",
+          "(Lalz;Ladq;Lcj;)Lalz;"
+        ],
+        "get_block": [
+          "afh",
+          "c",
+          "(I)Lafh;"
+        ],
+        "mapper": [
+          "bgc",
+          "a",
+          "()Lbgv;"
+        ],
+        "models": [
+          "bgv",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pm",
+          "a",
+          "(ILadm;)Lpk;"
+        ],
+        "entity_name": [
+          "pm",
+          "b",
+          "(Lpk;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afh",
+          "v",
+          "()Z"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pk",
+          "J"
+        ],
+        "height": [
+          "pk",
+          "K"
+        ]
+      }
+    },
+    "1.9.4": {
+      "protocol": 110,
+      "client_sha1": "4a61c873be90bb1196d68dac7b29870408c56969",
+      "client_sha256": "23e90103a1ca2ac71100004c6d5846de09f85695f579843ef8da41571e60c908",
+      "server_sha1": "edbb7b1758af33d365bf835eb9d13de005b1e274",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.9.4+build.604/yarn-1.9.4+build.604-v2.jar",
+          "source_revision": "1.9.4+build.604",
+          "source_sha256": "fa6303a67447f8b2161765abec2a5b459519cb2087f5772e54f6d20a0374aa20",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.9.4/intermediary-1.9.4-v2.jar",
+          "source_revision": "1.9.4",
+          "source_sha256": "5f2f259cc671ab80509c18f8704fdd81e423266d0113f1d2f493c66bc4dd04d3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "classes": {
+        "block": "ajt",
+        "state": "ard",
+        "model_shapes": "bny",
+        "entity": "rr",
+        "world": "aht",
+        "view": "ahx",
+        "position": "cl",
+        "box": "bbf"
+      },
+      "methods": {
+        "bootstrap": [
+          "ko",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "ajt",
+          "a",
+          "(I)Lard;"
+        ],
+        "encode_state": [
+          "ajt",
+          "j",
+          "(Lard;)I"
+        ],
+        "actual_state": [
+          "ajt",
+          "b",
+          "(Lard;Lahx;Lcl;)Lard;"
+        ],
+        "get_block": [
+          "ajt",
+          "b",
+          "(I)Lajt;"
+        ],
+        "mapper": [
+          "bny",
+          "a",
+          "()Lbpc;"
+        ],
+        "models": [
+          "bpc",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "rt",
+          "a",
+          "(ILaht;)Lrr;"
+        ],
+        "entity_name": [
+          "rt",
+          "b",
+          "(Lrr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "amo",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajt",
+          "c",
+          "(Lard;)Z"
+        ],
+        "full_cube": [
+          "ajt",
+          "b",
+          "(Lard;)Z"
+        ],
+        "outline": [
+          "ajt",
+          "a",
+          "(Lard;Lahx;Lcl;)Lbbf;"
+        ],
+        "collision": [
+          "ajt",
+          "a",
+          "(Lard;Laht;Lcl;)Lbbf;"
+        ],
+        "ray": [
+          "ajt",
+          "a",
+          "(Lard;Laht;Lcl;Lbbh;Lbbh;)Lbbg;"
+        ],
+        "append_collision": [
+          "ajt",
+          "a",
+          "(Lard;Laht;Lcl;Lbbf;Ljava/util/List;Lrr;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rr",
+          "G"
+        ],
+        "height": [
+          "rr",
+          "H"
+        ],
+        "min_x": [
+          "bbf",
+          "a"
+        ],
+        "min_y": [
+          "bbf",
+          "b"
+        ],
+        "min_z": [
+          "bbf",
+          "c"
+        ],
+        "max_x": [
+          "bbf",
+          "d"
+        ],
+        "max_y": [
+          "bbf",
+          "e"
+        ],
+        "max_z": [
+          "bbf",
+          "f"
+        ]
+      }
+    },
+    "1.10.2": {
+      "protocol": 210,
+      "client_sha1": "dc8e75ac7274ff6af462b0dcec43c307de668e40",
+      "client_sha256": "7cdf7fcdc1c92584a233bf3c42bd7f0df1bdad3007d306831fe50410692be1e9",
+      "server_sha1": "3d501b23df53c548254f5e3f66492d178a48db63",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.10.2+build.604/yarn-1.10.2+build.604-v2.jar",
+          "source_revision": "1.10.2+build.604",
+          "source_sha256": "2d12c5b192965642a891474f9c8660eb4704490110d3c48f604474aedbf851b8",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.10.2/intermediary-1.10.2-v2.jar",
+          "source_revision": "1.10.2",
+          "source_sha256": "c0c08c963621be57fcb887546c324cf11991d66267e5c721624b79d3ebc7d69b",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "classes": {
+        "block": "akf",
+        "state": "ars",
+        "model_shapes": "bou",
+        "entity": "rw",
+        "world": "aid",
+        "view": "aih",
+        "position": "cm",
+        "box": "bby"
+      },
+      "methods": {
+        "bootstrap": [
+          "kq",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "akf",
+          "a",
+          "(I)Lars;"
+        ],
+        "encode_state": [
+          "akf",
+          "j",
+          "(Lars;)I"
+        ],
+        "actual_state": [
+          "akf",
+          "b",
+          "(Lars;Laih;Lcm;)Lars;"
+        ],
+        "get_block": [
+          "akf",
+          "b",
+          "(I)Lakf;"
+        ],
+        "mapper": [
+          "bou",
+          "a",
+          "()Lbpy;"
+        ],
+        "models": [
+          "bpy",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "ry",
+          "a",
+          "(ILaid;)Lrw;"
+        ],
+        "entity_name": [
+          "ry",
+          "b",
+          "(Lrw;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "anb",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "akf",
+          "c",
+          "(Lars;)Z"
+        ],
+        "full_cube": [
+          "akf",
+          "b",
+          "(Lars;)Z"
+        ],
+        "outline": [
+          "akf",
+          "a",
+          "(Lars;Laih;Lcm;)Lbby;"
+        ],
+        "collision": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;)Lbby;"
+        ],
+        "ray": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;Lbcb;Lbcb;)Lbbz;"
+        ],
+        "append_collision": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;Lbby;Ljava/util/List;Lrw;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rw",
+          "G"
+        ],
+        "height": [
+          "rw",
+          "H"
+        ],
+        "min_x": [
+          "bby",
+          "a"
+        ],
+        "min_y": [
+          "bby",
+          "b"
+        ],
+        "min_z": [
+          "bby",
+          "c"
+        ],
+        "max_x": [
+          "bby",
+          "d"
+        ],
+        "max_y": [
+          "bby",
+          "e"
+        ],
+        "max_z": [
+          "bby",
+          "f"
+        ]
+      }
+    },
+    "1.11.2": {
+      "protocol": 316,
+      "client_sha1": "db5aa600f0b0bf508aaf579509b345c4e34087be",
+      "client_sha256": "be3fff4f2cc005a1310a96389efdeb983d2bcb4b8e747c402acd616ae73d0ba2",
+      "server_sha1": "f00c294a1576e03fddcac777c3cf4c7d404c4ba4",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.11.2+build.604/yarn-1.11.2+build.604-v2.jar",
+          "source_revision": "1.11.2+build.604",
+          "source_sha256": "2c9194ba9e1625a46d56e217111de18190bc5ca218ea8d87dcbf879669dae88c",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.11.2/intermediary-1.11.2-v2.jar",
+          "source_revision": "1.11.2",
+          "source_sha256": "8d8ea9df4419708142d633be2b013a1718dbda79d884ad0c4a6bdebb57c2cf15",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "classes": {
+        "block": "alu",
+        "state": "atl",
+        "model_shapes": "bqz",
+        "entity": "sn",
+        "world": "ajs",
+        "view": "ajw",
+        "position": "co",
+        "box": "bdt"
+      },
+      "methods": {
+        "bootstrap": [
+          "kt",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "alu",
+          "a",
+          "(I)Latl;"
+        ],
+        "encode_state": [
+          "alu",
+          "j",
+          "(Latl;)I"
+        ],
+        "actual_state": [
+          "alu",
+          "c",
+          "(Latl;Lajw;Lco;)Latl;"
+        ],
+        "get_block": [
+          "alu",
+          "b",
+          "(I)Lalu;"
+        ],
+        "mapper": [
+          "bqz",
+          "a",
+          "()Lbsd;"
+        ],
+        "models": [
+          "bsd",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "sp",
+          "a",
+          "(ILajs;)Lsn;"
+        ],
+        "entity_name": [
+          "sp",
+          "a",
+          "(Lsn;)Lkq;"
+        ],
+        "fluid_height": [
+          "aoq",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "alu",
+          "c",
+          "(Latl;)Z"
+        ],
+        "full_cube": [
+          "alu",
+          "b",
+          "(Latl;)Z"
+        ],
+        "outline": [
+          "alu",
+          "b",
+          "(Latl;Lajw;Lco;)Lbdt;"
+        ],
+        "collision": [
+          "alu",
+          "a",
+          "(Latl;Lajw;Lco;)Lbdt;"
+        ],
+        "ray": [
+          "alu",
+          "a",
+          "(Latl;Lajs;Lco;Lbdw;Lbdw;)Lbdu;"
+        ],
+        "append_collision": [
+          "alu",
+          "a",
+          "(Latl;Lajs;Lco;Lbdt;Ljava/util/List;Lsn;Z)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "sn",
+          "G"
+        ],
+        "height": [
+          "sn",
+          "H"
+        ],
+        "min_x": [
+          "bdt",
+          "a"
+        ],
+        "min_y": [
+          "bdt",
+          "b"
+        ],
+        "min_z": [
+          "bdt",
+          "c"
+        ],
+        "max_x": [
+          "bdt",
+          "d"
+        ],
+        "max_y": [
+          "bdt",
+          "e"
+        ],
+        "max_z": [
+          "bdt",
+          "f"
+        ]
+      }
+    },
+    "1.12.2": {
+      "protocol": 340,
+      "client_sha1": "0f275bc1547d01fa5f56ba34bdc87d981ee12daf",
+      "client_sha256": "8ada07da5ee77dad3527bd7278fbd05ee1fc8a597813b216a871a2d7d64cc64f",
+      "server_sha1": "886945bfb2b978778c3a0288fd7fab09d315b25f",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.12.2+build.604/yarn-1.12.2+build.604-v2.jar",
+          "source_revision": "1.12.2+build.604",
+          "source_sha256": "09526920514bcb33b321ae33f59bd193f07ee5614fc0335bd5dfde9685af7e6b",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.12.2/intermediary-1.12.2-v2.jar",
+          "source_revision": "1.12.2",
+          "source_sha256": "e7f9d03f644b4fa8c49132d76bb9a3b5262eb74ae5fd625dbcf2b1597426c424",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "classes": {
+        "block": "aow",
+        "state": "awt",
+        "model_shapes": "bvl",
+        "entity": "vg",
+        "world": "amu",
+        "view": "amy",
+        "position": "et",
+        "box": "bhb"
+      },
+      "methods": {
+        "bootstrap": [
+          "ni",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "aow",
+          "a",
+          "(I)Lawt;"
+        ],
+        "encode_state": [
+          "aow",
+          "j",
+          "(Lawt;)I"
+        ],
+        "actual_state": [
+          "aow",
+          "d",
+          "(Lawt;Lamy;Let;)Lawt;"
+        ],
+        "get_block": [
+          "aow",
+          "c",
+          "(I)Laow;"
+        ],
+        "mapper": [
+          "bvl",
+          "a",
+          "()Lbwp;"
+        ],
+        "models": [
+          "bwp",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "vi",
+          "a",
+          "(ILamu;)Lvg;"
+        ],
+        "entity_name": [
+          "vi",
+          "a",
+          "(Lvg;)Lnf;"
+        ],
+        "fluid_height": [
+          "aru",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "aow",
+          "c",
+          "(Lawt;)Z"
+        ],
+        "full_cube": [
+          "aow",
+          "b",
+          "(Lawt;)Z"
+        ],
+        "outline": [
+          "aow",
+          "b",
+          "(Lawt;Lamy;Let;)Lbhb;"
+        ],
+        "collision": [
+          "aow",
+          "a",
+          "(Lawt;Lamy;Let;)Lbhb;"
+        ],
+        "ray": [
+          "aow",
+          "a",
+          "(Lawt;Lamu;Let;Lbhe;Lbhe;)Lbhc;"
+        ],
+        "append_collision": [
+          "aow",
+          "a",
+          "(Lawt;Lamu;Let;Lbhb;Ljava/util/List;Lvg;Z)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "vg",
+          "G"
+        ],
+        "height": [
+          "vg",
+          "H"
+        ],
+        "min_x": [
+          "bhb",
+          "a"
+        ],
+        "min_y": [
+          "bhb",
+          "b"
+        ],
+        "min_z": [
+          "bhb",
+          "c"
+        ],
+        "max_x": [
+          "bhb",
+          "d"
+        ],
+        "max_y": [
+          "bhb",
+          "e"
+        ],
+        "max_z": [
+          "bhb",
+          "f"
+        ]
+      }
+    }
+  }
+}

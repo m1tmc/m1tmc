@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <set>
 
 namespace m1tmc {
 
@@ -109,6 +110,42 @@ optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier,
 
 bool is_dropped_item_type(int32_t protocol, string_view type) {
     return get_protocol_definition(protocol) && (type == "item" || type == "Item" || type == "item_stack");
+}
+
+std::vector<string_view> get_entity_type_names(int32_t protocol) {
+    const auto& data = entity_data();
+    const auto version = data.at("protocols").find(to_string(protocol));
+    if (!get_protocol_definition(protocol) || version == data.at("protocols").end()) {
+        return {};
+    }
+    const auto& registry = data.at("registries").at(version->get_ref<const string&>());
+    std::set<string_view> names;
+    for (const auto kind : {"entities", "objects"}) {
+        for (const auto& value : registry.at(kind)) {
+            names.insert(value.get_ref<const string&>());
+        }
+    }
+    if (registry.contains("object_variants")) {
+        for (const auto& variants : registry.at("object_variants")) {
+            for (const auto& value : variants) {
+                names.insert(value.get_ref<const string&>());
+            }
+        }
+    }
+    return {names.begin(), names.end()};
+}
+
+std::map<int32_t, string_view> get_entity_type_registry(int32_t protocol) {
+    const auto& data = entity_data();
+    const auto version = data.at("protocols").find(to_string(protocol));
+    if (!get_protocol_definition(protocol) || version == data.at("protocols").end()) {
+        return {};
+    }
+    std::map<int32_t, string_view> result;
+    for (const auto& [id, name] : data.at("registries").at(version->get_ref<const string&>()).at("entities").items()) {
+        result.emplace(std::stoi(id), name.get_ref<const string&>());
+    }
+    return result;
 }
 
 optional<string_view> get_entity_metadata_name(int32_t protocol, string_view type, int32_t index) {

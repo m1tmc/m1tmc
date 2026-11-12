@@ -79,9 +79,14 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
         result.targetable = false;
         result.evidence += "; unsupported or stale observed pose";
     }
-    if (type == "painting" || type == "item_frame" || type == "glow_item_frame" || type == "shulker" || type == "ender_dragon") {
+    if (type == "painting" || type == "item_frame" || type == "glow_item_frame" || type == "shulker" || type == "ender_dragon" ||
+        type == "Painting" || type == "ItemFrame" || type == "Shulker" || type == "EnderDragon") {
         result.targetable = false;
         result.evidence += "; specialized hitbox placement is unavailable";
+    }
+    if (type == "EntityHorse" || type == "Guardian" || type == "Skeleton" || type == "ArmorStand" || type == "Slime" || type == "LavaSlime") {
+        result.targetable = false;
+        result.evidence += "; historical subtype or size-dependent hitbox is unavailable";
     }
     if (type == "player" && entity.pose && !entity.pose->stale) {
         switch (entity.pose->value) {
@@ -107,7 +112,7 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
         adjust("pose packet #" + std::to_string(entity.pose->sequence));
     }
     if (const auto baby = value("Metadata: baby"); baby == 1) {
-        double factor = type == "turtle" ? 0.3 : type == "rabbit" ? 0.4 : 0.5;
+        double factor = type == "turtle" ? 0.3 : type == "rabbit" || type == "Rabbit" ? 0.4 : 0.5;
         result.width *= factor;
         result.height *= factor;
         adjust("observed baby; vanilla age scaling approximation for this type");

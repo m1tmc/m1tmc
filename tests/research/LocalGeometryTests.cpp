@@ -197,6 +197,52 @@ void verify_multiple_releases(const std::filesystem::path& directory) {
     }
 }
 
+void verify_legacy_geometry(const std::filesystem::path& directory) {
+    require(m1tmc::get_entity_type_registry(47).at(50) == "Creeper" && m1tmc::get_entity_type_name(47, 10) == "Arrow" && m1tmc::get_entity_type_name(47, 10, true, 0) == "MinecartRideable",
+        "Sparse mob IDs and object-spawn IDs must remain distinct authoritative registries.");
+    for (const auto& [protocol, release] : std::vector<std::pair<int, std::string>>{{47, "1.8.9"}, {340, "1.12.2"}}) {
+        auto blocks = synthetic_blocks(protocol, release);
+        json provenance{{"release", release}, {"protocol", protocol}, {"server_sha1", std::string(40, 'a')}, {"mappings_sha1", std::string(40, 'b')}, {"metadata_sha1", std::string(40, 'c')}, {"runtime_sha256", std::string(64, 'd')}, {"client_sha1", std::string(40, 'e')}};
+        blocks["format"] = 4;
+        blocks["runtime_sha256"] = provenance["runtime_sha256"];
+        blocks["provenance"] = provenance;
+        blocks["models"] = std::vector<json>(blocks["states"].size(), nullptr);
+        blocks["models"][16] = "minecraft:stone#normal";
+        blocks["models"][17] = "minecraft:granite#normal";
+        const auto creeper = protocol == 47 ? "Creeper" : "creeper";
+        json entities{{"format", 3}, {"release", release}, {"protocol", protocol}, {"runtime_sha256", provenance["runtime_sha256"]}, {"provenance", provenance}, {"dimensions", {{creeper, {0.6, 1.7}}}}};
+        const auto save_pair = [&] {
+            save(directory / "WorldGeometry.json.gz", gzip(blocks.dump()));
+            save(directory / "EntityGeometry.json", entities.dump());
+        };
+        save_pair();
+        require(m1tmc::import_local_geometry(directory).has_value(), "A sparse partial entity dataset must not block verified legacy block metadata.");
+        auto geometry = m1tmc::local_geometry(protocol, release);
+        require(geometry && geometry->blocks->model_locations[16] != geometry->blocks->model_locations[17] &&
+                m1tmc::get_entity_type_dimensions(protocol, creeper, release) && !m1tmc::get_entity_type_dimensions(protocol, "player", release),
+            "Adjacent metadata slots must keep separate model identities; absent dimensions must remain unknown.");
+        entities["dimensions"] = json::object();
+        save_pair();
+        require(m1tmc::import_local_geometry(directory).has_value() && m1tmc::local_geometry(protocol, release)->entities.empty(),
+            "Block geometry must publish even when no trustworthy entity dimensions are available.");
+        for (const auto& location : std::vector<json>{"minecraft:../stone#normal", "minecraft:stone", "minecraft:stone#", 7}) {
+            blocks["models"][16] = location;
+            save_pair();
+            require(!m1tmc::import_local_geometry(directory), "Malformed model identities must never replace validated numeric geometry.");
+        }
+        blocks["models"][16] = "minecraft:stone#normal";
+        entities["dimensions"]["invented_entity"] = {1, 1};
+        save_pair();
+        require(!m1tmc::import_local_geometry(directory), "Partial dimensions must still reject identities outside the verified registries.");
+        entities["dimensions"] = json::object();
+        blocks["provenance"]["client_sha1"] = std::string(40, 'f');
+        save_pair();
+        require(!m1tmc::import_local_geometry(directory), "Block and entity provenance must identify the same exact client artifact.");
+        require(!m1tmc::local_geometry(protocol, "") && !m1tmc::local_geometry(protocol, release + "-wrong"),
+            "Numeric geometry must retain exact-release ambiguity and reject adjacent release substitution.");
+    }
+}
+
 }
 
 int main() {
@@ -209,6 +255,7 @@ int main() {
     try {
         verify(temporary / "synthetic");
         verify_multiple_releases(temporary / "multiple");
+        verify_legacy_geometry(temporary / "legacy");
         std::filesystem::remove_all(temporary);
     } catch (...) {
         std::filesystem::remove_all(temporary);

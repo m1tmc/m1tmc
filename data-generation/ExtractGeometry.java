@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -28,6 +30,26 @@ public class ExtractGeometry {
     private static final String FLUID = "net.minecraft.world.level.material.FluidState";
     private static final Map<String, String> classes = new LinkedHashMap<>();
     private static final Map<String, String> members = new LinkedHashMap<>();
+    private static JsonObject legacy;
+
+    private static Class<?> legacyClass(String alias) throws Exception {
+        return Class.forName(legacy.getAsJsonObject("classes").get(alias).getAsString());
+    }
+
+    private static Method legacyMethod(String alias) throws Exception {
+        var entry = legacy.getAsJsonObject("methods").getAsJsonArray(alias);
+        var signature = MethodType.fromMethodDescriptorString(entry.get(2).getAsString(), ExtractGeometry.class.getClassLoader());
+        Method result = Class.forName(entry.get(0).getAsString()).getMethod(entry.get(1).getAsString(), signature.parameterArray());
+        result.setAccessible(true);
+        return result;
+    }
+
+    private static Field legacyField(String alias) throws Exception {
+        var entry = legacy.getAsJsonObject("fields").getAsJsonArray(alias);
+        Field result = Class.forName(entry.get(0).getAsString()).getDeclaredField(entry.get(1).getAsString());
+        result.setAccessible(true);
+        return result;
+    }
 
     private static void mappings(Path path) throws Exception {
         String owner = null;
@@ -136,6 +158,10 @@ public class ExtractGeometry {
             }
             boxes.add(coordinates);
         }
+        return registerShape(boxes);
+    }
+
+    private static int registerShape(List<double[]> boxes) {
         String key = json.toJson(boxes);
         if (!shapeIds.containsKey(key)) {
             shapeIds.put(key, shapes.size());
@@ -144,7 +170,170 @@ public class ExtractGeometry {
         return shapeIds.get(key);
     }
 
+    private static int legacyShape(String kind, Object block, Object state, Object view, Object position) throws Exception {
+        Method bounds = legacyMethod(kind);
+        Method execution = legacyMethod(kind.equals("outline") ? "ray" : "append_collision");
+        if (!bounds.getParameterTypes()[1].isInterface() ||
+                block.getClass().getMethod(execution.getName(), execution.getParameterTypes()).getDeclaringClass() != legacyClass("block")) {
+            contextual = true;
+            return -1;
+        }
+        Object box = bounds.invoke(block, state, view, position);
+        List<double[]> boxes = new ArrayList<>();
+        if (box != null) {
+            double[] coordinates = new double[6];
+            String[] names = {"min_x", "min_y", "min_z", "max_x", "max_y", "max_z"};
+            for (int axis = 0; axis < 6; ++axis) {
+                coordinates[axis] = legacyField(names[axis]).getDouble(box);
+            }
+            boxes.add(coordinates);
+        }
+        return registerShape(boxes);
+    }
+
+    private static void extractLegacy(String[] args) throws Exception {
+        String release = args[0];
+        int protocol = Integer.parseInt(args[1]);
+        var adapters = json.fromJson(Files.readString(Path.of(args[2])), JsonObject.class);
+        legacy = adapters.getAsJsonObject("releases").getAsJsonObject(release);
+        var request = json.fromJson(Files.readString(Path.of(args[5])), JsonObject.class);
+        if (legacy == null || legacy.get("protocol").getAsInt() != protocol || !request.get("release").getAsString().equals(release) ||
+                request.get("protocol").getAsInt() != protocol) {
+            throw new IllegalArgumentException("No verified legacy adapter for this exact release");
+        }
+        Map<?, ?> provenance = json.fromJson(Files.readString(Path.of(args[3])), Map.class);
+        if (!legacy.get("client_sha1").getAsString().equals(provenance.get("client_sha1")) ||
+                !legacy.get("client_sha256").getAsString().equals(provenance.get("runtime_sha256")) ||
+                !legacy.get("server_sha1").getAsString().equals(provenance.get("server_sha1"))) {
+            throw new IllegalArgumentException("Legacy runtime provenance mismatch");
+        }
+        legacyMethod("bootstrap").invoke(null);
+        Object modelShapes = legacyClass("model_shapes").getConstructors()[0].newInstance(new Object[]{null});
+        Object mapper = legacyMethod("mapper").invoke(modelShapes);
+        Map<?, ?> models = (Map<?, ?>) legacyMethod("models").invoke(mapper);
+        List<Object> blocks = new ArrayList<>();
+        List<String> identities = new ArrayList<>();
+        List<Object> locations = new ArrayList<>();
+        Object airBlock = legacyMethod("get_block").invoke(null, 0);
+        Object air = legacyMethod("from_meta").invoke(airBlock, 0);
+        Object zero = legacyClass("position").getConstructor(int.class, int.class, int.class).newInstance(0, 0, 0);
+        Object probe = legacyClass("position").getConstructor(int.class, int.class, int.class).newInstance(1, 0, 1);
+        int empty = registerShape(new ArrayList<>());
+        int cube = registerShape(List.of(new double[]{0, 0, 0, 1, 1, 1}));
+        var expected = request.getAsJsonArray("blocks");
+        for (int numeric = 0; numeric < expected.size(); ++numeric) {
+            String name = expected.get(numeric).getAsString();
+            identities.add(name.isEmpty() ? "Block{}" : "Block{" + name + "}[block_id=" + (numeric >> 4) + ",metadata=" + (numeric & 15) + "]");
+            Object location = null;
+            int outline = -1;
+            int collision = -1;
+            int flags = 3;
+            boolean opaque = false;
+            int fluid = 0;
+            double height = 0;
+            if (!name.isEmpty()) {
+                try {
+                    Object block = legacyMethod("get_block").invoke(null, numeric >> 4);
+                    Object state = legacyMethod("from_meta").invoke(block, numeric & 15);
+                    // The encoded numeric identity is authoritative; display-name aliases are not model resource names.
+                    int encoded = ((Number) legacyMethod("encode_state").invoke(null, state)).intValue();
+                    int blockId = encoded & 4095;
+                    int metadata = (encoded >> 12) & 15;
+                    if (blockId == (numeric >> 4) && metadata == (numeric & 15)) {
+                        Method opacity = legacyMethod("opaque");
+                        Method full = legacyMethod("full_cube");
+                        opaque = (boolean) opacity.invoke(block, opacity.getParameterCount() == 0 ? new Object[]{} : new Object[]{state}) &&
+                            (boolean) full.invoke(block, full.getParameterCount() == 0 ? new Object[]{} : new Object[]{state});
+                        final Object current = state;
+                        Object view = Proxy.newProxyInstance(legacyClass("view").getClassLoader(), new Class<?>[]{legacyClass("view")}, (object, method, values) -> {
+                            if (method.getReturnType() == legacyClass("state") && values != null && values.length == 1) {
+                                if (zero.equals(values[0])) {
+                                    return current;
+                                }
+                                contextual = true;
+                                return air;
+                            }
+                            contextual = true;
+                            if (method.getReturnType() == boolean.class) {
+                                return false;
+                            }
+                            if (method.getReturnType() == int.class) {
+                                return 0;
+                            }
+                            return null;
+                        });
+                        try {
+                            Object actual = legacyMethod("actual_state").invoke(block, state, view, zero);
+                            Object resource = models.get(actual);
+                            location = resource == null ? null : resource.toString();
+                        } catch (ReflectiveOperationException | RuntimeException error) {
+                            location = null;
+                        }
+                        if (protocol != 47) {
+                            flags = 0;
+                            int[] ids = {-1, -1};
+                            for (int kind = 0; kind < 2; ++kind) {
+                                contextual = false;
+                                try {
+                                    ids[kind] = legacyShape(kind == 0 ? "outline" : "collision", block, state, view, zero);
+                                    int sample = legacyShape(kind == 0 ? "outline" : "collision", block, state, view, probe);
+                                    contextual = contextual || sample != ids[kind];
+                                } catch (ReflectiveOperationException | RuntimeException error) {
+                                    contextual = true;
+                                }
+                                if (contextual) {
+                                    flags |= 1 << kind;
+                                }
+                            }
+                            outline = ids[0];
+                            collision = ids[1];
+                        }
+                        if (name.equals("minecraft:water") || name.equals("minecraft:flowing_water") ||
+                                name.equals("minecraft:lava") || name.equals("minecraft:flowing_lava")) {
+                            fluid = name.endsWith("water") ? 1 : 2;
+                            height = 1 - ((Number) legacyMethod("fluid_height").invoke(null, numeric & 15)).doubleValue();
+                            outline = collision = empty;
+                            flags = 0;
+                        }
+                    }
+                } catch (java.lang.reflect.InvocationTargetException error) {
+                    // Invalid metadata is not a different block's default state.
+                }
+            }
+            blocks.add(Arrays.asList(outline, collision, opaque ? cube : -1, flags, opaque, new double[0], fluid, height, 0));
+            locations.add(location);
+        }
+        Map<String, Object> entities = new LinkedHashMap<>();
+        for (var entry : request.getAsJsonObject("entities").entrySet()) {
+            try {
+                Object entity = legacyMethod("entity_create").invoke(null, Integer.parseInt(entry.getKey()), null);
+                if (entity == null) {
+                    continue;
+                }
+                Object identity = legacyMethod("entity_name").invoke(null, entity);
+                String name = identity == null ? "" : identity.toString().replaceFirst("^minecraft:", "");
+                if (!name.equals(entry.getValue().getAsString())) {
+                    throw new IllegalArgumentException("Legacy entity registry mismatch: " + entry.getKey());
+                }
+                entities.put(name, Arrays.asList(legacyField("width").getFloat(entity), legacyField("height").getFloat(entity)));
+            } catch (java.lang.reflect.InvocationTargetException error) {
+                // A world-dependent constructor cannot establish reference dimensions here.
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("format", 4);
+        result.put("models", locations);
+        result.put("states", blocks);
+        result.put("identities", identities);
+        result.put("shapes", shapes);
+        write(release, protocol, provenance, result, entities, Path.of(args[4]), legacyClass("block"));
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 6) {
+            extractLegacy(args);
+            return;
+        }
         if (args.length != 5) {
             throw new IllegalArgumentException("Expected release, protocol, official mappings, provenance JSON and output path");
         }
@@ -271,7 +460,16 @@ public class ExtractGeometry {
             entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
         }
         Map<String, Object> result = new LinkedHashMap<>();
-        Path runtime = Path.of(type("net.minecraft.world.level.block.Block").getProtectionDomain().getCodeSource().getLocation().toURI());
+        result.put("format", 3);
+        result.put("shapes", shapes);
+        result.put("states", blocks);
+        result.put("identities", identities);
+        write(release, protocol, provenance, result, entities, Path.of(args[4]), type("net.minecraft.world.level.block.Block"));
+    }
+
+    private static void write(String release, int protocol, Map<?, ?> provenance, Map<String, Object> result,
+            Map<String, Object> entities, Path destination, Class<?> blockType) throws Exception {
+        Path runtime = Path.of(blockType.getProtectionDomain().getCodeSource().getLocation().toURI());
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(runtime)) {
             byte[] buffer = new byte[65536];
@@ -285,25 +483,21 @@ public class ExtractGeometry {
             throw new IllegalArgumentException("Runtime provenance mismatch");
         }
         result.put("runtime_sha256", runtimeDigest);
-        result.put("format", 3);
         result.put("release", release);
         result.put("protocol", protocol);
         result.put("provenance", provenance);
         result.put("context", "vanilla empty collision context; neighbor-reading shapes are flagged");
-        result.put("shapes", shapes);
-        result.put("states", blocks);
-        result.put("identities", identities);
         Map<String, Object> entityReport = new LinkedHashMap<>();
-        entityReport.put("format", 2);
+        entityReport.put("format", result.get("format").equals(4) ? 3 : 2);
         entityReport.put("release", release);
         entityReport.put("protocol", protocol);
         entityReport.put("runtime_sha256", result.get("runtime_sha256"));
         entityReport.put("provenance", provenance);
         entityReport.put("dimensions", entities);
-        Files.writeString(Path.of(args[4]).resolveSibling("EntityGeometry.json"), json.toJson(entityReport));
-        try (GZIPOutputStream output = new GZIPOutputStream(Files.newOutputStream(Path.of(args[4])))) {
+        Files.writeString(destination.resolveSibling("EntityGeometry.json"), json.toJson(entityReport));
+        try (GZIPOutputStream output = new GZIPOutputStream(Files.newOutputStream(destination))) {
             output.write(json.toJson(result).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
-        System.err.println(blocks.size() + " block states, " + shapes.size() + " unique shapes, " + entities.size() + " entity types");
+        System.err.println(((List<?>) result.get("states")).size() + " block states, " + shapes.size() + " unique shapes, " + entities.size() + " entity types");
     }
 }

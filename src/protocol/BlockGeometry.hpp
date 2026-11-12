@@ -42,6 +42,8 @@ struct BlockGeometryTable {
     GeometryDatasetVersion version;
     std::string runtime_sha256;
     std::string provenance;
+    std::string client_sha1;
+    std::vector<std::string> model_locations;
     std::span<const GeometryBox> boxes(std::int32_t index) const;
 };
 

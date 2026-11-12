@@ -50,20 +50,23 @@ std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, st
         return true;
     });
     if (!document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
-        (document.at("format") != 1 && document.at("format") != 2) || document.at("release") != version.release || document.at("protocol") != version.protocol ||
+        (document.at("format") != 1 && document.at("format") != 2 && document.at("format") != 3) || document.at("release") != version.release || document.at("protocol") != version.protocol ||
         document.at("runtime_sha256").get<std::string>() != result->blocks->runtime_sha256 || !document.at("dimensions").is_object()) {
         throw std::runtime_error("Entity geometry must match the format and runtime provenance of Minecraft " + version.release + " / protocol " +
             std::to_string(version.protocol) + " server runtime.");
     }
-    if ((result->blocks->provenance.empty() && document.at("format") != 1) ||
-        (!result->blocks->provenance.empty() && (document.at("format") != 2 || document.at("provenance").dump() != result->blocks->provenance))) {
+    const bool partial = !result->blocks->client_sha1.empty();
+    const auto expected_format = partial ? 3 : result->blocks->provenance.empty() ? 1 : 2;
+    if (document.at("format") != expected_format ||
+        (!result->blocks->provenance.empty() && document.at("provenance").dump() != result->blocks->provenance)) {
         throw std::runtime_error("Block and entity geometry must have identical runtime and asset provenance.");
     }
     std::set<std::string> names;
-    for (std::int32_t id = 0; const auto name = get_entity_type_name(version.protocol, id); ++id) {
-        names.emplace(*name);
+    const auto registry_names = get_entity_type_names(version.protocol);
+    for (const auto name : registry_names) {
+        names.emplace(name);
     }
-    if (document.at("dimensions").size() != names.size() || names.empty()) {
+    if (names.empty() || document.at("dimensions").size() > names.size() || (!partial && document.at("dimensions").size() != names.size())) {
         throw std::runtime_error("Entity geometry does not match the entity registry.");
     }
     for (const auto& [name, value] : document.at("dimensions").items()) {
