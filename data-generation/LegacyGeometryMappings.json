@@ -2284,6 +2284,3959 @@
         "net.minecraft.world.phys.Vec3/y": "c",
         "net.minecraft.world.phys.Vec3/z": "d"
       }
+    },
+    "1.7.6": {
+      "protocol": 5,
+      "client_sha1": "6b2c5827994e17f904f0852f962dd6fccfbb8bdc",
+      "client_sha256": "b1bde364f26f5fbdf657bb7b2b877c34eac201ac346c402192dd98b0ef322281",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/b6dd3e6496ad415f0c57867dea1f97710d5f184c/1.7.6.json",
+      "metadata_sha1": "b6dd3e6496ad415f0c57867dea1f97710d5f184c",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.6+build.604/yarn-1.7.6+build.604-v2.jar",
+          "source_revision": "1.7.6+build.604",
+          "source_sha256": "8f8ff9235d1f151c5feb7a069a502ecdc21d296df62590cb0b64591725d22013",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.6/intermediary-1.7.6-v2.jar",
+          "source_revision": "1.7.6",
+          "source_sha256": "a03e437514dca8d7d26f3d339166b3193503f9102ac08491c4987986be9bac29",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ban",
+          "legacy.Renderer": "bod",
+          "legacy.Entity": "rz",
+          "legacy.LivingEntity": "su",
+          "legacy.World": "aha",
+          "legacy.Hit": "azt",
+          "legacy.Vector": "azv",
+          "legacy.Listener": "bll",
+          "legacy.PacketListener": "fb",
+          "legacy.Text": "fj"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbll;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrz;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfj;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lblp;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lblu;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbdq;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lban;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Laha;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lazu;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Lazv;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lrz;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lsu;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lazt;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Lazv;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Lazv;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.7.7": {
+      "protocol": 5,
+      "client_sha1": "e520f254a2b496d61839b816d712e238b1243f30",
+      "client_sha256": "3e41fd81092a1e9bb7d3d268ebd8c8700b5906065974dc6a962ba8417d57ba73",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/47e228263557da73d0e2be803e5d83e5b246ae75/1.7.7.json",
+      "metadata_sha1": "47e228263557da73d0e2be803e5d83e5b246ae75",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.7+build.604/yarn-1.7.7+build.604-v2.jar",
+          "source_revision": "1.7.7+build.604",
+          "source_sha256": "ab59feb6bb270af325f1c1e443f32528f47c91563d5c464ea05d01093f51d926",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.7/intermediary-1.7.7-v2.jar",
+          "source_revision": "1.7.7",
+          "source_sha256": "705f2e24c465ec6de9c4300bf0c3232b6d217f03311f3e88a6c377c34b3875dd",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ban",
+          "legacy.Renderer": "bod",
+          "legacy.Entity": "rz",
+          "legacy.LivingEntity": "su",
+          "legacy.World": "aha",
+          "legacy.Hit": "azt",
+          "legacy.Vector": "azv",
+          "legacy.Listener": "bll",
+          "legacy.PacketListener": "fb",
+          "legacy.Text": "fj"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbll;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrz;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfj;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lblp;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lblu;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbdq;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lban;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Laha;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lazu;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Lazv;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lrz;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lsu;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lazt;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Lazv;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Lazv;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.7.8": {
+      "protocol": 5,
+      "client_sha1": "83ae44189888a873f46f7509a87ebdb6dc785741",
+      "client_sha256": "09d06a078aaedc075682440a5d87d473ee5ebfb35270aa8f085575f133029a31",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/03d8e2e1c192d48ffc406cb7a483861cf26dfe25/1.7.8.json",
+      "metadata_sha1": "03d8e2e1c192d48ffc406cb7a483861cf26dfe25",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.8+build.604/yarn-1.7.8+build.604-v2.jar",
+          "source_revision": "1.7.8+build.604",
+          "source_sha256": "5a32357d6fd3239ec7d94ee5fcb4910bf97120ac038166f23a85a88b1214eea1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.8/intermediary-1.7.8-v2.jar",
+          "source_revision": "1.7.8",
+          "source_sha256": "0f8b1d7a1f725b67505322ec4c23e302f24f53ed13264e557124ee0468322799",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ban",
+          "legacy.Renderer": "bof",
+          "legacy.Entity": "rz",
+          "legacy.LivingEntity": "su",
+          "legacy.World": "aha",
+          "legacy.Hit": "azt",
+          "legacy.Vector": "azv",
+          "legacy.Listener": "bln",
+          "legacy.PacketListener": "fb",
+          "legacy.Text": "fj"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbln;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrz;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfj;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lblr;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lblw;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbds;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lban;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Laha;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lazu;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Lazv;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lrz;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lsu;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lazt;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Lazv;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Lazv;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.7.9": {
+      "protocol": 5,
+      "client_sha1": "fbbaae784b1de315a8d08a82c6c345a583fb676b",
+      "client_sha256": "38f8d799a9b42fb539ca7250e317dd6546910c8ac7718a720c11aad79780e8d8",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/5579bc9e25a9bb5e3187a2570693a0c6658edce4/1.7.9.json",
+      "metadata_sha1": "5579bc9e25a9bb5e3187a2570693a0c6658edce4",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.9/intermediary-1.7.9-v2.jar",
+          "source_revision": "1.7.9",
+          "source_sha256": "d03dd75667cf580edb2af33090fefd6fd8eadf46843c9f4aa47fe7396f3d6928",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ban",
+          "legacy.Renderer": "bof",
+          "legacy.Entity": "rz",
+          "legacy.LivingEntity": "su",
+          "legacy.World": "aha",
+          "legacy.Hit": "azt",
+          "legacy.Vector": "azv",
+          "legacy.Listener": "bln",
+          "legacy.PacketListener": "fb",
+          "legacy.Text": "fj"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbln;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrz;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfj;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lblr;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lblw;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbds;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lban;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Laha;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lazu;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Lazv;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lrz;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lsu;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lazt;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Lazv;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Lazv;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.8": {
+      "protocol": 47,
+      "client_sha1": "d722504db9de2b47f46cc592b8528446272ae648",
+      "client_sha256": "ccccd0a92f76fbb24279691daad9b67f85d80471a37e59e0da76d7754982dfe8",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/9eb165eef46294062d8698c8a78e8ac914949e7a/1.8.json",
+      "metadata_sha1": "9eb165eef46294062d8698c8a78e8ac914949e7a",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8+build.604/yarn-1.8+build.604-v2.jar",
+          "source_revision": "1.8+build.604",
+          "source_sha256": "bd19c5a477b1a08a85be07db5588d177be57c31e0ee1729a5126ba9a546811fc",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8/intermediary-1.8-v2.jar",
+          "source_revision": "1.8",
+          "source_sha256": "abf90932265e0fffb3ebf632d72ab05c0ea41eef98140a0fbcd40ec38cc3d174",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bsu",
+          "legacy.Renderer": "cji",
+          "legacy.Entity": "wv",
+          "legacy.LivingEntity": "xm",
+          "legacy.World": "aqu",
+          "legacy.Hit": "bru",
+          "legacy.Vector": "brw",
+          "legacy.Listener": "cee",
+          "legacy.PacketListener": "hg",
+          "legacy.Text": "ho",
+          "legacy.Position": "fd"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "r",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "t",
+            "()Lcee;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lwv;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lho;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lcen;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lcio;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbxf;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbsu;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Laqu;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbrv;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbrw;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lwv;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lwv;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lbru;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Lbrw;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Lbrw;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Ldt;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.1": {
+      "protocol": 47,
+      "client_sha1": "6edd2a3e3d76a7602c52f319f87cf11f7720b43b",
+      "client_sha256": "66a749ad95adcb929439155c0341309e89e437444867e108dcb36fd16493b0bd",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/62f9f77f67fd7d6c92cfae57cecd445be14ccd4e/1.8.1.json",
+      "metadata_sha1": "62f9f77f67fd7d6c92cfae57cecd445be14ccd4e",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.1+build.604/yarn-1.8.1+build.604-v2.jar",
+          "source_revision": "1.8.1+build.604",
+          "source_sha256": "e4e6126952a0d22225ea952905bad969b1ed4462c9ab5bb1b528ecb2de845a01",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.1/intermediary-1.8.1-v2.jar",
+          "source_revision": "1.8.1",
+          "source_sha256": "e1a61c7a7b1d379988b98701dd3960b55a317810c670913e4d2b123792143601",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bss",
+          "legacy.Renderer": "cjh",
+          "legacy.Entity": "wx",
+          "legacy.LivingEntity": "xo",
+          "legacy.World": "aqr",
+          "legacy.Hit": "brs",
+          "legacy.Vector": "bru",
+          "legacy.Listener": "ced",
+          "legacy.PacketListener": "hh",
+          "legacy.Text": "hp",
+          "legacy.Position": "fd"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "r",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "t",
+            "()Lced;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lwx;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lhp;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lcem;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lcin;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbxe;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbss;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Laqr;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbrt;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbru;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lwx;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ab",
+            "()Lwx;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lbrs;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Lbru;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Lbru;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Ldt;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.2": {
+      "protocol": 47,
+      "client_sha1": "a8e71f6c81acfa834d249579a242f5b0852075c1",
+      "client_sha256": "5cc5b24312f3d182bf06e7f1a4da3a05ce94be6c861d5c9995c86e6d8811fbe9",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/1e35829856a71261f5a7b2b3a83012c7434b2203/1.8.2.json",
+      "metadata_sha1": "1e35829856a71261f5a7b2b3a83012c7434b2203",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.2+build.604/yarn-1.8.2+build.604-v2.jar",
+          "source_revision": "1.8.2+build.604",
+          "source_sha256": "81430c9ffdbea0ac82d74d2a2b49f9e7abcf2119d5843059f221a8ab3a708175",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.2/intermediary-1.8.2-v2.jar",
+          "source_revision": "1.8.2",
+          "source_sha256": "2378d3d3619a5ac83e1cc05a830e331bcb173b82719ac3776ba27983102ee20e",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "avf",
+          "legacy.Renderer": "bfl",
+          "legacy.Entity": "pl",
+          "legacy.LivingEntity": "ps",
+          "legacy.World": "adn",
+          "legacy.Hit": "aui",
+          "legacy.Vector": "auj",
+          "legacy.Listener": "bcz",
+          "legacy.PacketListener": "eq",
+          "legacy.Text": "ev",
+          "legacy.Position": "dg"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcz;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpl;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lev;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdc;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbex;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxv;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lavf;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladn;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Laui$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lauj;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpl;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ad",
+            "()Lpl;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Laui;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Lauj;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Lauj;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lck;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.3": {
+      "protocol": 47,
+      "client_sha1": "69d14463ddc22e581bc66c66ef5eb72a8b452c46",
+      "client_sha256": "4da43d06c8c1605a9a3ba1bf22893245cf1b108eb5c8fed859012252370c2c06",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/413ad8fdcf8f29f4f1c2b4425aa0dade00f75dd4/1.8.3.json",
+      "metadata_sha1": "413ad8fdcf8f29f4f1c2b4425aa0dade00f75dd4",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.3+build.604/yarn-1.8.3+build.604-v2.jar",
+          "source_revision": "1.8.3+build.604",
+          "source_sha256": "9926ef41c7451923cd6e069fc3f78d08136e668d125d1d08df6a52e7f35255c2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.3/intermediary-1.8.3-v2.jar",
+          "source_revision": "1.8.3",
+          "source_sha256": "2378d3d3619a5ac83e1cc05a830e331bcb173b82719ac3776ba27983102ee20e",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "avf",
+          "legacy.Renderer": "bfl",
+          "legacy.Entity": "pl",
+          "legacy.LivingEntity": "ps",
+          "legacy.World": "adn",
+          "legacy.Hit": "aui",
+          "legacy.Vector": "auj",
+          "legacy.Listener": "bcz",
+          "legacy.PacketListener": "eq",
+          "legacy.Text": "ev",
+          "legacy.Position": "dg"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcz;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpl;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lev;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdc;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbex;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxv;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lavf;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladn;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Laui$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lauj;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpl;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ad",
+            "()Lpl;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Laui;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Lauj;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Lauj;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lck;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.4": {
+      "protocol": 47,
+      "client_sha1": "459204fabee3fd9976a6c942b24cbd8382d02d6e",
+      "client_sha256": "d68a3aa5271abece4ce2b7048f6caf4f58071476344d9a52fe9ab1410c5d458b",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/043b84efde9fc25d849e979329c03101ac9b7795/1.8.4.json",
+      "metadata_sha1": "043b84efde9fc25d849e979329c03101ac9b7795",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.4+build.604/yarn-1.8.4+build.604-v2.jar",
+          "source_revision": "1.8.4+build.604",
+          "source_sha256": "5249de0dd550b6841f89f5162c8150f85d0ebcd73974deda3cb0a44cc4e8ef05",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.4/intermediary-1.8.4-v2.jar",
+          "source_revision": "1.8.4",
+          "source_sha256": "2609759c10976bc661dfa35427283f3483a5c16eb6bc6337ad5e11fe15a1d03d",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ave",
+          "legacy.Renderer": "bfk",
+          "legacy.Entity": "pk",
+          "legacy.LivingEntity": "pr",
+          "legacy.World": "adm",
+          "legacy.Hit": "auh",
+          "legacy.Vector": "aui",
+          "legacy.Listener": "bcy",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcy;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpk;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdb;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbew;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxu;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lave;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladm;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lauh$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Laui;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpk;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ac",
+            "()Lpk;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lauh;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Laui;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Laui;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.5": {
+      "protocol": 47,
+      "client_sha1": "5d39957c61d19042f8bd669a6faa99989cf37083",
+      "client_sha256": "2d825073de0da4383c0525e81d181ec81f92d17daa2f0b81faff3850492e461d",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/16da5f5be7478f3602c25182a90f2057ba2f60d8/1.8.5.json",
+      "metadata_sha1": "16da5f5be7478f3602c25182a90f2057ba2f60d8",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.5+build.604/yarn-1.8.5+build.604-v2.jar",
+          "source_revision": "1.8.5+build.604",
+          "source_sha256": "c24db874a5c77996a04a3b630ea4781dbeb92d16e2646e3faf62e77bd594ff9c",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.5/intermediary-1.8.5-v2.jar",
+          "source_revision": "1.8.5",
+          "source_sha256": "925c9c400ad8a830ec5b72cd54c0c9d23a8fdfca61b2c370454c3d68b0daf473",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ave",
+          "legacy.Renderer": "bfk",
+          "legacy.Entity": "pk",
+          "legacy.LivingEntity": "pr",
+          "legacy.World": "adm",
+          "legacy.Hit": "auh",
+          "legacy.Vector": "aui",
+          "legacy.Listener": "bcy",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcy;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpk;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdb;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbew;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxu;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lave;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladm;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lauh$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Laui;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpk;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ac",
+            "()Lpk;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lauh;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Laui;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Laui;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.6": {
+      "protocol": 47,
+      "client_sha1": "faa55e34ded35089d34fe921ea83d317fc152e93",
+      "client_sha256": "e597384cf964950b02650a39f73c2cbf5ce9e51d934cdfa1291530896e7cf100",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/acccbb056a3e8f3086c4614974fb3a894317853a/1.8.6.json",
+      "metadata_sha1": "acccbb056a3e8f3086c4614974fb3a894317853a",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.6+build.603/yarn-1.8.6+build.603-v2.jar",
+          "source_revision": "1.8.6+build.603",
+          "source_sha256": "76137b387f05d50a0322dbc73ff452e3f3379226824906f34190bc7240bb0b04",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.6/intermediary-1.8.6-v2.jar",
+          "source_revision": "1.8.6",
+          "source_sha256": "61168be8e8c05c36355b0270f2a63078d9922c65bd446a01384a95cabe838836",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ave",
+          "legacy.Renderer": "bfk",
+          "legacy.Entity": "pk",
+          "legacy.LivingEntity": "pr",
+          "legacy.World": "adm",
+          "legacy.Hit": "auh",
+          "legacy.Vector": "aui",
+          "legacy.Listener": "bcy",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcy;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpk;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdb;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbew;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxu;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lave;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladm;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lauh$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Laui;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpk;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ac",
+            "()Lpk;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lauh;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Laui;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Laui;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.7": {
+      "protocol": 47,
+      "client_sha1": "d546a6a092060c85f1eb1d9213ff823c558b1255",
+      "client_sha256": "2e45066ec194c6daec5f7dbb27822ef0b5855d5829f62392906620145689a3e0",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/7152f102903cd3ce7514d84c8ac98efecac30839/1.8.7.json",
+      "metadata_sha1": "7152f102903cd3ce7514d84c8ac98efecac30839",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.7+build.604/yarn-1.8.7+build.604-v2.jar",
+          "source_revision": "1.8.7+build.604",
+          "source_sha256": "dc07ccdfcbf895947af63f92ef6ea0edde756a2880557372b0f008fe942d4bad",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.7/intermediary-1.8.7-v2.jar",
+          "source_revision": "1.8.7",
+          "source_sha256": "438326770b21a376eb2fa430f5b106c0e799dc74ad2d026a0bf4911f1676bf9d",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ave",
+          "legacy.Renderer": "bfk",
+          "legacy.Entity": "pk",
+          "legacy.LivingEntity": "pr",
+          "legacy.World": "adm",
+          "legacy.Hit": "auh",
+          "legacy.Vector": "aui",
+          "legacy.Listener": "bcy",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcy;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpk;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdb;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbew;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxu;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lave;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladm;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lauh$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Laui;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpk;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ac",
+            "()Lpk;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lauh;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Laui;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Laui;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.8.8": {
+      "protocol": 47,
+      "client_sha1": "0983f08be6a4e624f5d85689d1aca869ed99c738",
+      "client_sha256": "9481ed51d7fc4be54ec38c509f84124fbac5d9fea238bbde5b2e6c4f753b1ac8",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/690172f1227e1c1d2fa8fceadd0f578f7851a69e/1.8.8.json",
+      "metadata_sha1": "690172f1227e1c1d2fa8fceadd0f578f7851a69e",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.8.8+build.604/yarn-1.8.8+build.604-v2.jar",
+          "source_revision": "1.8.8+build.604",
+          "source_sha256": "2032f7cabb5c12848a202958e3e27f92f9b81cdd2d805131213543ab82605c1f",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.8/intermediary-1.8.8-v2.jar",
+          "source_revision": "1.8.8",
+          "source_sha256": "38a6f20db416d262a46767284f6c13b19d71bcd95ff90c9699ce946293346de0",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "ave",
+          "legacy.Renderer": "bfk",
+          "legacy.Entity": "pk",
+          "legacy.LivingEntity": "pr",
+          "legacy.World": "adm",
+          "legacy.Hit": "auh",
+          "legacy.Vector": "aui",
+          "legacy.Listener": "bcy",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "s",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "u",
+            "()Lbcy;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "F",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lpk;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbdb;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbew;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Laxu;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "w",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lave;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Ladm;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lauh$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Laui;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lpk;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "ac",
+            "()Lpk;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lauh;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "e",
+            "(F)Laui;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "d",
+            "(F)Laui;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "n",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "o",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "p",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.9": {
+      "protocol": 107,
+      "client_sha1": "2f67dfe8953299440d1902f9124f0f2c3a2c940f",
+      "client_sha256": "0273b5c79d6b96799c6480ae61366d6b1d042655970de87f77f1a3f1ebea9307",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/9178828493e41a24452841039710f05728c466d6/1.9.json",
+      "metadata_sha1": "9178828493e41a24452841039710f05728c466d6",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "e8b390a52d1b5b42f207e5a09ac7a678f88fb52171fc00f70e554ba1b773f127",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.4.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "2a001734ced4888bead401a1cbc7101d67dec28a50005e4835ebb36073ba3a51",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.9.4",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bcf",
+          "legacy.Renderer": "bng",
+          "legacy.Entity": "rr",
+          "legacy.LivingEntity": "sa",
+          "legacy.World": "aht",
+          "legacy.Hit": "bbi",
+          "legacy.Vector": "bbj",
+          "legacy.Listener": "bks",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbks;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrr;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbku;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbmt;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbfb;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbcf;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Laht;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbbi$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbbj;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lrr;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lrr;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbbi;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbbj;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbbj;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.9.2": {
+      "protocol": 109,
+      "client_sha1": "19106fd5e222dca0f2dde9f66db8384c9a7db957",
+      "client_sha256": "ef87eb71250df1b871deab8d3ef10aac3290b9e78667ad548fde4d0e14af0d65",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/9623ca73a57c6d183a28513c894c2337cfe65995/1.9.2.json",
+      "metadata_sha1": "9623ca73a57c6d183a28513c894c2337cfe65995",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "f2ba750e7468a4850efb8523190fdfa0daf136ba8b00033f7141f9702897823b",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.4.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "2a001734ced4888bead401a1cbc7101d67dec28a50005e4835ebb36073ba3a51",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.9.4",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bcc",
+          "legacy.Renderer": "bnd",
+          "legacy.Entity": "rr",
+          "legacy.LivingEntity": "sa",
+          "legacy.World": "aht",
+          "legacy.Hit": "bbf",
+          "legacy.Vector": "bbg",
+          "legacy.Listener": "bkp",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbkp;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrr;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbkr;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbmq;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbey;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbcc;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Laht;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbbf$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbbg;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lrr;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lrr;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbbf;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbbg;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbbg;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.9.3": {
+      "protocol": 110,
+      "client_sha1": "b6985b0d3a0520dfb6f17eeb1e8ba58ce9577061",
+      "client_sha256": "ab8fdde789c5b4614ffc98249e04fdcce7dfce320b55215bfe5418608af6a63b",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/4d37195227760207d397224c509ded4b0c68ea37/1.9.3.json",
+      "metadata_sha1": "4d37195227760207d397224c509ded4b0c68ea37",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.3.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "2a001734ced4888bead401a1cbc7101d67dec28a50005e4835ebb36073ba3a51",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.4.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "2a001734ced4888bead401a1cbc7101d67dec28a50005e4835ebb36073ba3a51",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.9.4",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bcd",
+          "legacy.Renderer": "bnd",
+          "legacy.Entity": "rr",
+          "legacy.LivingEntity": "sa",
+          "legacy.World": "aht",
+          "legacy.Hit": "bbg",
+          "legacy.Vector": "bbh",
+          "legacy.Listener": "bkq",
+          "legacy.PacketListener": "er",
+          "legacy.Text": "ew",
+          "legacy.Position": "dh"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbkq;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrr;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lew;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbks;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbmr;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbez;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbcd;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Laht;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbbg$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbbh;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lrr;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lrr;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbbg;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbbh;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbbh;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcl;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.10": {
+      "protocol": 210,
+      "client_sha1": "ba038efbc6d9e4a046927a7658413d0276895739",
+      "client_sha256": "c00f8170ebf4fd834f552246743a64885a6dffb3dd1e3a3f3dba9676b7a0af35",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/a827abf9c022a08ed9c4c7807a8c1b7f2f05deca/1.10.json",
+      "metadata_sha1": "a827abf9c022a08ed9c4c7807a8c1b7f2f05deca",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.10.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "22ea80cb6539df5d878519ad8fb039f0bb4563ba4eac1c81e619860be1c94fb0",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.10.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "3df2ad84f0abf4c55d0022ffb8cbdbd49a1de89bd2b8411577fcd3469e473dcd",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.10.2",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bcx",
+          "legacy.Renderer": "bnz",
+          "legacy.Entity": "rw",
+          "legacy.LivingEntity": "sf",
+          "legacy.World": "aid",
+          "legacy.Hit": "bbz",
+          "legacy.Vector": "bcb",
+          "legacy.Listener": "bll",
+          "legacy.PacketListener": "et",
+          "legacy.Text": "ey",
+          "legacy.Position": "di"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbll;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrw;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Ley;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbln;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbnn;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbft;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbcx;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Laid;"
+          ],
+          "legacy.Entity:dimension": [
+            "an",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbbz$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbcb;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lrw;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lrw;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbbz;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbcb;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbcb;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcm;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.10.1": {
+      "protocol": 210,
+      "client_sha1": "44b389fff90324c4ca18796d4428a7b8ec6c2eb0",
+      "client_sha256": "338b205f20c22b9c676d9d3227a5e6c5e190f30ad84d7caad035150b3e05ba72",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/9c23be6c5a48ab7dc7698586b5d7177fff4b441a/1.10.1.json",
+      "metadata_sha1": "9c23be6c5a48ab7dc7698586b5d7177fff4b441a",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.10.1.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "3df2ad84f0abf4c55d0022ffb8cbdbd49a1de89bd2b8411577fcd3469e473dcd",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.10.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "3df2ad84f0abf4c55d0022ffb8cbdbd49a1de89bd2b8411577fcd3469e473dcd",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.10.2",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bcx",
+          "legacy.Renderer": "bnz",
+          "legacy.Entity": "rw",
+          "legacy.LivingEntity": "sf",
+          "legacy.World": "aid",
+          "legacy.Hit": "bbz",
+          "legacy.Vector": "bcb",
+          "legacy.Listener": "bll",
+          "legacy.PacketListener": "et",
+          "legacy.Text": "ey",
+          "legacy.Position": "di"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbll;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrw;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Ley;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbln;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbnn;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbft;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbcx;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Laid;"
+          ],
+          "legacy.Entity:dimension": [
+            "an",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbbz$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbcb;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lrw;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lrw;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbbz;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbcb;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbcb;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcm;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.11": {
+      "protocol": 315,
+      "client_sha1": "780e46b3a96091a7f42c028c615af45974629072",
+      "client_sha256": "f0d11987ea743f55a2c03bf77216e6dc9baea7201cc7bf498ceb18043e984634",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/935062464617c9904d20045065515cfd3f1b76d2/1.11.json",
+      "metadata_sha1": "935062464617c9904d20045065515cfd3f1b76d2",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.11.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "c7d877723f4907939adc6120318ead898412ecb6bc91e8c790d40c67c32e12c8",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.11.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "d82d7035d1302dcbfd65cc41ff83c5a80705cecc3bfda88550fd35f682a949b5",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.11.2",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "beq",
+          "legacy.Renderer": "bqc",
+          "legacy.Entity": "sm",
+          "legacy.LivingEntity": "sv",
+          "legacy.World": "ajq",
+          "legacy.Hit": "bds",
+          "legacy.Vector": "bdu",
+          "legacy.Listener": "bnm",
+          "legacy.PacketListener": "ew",
+          "legacy.Text": "fb",
+          "legacy.Position": "dl"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbnm;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lsm;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfb;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbno;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbpq;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbhm;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbeq;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Lajq;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbds$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbdu;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lsm;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lsm;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbds;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbdu;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbdu;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lco;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.11.1": {
+      "protocol": 316,
+      "client_sha1": "0935745a11806d6b4cf00221938e7560c23f9291",
+      "client_sha256": "eff72a31339cd9a96a61092eed2d95b95e4cc91516bea4e9105c3d73574147f6",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/b244f9fc1721a2ac90b6e12220f5e40246d2c84d/1.11.1.json",
+      "metadata_sha1": "b244f9fc1721a2ac90b6e12220f5e40246d2c84d",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.11.1.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "d82d7035d1302dcbfd65cc41ff83c5a80705cecc3bfda88550fd35f682a949b5",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.11.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "d82d7035d1302dcbfd65cc41ff83c5a80705cecc3bfda88550fd35f682a949b5",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.11.2",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bes",
+          "legacy.Renderer": "bqe",
+          "legacy.Entity": "sn",
+          "legacy.LivingEntity": "sw",
+          "legacy.World": "ajs",
+          "legacy.Hit": "bdu",
+          "legacy.Vector": "bdw",
+          "legacy.Listener": "bno",
+          "legacy.PacketListener": "ew",
+          "legacy.Text": "fb",
+          "legacy.Position": "dl"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbno;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lsn;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfb;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbnq;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbps;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbho;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbes;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Lajs;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbdu$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbdw;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lsn;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lsn;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbdu;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbdw;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbdw;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lco;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.12": {
+      "protocol": 335,
+      "client_sha1": "909823f9c467f9934687f136bc95a667a0d19d7f",
+      "client_sha256": "59e84cf6acc3912e1705ab05c722485afb3ec33343eef4756d8c16edfe6411ca",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/da76e0a25ffccf2765f9e86ce61c063e44b2183b/1.12.json",
+      "metadata_sha1": "da76e0a25ffccf2765f9e86ce61c063e44b2183b",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.12.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "a3fdbf2bb90e90065afa5b661275965790272ad05ebe31f035445ec863d32ef3",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.12.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "4b69b2fdb4bc32281c6a93133d0b40d7307db904c052171e997207c8d9be45e3",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.12.2",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bhz",
+          "legacy.Renderer": "buo",
+          "legacy.Entity": "ve",
+          "legacy.LivingEntity": "vn",
+          "legacy.World": "ams",
+          "legacy.Hit": "bha",
+          "legacy.Vector": "bhc",
+          "legacy.Listener": "brx",
+          "legacy.PacketListener": "hb",
+          "legacy.Text": "hh",
+          "legacy.Position": "fq"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbrx;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "S",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lve;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lhh;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aG",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbrz;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbub;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbli;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbhz;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Lams;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbha$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbhc;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lve;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lve;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lbha;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "f",
+            "(F)Lbhc;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "e",
+            "(F)Lbhc;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Let;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.12.1": {
+      "protocol": 338,
+      "client_sha1": "83385d346cf7f97d1e447b888750fb88e9928b93",
+      "client_sha256": "19331fb29bf8b8d5ed764677c94cca9d66481e10104f660eb555894a4300cf22",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/5b3e7d137ea360e1d418f0cf68de160acf93fbff/1.12.1.json",
+      "metadata_sha1": "5b3e7d137ea360e1d418f0cf68de160acf93fbff",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.12.1.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "46194cc978a53a51a74115aaf679f8b6b4a0817823e8bfb2a10993f6852bc54f",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.12.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "4b69b2fdb4bc32281c6a93133d0b40d7307db904c052171e997207c8d9be45e3",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.12.2",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bib",
+          "legacy.Renderer": "buq",
+          "legacy.Entity": "vg",
+          "legacy.LivingEntity": "vp",
+          "legacy.World": "amu",
+          "legacy.Hit": "bhc",
+          "legacy.Vector": "bhe",
+          "legacy.Listener": "brz",
+          "legacy.PacketListener": "hb",
+          "legacy.Text": "hh",
+          "legacy.Position": "fq"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbrz;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "S",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lvg;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lhh;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aG",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbsb;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbud;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lblk;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbib;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Lamu;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbhc$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbhe;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lvg;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lvg;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "s",
+            "Lbhc;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "f",
+            "(F)Lbhe;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "e",
+            "(F)Lbhe;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Let;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
+    },
+    "1.7.3": {
+      "protocol": 4,
+      "client_sha1": "feaf10fa9da94c388f2c53a2cf31a14406d0c532",
+      "client_sha256": "8b1d90ae662b235072d05dbc27d38ae5fef8b322a21d10302703fd798feb05c5",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/cd133f90b7e339c50b3cdce64188a51469c6a128/1.7.3.json",
+      "metadata_sha1": "cd133f90b7e339c50b3cdce64188a51469c6a128",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.3+build.604/yarn-1.7.3+build.604-v2.jar",
+          "source_revision": "1.7.3+build.604",
+          "source_sha256": "822d7b98b2210b8d08139a0bd7ca3089ec3a6d4967b9efa179b5a3be0c4177d0",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.3/intermediary-1.7.3-v2.jar",
+          "source_revision": "1.7.3",
+          "source_sha256": "1f0b9f22b62909f8249f17b8dfcfdab89ddbf5da4e8d49e6d25f73cea0128612",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "azi",
+          "legacy.Renderer": "bmm",
+          "legacy.Entity": "qr",
+          "legacy.LivingEntity": "rm",
+          "legacy.World": "afs",
+          "legacy.Hit": "ayn",
+          "legacy.Vector": "ayp",
+          "legacy.Listener": "bjw",
+          "legacy.PacketListener": "es",
+          "legacy.Text": "fa"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbjw;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lqr;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfa;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbka;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbkf;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbcl;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lazi;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Lafs;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Layo;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Layp;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lqr;"
+          ],
+          "legacy.Vector:x": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "d",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "e",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lrm;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Layn;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Layp;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Layp;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.7.4": {
+      "protocol": 4,
+      "client_sha1": "900950d8e3217b3a42405d1ecf767dcc31239d69",
+      "client_sha256": "c51494c52a612648cbcb7ebcdaedbcb61f6cd287f6215f90113a43136cb62526",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/5db9d89cb6b89573384f324aa585b4c99525b37a/1.7.4.json",
+      "metadata_sha1": "5db9d89cb6b89573384f324aa585b4c99525b37a",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.4+build.604/yarn-1.7.4+build.604-v2.jar",
+          "source_revision": "1.7.4+build.604",
+          "source_sha256": "73b904354aae20506a2f277a333cdd591759d24a8fb38d6b02377df20adc9601",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.4/intermediary-1.7.4-v2.jar",
+          "source_revision": "1.7.4",
+          "source_sha256": "99ff1031caddaa6357d06e7762ae8644d85455d68f38e1c02428f3ae35c50614",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "azi",
+          "legacy.Renderer": "bmm",
+          "legacy.Entity": "qr",
+          "legacy.LivingEntity": "rm",
+          "legacy.World": "afs",
+          "legacy.Hit": "ayn",
+          "legacy.Vector": "ayp",
+          "legacy.Listener": "bjw",
+          "legacy.PacketListener": "es",
+          "legacy.Text": "fa"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbjw;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lqr;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfa;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbka;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbkf;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbcl;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lazi;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Lafs;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Layo;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Layp;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lqr;"
+          ],
+          "legacy.Vector:x": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "d",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "e",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lrm;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Layn;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Layp;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Layp;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.7.5": {
+      "protocol": 4,
+      "client_sha1": "77aa70ac5054cbf1140b6449b579e950d5050c4a",
+      "client_sha256": "5f83b944b59c48ea7fa8f92fefd491ecb6d1e8d6c9b412fc849f6457c8cee27b",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/4afb628501a6a206b80a47ab4f29ea6b98caac90/1.7.5.json",
+      "metadata_sha1": "4afb628501a6a206b80a47ab4f29ea6b98caac90",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.5+build.604/yarn-1.7.5+build.604-v2.jar",
+          "source_revision": "1.7.5+build.604",
+          "source_sha256": "e6a26ab0abbd908aa5766558638a18e131afc1c99d687382d1c7a77f46fbc920",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/yarn#license",
+          "attribution": "Legacy Fabric Yarn contributors"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.5/intermediary-1.7.5-v2.jar",
+          "source_revision": "1.7.5",
+          "source_sha256": "ddca3ffde7bdb0427dd25a985add53ebbce51df0086327c7b5ef54cac2ba025d",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "azl",
+          "legacy.Renderer": "bms",
+          "legacy.Entity": "qx",
+          "legacy.LivingEntity": "rs",
+          "legacy.World": "afy",
+          "legacy.Hit": "ayr",
+          "legacy.Vector": "ayt",
+          "legacy.Listener": "bkc",
+          "legacy.PacketListener": "ey",
+          "legacy.Text": "fg"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "p",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbkc;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "x",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lqx;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Lfg;)V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbkg;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbkl;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "n",
+            "Lbco;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "t",
+            "Lazl;"
+          ],
+          "legacy.Entity:world": [
+            "o",
+            "Lafy;"
+          ],
+          "legacy.Entity:dimension": [
+            "ap",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lays;"
+          ],
+          "legacy.Hit:point": [
+            "f",
+            "Layt;"
+          ],
+          "legacy.Hit:entity": [
+            "g",
+            "Lqx;"
+          ],
+          "legacy.Vector:x": [
+            "a",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera": [
+            "i",
+            "Lrs;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Layr;"
+          ],
+          "legacy.LivingEntity:origin(float)": [
+            "l",
+            "(F)Layt;"
+          ],
+          "legacy.LivingEntity:direction(float)": [
+            "j",
+            "(F)Layt;"
+          ],
+          "legacy.Hit:x": [
+            "b",
+            "I"
+          ],
+          "legacy.Hit:y": [
+            "c",
+            "I"
+          ],
+          "legacy.Hit:z": [
+            "d",
+            "I"
+          ]
+        }
+      }
+    },
+    "1.9.1": {
+      "protocol": 108,
+      "client_sha1": "9bc7f02323d90b9385c1a5dbd47fb144a3fb8835",
+      "client_sha256": "56ad7e53f6f4ad393844e274aa2190692b61d2ad9f6b3d12b33a8b7332fd51f9",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/fdca0cf4bdab9959fce30413202a00a1bce35be5/1.9.1.json",
+      "metadata_sha1": "fdca0cf4bdab9959fce30413202a00a1bce35be5",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.1.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "f2ba750e7468a4850efb8523190fdfa0daf136ba8b00033f7141f9702897823b",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.9.4.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "2a001734ced4888bead401a1cbc7101d67dec28a50005e4835ebb36073ba3a51",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "selection_bridge": "1.9.4",
+      "selection_only": true,
+      "selection": {
+        "classes": {
+          "net.minecraft.client.Minecraft": "bcc",
+          "legacy.Renderer": "bnd",
+          "legacy.Entity": "rr",
+          "legacy.LivingEntity": "sa",
+          "legacy.World": "aht",
+          "legacy.Hit": "bbf",
+          "legacy.Vector": "bbg",
+          "legacy.Listener": "bkp",
+          "legacy.PacketListener": "ep",
+          "legacy.Text": "eu",
+          "legacy.Position": "df"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:tick()": [
+            "t",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "v",
+            "()Lbkp;"
+          ],
+          "legacy.Renderer:target(float)": [
+            "a",
+            "(F)V"
+          ],
+          "legacy.Entity:id()": [
+            "O",
+            "()I"
+          ],
+          "legacy.World:entity(int)": [
+            "a",
+            "(I)Lrr;"
+          ],
+          "legacy.PacketListener:disconnect(legacy.Text)": [
+            "a",
+            "(Leu;)V"
+          ],
+          "net.minecraft.client.Minecraft:poll()": [
+            "aB",
+            "()V"
+          ],
+          "net.minecraft.client.Minecraft:world": [
+            "f",
+            "Lbkr;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "h",
+            "Lbmq;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lbey;"
+          ],
+          "net.minecraft.client.Minecraft:focused": [
+            "x",
+            "Z"
+          ],
+          "legacy.Renderer:client": [
+            "h",
+            "Lbcc;"
+          ],
+          "legacy.Entity:world": [
+            "l",
+            "Laht;"
+          ],
+          "legacy.Entity:dimension": [
+            "am",
+            "I"
+          ],
+          "legacy.Hit:kind": [
+            "a",
+            "Lbbf$a;"
+          ],
+          "legacy.Hit:point": [
+            "c",
+            "Lbbg;"
+          ],
+          "legacy.Hit:entity": [
+            "d",
+            "Lrr;"
+          ],
+          "legacy.Vector:x": [
+            "b",
+            "D"
+          ],
+          "legacy.Vector:y": [
+            "c",
+            "D"
+          ],
+          "legacy.Vector:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.client.Minecraft:camera()": [
+            "aa",
+            "()Lrr;"
+          ],
+          "net.minecraft.client.Minecraft:hit": [
+            "t",
+            "Lbbf;"
+          ],
+          "legacy.Entity:origin(float)": [
+            "g",
+            "(F)Lbbg;"
+          ],
+          "legacy.Entity:direction(float)": [
+            "f",
+            "(F)Lbbg;"
+          ],
+          "legacy.Hit:position()": [
+            "a",
+            "()Lcj;"
+          ],
+          "legacy.Position:x()": [
+            "p",
+            "()I"
+          ],
+          "legacy.Position:y()": [
+            "q",
+            "()I"
+          ],
+          "legacy.Position:z()": [
+            "r",
+            "()I"
+          ]
+        }
+      }
     }
   }
 }

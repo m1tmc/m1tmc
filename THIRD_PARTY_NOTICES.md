@@ -45,6 +45,9 @@ The generator checks these pins against the mapping archives; no Minecraft
 bytecode or game assets are distributed with the adapter. Its legacy selection
 bindings are also packaged in the agent at
 `META-INF/m1tmc/LegacyGeometryMappings.json`, retaining these pins and attribution.
+Additional exact-release intermediary bindings use the upstream CC0-1.0 v2 tree
+at revision `04d5556a2ef685b4c8ac94e291f42174890745b0`. Their individual source
+URLs and SHA-256 hashes, including namespace bridge files, remain in that registry.
 
 The existing Windows and Linux bundle jobs preserve dependency notices under
 `share/licenses/m1tmc/`:

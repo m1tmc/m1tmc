@@ -48,9 +48,7 @@ void check_client_confirmed_legacy_targets() {
         evidence.point = {5, 70.25, 0.5};
         target.client_target = evidence;
         const auto block = target_observed_world(target);
-        require(block.selectable && block.client_confirmed && block.intersections.front().block == evidence.block &&
-                !block.intersections.front().shape_verified,
-            "Exact client-confirmed block coordinates must remain selectable without detailed geometry: " + block.message);
+        require(block.selectable && block.client_confirmed && block.intersections.front().block == evidence.block && !block.intersections.front().shape_verified && !block.intersections.front().state, "Exact client-confirmed block coordinates must remain selectable without detailed geometry: " + block.message);
         auto binding = m1tmc::WorldPickBinding{};
         binding.request = 1;
         binding.session = source->session;
@@ -67,8 +65,7 @@ void check_client_confirmed_legacy_targets() {
             require(activity.capture_client_target(1, sequence, block), "Client-confirmed corners must use the existing persistent latch.");
         }
         const auto paired = activity.pick_snapshot();
-        require(paired.completed_regions.size() == 2 && !paired.corners[0] && paired.phase == m1tmc::WorldPickPhase::Waiting,
-            "Four client-confirmed corners must produce repeated Region pairs without rearming.");
+        require(paired.completed_regions.size() == 2 && !paired.corners[0] && paired.phase == m1tmc::WorldPickPhase::Waiting, "Four client-confirmed corners must produce repeated Region pairs without rearming.");
         m1tmc::TargetEntity entity;
         entity.id = 43;
         entity.lifetime = 91;
@@ -95,6 +92,9 @@ void check_client_confirmed_legacy_targets() {
         target.observed.entities.front().reliable_lifetime = true;
         ++target.client_target->world_sequence;
         require(!target_observed_world(target).selectable, "A stale world acknowledgement must never update the current selection.");
+        --target.client_target->world_sequence;
+        target.observed.entities.clear();
+        require(!target_observed_world(target).selectable, "An unobserved client entity ID must not fabricate an entity target or lifetime.");
     }
 }
 

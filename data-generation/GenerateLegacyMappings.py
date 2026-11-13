@@ -8,9 +8,26 @@ import zipfile
 
 
 def read_tiny(path):
-    with zipfile.ZipFile(path) as archive:
-        lines = archive.read("mappings/mappings.tiny").decode().splitlines()
+    if path.suffix == ".jar":
+        with zipfile.ZipFile(path) as archive:
+            lines = archive.read("mappings/mappings.tiny").decode().splitlines()
+    else:
+        lines = path.read_text().splitlines()
     classes = {}
+    if lines[0] == "v1\tofficial\tintermediary":
+        official = {}
+        for line in lines[1:]:
+            fields = line.split("\t")
+            if fields[0] == "CLASS":
+                entry = {"name": fields[1], "members": []}
+                classes[fields[2]] = entry
+                official[fields[1]] = entry
+        for line in lines[1:]:
+            fields = line.split("\t")
+            if fields[0] in ("METHOD", "FIELD"):
+                kind = "m" if fields[0] == "METHOD" else "f"
+                official[fields[1]]["members"].append([kind, *fields[2:]])
+        return classes
     owner = None
     for line in lines:
         fields = line.split("\t")
@@ -20,6 +37,46 @@ def read_tiny(path):
         elif len(fields) == 5 and fields[1] in ("m", "f"):
             classes[owner]["members"].append(fields[1:])
     return classes
+
+
+def verify_mapping_sources(mappings, release, entry):
+    for source in entry["sources"]:
+        name = source.get("file")
+        if name is None:
+            name = "yarn.jar" if "/yarn/" in source["source"] else "intermediary.jar"
+        data = (mappings / release / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != source["source_sha256"]:
+            raise ValueError("Pinned mapping checksum mismatch: " + release + " " + name)
+
+
+def selection_mappings(mappings, definitions, release):
+    entry = definitions["releases"][release]
+    if "selection_bridge" not in entry:
+        return read_tiny(mappings / release / "intermediary.jar")
+    baseline = entry["selection_bridge"]
+    verify_mapping_sources(mappings, baseline, definitions["releases"][baseline])
+    canonical = read_tiny(mappings / baseline / "intermediary.jar")
+    bridge = read_tiny(mappings / release / "bridge.tiny")
+    target = read_tiny(mappings / release / "intermediary.tiny")
+    bridge_by_official = {value["name"]: (key, value) for key, value in bridge.items()}
+    result = {}
+    for key, previous in canonical.items():
+        converted = bridge_by_official.get(previous["name"])
+        if converted is None or converted[0] not in target:
+            continue
+        identity, shared = converted
+        current = target[identity]
+        shared_members = {(value[0], value[1], value[2]): value[3] for value in shared["members"]}
+        current_members = {}
+        for value in current["members"]:
+            current_members.setdefault((value[0], value[3]), []).append(value)
+        members = []
+        for value in previous["members"]:
+            member_id = shared_members.get(tuple(value[:3]))
+            for resolved in current_members.get((value[0], member_id), []):
+                members.append([*resolved[:3], value[3]])
+        result[key] = {"name": current["name"], "members": members}
+    return result
 
 
 def generate(assets, mappings, releases=None):
@@ -199,14 +256,18 @@ def generate(assets, mappings, releases=None):
 def add_selection(assets, mappings, definitions, releases):
     for release in releases:
         entry = definitions["releases"][release]
-        for kind, source in zip(("yarn", "intermediary"), entry["sources"]):
-            data = (mappings / release / (kind + ".jar")).read_bytes()
-            if hashlib.sha256(data).hexdigest() != source["source_sha256"]:
-                raise ValueError("Pinned mapping checksum mismatch: " + release + " " + kind)
+        verify_mapping_sources(mappings, release, entry)
         client = (assets / release / "client.jar").read_bytes()
         if hashlib.sha1(client).hexdigest() != entry["client_sha1"] or hashlib.sha256(client).hexdigest() != entry["client_sha256"]:
             raise ValueError("Exact client checksum mismatch: " + release)
-        classes = read_tiny(mappings / release / "intermediary.jar")
+        if "metadata_sha1" in entry:
+            metadata = (assets / release / "version.json").read_bytes()
+            if hashlib.sha1(metadata).hexdigest() != entry["metadata_sha1"]:
+                raise ValueError("Official metadata checksum mismatch: " + release)
+            version = json.loads(metadata)
+            if version["id"] != release or version["downloads"]["client"]["sha1"] != entry["client_sha1"]:
+                raise ValueError("Official metadata has a different exact client identity: " + release)
+        classes = selection_mappings(mappings, definitions, release)
         aliases = {"net.minecraft.client.Minecraft": 1600, "legacy.Renderer": 524,
                    "legacy.Entity": 864, "legacy.LivingEntity": 1699, "legacy.World": 1150,
                    "legacy.Hit": 234, "legacy.Vector": 236, "legacy.Listener": 1845,
@@ -276,17 +337,22 @@ if __name__ == "__main__":
     parser.add_argument("assets", type=Path)
     parser.add_argument("mappings", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--release", action="append", choices=["1.7.2", "1.7.10", "1.8.9", "1.9.4", "1.10.2", "1.11.2", "1.12.2", "1.13.2"])
+    parser.add_argument("--release", action="append")
     parser.add_argument("--selection-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.selection_only:
         retained = json.loads(arguments.output.read_text())
-        add_selection(arguments.assets, arguments.mappings, retained, arguments.release or [])
+        selected = arguments.release or [release for release, entry in retained["releases"].items() if "selection" in entry]
+        add_selection(arguments.assets, arguments.mappings, retained, selected)
         arguments.output.write_text(json.dumps(retained, indent=2) + "\n")
         raise SystemExit(0)
     generated = generate(arguments.assets, arguments.mappings, arguments.release)
     if arguments.output.exists():
         retained = json.loads(arguments.output.read_text())
+        if not arguments.release:
+            for release, entry in retained["releases"].items():
+                if entry.get("selection_only"):
+                    generated["releases"][release] = entry
         selected = [release for release in generated["releases"] if "selection" in retained["releases"].get(release, {})]
         add_selection(arguments.assets, arguments.mappings, generated, selected)
         if arguments.release:

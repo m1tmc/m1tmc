@@ -100,6 +100,15 @@ void test_client_confirmed_targets() {
     std::array<byte, m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'I'}, byte{'3'}};
     const std::string release = "1.7.10";
     std::copy(release.begin(), release.end(), reinterpret_cast<char*>(message.data() + 140));
+    auto ray = std::span<const byte>(message).first(m1tmc::AGENT_INPUT_BYTE_COUNT);
+    require(!m1tmc::decode_agent_input(ray), "M1I3 must never accept a ray-only payload length.");
+    message[3] = byte{'2'};
+    const auto original = m1tmc::decode_agent_input(ray);
+    require(original && !original->target && original->release == release, "Existing M1I2 ray-only input must retain its original format without a target trailer.");
+    require(!m1tmc::decode_agent_input(message), "M1I2 must reject an unexpected target trailer.");
+    message[3] = byte{'4'};
+    require(!m1tmc::decode_agent_input(ray) && !m1tmc::decode_agent_input(message), "Unknown input versions must fail closed for either payload length.");
+    message[3] = byte{'3'};
     const auto fixed = [&](size_t offset, std::uint64_t value, size_t bytes) {
         for (size_t index = 0; index < bytes; ++index) {
             message[offset + index] = static_cast<byte>(value >> ((bytes - index - 1) * 8));
@@ -124,8 +133,16 @@ void test_client_confirmed_targets() {
     fixed(224, 0, 4);
     fixed(252, 91, 8);
     const auto entity = m1tmc::decode_agent_input(message);
-    require(entity && entity->target->entity_id == 43 && entity->target->entity_lifetime == 91,
-        "Client entity IDs must retain their separately acknowledged native lifetime.");
+    require(entity && entity->target->entity_id == 43 && entity->target->entity_lifetime == 91, "Client entity IDs must retain their separately acknowledged native lifetime.");
+    fixed(220, 1, 4);
+    require(!m1tmc::decode_agent_input(message), "Entity targets must reject nonzero reserved block coordinates.");
+    fixed(220, 0, 4);
+    fixed(204, 2, 4);
+    require(!m1tmc::decode_agent_input(message), "Legacy targets must reject dimensions outside the verified vanilla range.");
+    fixed(204, 0, 4);
+    fixed(212, 1, 4);
+    require(!m1tmc::decode_agent_input(message), "Block targets must reject an entity lifetime trailer.");
+    fixed(212, 2, 4);
     auto truncated = std::span<const byte>(message).first(message.size() - 1);
     require(!m1tmc::decode_agent_input(truncated), "Truncated extended input must fail without publishing a partial target.");
     fixed(228, std::bit_cast<std::uint64_t>(std::numeric_limits<double>::quiet_NaN()), 8);
