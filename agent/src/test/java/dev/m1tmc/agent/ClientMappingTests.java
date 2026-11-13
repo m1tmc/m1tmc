@@ -5,21 +5,130 @@ package dev.m1tmc.agent;
 import static net.bytebuddy.matcher.ElementMatchers.hasDescriptor;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 
+import java.io.InputStream;
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.jar.asm.ClassReader;
+import net.bytebuddy.jar.asm.ClassVisitor;
+import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.MethodVisitor;
+import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.pool.TypePool;
 
 public final class ClientMappingTests {
+    private static URLClassLoader artifactLoader(String jar, String mouse, boolean transformed) throws Exception {
+        URL source = Paths.get(jar).toUri().toURL();
+        return new URLClassLoader(new URL[] {source}, ClientMappingTests.class.getClassLoader()) {
+            @Override
+            public URL getResource(String name) {
+                return name.equals("version.json") ? findResource(name) : super.getResource(name);
+            }
+
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                if (!transformed || !name.equals(mouse)) {
+                    return super.findClass(name);
+                }
+                try (InputStream input = getResourceAsStream(name.replace('.', '/') + ".class")) {
+                    ClassReader reader = new ClassReader(input);
+                    ClassWriter writer = new ClassWriter(reader, 0);
+                    reader.accept(writer, 0);
+                    MethodVisitor method = writer.visitMethod(
+                        Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
+                        "m1tmc$fixture", "()V", null, null);
+                    method.visitCode();
+                    method.visitInsn(Opcodes.RETURN);
+                    method.visitMaxs(0, 1);
+                    method.visitEnd();
+                    byte[] bytes = writer.toByteArray();
+                    return defineClass(name, bytes, 0, bytes.length,
+                        new CodeSource(source, (Certificate[])null));
+                } catch (Exception failure) {
+                    throw new ClassNotFoundException(name, failure);
+                }
+            }
+        };
+    }
+
+    static void verifyInstrumentation(ClassLoader loader, ClientMappings mappings, boolean loaderAddedMethod, boolean installHooks) throws Exception {
+        Instrumentation instrumentation = ClientInputTestAgent.instrumentation;
+        if (installHooks) {
+            ClientInstrumentation.install(instrumentation, new ClientMappingProvisioner.Resolved("1.21.8", mappings), loader);
+        }
+        ClientHooks hooks = new ClientHooks(mappings);
+        Class<?> mouse = Class.forName(mappings.type(ClientHooks.MOUSE), false, loader);
+        Class<?> listener = Class.forName(mappings.type(hooks.listener), false, loader);
+        Map<Class<?>, Integer> references = new HashMap<>();
+        ClassFileTransformer observer = new ClassFileTransformer() {
+            @Override
+            public byte[] transform(ClassLoader candidate, String name, Class<?> type,
+                    ProtectionDomain domain, byte[] bytes) {
+                if (type == mouse || type == listener) {
+                    int[] count = {0};
+                    new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                        @Override
+                        public MethodVisitor visitMethod(int access, String method, String descriptor, String signature, String[] exceptions) {
+                            return new MethodVisitor(Opcodes.ASM9) {
+                                @Override
+                                public void visitLdcInsn(Object value) {
+                                    if (value.equals("dev.m1tmc.agent.ClientInputCapture")) {
+                                        ++count[0];
+                                    }
+                                }
+                            };
+                        }
+                    }, 0);
+                    references.put(type, count[0]);
+                }
+                return null;
+            }
+        };
+        int mouseMethods = mouse.getDeclaredMethods().length;
+        int listenerMethods = listener.getDeclaredMethods().length;
+        instrumentation.addTransformer(observer, true);
+        try {
+            instrumentation.retransformClasses(mouse, listener);
+        } finally {
+            instrumentation.removeTransformer(observer);
+        }
+        if (!Integer.valueOf(2).equals(references.get(mouse)) || !Integer.valueOf(1).equals(references.get(listener)) ||
+                mouse.getDeclaredMethods().length != mouseMethods || listener.getDeclaredMethods().length != listenerMethods) {
+            throw new AssertionError("Real remapped hook bytes must contain each advice exactly once and preserve transformed class layouts");
+        }
+        if (loaderAddedMethod) {
+            mouse.getDeclaredMethod("m1tmc$fixture");
+        }
+        for (String flag : new String[] {"mouseHook", "disconnectHook"}) {
+            Field field = ClientInputCapture.class.getDeclaredField(flag);
+            field.setAccessible(true);
+            if (!field.getBoolean(null)) {
+                throw new AssertionError("The real remapped hook was not reported installed: " + flag);
+            }
+        }
+        Constructor<?> access = Class.forName("dev.m1tmc.agent.ClientInputCapture$ModernAccess").getDeclaredConstructor(ClassLoader.class);
+        access.setAccessible(true);
+        access.newInstance(loader);
+        System.out.println("Controlled JVM: remapped mouse/disconnect instrumentation, camera/target access and class schema preservation passed; no game entrypoint or input was run.");
+    }
+
     public static void main(String[] arguments) throws Exception {
         ClientMappings mappings;
         String clientJar;
@@ -55,7 +164,17 @@ public final class ClientMappingTests {
                 constructor.setAccessible(true);
                 FabricRuntime runtime = new FabricRuntime(constructor.newInstance(tree, "intermediary"),
                     fabricLoader.loadClass("net.fabricmc.loader.api.MappingResolver"));
-                mappings = mappings.remap(runtime);
+                mappings.enableClientTargets();
+                try (URLClassLoader clientLoader = artifactLoader(clientJar,
+                        runtime.type(mappings.type(ClientHooks.MOUSE)), ClientInputTestAgent.instrumentation != null)) {
+                    mappings = mappings.remap(runtime, clientLoader);
+                    if (!mappings.clientTargets()) {
+                        throw new AssertionError("Exact remapped Fabric client must resolve its target accessors and ownership");
+                    }
+                    if (ClientInputTestAgent.instrumentation != null) {
+                        verifyInstrumentation(clientLoader, mappings, true, true);
+                    }
+                }
                 System.out.println("Resolved real Fabric mapping metadata with the installed Loader's MappingResolver (" + runtime.namespace + ").");
             }
         } else if (arguments.length == 2) {

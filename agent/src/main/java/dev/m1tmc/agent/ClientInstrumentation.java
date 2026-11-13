@@ -74,11 +74,6 @@ final class ClientInstrumentation {
                     if (resolved.mappings().legacy() && loader.getResource("net/fabricmc/loader/api/FabricLoader.class") != null) {
                         throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
                     }
-                    FabricRuntime fabric = FabricRuntime.detect(loader, resolved.release());
-                    if (fabric != null) {
-                        resolved = new ClientMappingProvisioner.Resolved(resolved.release(), resolved.mappings().remap(fabric));
-                        System.err.println("[m1tmc-agent] Resolved Fabric mouse mappings for " + resolved.release() + " (" + fabric.namespace + ").");
-                    }
                     install(instrumentation, resolved, loader);
                     instrumentation.removeTransformer(discovery);
                     return;

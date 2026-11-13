@@ -31,6 +31,14 @@ public final class FabricRuntimeTests {
             require(source.equals("official"), "Resolution must start from Mojang's obfuscated namespace.");
             return classes.getOrDefault(name, name);
         }
+        public String unmapClassName(String source, String name) {
+            for (Map.Entry<String, String> entry : classes.entrySet()) {
+                if (entry.getValue().equals(name)) {
+                    return entry.getKey();
+                }
+            }
+            return name;
+        }
         public String mapFieldName(String source, String owner, String name, String descriptor) {
             require(source.equals("official") && owner.equals("abc") && name.equals("b") && descriptor.equals("Ldef;"), "Field resolution must include its official owner and exact field descriptor.");
             return "field_fixture";
@@ -43,6 +51,16 @@ public final class FabricRuntimeTests {
                 default -> throw new AssertionError("Unexpected method descriptor: " + descriptor);
             };
         }
+    }
+
+    public static class IdentityResolver extends Resolver {
+        public IdentityResolver() { namespace = "official"; }
+        @Override
+        public String mapClassName(String source, String name) { return name; }
+        @Override
+        public String mapFieldName(String source, String owner, String name, String descriptor) { return name; }
+        @Override
+        public String mapMethodName(String source, String owner, String name, String descriptor) { return name; }
     }
 
     private static void require(boolean condition, String message) {
@@ -63,7 +81,7 @@ public final class FabricRuntimeTests {
     private static void testRemappedProvisioning() throws Exception {
         Path root = Files.createTempDirectory("m1tmc-fabric-provisioning-");
         try {
-            new ByteBuddy().subclass(Resolver.class).name("net.fabricmc.loader.api.MappingResolver")
+            new ByteBuddy().subclass(IdentityResolver.class).name("net.fabricmc.loader.api.MappingResolver")
                 .make().saveIn(root.toFile());
             new ByteBuddy().subclass(Object.class).name("net.fabricmc.loader.api.FabricLoader")
                 .defineField("INSTANCE", Object.class, Visibility.PUBLIC, Ownership.STATIC)
@@ -71,8 +89,25 @@ public final class FabricRuntimeTests {
                 .defineMethod("getInstance", Object.class, Visibility.PUBLIC, Ownership.STATIC)
                     .intercept(FieldAccessor.ofField("INSTANCE"))
                 .defineMethod("getRawGameVersion", String.class, Visibility.PUBLIC).intercept(FixedValue.value("1.21.8"))
+                .defineMethod("getEnvironmentType", String.class, Visibility.PUBLIC).intercept(FixedValue.value("CLIENT"))
                 .defineMethod("isModLoaded", boolean.class, Visibility.PUBLIC).withParameters(String.class).intercept(FixedValue.value(true))
                 .defineMethod("getMappingResolver", Object.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("resolver"))
+                .make().saveIn(root.toFile());
+            new ByteBuddy().subclass(Object.class).name("net.fabricmc.loader.impl.launch.MappingConfiguration")
+                .defineField("version", String.class, Visibility.PUBLIC)
+                .defineMethod("getGameId", String.class, Visibility.PUBLIC).intercept(FixedValue.value("minecraft"))
+                .defineMethod("getGameVersion", String.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("version"))
+                .defineMethod("getRuntimeNamespace", String.class, Visibility.PUBLIC).intercept(FixedValue.value("official"))
+                .make().saveIn(root.toFile());
+            new ByteBuddy().subclass(Object.class).name("net.fabricmc.loader.impl.launch.FabricLauncher")
+                .defineField("target", ClassLoader.class, Visibility.PUBLIC)
+                .defineField("configuration", Object.class, Visibility.PUBLIC)
+                .defineMethod("getTargetClassLoader", ClassLoader.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("target"))
+                .defineMethod("getMappingConfiguration", Object.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("configuration"))
+                .make().saveIn(root.toFile());
+            new ByteBuddy().subclass(Object.class).name("net.fabricmc.loader.impl.launch.FabricLauncherBase")
+                .defineField("launcher", Object.class, Visibility.PUBLIC, Ownership.STATIC)
+                .defineMethod("getLauncher", Object.class, Visibility.PUBLIC, Ownership.STATIC).intercept(FieldAccessor.ofField("launcher"))
                 .make().saveIn(root.toFile());
             Files.writeString(root.resolve("version.json"), "{\"id\":\"1.21.8\"}");
             ClientProvisioningTests.Fixture fixture = new ClientProvisioningTests.Fixture();
@@ -97,9 +132,39 @@ public final class FabricRuntimeTests {
                 Object instance = fabric.getConstructor().newInstance();
                 fabric.getField("INSTANCE").set(null, instance);
                 fabric.getField("resolver").set(instance, loader.loadClass("net.fabricmc.loader.api.MappingResolver").getConstructor().newInstance());
+                Class<?> configurationType = loader.loadClass("net.fabricmc.loader.impl.launch.MappingConfiguration");
+                Object configuration = configurationType.getConstructor().newInstance();
+                Class<?> launcherType = loader.loadClass("net.fabricmc.loader.impl.launch.FabricLauncher");
+                Object launcher = launcherType.getConstructor().newInstance();
+                launcherType.getField("target").set(launcher, loader);
+                launcherType.getField("configuration").set(launcher, configuration);
+                loader.loadClass("net.fabricmc.loader.impl.launch.FabricLauncherBase").getField("launcher").set(null, launcher);
                 ClientMappingProvisioner.Resolved resolved = new ClientMappingProvisioner(root.resolve("cache"), fixture::fetch).resolve(loader);
                 require(resolved.release().equals("1.21.8") && !resolved.mappings().clientTargets(),
-                    "Existing Fabric mappings must remain available without acquiring verified-vanilla target capabilities");
+                    "Unresolved transformed targets must leave the existing Fabric ray mappings available");
+                configurationType.getField("version").set(configuration, "1.21.7");
+                try {
+                    FabricRuntime.detect(loader, "1.21.8");
+                    throw new AssertionError("Mappings for a different release must be rejected");
+                } catch (UnsupportedOperationException expected) {
+                    require(expected.getMessage().contains("source identity"), "Mapping provenance mismatch must explain the source identity");
+                }
+                configurationType.getField("version").set(configuration, null);
+                launcherType.getField("target").set(launcher, loader.getParent());
+                try {
+                    FabricRuntime.detect(loader, "1.21.8");
+                    throw new AssertionError("A parent resource loader must not stand in for the transforming loader");
+                } catch (UnsupportedOperationException expected) {
+                    require(expected.getMessage().contains("classloader"), "Discovery must diagnose incorrect transformed class ownership");
+                }
+                launcherType.getField("target").set(launcher, loader);
+                Files.delete(root.resolve("version.json"));
+                try {
+                    new ClientMappingProvisioner(root.resolve("legacy-cache"), fixture::fetch).resolve(loader);
+                    throw new AssertionError("Legacy Fabric must remain gated before official-JAR identity checks");
+                } catch (UnsupportedOperationException expected) {
+                    require(expected.getMessage().contains("vanilla clients only"), "Legacy Fabric rejection must identify the unsupported adapter");
+                }
                 try {
                     FabricRuntime.detect(loader, "1.21.7");
                     throw new AssertionError("A mismatched Fabric game identity must be rejected");
@@ -132,8 +197,12 @@ public final class FabricRuntimeTests {
         require(runtime.member("abc", "a", "(JIII)V", true).equals("method_fixture_press") && runtime.member("abc", "a", "(D)V", true).equals("method_fixture_turn"), "Overloaded official methods must map independently by descriptor.");
         require(runtime.member("abc", "b", "Ldef;", false).equals("field_fixture"), "Fields must use Fabric's field resolver.");
         require(runtime.descriptor("([Ldef;J)Labc;").equals("([Lnet/minecraft/class_fixture_details;J)Lnet/minecraft/class_fixture_mouse;"), "Runtime descriptors must preserve arrays and primitives while remapping every referenced class.");
+        ClientMappings remapped = mappings.remap(runtime, FabricRuntimeTests.class.getClassLoader());
+        require(remapped.hasType("net.minecraft.network.DisconnectionDetails"), "Remapping must preserve descriptor-only class declarations");
+        require(remapped.descriptor("net.minecraft.client.MouseHandler", "minecraft").equals("Lnet/minecraft/class_fixture_details;"),
+            "Remapped field descriptors must agree with remapped auxiliary classes");
         mappings.enableClientTargets();
-        require(!mappings.remap(runtime).clientTargets(), "Remapping must preserve the independent ray-only capability boundary");
+        require(!mappings.remap(runtime, FabricRuntimeTests.class.getClassLoader()).clientTargets(), "Incomplete target accessors must not acquire client-confirmed capability merely from namespace remapping");
         resolver.namespace = "named";
         require(new FabricRuntime(resolver, Resolver.class).namespace.equals("named"), "Fabric presence must not be treated as proof of an intermediary runtime.");
         resolver.namespace = "unrecognized";
@@ -142,6 +211,7 @@ public final class FabricRuntimeTests {
         resolver.namespaces = List.of("intermediary", "named");
         rejected(resolver, "Missing official mapping information must not fall back to guessed names.");
         testRemappedProvisioning();
+        FabricTargetTests.verify();
         System.out.println("Fabric namespace, member descriptor and unsupported-mapping tests passed.");
     }
 }

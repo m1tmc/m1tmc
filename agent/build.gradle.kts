@@ -292,3 +292,27 @@ val legacyProvisioningTests = tasks.register<JavaExec>("legacyProvisioningTests"
     mainClass.set("dev.m1tmc.agent.LegacyProvisioningTests")
 }
 tasks.test { dependsOn(legacyProvisioningTests) }
+
+val clientArtifactTestAgent = tasks.register<Jar>("clientArtifactTestAgent") {
+    dependsOn(tasks.testClasses)
+    archiveFileName.set("artifact-test-agent.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
+    from(sourceSets.test.get().output.classesDirs)
+    manifest {
+        attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
+    }
+}
+
+tasks.register<JavaExec>("fabricLoaderTests") {
+    dependsOn(tasks.testClasses, tasks.jar, clientArtifactTestAgent)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = files(sourceSets.test.get().output.classesDirs, tasks.jar.flatMap { it.archiveFile })
+    providers.gradleProperty("fabricLibraries").orNull?.let {
+        classpath(files(it.split(File.pathSeparator)))
+    }
+    mainClass.set("dev.m1tmc.agent.FabricLoaderTests")
+    jvmArgs("-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact")
+    doFirst {
+        args(providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
+    }
+}

@@ -6,12 +6,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.FieldVisitor;
@@ -33,12 +36,15 @@ final class ClientMappings {
         "net.minecraft.world.phys.EntityHitResult", "net.minecraft.core.Vec3i",
         "com.mojang.blaze3d.platform.InputConstants");
     private final Map<String, String> classes = new HashMap<>();
-    private final Map<String, String> members = new HashMap<>();
+    private final Map<String, String> members = new ConcurrentHashMap<>();
     private final Map<String, String> declarations = new HashMap<>();
     private final Map<String, String> descriptors = new HashMap<>();
     private boolean legacy;
     private boolean clientTargets;
     private boolean preCamera;
+    private ClassLoader fabricLoader;
+    private FabricRuntime fabricRuntime;
+    private ClientMappings official;
 
     boolean legacy() { return legacy; }
     boolean clientTargets() { return clientTargets; }
@@ -258,37 +264,79 @@ final class ClientMappings {
         }
     }
 
-    ClientMappings remap(FabricRuntime runtime) throws ReflectiveOperationException {
+    ClientMappings remap(FabricRuntime runtime, ClassLoader loader) throws ReflectiveOperationException {
         ClientMappings mapped = new ClientMappings();
-        for (String owner : CAPTURE_TYPES) {
-            if (!hasType(owner)) {
-                continue;
-            }
-            mapped.classes.put(owner, runtime.type(type(owner)));
-            for (Map.Entry<String, String> entry : members.entrySet()) {
-                String prefix = owner + ":";
-                if (!entry.getKey().startsWith(prefix)) {
-                    continue;
-                }
-                String name = entry.getKey().substring(prefix.length());
-                String descriptor = descriptor(owner, name);
-                mapped.members.put(entry.getKey(), runtime.member(type(owner), entry.getValue(), descriptor, name.contains("(")));
-                mapped.descriptors.put(entry.getKey(), runtime.descriptor(descriptor));
+        mapped.legacy = legacy;
+        mapped.preCamera = preCamera;
+        mapped.fabricLoader = loader;
+        mapped.fabricRuntime = runtime;
+        mapped.official = this;
+        mapped.declarations.putAll(declarations);
+        for (Map.Entry<String, String> entry : classes.entrySet()) {
+            mapped.classes.put(entry.getKey(), runtime.type(entry.getValue()));
+        }
+        for (Map.Entry<String, String> entry : members.entrySet()) {
+            int separator = entry.getKey().indexOf(':');
+            String owner = entry.getKey().substring(0, separator);
+            String name = entry.getKey().substring(separator + 1);
+            String descriptor = descriptor(owner, name);
+            mapped.members.put(entry.getKey(), runtime.member(type(owner), entry.getValue(), descriptor, name.contains("(")));
+            mapped.descriptors.put(entry.getKey(), runtime.descriptor(descriptor));
+        }
+        if (clientTargets) {
+            try {
+                new ClientTargetAccess(loader, mapped);
+                mapped.clientTargets = true;
+            } catch (Exception | LinkageError failure) {
+                System.err.println("[m1tmc-agent] Fabric client-confirmed targets unavailable: " + failure);
             }
         }
         return mapped;
     }
 
-    Field field(ClassLoader loader, String owner, String name) throws ReflectiveOperationException {
+    private Class<?> owner(ClassLoader loader, String owner) throws ReflectiveOperationException {
         Class<?> type = Class.forName(type(owner), false, loader);
+        if (fabricLoader != null) {
+            Class<?> main = Class.forName("net.minecraft.client.main.Main", false, fabricLoader);
+            CodeSource source = main.getProtectionDomain().getCodeSource();
+            if (loader != fabricLoader || type.getClassLoader() != fabricLoader || main.getClassLoader() != fabricLoader ||
+                    source == null || !source.equals(type.getProtectionDomain().getCodeSource())) {
+                throw new IllegalArgumentException("Fabric transformed class has a different client owner: " + type.getName());
+            }
+        }
+        return type;
+    }
+
+    Field field(ClassLoader loader, String owner, String name) throws ReflectiveOperationException {
+        Class<?> type = owner(loader, owner);
         Field field = type.getDeclaredField(member(owner, name));
+        if (fabricLoader != null && (!Type.getDescriptor(field.getType()).equals(descriptor(owner, name)) ||
+                Modifier.isStatic(field.getModifiers()))) {
+            throw new NoSuchFieldException("Incompatible transformed Fabric field: " + owner + "." + name);
+        }
         field.setAccessible(true);
         return field;
     }
 
     Method method(ClassLoader loader, String owner, String name, Class<?>... arguments) throws ReflectiveOperationException {
-        Class<?> type = Class.forName(type(owner), false, loader);
-        Method method = type.getDeclaredMethod(member(owner, name), arguments);
+        Class<?> type = owner(loader, owner);
+        Method method;
+        try {
+            method = type.getDeclaredMethod(member(owner, name), arguments);
+        } catch (NoSuchMethodException missing) {
+            if (fabricRuntime == null) {
+                throw missing;
+            }
+            String inherited = fabricRuntime.inheritedMember(type, official.member(owner, name), official.descriptor(owner, name));
+            method = type.getDeclaredMethod(inherited, arguments);
+        }
+        if (fabricLoader != null && (!Type.getMethodDescriptor(method).equals(descriptor(owner, name)) ||
+                Modifier.isStatic(method.getModifiers()))) {
+            throw new NoSuchMethodException("Incompatible transformed Fabric method: " + owner + "." + name);
+        }
+        if (fabricRuntime != null) {
+            members.put(owner + ":" + name, method.getName());
+        }
         method.setAccessible(true);
         return method;
     }

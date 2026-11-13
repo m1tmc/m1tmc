@@ -17,6 +17,10 @@ public final class ClientInputTestAgent {
     static ClientMappingProvisioner resolver;
 
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
+        if ("artifact".equals(arguments)) {
+            ClientInputTestAgent.instrumentation = instrumentation;
+            return;
+        }
         if (arguments != null && (arguments.startsWith("lwjgl") || arguments.startsWith("glfw") || arguments.startsWith("sdl"))) {
             if (arguments.equals("glfw113Failure")) {
                 new AgentBuilder.Default().disableClassFormatChanges()

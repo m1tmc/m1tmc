@@ -3,12 +3,16 @@
 package dev.m1tmc.agent;
 
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 
 final class FabricRuntime {
     private final Object resolver;
     private final Method mapClass;
+    private final Method unmapClass;
     private final Method mapField;
     private final Method mapMethod;
     final String namespace;
@@ -24,6 +28,7 @@ final class FabricRuntime {
             throw new UnsupportedOperationException("Fabric runtime mappings lack official -> " + namespace + " information");
         }
         mapClass = api.getMethod("mapClassName", String.class, String.class);
+        unmapClass = api.getMethod("unmapClassName", String.class, String.class);
         mapField = api.getMethod("mapFieldName", String.class, String.class, String.class, String.class);
         mapMethod = api.getMethod("mapMethodName", String.class, String.class, String.class, String.class);
     }
@@ -37,19 +42,34 @@ final class FabricRuntime {
         }
         Object instance = fabric.getMethod("getInstance").invoke(null);
         if (!(boolean)fabric.getMethod("isModLoaded", String.class).invoke(instance, "minecraft")) {
-            return null;
+            throw new UnsupportedOperationException("Fabric has no Minecraft runtime identity");
         }
-        Method rawVersion;
-        try {
-            rawVersion = fabric.getMethod("getRawGameVersion");
-        } catch (NoSuchMethodException olderLoader) {
-            rawVersion = null;
-        }
-        if (rawVersion != null && !release.equals(rawVersion.invoke(instance))) {
+        if (!release.equals(fabric.getMethod("getRawGameVersion").invoke(instance))) {
             throw new UnsupportedOperationException("Fabric game identity differs from the detected Minecraft release");
         }
+        if (!"CLIENT".equals(String.valueOf(fabric.getMethod("getEnvironmentType").invoke(instance)))) {
+            throw new UnsupportedOperationException("Fabric selection requires a client runtime");
+        }
+        Class<?> launch = Class.forName("net.fabricmc.loader.impl.launch.FabricLauncherBase", false, loader);
+        Object launcher = launch.getMethod("getLauncher").invoke(null);
+        Class<?> api = Class.forName("net.fabricmc.loader.impl.launch.FabricLauncher", false, loader);
+        if (launcher == null || api.getMethod("getTargetClassLoader").invoke(launcher) != loader) {
+            throw new UnsupportedOperationException("Fabric discovery did not identify the transforming client classloader");
+        }
+        Object configuration = api.getMethod("getMappingConfiguration").invoke(launcher);
+        Class<?> configurationApi = Class.forName("net.fabricmc.loader.impl.launch.MappingConfiguration", false, loader);
+        String game = (String)configurationApi.getMethod("getGameId").invoke(configuration);
+        String version = (String)configurationApi.getMethod("getGameVersion").invoke(configuration);
+        if ((game != null && !game.equals("minecraft")) || (version != null && !version.equals(release))) {
+            throw new UnsupportedOperationException("Fabric mapping source identity differs from the Minecraft release");
+        }
         Object resolver = fabric.getMethod("getMappingResolver").invoke(instance);
-        return new FabricRuntime(resolver, Class.forName("net.fabricmc.loader.api.MappingResolver", false, loader));
+        FabricRuntime runtime = new FabricRuntime(resolver, Class.forName("net.fabricmc.loader.api.MappingResolver", false, loader));
+        String namespace = (String)configurationApi.getMethod("getRuntimeNamespace").invoke(configuration);
+        if (!runtime.namespace.equals(namespace)) {
+            throw new UnsupportedOperationException("Fabric launcher and resolver runtime namespaces differ");
+        }
+        return runtime;
     }
 
     String type(String official) throws ReflectiveOperationException {
@@ -58,6 +78,32 @@ final class FabricRuntime {
 
     String member(String owner, String name, String descriptor, boolean method) throws ReflectiveOperationException {
         return (String)(method ? mapMethod : mapField).invoke(resolver, "official", owner, name, descriptor);
+    }
+
+    String inheritedMember(Class<?> type, String name, String descriptor) throws ReflectiveOperationException {
+        Set<Class<?>> checked = new HashSet<>();
+        ArrayDeque<Class<?>> pending = new ArrayDeque<>();
+        pending.add(type);
+        String resolved = null;
+        while (!pending.isEmpty()) {
+            Class<?> current = pending.removeFirst();
+            if (!checked.add(current)) {
+                continue;
+            }
+            String source = (String)unmapClass.invoke(resolver, "official", current.getName());
+            String candidate = member(source, name, descriptor, true);
+            if (!candidate.equals(name)) {
+                if (resolved != null && !resolved.equals(candidate)) {
+                    throw new NoSuchMethodException("Conflicting Fabric inherited method mappings for " + type.getName() + "." + name);
+                }
+                resolved = candidate;
+            }
+            if (current.getSuperclass() != null) {
+                pending.add(current.getSuperclass());
+            }
+            pending.addAll(Arrays.asList(current.getInterfaces()));
+        }
+        return resolved == null ? name : resolved;
     }
 
     String descriptor(String official) throws ReflectiveOperationException {

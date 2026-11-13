@@ -89,6 +89,9 @@ final class ClientMappingProvisioner {
     Resolved resolve(ClassLoader loader) throws Exception {
         String release = detectRelease(loader);
         if (release == null) {
+            if (loader.getResource("net/fabricmc/loader/api/FabricLoader.class") != null) {
+                throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
+            }
             return resolveLegacy(loader);
         }
         privateDirectory(cache);
@@ -128,7 +131,8 @@ final class ClientMappingProvisioner {
         }
         ClientMappings resolved;
         JsonObject pinned = bundledDefinition(release);
-        boolean vanilla = FabricRuntime.detect(loader, release) == null;
+        FabricRuntime fabric = FabricRuntime.detect(loader, release);
+        boolean vanilla = fabric == null;
         if (vanilla && pinned == null && loader.getResource("net/minecraft/client/main/Main.class") != null) {
             throw new UnsupportedOperationException("No verified selection adapter for Minecraft " + release);
         }
@@ -145,9 +149,19 @@ final class ClientMappingProvisioner {
             verifyNamedClient(loader, downloads.getAsJsonObject("client"));
             resolved = ClientMappings.named(loader);
         }
-        if (vanilla && pinned != null && pinned.has("client_targets") && pinned.get("client_targets").getAsBoolean()) {
-            resolved.verifySources(loader);
+        if (pinned != null && pinned.has("client_targets") && pinned.get("client_targets").getAsBoolean()) {
+            if (vanilla) {
+                resolved.verifySources(loader);
+            }
             resolved.enableClientTargets();
+        }
+        if (fabric != null) {
+            if (resolved.legacy()) {
+                throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
+            }
+            resolved = resolved.remap(fabric, loader);
+            System.err.println("[m1tmc-agent] Resolved Fabric mouse mappings for " + release + " (" + fabric.namespace +
+                "; client targets " + (resolved.clientTargets() ? "verified" : "unavailable") + ").");
         }
         atomicWrite(entryPath, entry.toString().getBytes(StandardCharsets.UTF_8));
         return new Resolved(release, resolved);
